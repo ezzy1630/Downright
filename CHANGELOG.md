@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.0.29]
+
+- Updated the automated checks used to build and verify Downright.
+
 ## [1.0.28]
 
 ### Added
