@@ -237,16 +237,13 @@ then applies the newest result on the main actor.
 
 ## Measurement procedure
 
-CI runs automatically on pushes to `main`, including PR merges, with a manual
-workflow trigger for branches. PRs do not run CI automatically and have no
-required review or status checks. The release workflow retains its own checks
-before publication.
+CI runs on manual branch dispatch and during release validation. See
+[CI and test evidence](CI.md) for the full workflow.
 
-On Xcode, `Scripts/check.sh` shares compiled debug modules between the build
-and all source tests. CLT uses a separate test graph because its framework
-flags differ; `TEST_SCRATCH` can override either default. With `RUN_DRBENCH=1`,
-the release benchmark replaces the informational debug benchmark rather than
-running the same corpus twice. Sample counts and enforced budgets are unchanged.
+On Xcode, `Scripts/check.sh` builds products and tests together by default.
+CLT uses a separate test graph because its framework flags differ.
+`TEST_SCRATCH` can override either default. With `RUN_DRBENCH=1`, the gate
+runs the release performance budgets in place of the informational debug benchmark.
 
 CI caches source and native build intermediates by OS, architecture, compiler,
 SDK, and build inputs. A cache hit still rebuilds changed sources and executes

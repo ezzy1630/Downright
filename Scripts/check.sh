@@ -47,15 +47,31 @@ PY
         fi
 
         echo "==> Build"
-        if ! swift build ${VERBOSE_FLAG:+"$VERBOSE_FLAG"} --scratch-path "$SCRATCH" > "$LOG_DIR/downright-build-$LOG_TAG.log" 2>&1; then
+        # On Xcode, Scripts/test.sh runs `swift test` in this graph unless
+        # TEST_SCRATCH moves it. Build the tests in the same pass so that
+        # `swift test` (which still builds) finds them current. CLT tests use a
+        # separate graph with framework flags, so only products build here.
+        BUILD_TESTS=()
+        if [[ "$(xcode-select -p 2>/dev/null || true)" != /Library/Developer/CommandLineTools* ]] \
+            && [ "${TEST_SCRATCH:-$SCRATCH}" = "$SCRATCH" ]; then
+            BUILD_TESTS=(--build-tests)
+        fi
+        if ! swift build ${VERBOSE_FLAG:+"$VERBOSE_FLAG"} --scratch-path "$SCRATCH" ${BUILD_TESTS[@]+"${BUILD_TESTS[@]}"} \
+            > "$LOG_DIR/downright-build-$LOG_TAG.log" 2>&1; then
             echo "    FAILED"
             grep "error:" "$LOG_DIR/downright-build-$LOG_TAG.log" | sort -u | head -40
             exit 1
         fi
         echo "    ok"
 
-        echo "==> Spotlight importer build"
-        if ! swift build ${VERBOSE_FLAG:+"$VERBOSE_FLAG"} --scratch-path "$SCRATCH" --product DownrightSpotlightImporter \
+        echo "==> Spotlight importer"
+        if [ "${#BUILD_TESTS[@]}" -gt 0 ]; then
+            if ! BIN_DIRECTORY="$(swift build --scratch-path "$SCRATCH" --show-bin-path)" \
+                || [ ! -f "$BIN_DIRECTORY/libDownrightSpotlightImporter.dylib" ]; then
+                echo "    FAILED — the shared build did not produce the Spotlight importer"
+                exit 1
+            fi
+        elif ! swift build ${VERBOSE_FLAG:+"$VERBOSE_FLAG"} --scratch-path "$SCRATCH" --product DownrightSpotlightImporter \
             > "$LOG_DIR/downright-spotlight-build-$LOG_TAG.log" 2>&1; then
             echo "    FAILED"
             grep "error:" "$LOG_DIR/downright-spotlight-build-$LOG_TAG.log" | sort -u | head -40

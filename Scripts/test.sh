@@ -54,11 +54,16 @@ else
     TEST_SCRATCH="${TEST_SCRATCH:-$SCRATCH}"
 fi
 
-# Worker tests launch the actual CLI. Build that product even on a cold
-# focused run. In the source gate it is already in the debug build graph.
-if ! swift build --scratch-path "$SCRATCH" --product down > "$CLI_BUILD_LOG" 2>&1; then
-    tail -40 "$CLI_BUILD_LOG" >&2
-    exit 1
+# Worker tests launch the actual CLI from $SCRATCH. When the tests build in
+# that same graph, `swift test` builds `down` before running anything. A
+# separate `--product` build there would plan a different manifest and make
+# `swift test` re-check and relink the CLI. A separate test graph never builds
+# it, so build it here, even on a cold focused run.
+if [ "$TEST_SCRATCH" != "$SCRATCH" ] || [ "${#TEST_FLAGS[@]}" -gt 0 ]; then
+    if ! swift build --scratch-path "$SCRATCH" --product down > "$CLI_BUILD_LOG" 2>&1; then
+        tail -40 "$CLI_BUILD_LOG" >&2
+        exit 1
+    fi
 fi
 if ! CLI_BIN_DIRECTORY="$(swift build --scratch-path "$SCRATCH" --show-bin-path)"; then
     echo "test: cannot locate the built CLI for worker tests" >&2

@@ -19,15 +19,20 @@ runs:
     - name: Select and verify the Swift toolchain
       shell: bash
       run: Scripts/select-toolchain.sh
-    - name: Identify compiler and SDK
+    - name: Identify compiler, SDK, and Xcode build settings
       id: toolchain
       shell: bash
       run: |
         ID=$( { xcodebuild -version; swift --version; xcrun --sdk macosx --show-sdk-version; } | shasum -a 256 | cut -d ' ' -f 1)
         echo "id=$ID" >> "$GITHUB_OUTPUT"
+        # check-app.sh supplies both version settings to every Xcode build.
+        PROJECT=$(sed -E '/^[[:space:]]+(MARKETING_VERSION|CURRENT_PROJECT_VERSION):/d' project.yml | shasum -a 256 | cut -d ' ' -f 1)
+        echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
     - name: Restore native build intermediates
       id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        CACHE_PREFIX: native-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ inputs.configuration }}-${{ inputs.production }}-${{ steps.toolchain.outputs.project }}-${{ hashFiles('Package.swift', 'Package.resolved', 'Vendor/**', 'Config/**', '!Config/version.env', 'Scripts/check-app.sh', 'Scripts/build-universal-product.sh', 'Scripts/bundle-spotlight.sh') }}
       with:
         path: |
           .build-ci-native/Build/Intermediates.noindex
@@ -37,8 +42,9 @@ runs:
           .build-ci-native-spm-arm64
           .build-ci-native-spm-x86_64
           !.build-ci-native-spm-*/**/index
-        key: native-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ inputs.configuration }}-${{ inputs.production }}-${{ hashFiles('Package.swift', 'Package.resolved', 'Vendor/**', 'project.yml', 'Config/**', 'Scripts/check-app.sh', 'Scripts/build-universal-product.sh', 'Scripts/bundle-spotlight.sh') }}-${{ github.sha }}
+        key: ${{ env.CACHE_PREFIX }}-${{ github.sha }}
         restore-keys: |
+          ${{ env.CACHE_PREFIX }}-
           native-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ inputs.configuration }}-${{ inputs.production }}-${{ hashFiles('Package.swift', 'Package.resolved', 'Vendor/**', 'project.yml', 'Config/**', 'Scripts/check-app.sh', 'Scripts/build-universal-product.sh', 'Scripts/bundle-spotlight.sh') }}-
     - name: Install pinned XcodeGen with its presets
       shell: bash
