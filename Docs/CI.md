@@ -55,6 +55,11 @@ cancelled, missing, or unfinished required checks and reports their exact state.
 
 ## Local entry points
 
+For agent-driven verification, use the repository’s
+[`verify-downright` skill](../.agents/skills/verify-downright/SKILL.md).
+Its `Scripts/verify-downright.sh OWNER/REPO BRANCH EXPECTED_SHA` command starts
+and waits for hosted CI. Use `--fast` for local lint only.
+
 - `Scripts/check-fast.sh`: version consistency, contrast, shell/Python syntax,
   test honesty, and pinned Actionlint validation.
 - `Scripts/test.sh [--filter REGEX]`: serial Swift tests with CLT framework
