@@ -28,6 +28,7 @@ class SourceGateTests(unittest.TestCase):
         self.executable("bin/swift", f"#!{sys.executable}\n" + '''
 import json
 import os
+from pathlib import Path
 import sys
 with open(os.environ["SWIFT_CALLS"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
@@ -47,6 +48,10 @@ elif command == "run":
     print("Typing response p95: 1 ms")
 elif command == "build" and "--show-bin-path" in sys.argv:
     print(os.path.join(os.environ["TMPDIR"], "fake-bin"))
+elif command == "build" and "--build-tests" in sys.argv and os.environ.get("OMIT_IMPORTER") != "1":
+    output = Path(os.environ["TMPDIR"]) / "fake-bin"
+    output.mkdir(exist_ok=True)
+    (output / "libDownrightSpotlightImporter.dylib").touch()
 sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
 ''')
         if ripgrep := shutil.which("rg"):
@@ -66,6 +71,15 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         path.write_text(contents)
         path.chmod(0o755)
 
+    def assert_cli_built_outside_the_test_graph(self, calls):
+        builds = [call for call in calls if call[0] == "build" and "--show-bin-path" not in call]
+        self.assertFalse(any("--build-tests" in call for call in builds))
+        self.assertEqual(sum(call[-2:] == ["--product", "DownrightSpotlightImporter"] for call in builds), 1)
+        cli = [call for call in builds if call[-2:] == ["--product", "down"]]
+        self.assertEqual(len(cli), 1)
+        self.assertEqual(cli[0][cli[0].index("--scratch-path") + 1], ".build-gate")
+        self.assertLess(calls.index(cli[0]), next(i for i, call in enumerate(calls) if call[0] == "test"))
+
     def run_gate(self, *arguments, **overrides):
         result = subprocess.run(
             ["/bin/bash", str(self.root / "Scripts/check.sh"), *arguments],
@@ -81,9 +95,18 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         debug_calls = [call for call in calls if call[0] in ("build", "test")]
         self.assertGreaterEqual(len(debug_calls), 2)
         self.assertTrue(all(call[call.index("--scratch-path") + 1] == ".build-gate" for call in debug_calls))
+        # One pass builds products and tests; `swift test` builds the CLI itself.
+        self.assertIn("--build-tests", debug_calls[0])
+        self.assertFalse(any("--product" in call for call in debug_calls))
         benchmarks = [call for call in calls if call[0] == "run"]
         self.assertEqual(len(benchmarks), 1)
         self.assertNotIn("release", benchmarks[0])
+
+    def test_shared_build_requires_the_spotlight_importer(self):
+        result, calls = self.run_gate("--source-only", OMIT_IMPORTER="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the shared build did not produce the Spotlight importer", result.stdout)
+        self.assertFalse(any(call[0] == "test" for call in calls))
 
     def test_release_budget_replaces_debug_benchmark(self):
         result, calls = self.run_gate(RUN_DRBENCH="1")
@@ -104,6 +127,7 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         tests = next(call for call in calls if call[0] == "test")
         self.assertEqual(tests[tests.index("--scratch-path") + 1], ".build-isolated-tests")
+        self.assert_cli_built_outside_the_test_graph(calls)
 
     def test_clt_framework_flags_keep_tests_in_a_separate_graph(self):
         frameworks = self.root / "clt-frameworks"
@@ -119,6 +143,7 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         self.assertEqual(tests[tests.index("--scratch-path") + 1], ".build-gate-test")
         self.assertIn(str(frameworks), tests)
         self.assertIn("-Xswiftc", tests)
+        self.assert_cli_built_outside_the_test_graph(calls)
 
     def test_test_failure_survives_ci_tee_and_never_runs_benchmarks(self):
         result, calls = self.run_gate(CI="true", TEST_STATUS="42", RUN_DRBENCH="1")

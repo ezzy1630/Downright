@@ -158,9 +158,10 @@ reviewer opinion, or absence of errors cannot fill an unverified cell.
 
 Concurrent checks use distinct `SCRATCH`, `TEST_SCRATCH`,
 `APP_ACCEPTANCE_SCRATCH`, and `SPOTLIGHT_SCRATCH` locations. Under Xcode,
-source builds and tests share `SCRATCH` by default; CLT tests use
-`${SCRATCH}-test` for their distinct framework flags. `TEST_SCRATCH` explicitly
-overrides either default. Release benchmarks use `${SCRATCH}-bench` unless
+the source gate builds products and tests together in `SCRATCH` by default.
+It checks that the build produced the Spotlight importer before running tests.
+CLT tests use `${SCRATCH}-test` for their distinct framework flags.
+`TEST_SCRATCH` overrides either default. Release benchmarks use `${SCRATCH}-bench` unless
 `BENCH_SCRATCH` overrides it.
 
 Record task-created scratch paths, fixtures, profiles, downloaded assets,
@@ -179,9 +180,12 @@ when they miss an owned resource; avoid a parallel ad hoc cleanup path.
 ### Build caches
 
 Build caches include the runner OS/architecture, compiler/SDK identity and build
-inputs. Native cache keys also separate Debug, Release, development and
-production configuration. Production updater acceptance restores its own
-intermediates. Cache restore does not skip any test, benchmark or bundle check.
+inputs. SwiftPM can restore intermediates after edits to the scripts that run
+its gates. Native cache keys separate Debug, Release, development, and
+production configuration. Native fallback restores can cross version bumps:
+the key omits the version file and the project settings that the Xcode command
+sets for every build. Both caches keep the previous key format as a migration
+fallback. Each job still builds the selected commit and runs its full gate.
 An exact match, a fallback restore and a cold run are reported separately.
 Only successful validation saves new build graphs; signing keychains and
 shipping archives never enter those caches.
