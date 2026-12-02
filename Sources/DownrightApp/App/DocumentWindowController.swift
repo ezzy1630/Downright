@@ -2590,7 +2590,9 @@ final class DocumentWindowController: NSWindowController {
         cancelFindWork()
         // A typed query may still be debouncing when the bar is dismissed.
         // Remember it for Find Next without painting it or moving the page.
-        updateFindSession(bar.currentQuery, preservingCurrentMatch: true)
+        if bar.currentQuery != currentFindQuery {
+            updateFindSession(bar.currentQuery, preservingCurrentMatch: true)
+        }
         clearFindHighlights()
         refreshDensityBands()
     }
