@@ -289,7 +289,11 @@ public final class MarkdownTextView: NSTextView {
         overlayRanges = hits
         if revealingMatches {
             unfoldHeadingsContaining(hits)
-            refreshElision()
+            // Search can change paragraph visibility only in a folded or zoomed document.
+            // Rebuilding an ordinary document here discards the layout above the reader.
+            if zoomLevel != .everything || !foldedHeadingSlugs.isEmpty {
+                refreshElision()
+            }
         }
         reapplyOverlays(invalidating: previous + hits, invalidateFragments: false)
     }
@@ -1388,8 +1392,9 @@ public final class MarkdownTextView: NSTextView {
             // last so the repair cannot leave the reader at a new y.
             self.restoreViewport(to: anchor)
             self.restoreViewport(y: viewportY)
+            let repairGeneration = self.viewportRepairGeneration
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.documentPresentationGeneration == generation else { return }
+                guard let self, self.viewportRepairGeneration == repairGeneration else { return }
                 self.restoreViewport(to: anchor)
                 self.restoreViewport(y: viewportY)
             }

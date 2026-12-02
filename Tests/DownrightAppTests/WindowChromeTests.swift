@@ -995,6 +995,7 @@ struct WindowChromeTests {
         let readingLine = (text as NSString).range(of: "Reader paragraph 13.").location
         view.scroll(toOffset: readingLine, position: .center, animated: false)
         let before = container.scrollView.contentView.bounds.origin.y
+        let readingGap = view.captureViewportAnchor(at: readingLine).gap
         view.setSourceSelectedRanges([NSRange(location: readingLine, length: 0)])
         let originalHit = try #require(view.searchHits.first)
         #expect(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "edited "))
@@ -1003,6 +1004,8 @@ struct WindowChromeTests {
         #expect(abs(container.scrollView.contentView.bounds.origin.y - before) < 2)
 
         controller.dismissFindBar()
+        let dismissedY = container.scrollView.contentView.bounds.origin.y
+        #expect(abs(dismissedY - before) < 2)
         #expect(view.searchHits.isEmpty)
         #expect(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "still here "))
         controller.markdownDocument.ensureParsedCurrent()
@@ -1011,7 +1014,10 @@ struct WindowChromeTests {
         try #require(await waitForAppKitState("the edit and Find dismissal to settle") {
             ContinuousClock.now >= deadline && view.pendingResizeRequestForTesting == nil
         })
-        #expect(abs(container.scrollView.contentView.bounds.origin.y - before) < 2)
+        let finalY = container.scrollView.contentView.bounds.origin.y
+        let finalGap = view.captureViewportAnchor(at: readingLine + 18).gap
+        #expect(abs(finalY - before) < 2, "Clip y before \(before), dismissed \(dismissedY), settled \(finalY)")
+        #expect(abs(finalGap - readingGap) < 2, "Reading line gap changed from \(readingGap) to \(finalGap)")
         #expect(view.searchHits.isEmpty)
         #expect(view.currentSearchHit == nil)
         #expect(!controller.densityGutterView.bands.contains {
