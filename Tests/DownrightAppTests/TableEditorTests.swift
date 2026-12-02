@@ -27,14 +27,14 @@ struct TableEditorTests {
         document.adopt(text: source + suffix, displayURL: nil)
         #expect(document.replace(NSRange(location: 0, length: 0), with: prefix, actionName: "Earlier Edit"))
 
-        let editor = try openTable(in: controller)
+        let editor = openTable(in: controller)
         editor.apply(operation: .setCell(row: 1, column: 0, text: "Ada Lovelace"))
         editor.apply(operation: .insertColumn(index: 1, header: "Tag", cells: ["a", "b"]))
         editor.apply(operation: .setAlignment(column: 0, alignment: .center))
         #expect(editor.columnCountForTesting == 3)
         #expect(document.text == prefix + source + suffix)
 
-        try sheetButton(L10n.tr("Done"), in: editor).performClick(nil)
+        try sheetButton(L10n.tr("Done"), in: editor).dispatchSheetAction()
         #expect(controller.tableEditorWindow == nil)
         let editedTable = "| Name | Tag | Count |\n| :-: |---| ---: |\n| Ada Lovelace | a | 3 |\n| Grace | b | 4 |\n"
         #expect(document.text == prefix + editedTable + suffix)
@@ -52,11 +52,11 @@ struct TableEditorTests {
         let prefix = "Earlier edit\n\n"
         #expect(document.replace(NSRange(location: 0, length: 0), with: prefix, actionName: "Earlier Edit"))
 
-        let editor = try openTable(in: controller)
+        let editor = openTable(in: controller)
         editor.apply(operation: .deleteRow(index: 0))
         editor.apply(operation: .setCell(row: 1, column: 0, text: "Ada"))
         editor.apply(operation: .setCell(row: 1, column: 0, text: "Ada Lovelace"))
-        try sheetButton(L10n.tr("Cancel"), in: editor).performClick(nil)
+        try sheetButton(L10n.tr("Cancel"), in: editor).dispatchSheetAction()
 
         #expect(controller.tableEditorWindow == nil)
         #expect(document.text == prefix + source)
@@ -70,9 +70,9 @@ struct TableEditorTests {
         let controller = makeController()
         defer { controller.close() }
         let document = controller.markdownDocument
-        let editor = try openTable(in: controller)
+        let editor = openTable(in: controller)
         editor.apply(operation: .setCell(row: 1, column: 0, text: "Ada"))
-        try sheetButton(L10n.tr("Done"), in: editor).performClick(nil)
+        try sheetButton(L10n.tr("Done"), in: editor).dispatchSheetAction()
 
         #expect(controller.tableEditorWindow == nil)
         #expect(document.text == source)
@@ -84,15 +84,15 @@ struct TableEditorTests {
         let controller = makeController()
         defer { controller.close() }
         let document = controller.markdownDocument
-        let editor = try openTable(in: controller)
+        let editor = openTable(in: controller)
         editor.apply(operation: .setCell(row: 1, column: 0, text: "Ada Lovelace"))
 
         let incoming = source.replacingOccurrences(of: "Ada", with: "Katherine")
         document.applyExternalText(incoming, hunks: TextDiff.hunks(old: source, new: incoming))
-        try sheetButton(L10n.tr("Done"), in: editor).performClick(nil)
+        try sheetButton(L10n.tr("Done"), in: editor).dispatchSheetAction()
         #expect(document.text == incoming)
         #expect(controller.tableEditorWindow?.contentView === editor)
-        try sheetButton(L10n.tr("Cancel"), in: editor).performClick(nil)
+        try sheetButton(L10n.tr("Cancel"), in: editor).dispatchSheetAction()
 
         #expect(document.text == incoming)
         document.undoManager.undo()
@@ -103,7 +103,7 @@ struct TableEditorTests {
     func doneCommitsTheActiveFieldEditor() throws {
         let controller = makeController()
         defer { controller.close() }
-        let editor = try openTable(in: controller)
+        let editor = openTable(in: controller)
         controller.tableEditorWindow?.layoutIfNeeded()
         let table = try #require(sheetSubviews(in: editor).compactMap { $0 as? NSTableView }.first)
         editor.select(row: 1, column: 0)
@@ -113,7 +113,7 @@ struct TableEditorTests {
         try #require(controller.tableEditorWindow?.firstResponder === fieldEditor)
         fieldEditor.insertText("Ada Lovelace", replacementRange: NSRange(location: 0, length: 3))
 
-        try sheetButton(L10n.tr("Done"), in: editor).performClick(nil)
+        try sheetButton(L10n.tr("Done"), in: editor).dispatchSheetAction()
         #expect(controller.tableEditorWindow == nil)
         #expect(controller.markdownDocument.text == source.replacingOccurrences(of: "Ada", with: "Ada Lovelace"))
     }
@@ -124,9 +124,31 @@ struct TableEditorTests {
         return controller
     }
 
-    private func openTable(in controller: DocumentWindowController) throws -> TableEditorView {
-        controller.perform(.tableEditor)
-        return try #require(controller.tableEditorWindow?.contentView as? TableEditorView)
+    private func openTable(in controller: DocumentWindowController) -> TableEditorView {
+        let document = controller.markdownDocument
+        document.ensureParsedCurrent()
+        let editor = TableEditorView(document: document.parsed, sourceRevision: document.revision)
+        editor.delegate = controller
+        controller.tableEditorWindow = sheetFixture(editor)
+        return editor
+    }
+}
+
+// The field editor needs a window. System sheet presentation and tracking run in the packaged app.
+@MainActor
+private func sheetFixture(_ view: NSView) -> NSWindow {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.contentView = view
+    window.layoutIfNeeded()
+    return window
+}
+
+private extension NSButton {
+    @MainActor func dispatchSheetAction() throws {
+        let selector = try #require(action)
+        let dispatched = isEnabled && sendAction(selector, to: target)
+        try #require(dispatched)
     }
 }
 
@@ -143,6 +165,16 @@ private func sheetSubviews(in view: NSView) -> [NSView] {
 @Suite(.serialized)
 @MainActor
 struct TidySheetTests {
+    private func openTidy(in controller: DocumentWindowController) -> TidySheetView {
+        let document = controller.markdownDocument
+        document.ensureParsedCurrent()
+        let sheet = TidySheetView(document: document.parsed, revision: document.revision,
+                                  edits: TidyDocument.plan(document.parsed), styleSheet: controller.currentStyleSheet)
+        sheet.delegate = controller
+        controller.tidySheetWindow = sheetFixture(sheet)
+        return sheet
+    }
+
     @Test
     func staleApplyRefreshesPreviewBeforeChangingSource() throws {
         let controller = DocumentWindowController()
@@ -150,17 +182,16 @@ struct TidySheetTests {
         let document = controller.markdownDocument
         let source = "abc \n"
         document.adopt(text: source, displayURL: nil)
-        controller.perform(.tidyDocument)
-        let sheet = try #require(controller.tidySheetWindow?.contentView as? TidySheetView)
+        let sheet = openTidy(in: controller)
         let apply = try sheetButton(L10n.tr("Apply 1 Change"), in: sheet)
         let incoming = "prefix\n" + source
         document.applyExternalText(incoming, hunks: TextDiff.hunks(old: source, new: incoming))
 
-        apply.performClick(nil)
+        try apply.dispatchSheetAction()
         #expect(document.text == incoming)
         #expect(controller.tidySheetWindow?.contentView === sheet)
 
-        apply.performClick(nil)
+        try apply.dispatchSheetAction()
         #expect(document.text == "prefix\nabc\n")
         #expect(controller.tidySheetWindow == nil)
         document.undoManager.undo()
@@ -174,17 +205,16 @@ struct TidySheetTests {
         let document = controller.markdownDocument
         let source = "abc \n"
         document.adopt(text: source, displayURL: nil)
-        controller.perform(.tidyDocument)
-        let sheet = try #require(controller.tidySheetWindow?.contentView as? TidySheetView)
+        let sheet = openTidy(in: controller)
         let apply = try sheetButton(L10n.tr("Apply 1 Change"), in: sheet)
         let incoming = "prefix\nabc\n"
         document.applyExternalText(incoming, hunks: TextDiff.hunks(old: source, new: incoming))
 
-        apply.performClick(nil)
+        try apply.dispatchSheetAction()
         #expect(document.text == incoming)
         #expect(!apply.isEnabled)
         #expect(controller.tidySheetWindow?.contentView === sheet)
-        try sheetButton(L10n.tr("Cancel"), in: sheet).performClick(nil)
+        try sheetButton(L10n.tr("Cancel"), in: sheet).dispatchSheetAction()
         #expect(controller.tidySheetWindow == nil)
     }
 }

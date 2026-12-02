@@ -682,7 +682,7 @@ extension DocumentWindowController: TidySheetDelegate {
 
     private func closeTidySheet() {
         guard let sheetWindow = tidySheetWindow else { return }
-        window?.endSheet(sheetWindow)
+        sheetWindow.sheetParent?.endSheet(sheetWindow)
         tidySheetWindow = nil
     }
 }

@@ -53,6 +53,12 @@ Use `input.sendAction(_:to:)` for Undo, Redo, Copy, Cut, and Paste. These menu c
 
 Typography tests choose an item and dispatch the real popup action. AppKit’s native popup menu tracking and keyboard menu targeting require activated coverage. A bitmap from `cacheDisplay` covers the view-tree drawing path. Desktop compositing, animation frames, and the accessibility tree of the packaged app have their own acceptance surface.
 
+The editor race tests dispatch the wheel to the editor, move the non-key window’s
+clip in the same turn, and measure the source line at its actual destination.
+The activated suite exercises wheel displacement through WindowServer and types
+at the new reading position. Table and Tidy transaction tests use native
+controls in an unattached window. The activated suite exercises the real sheets.
+
 ## Turn a report into a driver test
 
 1. Reduce the report to a short Markdown fixture, an actual gesture, and the expected source or visible state. Capture the exact UTF-16 range, dirty flag, disk bytes, or viewport anchor that identifies the bug.

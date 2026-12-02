@@ -294,7 +294,9 @@ apply edit -> reparse -> plan tidy rules -> apply tidy edit
 
 Find refreshes visible matches after editing without revealing hidden syntax or
 scrolling the document. Closing Find clears its marks and retains the query for
-Find Next. Find in Selection captures the active pane's source selection before
+Find Next. When navigating to a distant match, resolve the document height
+within the renderer’s existing layout budget. Changing the active highlight
+redecorates the affected paragraphs. Find in Selection captures the active pane's source selection before
 the field takes focus. An edit crossing a selection boundary invalidates the
 scope until the user selects text again or turns off Find in Selection.
 

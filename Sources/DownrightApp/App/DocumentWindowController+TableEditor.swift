@@ -91,7 +91,7 @@ extension DocumentWindowController: TableEditorDelegate {
     private func closeTableEditor() {
         guard let sheetWindow = tableEditorWindow else { return }
         tableEditorWindow = nil
-        window?.endSheet(sheetWindow)
+        sheetWindow.sheetParent?.endSheet(sheetWindow)
     }
 
     private func tableIndex(at offset: Int) -> Int? {

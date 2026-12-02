@@ -297,7 +297,7 @@ public final class MarkdownTextView: NSTextView {
     public var currentSearchHit: NSRange? {
         didSet {
             guard currentSearchHit != oldValue else { return }
-            reapplyOverlays(invalidating: [oldValue, currentSearchHit].compactMap { $0 })
+            reapplyOverlays(invalidating: [oldValue, currentSearchHit].compactMap { $0 }, invalidateFragments: false)
         }
     }
 
