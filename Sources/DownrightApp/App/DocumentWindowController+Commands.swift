@@ -30,7 +30,7 @@ extension DocumentWindowController: CommandResponder {
             hasSelection: containerTextView.sourceSelectedRange.length > 0,
             canCheckForUpdates: UpdateCoordinator.shared.canCheckForUpdates,
             hasUnsavedChanges: markdownDocument.isDirty,
-            hasFindQuery: !findSession.query.isEmpty,
+            hasFindQuery: !(visibleFindBar?.currentQuery ?? currentFindQuery).isEmpty,
             canGoBack: jumpHistory.canGoBack,
             canGoForward: jumpHistory.canGoForward,
             isSpeaking: isSpeakingDocument,

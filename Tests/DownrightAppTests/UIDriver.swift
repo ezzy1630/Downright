@@ -161,13 +161,40 @@ final class UIDriver {
 
     func hover(onText text: String) throws { try input.move(to: point(onText: text)) }
 
-    func scroll(lines: Int32) throws {
+    @discardableResult
+    func scroll(lines: Int32) throws -> String {
         let visible = textView.visibleRect
         let delta = -CGFloat(lines) * textView.styleSheet.lineHeight
         guard let pixels = Int32(exactly: delta.rounded()) else {
             throw WindowInput.Failure("Scroll distance is outside CGEvent's pixel range")
         }
-        try input.scroll(deltaY: pixels, at: textView.convert(NSPoint(x: visible.midX, y: visible.midY), to: nil))
+        let point = textView.convert(NSPoint(x: visible.midX, y: visible.midY), to: nil)
+        let selector = #selector(NSResponder.scrollWheel(with:))
+        let scrollView = controller.primaryContainer.scrollView
+        let initialBounds = scrollView.contentView.bounds
+        var route: [String] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSScrollView.didLiveScrollNotification, object: scrollView, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated { route.append("live scroll to \(scrollView.contentView.bounds.origin)") }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        var event: NSEvent?
+        try input.observeDelivery(to: scrollView, selector: selector, receive: { wheel in
+            route.append("NSScrollView at \(wheel.locationInWindow)")
+        }) {
+            try input.observeDelivery(to: textView, selector: selector, receive: { wheel in
+                route.append("MarkdownTextView at \(wheel.locationInWindow)")
+            }) {
+                event = try input.scroll(deltaY: pixels, at: point)
+            }
+        }
+        let wheel = try #require(event)
+        let trace = "wheel target \(point) in window \(window.windowNumber), event point \(wheel.locationInWindow) "
+            + "window \(wheel.windowNumber), deltaY \(wheel.scrollingDeltaY) (requested \(pixels)), phase \(wheel.phase.rawValue), "
+            + "editor frame \(textView.frame), clip bounds \(initialBounds) -> \(scrollView.contentView.bounds), delivery \(route)"
+        if ProcessInfo.processInfo.environment["DOWNRIGHT_UI_TRACE_INPUT"] == "1" { print(trace) }
+        return trace
     }
 
     func resize(width: CGFloat) {

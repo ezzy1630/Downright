@@ -77,6 +77,51 @@ struct WindowChromeTests {
     }
 
     @Test
+    func unreadableExternalWriteKeepsThePendingConflictVisibleUntilRecovery() async throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("external-read-\(UUID().uuidString).md")
+        try Data("original\n".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(file, mode: .live)
+        let document = controller.markdownDocument
+        let identity = try #require(controller.toolbarDocumentIdentityView)
+        document.replace(NSRange(location: 0, length: document.storage.length), with: "mine\n", actionName: "Typing")
+        try Data("first external version\n".utf8).write(to: file, options: .atomic)
+        try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+        let conflict = try #require(document.pendingConflict)
+        let bar = try #require(controller.conflictBar)
+
+        try Data([0xEF, 0xBB, 0xBF, 0xFF]).write(to: file, options: .atomic)
+        try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+        let readWarning = L10n.tr("Couldn’t load external changes")
+        #expect(identity.accessibilityLabel()?.contains(readWarning) == true)
+        #expect(identity.toolTip?.contains(readWarning) == true)
+        #expect(controller.window?.attachedSheet == nil)
+        #expect(controller.conflictBar === bar)
+        #expect(!bar.canTakeTheirs)
+        #expect(!document.resolveConflictTakingTheirs(conflict))
+        #expect(document.pendingConflict?.incomingText == conflict.incomingText)
+        #expect(document.text == "mine\n")
+        #expect(document.isDirty)
+
+        document.undoManager.undo()
+        #expect(!document.isDirty)
+        #expect(identity.accessibilityLabel()?.contains(readWarning) == true)
+        #expect(document.pendingConflict?.incomingText == conflict.incomingText)
+
+        try Data("latest external version\n".utf8).write(to: file, options: .atomic)
+        try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+        #expect(identity.accessibilityLabel()?.contains(readWarning) == false)
+        #expect(bar.canTakeTheirs)
+        #expect(controller.pendingConflict?.incomingText == "latest external version\n")
+        #expect(document.text == "original\n")
+        #expect(throws: SaveError.self) { try document.save() }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "latest external version\n")
+    }
+
+    @Test
     func missingFileRecoveryOffersOnlyExplicitNativeChoices() throws {
         let controller = DocumentWindowController()
         controller.presentSaveError(SaveError.fileMissing(URL(fileURLWithPath: "/tmp/missing.md")))
@@ -919,6 +964,164 @@ struct WindowChromeTests {
         replacement.stringValue = "omega"
         try findButton("All", in: bar).performClick(nil)
         #expect(controller.markdownDocument.text == "omega gamma omega\n")
+    }
+
+    @Test
+    func editingRefreshesFindInPlaceAndDismissalLeavesOnlyFindNext() throws {
+        let text = (0..<80).map { "## Section \($0)\n\nReader paragraph \($0)." }
+            .joined(separator: "\n\n") + "\n\nThe distant needle.\n"
+        let (controller, file) = try openFindFixture(text)
+        defer { closeFindFixture(controller, file: file) }
+        let container = controller.primaryContainer!
+        let view = container.textView
+        controller.window?.setContentSize(NSSize(width: 900, height: 500))
+        controller.window?.layoutIfNeeded()
+        view.resizeToFitContent()
+        controller.showFindBar(replace: false)
+        let bar = try #require(controller.findBar)
+        bar.setQueryText("needle")
+        #expect(pumpMainRunLoop { view.searchHits.count == 1 })
+
+        let readingLine = (text as NSString).range(of: "Reader paragraph 13.").location
+        view.scroll(toOffset: readingLine, position: .center, animated: false)
+        let before = container.scrollView.contentView.bounds.origin.y
+        view.setSourceSelectedRanges([NSRange(location: readingLine, length: 0)])
+        let originalHit = try #require(view.searchHits.first)
+        #expect(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "edited "))
+        controller.markdownDocument.ensureParsedCurrent()
+        #expect(pumpMainRunLoop { view.searchHits.first?.location == originalHit.location + 7 })
+        #expect(abs(container.scrollView.contentView.bounds.origin.y - before) < 2)
+
+        controller.dismissFindBar()
+        #expect(view.searchHits.isEmpty)
+        #expect(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "still here "))
+        controller.markdownDocument.ensureParsedCurrent()
+        // Let the previous edit-refresh and dismissal deadlines pass.
+        pumpMainRunLoop(until: { false }, timeout: 0.25)
+        #expect(abs(container.scrollView.contentView.bounds.origin.y - before) < 2)
+        #expect(view.searchHits.isEmpty)
+        #expect(view.currentSearchHit == nil)
+        #expect(!controller.densityGutterView.bands.contains {
+            if case .searchHit = $0.kind { return true }
+            return false
+        })
+
+        controller.advanceFind(forward: true)
+        let destination = try #require(view.currentSearchHit)
+        #expect(controller.jumpHistory.current?.offset == destination.location)
+        #expect(view.searchHits.isEmpty)
+        #expect(destination.location == originalHit.location + 18)
+    }
+
+    @Test
+    func aNewFindQuerySurvivesRefocusAndAnEditorParse() throws {
+        let (controller, file) = try openFindFixture("old new\n")
+        defer { closeFindFixture(controller, file: file) }
+        controller.showFindBar(replace: false)
+        let bar = try #require(controller.findBar)
+        bar.setQueryText("old")
+        #expect(pumpMainRunLoop { controller.currentFindQuery.text == "old" })
+
+        controller.showFindBar(replace: true)
+        bar.setQueryText("new")
+        #expect(controller.primaryContainer.textView.performSourceEdit(
+            range: NSRange(location: 0, length: 0), replacement: "new "
+        ))
+        controller.markdownDocument.ensureParsedCurrent()
+
+        #expect(pumpMainRunLoop {
+            controller.currentFindQuery.text == "new" && controller.findSession.count == 2
+        })
+        #expect(bar.currentQuery.text == "new")
+        #expect(controller.primaryContainer.textView.searchHits.map(\.location) == [0, 8])
+    }
+
+    @Test
+    func replaceAllStaysInsideTheActiveSplitSelectionAfterEdits() throws {
+        let text = "😀 needle outside\n\n**needle** inside\n\nneedle inside too\n\nneedle outside\n"
+        let (controller, file) = try openFindFixture(text)
+        defer { closeFindFixture(controller, file: file) }
+        controller.toggleSplitView()
+        let view = try #require(controller.splitContainer?.textView)
+        let selected = (text as NSString).range(of: "**needle** inside\n\nneedle inside too")
+        #expect(controller.window?.makeFirstResponder(view) == true)
+        view.setSourceSelectedRanges([selected])
+        controller.showFindBar(replace: true)
+        let bar = try #require(controller.findBar)
+        bar.setQueryText("needle")
+        try enableFindInSelection(bar)
+        #expect(bar.currentQuery.scope == selected)
+
+        #expect(controller.markdownDocument.replace(
+            NSRange(location: 0, length: 0), with: "😀 ", actionName: "Insert prefix"
+        ))
+        // Replace All runs before a debounced query or reparse can repair an
+        // old range. The prefix contains a surrogate pair in source UTF-16.
+        #expect(bar.currentQuery.scope?.location == selected.location + 3)
+        try findTextField("Replace with", in: bar).stringValue = "replacement"
+        try findButton("All", in: bar).performClick(nil)
+        #expect(controller.markdownDocument.text ==
+            "😀 😀 needle outside\n\n**replacement** inside\n\nreplacement inside too\n\nneedle outside\n")
+        #expect(bar.currentQuery.scope?.length == selected.length + 10)
+    }
+
+    @Test
+    func anEditCrossingTheSelectionCannotTurnReplaceAllIntoAWholeFileEdit() throws {
+        let text = "needle outside\n\nneedle selected\n\nneedle outside\n"
+        let (controller, file) = try openFindFixture(text)
+        defer { closeFindFixture(controller, file: file) }
+        let view = controller.primaryContainer.textView
+        let selected = (text as NSString).range(of: "needle selected")
+        view.setSourceSelectedRanges([selected])
+        controller.showFindBar(replace: true)
+        let bar = try #require(controller.findBar)
+        bar.setQueryText("needle")
+        try enableFindInSelection(bar)
+        #expect(pumpMainRunLoop { controller.findSession.count == 1 })
+
+        #expect(view.performSourceEdit(
+            range: NSRange(location: selected.location - 1, length: 3), replacement: "!"
+        ))
+        let edited = controller.markdownDocument.text
+        #expect(bar.currentQuery.scope == FindQuery.unavailableScope)
+        try findTextField("Replace with", in: bar).stringValue = "replacement"
+        try findButton("All", in: bar).performClick(nil)
+        #expect(controller.markdownDocument.text == edited)
+        #expect(bar.statusText == "Replaced 0")
+    }
+
+    private func openFindFixture(_ text: String) throws -> (DocumentWindowController, URL) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("downright-find-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("note.md")
+        let controller = DocumentWindowController()
+        do {
+            try Data(text.utf8).write(to: file)
+            try controller.open(file, mode: .live)
+        } catch {
+            closeFindFixture(controller, file: file)
+            throw error
+        }
+        controller.activeStyleSheet = StyleSheet(
+            theme: ThemeStore.shared.current,
+            appearance: NSApp.effectiveAppearance,
+            reduceMotionOverride: true
+        )
+        return (controller, file)
+    }
+
+    private func closeFindFixture(_ controller: DocumentWindowController, file: URL) {
+        if controller.markdownDocument.isDirty { controller.markdownDocument.discardUnsavedChanges() }
+        controller.close()
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    private func enableFindInSelection(_ bar: FindBarView) throws {
+        let option = try #require(bar.makeOptionsMenuForTesting().item(withTitle: "In Selection"))
+        #expect(option.isEnabled)
+        let action = try #require(option.action)
+        #expect(NSApp.sendAction(action, to: option.target, from: option))
     }
 
     /// DESIGN.md's "Avoid" list names a permanent status bar outright, so the

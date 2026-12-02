@@ -1,16 +1,15 @@
 import AppKit
 import MarkdownCore
 
-/// The visual table editor is transient. It writes through MarkdownDocument,
-/// then refreshes both surfaces from the new parsed snapshot.
 extension DocumentWindowController: TableEditorDelegate {
     var caretIsInTable: Bool { tableIndex(at: caretOffset()) != nil }
     func presentTableEditor() {
-        guard let window else { return }
+        guard let window, tableEditorWindow == nil else { return }
         markdownDocument.ensureParsedCurrent()
         let index = tableIndex(at: caretOffset()) ?? 0
         let editor = TableEditorView(
             document: markdownDocument.parsed,
+            sourceRevision: markdownDocument.revision,
             tableIndex: index,
             styleSheet: currentStyleSheet
         )
@@ -26,40 +25,73 @@ extension DocumentWindowController: TableEditorDelegate {
         sheetWindow.minSize = NSSize(width: 520, height: 320)
         sheetWindow.contentView = editor
         tableEditorWindow = sheetWindow
-        window.beginSheet(sheetWindow)
-    }
-
-    func tableEditor(_ editor: TableEditorView, didApply proposal: TableEditProposal) {
-        guard proposal.applying(to: markdownDocument.text) != nil else {
-            editor.update(document: markdownDocument.parsed)
-            return
+        window.beginSheet(sheetWindow) { [weak self, weak sheetWindow] _ in
+            guard let self, self.tableEditorWindow === sheetWindow else { return }
+            self.tableEditorWindow = nil
         }
-        guard markdownDocument.replace(proposal.range, with: proposal.replacement, actionName: proposal.summary) else { return }
-        markdownDocument.reparseNow()
-        editor.update(document: markdownDocument.parsed)
     }
 
     func tableEditor(_ editor: TableEditorView, didRequestSource range: NSRange) {
-        closeTableEditor()
-        containerTextView.focusSource(in: range)
-        window?.makeFirstResponder(containerTextView)
+        guard let sheetWindow = tableEditorWindow, tableEditorIsCurrent(editor) else { return }
+        guard editor.draftEdit != nil else {
+            revealTableSource(in: range)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.tr("Discard table changes and edit source?")
+        alert.addButton(withTitle: L10n.tr("Cancel"))
+        alert.addButton(withTitle: L10n.tr("Discard Changes"))
+        alert.beginSheetModal(for: sheetWindow) { [weak self, weak editor] response in
+            guard response == .alertSecondButtonReturn, let self, let editor,
+                  self.tableEditorIsCurrent(editor) else { return }
+            self.revealTableSource(in: range)
+        }
     }
 
-    func tableEditorDidFinish(_ editor: TableEditorView) { closeTableEditor() }
+    private func revealTableSource(in range: NSRange) {
+        markdownDocument.ensureParsedCurrent()
+        closeTableEditor()
+        let textView = containerTextView
+        textView.focusSource(in: range)
+        textView.setSourceSelectedRanges([range])
+        window?.makeFirstResponder(textView)
+    }
+
+    func tableEditorDidFinish(_ editor: TableEditorView) {
+        guard tableEditorWindow?.contentView === editor else { return }
+        if let draft = editor.draftEdit {
+            guard tableEditorIsCurrent(editor) else { return }
+            let source = markdownDocument.text as NSString
+            guard draft.range.upperBound <= source.length,
+                  source.substring(with: draft.range).utf16.elementsEqual(draft.expected.utf16) else {
+                editor.showSourceChanged()
+                return
+            }
+            markdownDocument.apply([draft.edit], actionName: draft.summary)
+        }
+        closeTableEditor()
+    }
 
     func tableEditorDidCancel(_ editor: TableEditorView) {
-        // Every accepted operation was exactly one undo step.
-        for _ in 0..<editor.appliedEditCount where markdownDocument.undoManager.canUndo {
-            markdownDocument.undoManager.undo()
-        }
-        markdownDocument.reparseNow()
+        guard tableEditorWindow?.contentView === editor else { return }
         closeTableEditor()
     }
 
-    func closeTableEditor() {
+    private func tableEditorIsCurrent(_ editor: TableEditorView) -> Bool {
+        guard tableEditorWindow?.contentView === editor else { return false }
+        // The storage delegate can report a character edit on a later turn.
+        guard editor.sourceRevision == markdownDocument.revision,
+              markdownDocument.parsed.text.utf16.elementsEqual(markdownDocument.text.utf16) else {
+            editor.showSourceChanged()
+            return false
+        }
+        return true
+    }
+
+    private func closeTableEditor() {
         guard let sheetWindow = tableEditorWindow else { return }
-        window?.endSheet(sheetWindow)
         tableEditorWindow = nil
+        window?.endSheet(sheetWindow)
     }
 
     private func tableIndex(at offset: Int) -> Int? {

@@ -120,6 +120,7 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
             : openInPlace(url)
         guard let destination, let range,
               range.upperBound <= destination.markdownDocument.storage.length else { return }
+        destination.prepareForExplicitNavigation()
         let editor = destination.containerTextView
         editor.setSourceSelectedRanges([range])
         editor.scroll(toOffset: range.location, position: .visible, animated: true)

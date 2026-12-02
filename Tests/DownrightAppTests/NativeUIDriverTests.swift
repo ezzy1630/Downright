@@ -249,11 +249,112 @@ struct NativeUIDriverTests {
         try await UIDriver.withDocument(source) { ui in
             let clip = ui.controller.primaryContainer.scrollView.contentView
             let origin = clip.bounds.minY
-            try ui.scroll(lines: 10)
+            let trace = try ui.scroll(lines: 10)
             try await ui.input.wait(until: { clip.bounds.minY > origin },
-                                    "the scroll wheel to move the document viewport from y=\(origin)",
+                                    "the scroll wheel to move the document viewport from y=\(origin). \(trace)",
                                     notification: NSView.boundsDidChangeNotification, object: clip)
             ui.check(ui.source == source && !ui.isDirty, "Scrolling changed the document")
+        }
+    }
+
+    enum ScrollDuringEdit: CaseIterable {
+        case beforeParse, beforeResize, beforeTypewriterParse
+    }
+
+    @Test(.enabled(if: CGDisplayIsAsleep(CGMainDisplayID()) == 0, "Requires an awake main display"),
+          arguments: ScrollDuringEdit.allCases)
+    func wheelKeepsItsReadingPositionThroughAnOlderEdit(timing: ScrollDuringEdit) async throws {
+        let source = (1...100).map { "Line \($0) in the document.\n\n" }.joined()
+        try await UIDriver.withDocument(source) { ui in
+            let view = ui.textView
+            view.configuration.typewriterScrolling = timing == .beforeTypewriterParse
+            let document = ui.controller.markdownDocument
+            let clip = ui.controller.primaryContainer.scrollView.contentView
+            let editLine = try ui.range(of: "Line 42 in the document.")
+            view.scroll(toOffset: editLine.location, position: .center, animated: false)
+            try ui.click(onText: "Line 42 in the document.")
+            try await ui.wait(until: { view.pendingResizeRequestForTesting == nil }, "the initial layout to settle")
+
+            let originalReparse = document.onReparse
+            defer { document.onReparse = originalReparse }
+            var scrolled: Result<MarkdownTextView.ViewportAnchor, Error>?
+
+            func wheelFromCurrentPosition() throws -> MarkdownTextView.ViewportAnchor {
+                let before = clip.bounds.minY
+                let trace = try ui.scroll(lines: 14)
+                try #require(clip.bounds.minY > before, "The wheel must move before the queued work runs. \(trace)")
+                return view.captureViewportAnchor()
+            }
+
+            let previousRevision = document.revision
+            if timing == .beforeResize {
+                document.onReparse = { parsed, dirty in
+                    originalReparse?(parsed, dirty)
+                    guard document.lastCompletedParseRevision != previousRevision, scrolled == nil else { return }
+                    scrolled = Result {
+                        try #require(view.pendingResizeRequestForTesting != nil, "The edit should have a queued resize")
+                        return try wheelFromCurrentPosition()
+                    }
+                }
+            }
+
+            let caret = ui.selectedSourceRange.location
+            try #require(NSLocationInRange(caret, editLine))
+            try ui.type("x")
+            let expected = (source as NSString).replacingCharacters(in: NSRange(location: caret, length: 0), with: "x")
+            try #require(ui.source == expected)
+            if timing != .beforeResize {
+                try #require(document.parsed.text != expected,
+                             "The source edit should still be waiting on its parse")
+                scrolled = .success(try wheelFromCurrentPosition())
+            }
+
+            try await ui.wait(until: {
+                scrolled != nil && document.parsed.text == expected && document.lastCompletedParseRevision == document.revision &&
+                    view.parsedDocument === document.parsed && view.pendingResizeRequestForTesting == nil
+            }, "the wheel, edit parse and queued resize to finish")
+            let reference = try #require(scrolled).get()
+            let line = try #require(view.rect(forOffset: reference.offset))
+            let settledGap = clip.bounds.minY - clip.convert(line, from: view).minY
+            ui.check(abs(settledGap - reference.gap) < 1,
+                     "The line at source offset \(reference.offset) moved after the wheel, gap \(reference.gap) became \(settledGap)")
+            ui.check(ui.source == expected && ui.selectedSourceRange == NSRange(location: caret + 1, length: 0),
+                     "Settling after the wheel changed the typed source or caret")
+
+            if timing == .beforeTypewriterParse {
+                try ui.type("y")
+                try await ui.wait(until: {
+                    guard let rect = view.rect(forOffset: caret + 2) else { return false }
+                    let distance = abs(clip.convert(rect, from: view).midY - clip.bounds.midY)
+                    return distance < 1 && document.lastCompletedParseRevision == document.revision
+                }, "the next key to center the caret in typewriter mode")
+            }
+        }
+    }
+
+    @Test func returnAtTheBottomKeepsTheNewLineVisible() async throws {
+        let source = (1...70).map { "Line \($0) in the document.\n\n" }.joined() + "Last line Z"
+        try await UIDriver.withDocument(source) { ui in
+            let view = ui.textView
+            let document = ui.controller.markdownDocument
+            let clip = ui.controller.primaryContainer.scrollView.contentView
+            let end = source.utf16.count
+            view.scroll(toOffset: end - 1, position: .top, animated: false)
+            try ui.click(onText: "Z")
+            try ui.press(.right)
+            try #require(ui.selectedSourceRange == NSRange(location: end, length: 0))
+            try #require(clip.bounds.maxY >= view.frame.maxY - 1, "Start the Return gesture at the bottom edge")
+
+            try ui.press(.return)
+            try ui.type("n")
+            try await ui.wait(until: {
+                document.parsed.text == source + "\nn" && document.lastCompletedParseRevision == document.revision &&
+                    view.pendingResizeRequestForTesting == nil
+            }, "Return to finish the bottom-edge layout repair")
+            ui.check(ui.source == source + "\nn" && ui.selectedSourceRange == NSRange(location: end + 2, length: 0),
+                     "Return at the bottom produced \(ui.selectedSourceRange) \(ui.source.suffix(20).debugDescription)")
+            _ = try ui.point(atSourceOffset: end - 1)
+            _ = try ui.point(atSourceOffset: end + 1)
         }
     }
 
@@ -464,12 +565,38 @@ struct NativeUIDriverTests {
             let origin = ui.textView.textContainerOrigin
             let center = NSPoint(x: origin.x + frame.minX + fragment.contentWidth / 2, y: origin.y + frame.midY)
 
-            try ui.input.click(at: ui.textView.convert(center, to: nil), count: clickCount)
+            let point = ui.textView.convert(center, to: nil)
+            let originalClip = ui.textView.enclosingScrollView?.contentView.bounds
+            var delivery: [String] = []
+            var afterFirst = "first click did not finish"
+            try ui.input.observeDelivery(to: ui.textView, selector: #selector(NSResponder.mouseDown(with:)),
+                                         receive: { event in
+                delivery.append("\(event.clickCount) to MarkdownTextView at \(event.locationInWindow) t=\(event.timestamp)")
+            }) {
+                try ui.input.click(at: point, count: clickCount) { count in
+                    guard count == 1 else { return }
+                    let view = ui.textView
+                    let offset = view.currentDisplayMap.textKitOffset(forSource: latex.location)
+                    let current = view.textLayoutManager.flatMap { layout in
+                        layout.location(layout.documentRange.location, offsetBy: offset)
+                            .flatMap { layout.textLayoutFragment(for: $0) }
+                    }
+                    let source = ui.source as NSString
+                    let caret = min(ui.selectedSourceRange.location, source.length)
+                    let line = source.substring(with: source.lineRange(for: NSRange(location: caret, length: 0)))
+                    afterFirst = "first click selected \(ui.selectedSourceRange) in \(line.debugDescription), "
+                        + "formula frame \(String(describing: current?.layoutFragmentFrame)), origin \(view.textContainerOrigin), "
+                        + "clip \(String(describing: view.enclosingScrollView?.contentView.bounds))"
+                }
+            }
+            let trace = "target \(point) in window \(ui.window.windowNumber), formula frame \(frame), origin \(origin); "
+                + "clip \(String(describing: originalClip)); \(afterFirst); delivery \(delivery)"
+            if ProcessInfo.processInfo.environment["DOWNRIGHT_UI_TRACE_INPUT"] == "1" { print(trace) }
 
             ui.check(ui.selectedSourceRange == latex,
-                     "\(clickCount) clicks selected \(ui.selectedSourceRange) instead of \(latex)")
+                     "\(clickCount) clicks selected \(ui.selectedSourceRange) \(String(reflecting: ui.selectedSourceText)) instead of \(latex). \(trace)")
             let revealed = try layoutFragment(at: latex.location, in: ui.textView)
-            ui.check(!(revealed is MathFragment), "Selecting the formula should keep its LaTeX visible")
+            ui.check(!(revealed is MathFragment), "Selecting the formula should keep its LaTeX visible. \(trace)")
             ui.check(ui.source == source && !ui.isDirty, "Selecting the formula changed its source")
         }
     }

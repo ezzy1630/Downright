@@ -756,13 +756,13 @@ struct EditingKeyReproTests {
         #expect(abs((primary.enclosingScrollView?.contentView.bounds.origin.y ?? 0) - primaryViewport) < 1)
 
         controller.window?.makeFirstResponder(split)
-        let splitViewport = split.enclosingScrollView?.contentView.bounds.origin.y ?? 0
+        let splitAnchor = split.captureViewportAnchor()
         controller.toggleSplitView()
 
         #expect(controller.splitContainer == nil)
         #expect(controller.window?.firstResponder === primary)
         #expect(primary.sourceSelectedRange == splitSelection)
-        #expect(abs((primary.enclosingScrollView?.contentView.bounds.origin.y ?? 0) - splitViewport) < 1)
+        #expect(abs(primary.captureViewportAnchor(at: splitAnchor.offset).gap - splitAnchor.gap) < 1)
     }
 
     @Test("external insertion preserves each pane's selected occurrence and caret")

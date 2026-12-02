@@ -1,5 +1,45 @@
 import AppKit
 import ImageIO
+import MarkdownCore
+
+/// Playback belongs to one occurrence of image syntax in the document.
+struct ImagePlaybackAnchor: Hashable, Sendable {
+    let range: NSRange
+    let source: String
+
+    func surviving(_ edit: NSRange, delta: Int) -> Self? {
+        if range.upperBound <= edit.location { return self }
+        guard range.location >= edit.upperBound else { return nil }
+        return Self(range: NSRange(location: range.location + delta, length: range.length), source: source)
+    }
+
+    func exists(in document: ParsedDocument) -> Bool {
+        guard range.length > 0, range.upperBound <= document.length,
+              let block = document.root.block(at: range.upperBound - 1) else { return false }
+        if let html = block.safeHTML {
+            return html.isSafe && html.annotations.contains { annotation in
+                guard annotation.range == range else { return false }
+                switch annotation.kind {
+                case .image(let destination, _), .remoteImage(let destination, _):
+                    return destination.utf16.elementsEqual(source.utf16)
+                default: return false
+                }
+            }
+        }
+        func matches(_ span: InlineSpan) -> Bool {
+            guard span.range.location <= range.location, span.range.upperBound >= range.upperBound else { return false }
+            if span.range == range, case .image(let destination, _) = span.kind {
+                return destination.utf16.elementsEqual(source.utf16)
+            }
+            return span.children.contains(where: matches)
+        }
+        return block.inlines.contains(where: matches)
+    }
+
+    var isRemote: Bool {
+        source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("https://")
+    }
+}
 
 /// A still until the reader explicitly presses Play. Only the next frame is
 /// decoded, and no timer remains scheduled while the view cannot be seen.

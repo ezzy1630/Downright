@@ -224,6 +224,10 @@ When AppKit reports another click in that sequence, the text view restores the
 first mouse-down's caret reveal and viewport anchor before AppKit tracks the
 word or paragraph selection. This also keeps native word dragging on the
 original layout. In Document mode, Option-double-click selects link text.
+When AppKit reports that the reader scrolled, retire the edit's captured
+scroll target and any queued viewport restore. The parse and height update
+still run at the new reading position. Typing can follow the caret again
+when the next edit starts.
 After a source edit, retain its exact source caret while its native projection
 is unchanged: hidden markers make a source-to-display round trip lossy. A new
 native selection retires that edit position and resolves against visible text.
@@ -288,6 +292,20 @@ List indentation and ordered-list repair use this sequence:
 apply edit -> reparse -> plan tidy rules -> apply tidy edit
 ```
 
+Find refreshes visible matches after editing without revealing hidden syntax or
+scrolling the document. Closing Find clears its marks and retains the query for
+Find Next. Find in Selection captures the active pane's source selection before
+the field takes focus. An edit crossing a selection boundary invalidates the
+scope until the user selects text again or turns off Find in Selection.
+
+Tidy binds its preview to the document revision. If the source changes, Apply
+refreshes the preview and waits for a second Apply.
+
+The table editor stages source edits in a private draft. Done commits the active
+cell, validates the original revision and table source, and applies the draft as
+one undo step. Cancel drops the draft. Edit Source asks before discarding a
+changed draft and reveals the original table only while its revision is current.
+
 ## File watching and snapshots
 
 Watch the parent directory with FSEvents. Do not watch only the inode; atomic
@@ -296,9 +314,18 @@ writes replace the inode. On an external write:
 1. Read and validate the new bytes.
 2. Create a content-addressed snapshot.
 3. Compute text and rendered changes.
-4. Keep the current scroll anchor by heading when possible.
-5. If the buffer is clean, apply the new text.
-6. If the buffer is dirty, show Review, Keep Mine, and Take Theirs.
+4. Project each pane’s selection and visible source line through the external
+   edit. Preserve the line’s screen position across reflow and when returning
+   to one pane.
+5. If the new text exactly matches the buffer, adopt it as the saved generation
+   and clear any conflict while keeping the existing undo history.
+6. If the buffer is clean and has no pending conflict, apply the new text.
+7. If the buffer is dirty or a conflict is pending, show Review, Keep Mine,
+   and Take Theirs for a differing external edit.
+
+A failed read or decode keeps the buffer, saved baseline, and pending conflict
+in place. The title bar shows the read failure until a successful read or save.
+Take Theirs waits for a readable external version.
 
 Dirty state compares exact UTF-16 source with the last saved generation. Returning
 to that text by deletion or undo clears the edited state without writing the
@@ -361,7 +388,9 @@ same document.
 
 The app can open one file or an optional folder workspace. Workspace mode scans
 the folder for sibling documents and shows them newest first. It does not build
-a global index.
+a global index. The workspace index and search decode bounded file reads using
+the editor's decoder. Result ranges use the editor's UTF-16 source offsets, and
+line numbers count LF, CRLF, and lone CR in mixed-ending files.
 
 Path tokens resolve relative to the document directory and then the git root.
 Existing files open in the user's editor at the requested line. Missing paths
@@ -478,6 +507,13 @@ while receiving, requests carry no cookies or credentials, and SVG rasterization
 uses native AppKit. Animated pictures begin as stills with native Play/Pause
 controls and decode only the next frame at the displayed size. Hidden or
 inactive views pause; Quick Look remains still.
+
+Play applies to one image occurrence in a pane. Character edits move its
+UTF-16 syntax range with the source, and each parse confirms the image still
+exists at that range with the same destination. Untouched visible images keep
+their player. Scrolling away or revealing the source parks playback until that
+image is rendered again. Editing or removing the image syntax, changing its
+destination, and opening another document clear the affected playback state.
 
 ## Localization
 

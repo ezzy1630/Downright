@@ -86,7 +86,8 @@ final class ImageFragment: DownrightFragment {
             if let animation = image.animatedSource, let view = context?.textView {
                 let frame = super.layoutFragmentFrame
                 let inContainer = rect.offsetBy(dx: frame.minX - rawPoint.x, dy: frame.minY - rawPoint.y)
-                view.showAnimation(image, animation: animation, key: payload.sourceRange.location, containerRect: inContainer,
+                let anchor = ImagePlaybackAnchor(range: payload.imageSyntaxRange ?? payload.sourceRange, source: payload.detail)
+                view.showAnimation(image, animation: animation, anchor: anchor, containerRect: inContainer,
                                    background: matte(for: image, style: style), cornerRadius: RenderMetrics.imageCornerRadius)
             }
             if style.theme.appearance == .dark {

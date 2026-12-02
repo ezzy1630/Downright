@@ -20,7 +20,7 @@ final class InlineImageContext {
     var imageDidArrive: (@MainActor @Sendable () -> Void)?
     /// Animated pictures in the last build, for the reader to overlay.
     struct AnimatedItem {
-        let sourceLocation: Int
+        let anchor: ImagePlaybackAnchor
         let image: NSImage
     }
     var animatedItems: [AnimatedItem] = []
@@ -170,7 +170,8 @@ enum InlineImageDisplay {
         let size = fitted(requested(image.size, width: item.width, height: item.height), in: context.maximumSize)
         if context.allowsPlayback, image.animatedSource != nil {
             attachment.image = NSImage(size: size)
-            context.animatedItems.append(.init(sourceLocation: item.range.location, image: image))
+            let anchor = ImagePlaybackAnchor(range: item.range, source: item.source)
+            context.animatedItems.append(.init(anchor: anchor, image: image))
         }
         let font = styleSheet.bodyFont()
         // Pictures that fit the line (badges, icons) centre on the text;

@@ -253,6 +253,7 @@
 "Couldn’t export the selection" = "无法导出所选内容";
 "Couldn’t install it: %@" = "无法安装：%@";
 "Couldn’t install the command line tool." = "无法安装命令行工具。";
+"Couldn’t load external changes" = "无法载入外部更改";
 "Couldn’t move the app: %@. Drag it to Applications yourself, then reopen it." = "无法移动应用：%@。请手动将其拖入“应用程序”文件夹后重新打开。";
 "Couldn’t prepare this document for sharing" = "无法准备要共享的文档";
 "Couldn’t save %@" = "无法保存 %@";
@@ -291,6 +292,7 @@
 "Detail: Top-Level Headings" = "层级视图：仅一级标题";
 "Discard" = "不保存";
 "Discard Changes" = "放弃更改";
+"Discard table changes and edit source?" = "要放弃表格更改并编辑源码吗？";
 "Dismiss" = "关闭";
 "Dismiss GitHub star suggestion" = "关闭 GitHub Star 提示";
 "Dismiss — won’t be shown again" = "关闭 — 将不再提示";
@@ -303,6 +305,8 @@
 "Document Health" = "文档体检";
 "Document Lens items" = "文档透视项";
 "Document Path" = "文档路径";
+"Document changed. Cancel and reopen." = "文档已更改。请取消后重新打开。";
+"Document changed. Review the updated preview." = "文档已更改。请检查更新后的预览。";
 "Document health" = "文档健康度";
 "Document health findings" = "文档健康诊断项";
 "Document path" = "文档路径";
