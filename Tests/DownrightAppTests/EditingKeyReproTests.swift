@@ -765,6 +765,45 @@ struct EditingKeyReproTests {
         #expect(abs((primary.enclosingScrollView?.contentView.bounds.origin.y ?? 0) - splitViewport) < 1)
     }
 
+    @Test("external insertion preserves each pane's selected occurrence and caret")
+    func externalInsertionPreservesBothPanes() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ReloadPanes-\(UUID()).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let text = (0..<45).map { "## Part \($0)\n\nRepeated text here.\n" }.joined(separator: "\n")
+        let controller = try makeController(text: text, file: url)
+        defer { controller.close() }
+        controller.showWindow(nil)
+        controller.toggleSplitView()
+        controller.window?.layoutIfNeeded()
+        let left = controller.primaryContainer.textView
+        let right = try #require(controller.splitContainer?.textView)
+        let ns = text as NSString
+        func paragraph(_ section: Int) -> Int {
+            ns.range(of: "## Part \(section)\n\n").upperBound
+        }
+        let caret = NSRange(location: paragraph(9) + 5, length: 0)
+        let selection = NSRange(location: paragraph(32), length: 8)
+        left.setSourceSelectedRanges([caret])
+        right.setSourceSelectedRanges([selection])
+        left.scroll(toOffset: paragraph(7), position: .top, animated: false)
+        right.scroll(toOffset: paragraph(30), position: .top, animated: false)
+        let leftAnchor = left.captureViewportAnchor()
+        let rightAnchor = right.captureViewportAnchor()
+        let prefix = "New first paragraph.\n\n"
+        let incoming = prefix + text
+        controller.markdownDocument.applyExternalText(incoming, hunks: TextDiff.hunks(old: text, new: incoming))
+        try #require(await waitForAppKitState("external edit and both pane layouts") {
+            controller.markdownDocument.parsed.text == incoming &&
+                left.pendingResizeRequestForTesting == nil && right.pendingResizeRequestForTesting == nil
+        })
+        #expect(left.sourceSelectedRange == NSRange(location: caret.location + prefix.utf16.count, length: 0))
+        #expect(right.sourceSelectedRange == NSRange(location: selection.location + prefix.utf16.count, length: selection.length))
+        for (view, anchor) in [(left, leftAnchor), (right, rightAnchor)] {
+            let restored = view.captureViewportAnchor(at: anchor.offset + prefix.utf16.count)
+            #expect(abs(restored.gap - anchor.gap) < 2)
+        }
+    }
+
     @Test("opening split view preserves the current reading position")
     func openingSplitViewPreservesCurrentReadingPosition() throws {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
