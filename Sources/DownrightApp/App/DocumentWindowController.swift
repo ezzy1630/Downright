@@ -2603,9 +2603,7 @@ final class DocumentWindowController: NSWindowController {
         }
         refreshSiblingSearch(for: query)
         if scrollToMatch, let match = findSession.currentMatch {
-            let source = containerTextView
-            source.scroll(toOffset: match.location, position: .center, animated: false)
-            synchronizePanes(from: source)
+            revealFindMatch(match, animated: false)
         }
     }
 
@@ -2624,8 +2622,18 @@ final class DocumentWindowController: NSWindowController {
             for pane in documentPanes { pane.textView.currentSearchHit = match }
         }
         guard let match else { return }
+        revealFindMatch(match, animated: true)
+    }
+
+    private func revealFindMatch(_ match: NSRange, animated: Bool) {
+        prepareForExplicitNavigation()
         let source = containerTextView
-        source.scroll(toOffset: match.location, position: .center, animated: true)
+        // After an edit TextKit may still estimate the lines above a distant hit.
+        // Resolve the height within the renderer's layout budget before choosing the scroll target.
+        if let rect = source.rect(forOffset: match.location), !source.visibleRect.intersects(rect) {
+            source.resizeToFitContent()
+        }
+        source.scroll(toOffset: match.location, position: .center, animated: animated)
         synchronizePanes(from: source)
     }
 

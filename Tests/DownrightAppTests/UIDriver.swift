@@ -173,6 +173,7 @@ final class UIDriver {
         let scrollView = controller.primaryContainer.scrollView
         let initialBounds = scrollView.contentView.bounds
         var route: [String] = []
+        var editorReceivedDelta = false
         let observer = NotificationCenter.default.addObserver(
             forName: NSScrollView.didLiveScrollNotification, object: scrollView, queue: nil
         ) { _ in
@@ -184,6 +185,7 @@ final class UIDriver {
             route.append("NSScrollView at \(wheel.locationInWindow)")
         }) {
             try input.observeDelivery(to: textView, selector: selector, receive: { wheel in
+                if wheel.scrollingDeltaY != 0 { editorReceivedDelta = true }
                 route.append("MarkdownTextView at \(wheel.locationInWindow)")
             }) {
                 if trackpad { _ = try input.scroll(deltaY: 0, at: point, phase: .began) }
@@ -196,6 +198,7 @@ final class UIDriver {
             + "window \(wheel.windowNumber), deltaY \(wheel.scrollingDeltaY) (requested \(pixels)), phase \(wheel.phase.rawValue), "
             + "editor frame \(textView.frame), clip bounds \(initialBounds) -> \(scrollView.contentView.bounds), delivery \(route)"
         if ProcessInfo.processInfo.environment["DOWNRIGHT_UI_TRACE_INPUT"] == "1" { print(trace) }
+        try #require(editorReceivedDelta, "The editor did not receive the wheel. \(trace)")
         return trace
     }
 

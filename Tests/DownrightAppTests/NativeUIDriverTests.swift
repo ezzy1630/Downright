@@ -277,27 +277,30 @@ struct NativeUIDriverTests {
 
             let originalReparse = document.onReparse
             defer { document.onReparse = originalReparse }
-            // This paragraph stays on screen across the gesture. A precise trackpad
-            // movement has a known point delta even when AppKit applies it next turn.
-            let reference = try ui.range(of: "Line 46 in the document.").location + 1
-            let lines: Int32 = 14
-            let movement = (CGFloat(lines) * view.styleSheet.lineHeight).rounded()
-            var targetGap: CGFloat?
+            var destination: MarkdownTextView.ViewportAnchor?
             var delivery: Result<String, Error>?
 
-            @MainActor func sendWheel() throws -> String {
-                targetGap = view.captureViewportAnchor(at: reference).gap + movement
-                return try ui.scroll(lines: lines, trackpad: true)
+            @MainActor func deliverWheelAndMoveClip() throws -> String {
+                let start = clip.bounds.origin
+                let trace = try ui.scroll(lines: 14, trackpad: true)
+                // This non-key window receives the event but AppKit can defer the displacement.
+                // Advance its native clip in this same turn to reproduce the ordering exactly.
+                clip.scroll(to: NSPoint(x: start.x, y: start.y + clip.bounds.height / 2))
+                ui.controller.primaryContainer.scrollView.reflectScrolledClipView(clip)
+                try #require(clip.bounds.minY > start.y + 1)
+                view.synchronizeVisibleLayout()
+                destination = view.captureViewportAnchor()
+                return trace
             }
 
             let previousRevision = document.revision
             if timing == .beforeResize {
                 document.onReparse = { parsed, dirty in
                     originalReparse?(parsed, dirty)
-                    guard document.lastCompletedParseRevision != previousRevision, targetGap == nil else { return }
+                    guard document.lastCompletedParseRevision != previousRevision, destination == nil else { return }
                     delivery = Result {
                         try #require(view.pendingResizeRequestForTesting != nil, "The edit should have a queued resize")
-                        return try sendWheel()
+                        return try deliverWheelAndMoveClip()
                     }
                 }
             }
@@ -310,23 +313,23 @@ struct NativeUIDriverTests {
             if timing != .beforeResize {
                 try #require(document.parsed.text != expected,
                              "The source edit should still be waiting on its parse")
-                delivery = .success(try sendWheel())
+                delivery = .success(try deliverWheelAndMoveClip())
             }
 
             try await ui.wait(until: { delivery != nil }, "the wheel to reach the pending edit")
             let trace = try #require(delivery).get()
-            let expectedGap = try #require(targetGap)
+            let anchor = try #require(destination)
             do {
                 try await ui.wait(until: {
                     guard document.parsed.text == expected, document.lastCompletedParseRevision == document.revision,
                           view.parsedDocument === document.parsed, view.pendingResizeRequestForTesting == nil,
-                          let line = view.rect(forOffset: reference) else { return false }
+                          let line = view.rect(forOffset: anchor.offset) else { return false }
                     let gap = clip.bounds.minY - clip.convert(line, from: view).minY
-                    return abs(gap - expectedGap) < 1
-                }, "the wheel destination at source offset \(reference) to survive parse and resize")
+                    return abs(gap - anchor.gap) < 1
+                }, "the wheel destination at source offset \(anchor.offset) to survive parse and resize")
             } catch {
-                let finalGap = view.captureViewportAnchor(at: reference).gap
-                throw WindowInput.Failure("\(error). Expected gap \(expectedGap), measured \(finalGap). \(trace)")
+                let finalGap = view.captureViewportAnchor(at: anchor.offset).gap
+                throw WindowInput.Failure("\(error). Expected gap \(anchor.gap), measured \(finalGap). \(trace)")
             }
             ui.check(ui.source == expected && ui.selectedSourceRange == NSRange(location: caret + 1, length: 0),
                      "Settling after the wheel changed the typed source or caret")
