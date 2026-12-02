@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import MarkdownCore
 import Testing
 import UniformTypeIdentifiers
 @testable import MarkdownRender
@@ -68,6 +69,141 @@ struct AnimatedImageSourceTests {
         let point = view.convert(NSPoint(x: view.bounds.maxX - 10, y: 10), to: textView)
         #expect(view.hitTest(point) === button)
         #expect(parent.hitTest(textView.convert(point, to: parent)) === button)
+    }
+
+    @Test func editingKeepsTheVisibleAnimationPlayingAtItsNewPosition() async throws {
+        let syntax = "![](https://example.com/a.gif)"
+        let storage = NSTextStorage(string: "Before.\n\n\(syntax)\n\nAfter.\n")
+        let view = try makeEditor(storage)
+        let initial = try await drawBlockImages(in: view, syntax: [syntax])
+        let player = try #require(initial.first)
+        let originalY = player.frame.minY
+        player.playButton.performClick(nil)
+        #expect(player.playButton.accessibilityLabel() == "Pause image")
+
+        let after = (storage.string as NSString).range(of: "After.")
+        try #require(view.performSourceEdit(range: after, replacement: "After typing."))
+        reparse(view, storage: storage)
+        let typed = try await drawBlockImages(in: view, syntax: [syntax])
+        #expect(typed.first === player)
+        #expect(player.wantsPlayback)
+
+        let prefix = "🐈 Above the image.\n\n"
+        try #require(view.performSourceEdit(range: NSRange(location: 0, length: 0), replacement: prefix))
+        reparse(view, storage: storage)
+        let shifted = try await drawBlockImages(in: view, syntax: [syntax])
+        #expect(shifted.first === player)
+        #expect(player.frame.minY > originalY)
+        #expect(player.wantsPlayback)
+        #expect(storage.string == "\(prefix)Before.\n\n\(syntax)\n\nAfter typing.\n")
+    }
+
+    @Test func sourceModeAndDuplicateInsertionPreserveOnlyTheOriginalImagesPlayState() async throws {
+        let syntax = "![](https://example.com/a.gif)"
+        let storage = NSTextStorage(string: "Before.\n\n\(syntax)\n\nAfter.\n")
+        let view = try makeEditor(storage)
+        let initial = try await drawBlockImages(in: view, syntax: [syntax])
+        try #require(initial.first).playButton.performClick(nil)
+
+        view.mode = .source
+        #expect(players(in: view).isEmpty)
+        let start = (storage.string as NSString).range(of: syntax).location
+        try #require(view.performSourceEdit(range: NSRange(location: start, length: 0), replacement: syntax + "\n\n"))
+        reparse(view, storage: storage)
+        #expect(players(in: view).isEmpty)
+        view.mode = .live
+        let duplicated = try await drawBlockImages(in: view, syntax: [syntax, syntax])
+        #expect(duplicated.map(\.wantsPlayback) == [false, true])
+
+        let original = (storage.string as NSString).range(of: syntax, options: .backwards)
+        let replacement = "![](https://example.com/b.gif)"
+        try #require(view.performSourceEdit(range: original, replacement: replacement))
+        reparse(view, storage: storage)
+        view.mode = .read
+        let replaced = try await drawBlockImages(in: view, syntax: [syntax, replacement])
+        #expect(replaced.map(\.wantsPlayback) == [false, false])
+    }
+
+    @Test func removedImagesAndASecondDocumentStartPaused() async throws {
+        let syntax = "![](https://example.com/a.gif)"
+        let text = "Before.\n\n\(syntax)\n\nAfter.\n"
+        let storage = NSTextStorage(string: text)
+        let view = try makeEditor(storage)
+        let initial = try await drawBlockImages(in: view, syntax: [syntax])
+        try #require(initial.first).playButton.performClick(nil)
+
+        let range = (text as NSString).range(of: syntax)
+        try #require(view.performSourceEdit(range: range, replacement: ""))
+        reparse(view, storage: storage)
+        #expect(players(in: view).isEmpty)
+        try #require(view.performSourceEdit(range: NSRange(location: range.location, length: 0), replacement: syntax))
+        reparse(view, storage: storage)
+        let reinserted = try await drawBlockImages(in: view, syntax: [syntax])
+        let player = try #require(reinserted.first)
+        #expect(player.playButton.accessibilityLabel() == "Play image")
+        player.playButton.performClick(nil)
+
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale, preservingSelection: false)
+        let reopened = try await drawBlockImages(in: view, syntax: [syntax])
+        #expect(reopened.map(\.wantsPlayback) == [false])
+    }
+
+    private final class CachedAnimation: RemoteImageLoading {
+        let image: NSImage
+
+        @MainActor init() throws {
+            image = NSImage(size: CGSize(width: 80, height: 40), flipped: false) { rect in
+                NSColor.red.setFill()
+                rect.fill()
+                return true
+            }
+            image.animatedSource = try #require(AnimatedImageSource(data: AnimatedImageSourceTests.gif()))
+        }
+
+        func cachedImage(for url: URL, maxPixelDimension: Int) -> NSImage? { image }
+        func hasFailed(_ url: URL) -> Bool { false }
+        func loadImage(for url: URL, maxPixelDimension: Int, completion: @escaping @MainActor (NSImage?) -> Void) {}
+    }
+
+    private func makeEditor(_ storage: NSTextStorage) throws -> MarkdownTextView {
+        _ = NSApplication.shared
+        let view = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 700, height: 400), storage: storage)
+        view.remoteImageLoader = try CachedAnimation()
+        view.update(document: MarkdownParser.parse(storage.string), dirty: .wholesale)
+        return view
+    }
+
+    private func reparse(_ view: MarkdownTextView, storage: NSTextStorage) {
+        let document = MarkdownParser.parse(storage.string)
+        view.update(document: document, dirty: ASTDiff.dirtySet(old: view.parsedDocument, new: document))
+    }
+
+    private func players(in view: MarkdownTextView) -> [AnimatedImagePlaybackView] {
+        view.subviews.compactMap { $0 as? AnimatedImagePlaybackView }.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    private func drawBlockImages(in view: MarkdownTextView, syntax: [String]) async throws -> [AnimatedImagePlaybackView] {
+        view.prepareForDisplay()
+        let text = view.parsedDocument.text as NSString
+        let manager = try #require(view.textLayoutManager)
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 600,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let graphics = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+        var start = 0
+        for literal in syntax {
+            let found = text.range(of: literal, options: .literal, range: NSRange(location: start, length: text.length - start))
+            try #require(found.location != NSNotFound)
+            let offset = view.currentDisplayMap.textKitOffset(forSource: found.location)
+            let location = try #require(manager.textContentManager?.location(manager.documentRange.location, offsetBy: offset))
+            let fragment = try #require(manager.textLayoutFragment(for: location) as? ImageFragment)
+            fragment.drawObject(at: .zero, in: graphics.cgContext)
+            start = found.upperBound
+        }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        return players(in: view)
     }
 
     @Test func svgRasterizationIsBounded() throws {

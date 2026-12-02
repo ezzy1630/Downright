@@ -236,6 +236,8 @@ public final class FragmentPayload: NSObject {
     public var tableData: TableData?
     /// Literal source inside a parsed code block, excluding its fences.
     var codeContentRange: NSRange?
+    /// Markdown image syntax without the containing block's indentation or line ending.
+    var imageSyntaxRange: NSRange?
     public var isCollapsed: Bool = false
     /// Parser-computed identity for locating an unchanged diagram after edits.
     var parsedBlockHash: UInt64?
@@ -264,6 +266,9 @@ public final class FragmentPayload: NSObject {
         sourceRange = Self.project(sourceRange, across: edit, insertedLength: insertedLength)
         if let codeContentRange {
             self.codeContentRange = Self.project(codeContentRange, across: edit, insertedLength: insertedLength)
+        }
+        if let imageSyntaxRange {
+            self.imageSyntaxRange = Self.project(imageSyntaxRange, across: edit, insertedLength: insertedLength)
         }
         guard var tableData else { return }
         tableData.delimiterRange = Self.project(

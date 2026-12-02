@@ -106,3 +106,22 @@ void DRSendWindowTrackedMove(NSWindow *window, NSEvent *event, NSResponder *owne
         imp_removeBlock(dispatchToOwner);
     }
 }
+
+// Record delivery to a specific fixture responder while forwarding the
+// unchanged event to its original AppKit or editor implementation.
+void DRObserveResponderEvent(NSResponder *target, SEL selector, void (^receive)(NSEvent *),
+                             void (NS_NOESCAPE ^run)(void)) {
+    Method method = class_getInstanceMethod(object_getClass(target), selector);
+    void (*original)(NSResponder *, SEL, NSEvent *) = (void *)method_getImplementation(method);
+    IMP observe = imp_implementationWithBlock(^(NSResponder *receiver, NSEvent *event) {
+        if (receiver == target) receive(event);
+        original(receiver, selector, event);
+    });
+    method_setImplementation(method, observe);
+    @try {
+        run();
+    } @finally {
+        method_setImplementation(method, (IMP)original);
+        imp_removeBlock(observe);
+    }
+}

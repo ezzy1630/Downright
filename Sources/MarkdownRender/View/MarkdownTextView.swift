@@ -128,6 +128,7 @@ public final class MarkdownTextView: NSTextView {
     public var mode: RenderMode = .live {
         didSet {
             guard mode != oldValue else { return }
+            if mode == .source { parkHiddenAnimations() }
             mouseSelectionPresentation = nil
             // Recapturing after a switch can land on a blank line whose height
             // differs between modes, so an unscrolled round trip drifted by
@@ -268,14 +269,29 @@ public final class MarkdownTextView: NSTextView {
     /// Zoom is *not* touched, because zoom is a view of the document rather
     /// than a per-section decision, and `ElisionPlan` forces zoom-elided ranges
     /// visible without disturbing the level.
-    public var searchHits: [NSRange] = [] {
-        didSet {
-            let previous = overlayRanges
-            overlayRanges = searchHits
-            unfoldHeadingsContaining(searchHits)
-            refreshElision()
-            reapplyOverlays(invalidating: previous + searchHits, invalidateFragments: false)
+    public var searchHits: [NSRange] {
+        get { searchHighlightRanges }
+        set { setSearchHits(newValue, revealingMatches: true) }
+    }
+    private var searchHighlightRanges: [NSRange] = []
+    private var searchHitsRevealContent = false
+
+    /// Editing repaints results without unfolding sections or expanding zoom.
+    public func setSearchHits(_ hits: [NSRange], revealingMatches: Bool) {
+        let reveal = revealingMatches && !hits.isEmpty
+        if hits == searchHighlightRanges, !reveal || searchHitsRevealContent {
+            if reveal { unfoldHeadingsContaining(hits) }
+            return
         }
+        let previous = overlayRanges
+        searchHighlightRanges = hits
+        searchHitsRevealContent = reveal
+        overlayRanges = hits
+        if revealingMatches {
+            unfoldHeadingsContaining(hits)
+            refreshElision()
+        }
+        reapplyOverlays(invalidating: previous + hits, invalidateFragments: false)
     }
 
     public var currentSearchHit: NSRange? {
@@ -334,7 +350,10 @@ public final class MarkdownTextView: NSTextView {
     /// Directory relative image and diagram paths resolve against (§3.4).
     public var documentURL: URL? {
         didSet {
-            if documentURL != oldValue { remoteImageLoader = nil }
+            if documentURL != oldValue {
+                discardImagePlayback()
+                remoteImageLoader = nil
+            }
             fragmentContext.documentURL = documentURL
             inlineImages.documentURL = documentURL
             invalidateAllFragments()
@@ -348,12 +367,17 @@ public final class MarkdownTextView: NSTextView {
         didSet {
             fragmentContext.localAssetAuthorizer = localAssetAuthorizer
             inlineImages.localAssetAuthorizer = localAssetAuthorizer
+            discardBlockedImagePlayback()
             invalidateAllFragments()
         }
     }
 
     public var allowsAnimatedImages = true {
-        didSet { if allowsAnimatedImages != oldValue { refreshInlineImages() } }
+        didSet {
+            guard allowsAnimatedImages != oldValue else { return }
+            if !allowsAnimatedImages { discardImagePlayback() }
+            refreshInlineImages()
+        }
     }
     private var installedPlantUMLRenderer: PlantUMLRendering?
     public var plantUMLRenderer: PlantUMLRendering? {
@@ -403,6 +427,7 @@ public final class MarkdownTextView: NSTextView {
         get { installedRemoteImageLoader }
         set {
             guard newValue !== installedRemoteImageLoader else { return }
+            discardImagePlayback(where: \.isRemote)
             installedRemoteImageLoader = newValue
             fragmentContext.remoteImageLoader = newValue
             inlineImages.remoteImageLoader = newValue
@@ -411,36 +436,45 @@ public final class MarkdownTextView: NSTextView {
         }
     }
     private let inlineImages = InlineImageContext()
-    private var animationOverlays: [Int: AnimatedImagePlaybackView] = [:]
-    private var imagePlaybackIntent: Set<Int> = []
+    private var animationOverlays: [ImagePlaybackAnchor: AnimatedImagePlaybackView] = [:]
+    private var imagePlaybackIntent: Set<ImagePlaybackAnchor> = []
+    private var imagePresentationGeneration = 0
     private var inlineRefreshPending = false
 
     /// Called after fragment drawing; view hierarchy mutations wait until drawing ends.
-    nonisolated func showAnimation(_ image: NSImage, animation: AnimatedImageSource, key: Int, containerRect: CGRect, background: NSColor? = nil, cornerRadius: CGFloat = 0) {
-        let generation = MainActor.assumeIsolated { self.updateGeneration }
+    nonisolated func showAnimation(_ image: NSImage, animation: AnimatedImageSource, anchor: ImagePlaybackAnchor, containerRect: CGRect, background: NSColor? = nil, cornerRadius: CGFloat = 0) {
+        let generation = MainActor.assumeIsolated { self.imagePresentationGeneration }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.updateGeneration == generation, self.mode != .source, self.allowsAnimatedImages else { return }
+            guard let self, self.imagePresentationGeneration == generation,
+                  self.firstUnparsedSourceEdit == nil, self.allowsAnimatedImages,
+                  self.rendersAnimation(at: anchor),
+                  self.animationOverlays[anchor] != nil || anchor.exists(in: self.parsedDocument) else { return }
             let rect = containerRect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
             guard rect.intersects(self.visibleRect) else { return }
-            self.placeAnimation(image, animation: animation, key: key, rect: rect, background: background ?? self.styleSheet.background, cornerRadius: cornerRadius)
+            self.placeAnimation(image, animation: animation, anchor: anchor, rect: rect, background: background ?? self.styleSheet.background, cornerRadius: cornerRadius)
         }
     }
 
-    private func placeAnimation(_ image: NSImage, animation: AnimatedImageSource, key: Int, rect: CGRect, background: NSColor, cornerRadius: CGFloat) {
-        if let view = animationOverlays[key], view.animation === animation {
+    private func placeAnimation(_ image: NSImage, animation: AnimatedImageSource, anchor: ImagePlaybackAnchor, rect: CGRect, background: NSColor, cornerRadius: CGFloat) {
+        if let view = animationOverlays[anchor], view.animation === animation {
             if view.frame != rect { view.frame = rect }
+            view.layer?.backgroundColor = background.cgColor
+            view.layer?.cornerRadius = cornerRadius
             view.updateRunning()
             return
         }
-        animationOverlays[key]?.removeFromSuperview()
+        let previousView = animationOverlays[anchor]
+        let previousIntent = imagePlaybackIntent.remove(anchor) != nil
+        let shouldPlay = previousView?.wantsPlayback ?? previousIntent
+        previousView?.removeFromSuperview()
         let view = AnimatedImagePlaybackView(image: image, animation: animation, background: background)
         view.frame = rect
         view.layer?.cornerRadius = cornerRadius
         view.layer?.masksToBounds = true
         addSubview(view)
-        animationOverlays[key] = view
+        animationOverlays[anchor] = view
         view.playButton.setAccessibilityParent(self)
-        if imagePlaybackIntent.contains(key) { view.togglePlayback() }
+        if shouldPlay { view.togglePlayback() }
         publishFragmentAccessibility()
     }
 
@@ -454,32 +488,78 @@ public final class MarkdownTextView: NSTextView {
         return super.hitTest(point)
     }
 
-    private func pruneAnimationOverlays() {
-        let offscreen = animationOverlays.filter { !$0.value.frame.intersects(visibleRect) }
-        for (key, view) in offscreen {
-            if view.wantsPlayback { imagePlaybackIntent.insert(key) }
-            else { imagePlaybackIntent.remove(key) }
+    private func rendersAnimation(at anchor: ImagePlaybackAnchor) -> Bool {
+        guard mode != .source, !fragmentContext.isSourceFocused(anchor.range),
+              !fragmentContext.elision.isElided(anchor.range.location) else { return false }
+        guard mode == .live, let revealed = fragmentContext.caretRevealedObject,
+              revealed.kind == .image else { return true }
+        return NSIntersectionRange(revealed.range, anchor.range).length == 0
+    }
+
+    private func parkHiddenAnimations() {
+        parkAnimations { anchor, _ in !rendersAnimation(at: anchor) }
+    }
+
+    private func parkAnimations(where shouldPark: (ImagePlaybackAnchor, AnimatedImagePlaybackView) -> Bool) {
+        let parked = animationOverlays.filter { shouldPark($0.key, $0.value) }
+        for (anchor, view) in parked {
+            if view.wantsPlayback { imagePlaybackIntent.insert(anchor) }
             view.removeFromSuperview()
-            animationOverlays.removeValue(forKey: key)
+            animationOverlays.removeValue(forKey: anchor)
         }
-        if !offscreen.isEmpty { publishFragmentAccessibility() }
+        if !parked.isEmpty { publishFragmentAccessibility() }
+    }
+
+    private func discardImagePlayback(where shouldDiscard: (ImagePlaybackAnchor) -> Bool = { _ in true }) {
+        imagePresentationGeneration &+= 1
+        imagePlaybackIntent = imagePlaybackIntent.filter { !shouldDiscard($0) }
+        let discarded = animationOverlays.keys.filter(shouldDiscard)
+        for anchor in discarded {
+            animationOverlays.removeValue(forKey: anchor)?.removeFromSuperview()
+        }
+        if !discarded.isEmpty { publishFragmentAccessibility() }
+    }
+
+    private func discardBlockedImagePlayback() {
+        discardImagePlayback { anchor in
+            guard !anchor.isRemote else { return false }
+            let source = anchor.source.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let request = LocalAssetPolicy.request(raw: source, documentURL: documentURL) else { return true }
+            return !LocalAssetPolicy.allows(request, authorizer: localAssetAuthorizer)
+        }
+    }
+
+    private func projectImagePlayback(across edit: NSRange, delta: Int) {
+        guard !animationOverlays.isEmpty || !imagePlaybackIntent.isEmpty else { return }
+        imagePlaybackIntent = Set(imagePlaybackIntent.compactMap { $0.surviving(edit, delta: delta) })
+        var survivors: [ImagePlaybackAnchor: AnimatedImagePlaybackView] = [:]
+        for (anchor, view) in animationOverlays {
+            if let moved = anchor.surviving(edit, delta: delta) {
+                survivors[moved] = view
+            } else {
+                view.removeFromSuperview()
+            }
+        }
+        let removed = survivors.count != animationOverlays.count
+        animationOverlays = survivors
+        if removed { publishFragmentAccessibility() }
     }
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        pruneAnimationOverlays()
+        parkAnimations { _, view in !view.frame.intersects(visibleRect) }
         guard mode != .source, let viewport = markdownLayoutManager.textViewportLayoutController.viewportRange else { return }
         let textKitVisible = NSRange(
             location: contentStorage.offset(from: contentStorage.documentRange.location, to: viewport.location),
             length: contentStorage.offset(from: viewport.location, to: viewport.endLocation))
         let visible = displayMap.sourceRange(forTextKit: textKitVisible)
-        for item in inlineImages.animatedItems where visible.contains(offset: item.sourceLocation) {
+        for item in inlineImages.animatedItems where visible.contains(offset: item.anchor.range.location) {
             guard let animation = item.image.animatedSource,
-                  let location = contentStorage.location(contentStorage.documentRange.location, offsetBy: displayMap.textKitOffset(forSource: item.sourceLocation)),
+                  let location = contentStorage.location(contentStorage.documentRange.location, offsetBy: displayMap.textKitOffset(forSource: item.anchor.range.location)),
                   let fragment = markdownLayoutManager.textLayoutFragment(for: location) else { continue }
             let attachment = fragment.frameForTextAttachment(at: location)
             guard attachment.width > 0, attachment.height > 0 else { continue }
-            showAnimation(item.image, animation: animation, key: item.sourceLocation,
+            showAnimation(item.image, animation: animation, anchor: item.anchor,
                           containerRect: attachment.offsetBy(dx: fragment.layoutFragmentFrame.minX, dy: fragment.layoutFragmentFrame.minY))
         }
         animationOverlays.values.forEach { $0.updateRunning() }
@@ -511,6 +591,7 @@ public final class MarkdownTextView: NSTextView {
     /// Re-evaluate blocked local image fragments after an explicit trust grant.
     /// This is called by user actions, never from a draw callback.
     public func refreshLocalAssets() {
+        discardBlockedImagePlayback()
         refreshInlineImages()
         invalidateAllFragments()
         needsDisplay = true
@@ -880,8 +961,13 @@ public final class MarkdownTextView: NSTextView {
 
     @objc private func sourceWillProcessEditing(_ note: Notification) {
         guard let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
-        let start = storage.editedRange.location
+        let edited = storage.editedRange
+        let delta = storage.changeInLength
+        let start = edited.location
         firstUnparsedSourceEdit = min(firstUnparsedSourceEdit ?? start, start)
+        // NSTextStorage reports the post-edit range. Only source outside its
+        // original extent can still belong to an existing occurrence.
+        projectImagePlayback(across: NSRange(location: start, length: edited.length - delta), delta: delta)
         // A saved mode-switch anchor names a source offset; an edit can move it.
         modeSwitchAnchor = nil
     }
@@ -907,9 +993,7 @@ public final class MarkdownTextView: NSTextView {
         inlineImages.displayScale = source.inlineImages.displayScale
         inlineImages.allowsPlayback = allowsAnimatedImages
         inlineImages.animatedItems.removeAll(keepingCapacity: true)
-        animationOverlays.values.forEach { $0.removeFromSuperview() }
-        animationOverlays.removeAll()
-        imagePlaybackIntent.removeAll()
+        discardImagePlayback()
         inlineImages.imageDidArrive = { [weak self] in self?.scheduleInlineImageRefresh() }
         inlineImages.items = source.inlineImages.items
         // Join in-flight image requests without rebuilding the document when
@@ -998,7 +1082,14 @@ public final class MarkdownTextView: NSTextView {
         dirty: DirtySet,
         preservingSelection: Bool = true
     ) {
-        if !preservingSelection { discardPreviousDocumentCameraRepairs() }
+        if !preservingSelection {
+            discardPreviousDocumentCameraRepairs()
+            discardImagePlayback()
+        } else {
+            // An edit outside the syntax can still turn it into code, or
+            // change the destination of a reference-style image.
+            discardImagePlayback { !$0.exists(in: document) }
+        }
         let isInitialUpdate = updateGeneration == 0
         let preservesEditCaret = preservingSelection && !isInitialUpdate && explicitSourceSelection != nil
         // Replacing the shared NSTextStorage while opening a new document can
@@ -1207,7 +1298,7 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func publishFragmentAccessibility() {
-        let buttons = animationOverlays.keys.sorted().compactMap { animationOverlays[$0]?.playButton }
+        let buttons = animationOverlays.sorted { $0.key.range.location < $1.key.range.location }.map { $0.value.playButton }
         let children: [Any] = fragmentAccessibilityElements.map { $0 as Any } + buttons.map { $0 as Any }
         setAccessibilityChildren(children)
     }
@@ -1216,6 +1307,22 @@ public final class MarkdownTextView: NSTextView {
     /// Used by rendered controls whose mutation must answer in place.
     public func preserveViewportOnNextDocumentUpdate() {
         nextDocumentUpdateViewportY = enclosingScrollView?.contentView.bounds.origin.y
+    }
+
+    public func preserveReadingPositionOnNextUpdate(_ anchor: ViewportAnchor) {
+        localEditViewportAnchor = anchor
+    }
+
+    /// A pane changed width. Both the current layout and any queued resize
+    /// must keep the line that was visible in the active pane.
+    public func restoreReadingPosition(_ anchor: ViewportAnchor) {
+        viewportRepairGeneration &+= 1
+        interruptAnimatedScroll()
+        if pendingResizeRequest != nil {
+            pendingResizeAnchor = anchor
+            pendingResizeViewportY = nil
+        }
+        restoreViewport(to: anchor)
     }
 
     /// Capture the source camera before a command mutates shared storage.
@@ -1337,14 +1444,14 @@ public final class MarkdownTextView: NSTextView {
     /// line's top edge makes the restore exact: content above the anchor may
     /// change height freely, and the line under the reader's eye does not move
     /// at all.
-    struct ViewportAnchor: Equatable {
-        var offset: Int
+    public struct ViewportAnchor: Equatable {
+        public var offset: Int
         /// Signed distance from the anchor line's top edge down to the
         /// viewport's top edge, in document coordinates.
         var gap: CGFloat
     }
 
-    func captureViewportAnchor() -> ViewportAnchor {
+    public func captureViewportAnchor() -> ViewportAnchor {
         captureViewportAnchor(at: topVisibleOffset)
     }
 
@@ -1843,10 +1950,7 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func rebuildBaseDisplayMap(document: ParsedDocument) {
-        animationOverlays.values.forEach { $0.removeFromSuperview() }
-        animationOverlays.removeAll()
-        imagePlaybackIntent.removeAll()
-        publishFragmentAccessibility()
+        imagePresentationGeneration &+= 1
         inlineImages.allowsPlayback = allowsAnimatedImages
         inlineImages.maximumSize = CGSize(width: max(1, (textContainer?.size.width ?? styleSheet.measureWidth) - RenderMetrics.codeBleed), height: 480)
         inlineImages.displayScale = window?.backingScaleFactor ?? 2
@@ -2204,6 +2308,7 @@ public final class MarkdownTextView: NSTextView {
         fragmentContext.caretRevealedObject = mode == .live
             ? revealedObject(caret: fragmentContext.caret, selection: selection, previous: previousObject) : nil
         let currentObject = fragmentContext.caretRevealedObject
+        parkHiddenAnimations()
         defer {
             // Math and block-object fragments change even when the display map
             // is identical.  Invalidate the whole object so every physical line
@@ -2487,7 +2592,7 @@ public final class MarkdownTextView: NSTextView {
         // then expanded every folded section at once.
         elision = ElisionPlan.make(
             document: parsedDocument, zoom: zoomLevel,
-            foldedHeadingSlugs: foldedHeadingSlugs, searchHits: searchHits,
+            foldedHeadingSlugs: foldedHeadingSlugs, searchHits: searchHitsRevealContent ? searchHits : [],
             caret: primarySourceCaret, selections: expandedElisionRanges)
         fragmentContext.cueElision = elision
         let definitionElisions: [NSRange]
@@ -3597,6 +3702,20 @@ public final class MarkdownTextView: NSTextView {
         super.scrollWheel(with: event)
     }
 
+    @objc private func userDidScroll(_ notification: Notification) {
+        mouseSelectionPresentation = nil
+        interruptAnimatedScroll()
+        // Parsing and resizing still have to finish. Their previous targets
+        // belong to the viewport the user just left; the parse and height
+        // pass can each capture the current reading position when they run.
+        viewportRepairGeneration &+= 1
+        localEditViewportAnchor = nil
+        nextDocumentUpdateViewportY = nil
+        shouldFollowCaretAfterLocalEdit = false
+        pendingResizeAnchor = nil
+        pendingResizeViewportY = nil
+    }
+
     /// A live resize reflows the document under the viewport, so the y a trip
     /// was aiming at stops meaning what it meant when it was chosen.  Ground
     /// the trip rather than fly it to a stale destination.
@@ -3950,6 +4069,7 @@ public final class MarkdownTextView: NSTextView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSScrollView.didLiveScrollNotification, object: nil)
         motionDriver?.viewDidMoveToWindow(window: window)
         installHoverTracking()
         if window == nil {
@@ -3979,6 +4099,14 @@ public final class MarkdownTextView: NSTextView {
             }
         }
         if let scrollView = enclosingScrollView {
+            if window != nil {
+                // Unlike bounds changes, AppKit reports this only for user
+                // scrolling, including a wheel over the margin or a scroller drag.
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(userDidScroll(_:)),
+                    name: NSScrollView.didLiveScrollNotification, object: scrollView
+                )
+            }
             scrollView.contentView.postsBoundsChangedNotifications = true
             scrollObserver = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
@@ -3987,7 +4115,7 @@ public final class MarkdownTextView: NSTextView {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if let event = NSApp.currentEvent,
-                       [.scrollWheel, .keyDown, .leftMouseDown, .leftMouseDragged]
+                       [.keyDown, .leftMouseDown, .leftMouseDragged]
                         .contains(event.type) {
                         self.viewportRepairGeneration &+= 1
                     }

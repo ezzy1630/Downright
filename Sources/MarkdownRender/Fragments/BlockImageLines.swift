@@ -6,6 +6,7 @@ import MarkdownCore
 enum BlockImageLines {
     struct Image {
         let range: NSRange
+        let syntaxRange: NSRange
         let source: String
         let alt: String
     }
@@ -17,7 +18,7 @@ enum BlockImageLines {
         for span in block.inlines {
             switch span.kind {
             case let .image(source, alt):
-                images.append(Image(range: span.range, source: source, alt: alt))
+                images.append(Image(range: span.range, syntaxRange: span.range, source: source, alt: alt))
             case .softBreak, .lineBreak:
                 continue
             case .text:
@@ -30,7 +31,7 @@ enum BlockImageLines {
         // Preserve the existing solitary-image range, including container prefixes.
         if images.count == 1, block.inlines.count == 1 {
             let image = images[0]
-            return [Image(range: block.range, source: image.source, alt: image.alt)]
+            return [Image(range: block.range, syntaxRange: image.syntaxRange, source: image.source, alt: image.alt)]
         }
         for image in images {
             guard !text.substring(with: image.range).contains(where: \.isNewline) else { return [] }

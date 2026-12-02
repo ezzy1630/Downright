@@ -125,7 +125,7 @@ final class ToolbarDocumentIdentityView: NSView {
 
     var isEdited: Bool = false {
         didSet {
-            guard isEdited != oldValue else { return }
+            guard isEdited != oldValue, documentState.externalReadFailure == nil else { return }
             if isEdited, documentState.phase == .neutral {
                 documentState = .init(phase: .edited, provenance: "Edit", detail: nil)
             } else if !isEdited, documentState.phase == .edited {
@@ -136,7 +136,7 @@ final class ToolbarDocumentIdentityView: NSView {
 
     var hasExternalChanges: Bool = false {
         didSet {
-            guard hasExternalChanges != oldValue else { return }
+            guard hasExternalChanges != oldValue, documentState.externalReadFailure == nil else { return }
             if hasExternalChanges, documentState.phase == .neutral {
                 documentState = .init(phase: .changedOnDisk, provenance: nil, detail: nil)
             }
@@ -399,12 +399,14 @@ final class ToolbarDocumentIdentityView: NSView {
 
     private var stateDescription: String? {
         guard let title = stateTitle else { return nil }
+        if let error = documentState.externalReadFailure { return "\(title): \(error)" }
         let provenance = documentState.provenance.map { " — \($0)" } ?? ""
         let detail = documentState.detail.flatMap { $0 == title ? nil : ": \($0)" } ?? ""
         return title + provenance + detail
     }
 
     private var stateTitle: String? {
+        if documentState.externalReadFailure != nil { return L10n.tr("Couldn’t load external changes") }
         switch documentState.phase {
         case .neutral, .edited, .saving, .saved:
             return nil
@@ -442,15 +444,20 @@ final class ToolbarDocumentIdentityView: NSView {
     private func refreshEmphasis() {
         titleLabel.textColor = hostWindow?.isKeyWindow == true ? .labelColor : .secondaryLabelColor
         contextLabel.textColor = .tertiaryLabelColor
+        stateLabel.textColor = stateColor
+        updateProxyIcon(for: hostWindow?.representedURL)
+    }
+
+    private var stateColor: NSColor {
+        if documentState.externalReadFailure != nil { return .systemRed }
         switch documentState.phase {
         case .conflict, .saveFailed:
-            stateLabel.textColor = .systemRed
+            return .systemRed
         case .changedOnDisk:
-            stateLabel.textColor = StyleSheet.current.accent
+            return StyleSheet.current.accent
         case .neutral, .edited, .saving, .saved:
-            stateLabel.textColor = .tertiaryLabelColor
+            return .tertiaryLabelColor
         }
-        updateProxyIcon(for: hostWindow?.representedURL)
     }
 
     override func viewDidChangeEffectiveAppearance() {

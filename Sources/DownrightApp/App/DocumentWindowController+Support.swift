@@ -265,7 +265,7 @@ extension DocumentWindowController {
     // MARK: - Sheets and panels
 
     func presentTidySheet(_ edits: [TextEdit]) {
-        guard let window else { return }
+        guard let window, tidySheetWindow == nil else { return }
         let sheetWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false
@@ -273,17 +273,14 @@ extension DocumentWindowController {
         sheetWindow.title = L10n.tr("Tidy Document")
         sheetWindow.minSize = NSSize(width: 560, height: 400)
 
-        let sheet = TidySheetView()
-        sheet.styleSheet = currentStyleSheet
-        sheet.proposals = edits.map { edit in
-            (edit: edit,
-             before: (markdownDocument.text as NSString).substring(with: edit.range),
-             after: edit.replacement)
-        }
+        let sheet = TidySheetView(
+            document: markdownDocument.parsed,
+            revision: markdownDocument.revision,
+            edits: edits,
+            styleSheet: currentStyleSheet
+        )
         sheet.delegate = self
         sheetWindow.contentView = sheet
-        sheet.reload()
-
         tidySheetWindow = sheetWindow
         window.beginSheet(sheetWindow)
     }
@@ -344,11 +341,9 @@ extension DocumentWindowController {
         let urls = scanner.siblings.map(\.url)
         let scannerID = ObjectIdentifier(scanner)
         let runner = siblingSearchRunner
-        var normalizedQuery = query
         // A selection range belongs to the open document. Applying it to
         // every sibling would search arbitrary offsets in unrelated files.
-        normalizedQuery.scope = nil
-        let crossFileQuery = normalizedQuery
+        let crossFileQuery = query.withoutScope
         let cancellation = SiblingSearchCancellationToken()
         siblingSearchCancellation = cancellation
 
@@ -362,8 +357,8 @@ extension DocumentWindowController {
                       self.siblingSearchGeneration == generation,
                       self.siblingSearchCancellation === cancellation,
                       self.scanner.map(ObjectIdentifier.init) == scannerID,
-                      self.currentFindQuery == query,
-                      self.findBar?.currentQuery == query
+                      self.currentFindQuery.withoutScope == crossFileQuery,
+                      self.findBar?.currentQuery.withoutScope == crossFileQuery
                 else { return }
                 self.searchResults?.hits = hits
                 self.searchResults?.isSearching = false

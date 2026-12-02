@@ -128,6 +128,94 @@ struct WorkspaceTests {
         #expect(result.heading == "Intro")
     }
 
+    @Test(arguments: [
+        ("\n", "\n", false),
+        ("\r\n", "\r\n", false),
+        ("\r", "\r", false),
+        ("\r\n", "\r", false),
+        ("\r\n", "\r\n", true),
+    ])
+    func searchOpensTheExactWordAndLine(headingEnding: String, bodyEnding: String, utf16: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let origin = root.appendingPathComponent("origin.md")
+        let target = root.appendingPathComponent("target.md")
+        try Data("# Origin\n".utf8).write(to: origin)
+
+        let context = "The 🧪 needle remains."
+        let source = "# Intro\(headingEnding)\(headingEnding)"
+            + "## Target\(bodyEnding)Before\(bodyEnding)\(context)\(headingEnding)"
+        let bytes: Data
+        if utf16 {
+            let body = try #require(source.data(using: .utf16LittleEndian))
+            bytes = Data([0xFF, 0xFE]) + body
+        } else {
+            bytes = Data(source.utf8)
+        }
+        try bytes.write(to: target)
+
+        let index = WorkspaceIndex(policy: WorkspaceIndexPolicy(maximumBytesPerFile: Int64(bytes.count)))
+        let completed = TestSignal()
+        index.onUpdate = { _ in completed.signal() }
+        index.start(rootURL: root)
+        try #require(await completed.wait())
+
+        let entry = try #require(index.snapshot.entries.first { $0.relativePath == "target.md" })
+        #expect(entry.byteCount == Int64(bytes.count))
+        let results = WorkspaceSearch.search(WorkspaceSearchQuery(text: "needle"), in: index.snapshot)
+        try #require(results.count == 1)
+        let result = results[0]
+        #expect(result.line == 5)
+        #expect(result.contextText == context)
+        #expect(result.heading == "Target")
+
+        let controller = DocumentWindowController()
+        try controller.open(origin, mode: .source)
+        defer { controller.close() }
+        let window = try #require(controller.window)
+        window.orderFront(nil)
+        controller.workspaceSidebar(WorkspaceSidebarView(), didSelect: result.url, range: result.range, inNewWindow: false)
+        await drainTestMainQueue()
+
+        let document = controller.markdownDocument.parsed
+        let selection = controller.containerTextView.sourceSelectedRange
+        #expect(controller.markdownDocument.url == target.resolvingSymlinksInPath())
+        #expect(selection == document.text.nsRange(of: "needle"))
+        #expect(document.substring(selection) == "needle")
+        #expect(document.line(at: selection.location) == result.line)
+        #expect(document.range(ofLine: result.line) == result.contextRange)
+        #expect(entry.headings.last?.range == document.headings.last?.range)
+    }
+
+    @Test
+    func indexAndSearchEnforceFileByteBounds() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("target.md")
+        let original = Data("# Notes\r\n\r\nneedle\r\n".utf8)
+        var oversized = original
+        oversized.append(0x20)
+        try original.write(to: target)
+        try oversized.write(to: root.appendingPathComponent("oversized.md"))
+
+        let index = WorkspaceIndex(policy: WorkspaceIndexPolicy(maximumBytesPerFile: Int64(original.count)))
+        let completed = TestSignal()
+        index.onUpdate = { _ in completed.signal() }
+        index.start(rootURL: root)
+        try #require(await completed.wait())
+
+        let snapshot = index.snapshot
+        #expect(snapshot.entries.map(\.relativePath) == ["target.md"])
+        #expect(snapshot.skippedFiles == 1)
+        let query = WorkspaceSearchQuery(text: "needle")
+        #expect(WorkspaceSearch.search(query, in: snapshot).count == 1)
+
+        try oversized.write(to: target)
+        #expect(WorkspaceSearch.search(query, in: snapshot).isEmpty)
+    }
+
     @Test
     func graphResolvesRelativeLinksAndBacklinks() throws {
         let root = URL(fileURLWithPath: "/workspace")

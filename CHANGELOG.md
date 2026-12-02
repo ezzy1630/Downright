@@ -12,6 +12,18 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Typing with Find open updates the matches in place. After you close Find, ⌘G still takes you to the next match.
+- Scrolling just after typing keeps the line you scrolled to while the document finishes updating.
+- Find in Selection uses the text you selected in the active pane. Replace All stays within that selection.
+- Each split pane keeps its own selection and reading position when another app edits the file. Closing the split keeps your place in the active pane.
+- When another app saves the same text, Downright treats it as saved. Undo still works and prompts you to save if you close with earlier text.
+- Downright shows a warning if it can’t read an external change. Your edits and any pending conflict stay available while it waits for a readable version.
+- Tidy refreshes a preview that changed while you were reviewing it. Table edits apply in one undo step when you click Done. Cancel discards the draft.
+- Workspace search opens the correct word and line in UTF-16 files and files with mixed line endings.
+- An animated image you started keeps playing when you edit elsewhere in the document.
+
 ## [1.0.29]
 
 - Updated the automated checks used to build and verify Downright.

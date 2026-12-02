@@ -4,32 +4,16 @@ import MarkdownRender
 
 @MainActor
 protocol TableEditorDelegate: AnyObject {
-    func tableEditor(_ editor: TableEditorView, didApply proposal: TableEditProposal)
     func tableEditor(_ editor: TableEditorView, didRequestSource range: NSRange)
-    /// The user is finished.  Every accepted operation was already written
-    /// through `didApply`, so the host only has to take the sheet down.
     func tableEditorDidFinish(_ editor: TableEditorView)
-    /// The user backed out.  `editor.appliedEditCount` is exactly how many undo
-    /// steps this session wrote, so a host that wants a true revert can undo
-    /// that many and nothing else.
     func tableEditorDidCancel(_ editor: TableEditorView)
 }
 
-/// Dismissal must work before any host adopts the two new callbacks: a sheet
-/// with no exit is worse than a sheet whose host does not tidy up after it.
-extension TableEditorDelegate {
-    func tableEditorDidFinish(_ editor: TableEditorView) { editor.dismissHostingWindow() }
-    func tableEditorDidCancel(_ editor: TableEditorView) { editor.dismissHostingWindow() }
-}
-
-/// A small, source-preserving table editor.
-///
-/// The view edits one cell or one structural operation at a time. The core
-/// proposes the exact source replacement. The host owns the document mutation,
-/// so every accepted operation has one undo step and no hidden re-serialise.
+/// Stages the core's source edits against a private parsed snapshot.
 @MainActor
 final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     weak var delegate: TableEditorDelegate?
+    let sourceRevision: MarkdownParseRevision
 
     var preferredWidth: CGFloat { PanelMetrics.wideWidth }
     var styleSheet: StyleSheet { didSet { backdrop.styleSheet = styleSheet; applyStyle() } }
@@ -52,16 +36,15 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
     private var columnButtons: [TableColumnOperation: NSButton] = [:]
     private var rowButtons: [TableRowOperation: NSButton] = [:]
 
-    private(set) var document: ParsedDocument
-    private(set) var tableIndex: Int
+    private var document: ParsedDocument
+    private let tableIndex: Int
+    private let originalLength: Int
+    private var originalTable: (range: NSRange, text: String)?
+    private var sourceRange = NSRange(location: 0, length: 0)
     private var data: TableData?
     private var values: [[String]] = []
     private var alignments: [TableAlignment] = []
-    private var tableRange = NSRange(location: 0, length: 0)
     private var selectedColumnValue = -1
-    /// Undo steps this session has written, so a cancelling host knows exactly
-    /// how far to roll back.
-    private(set) var appliedEditCount = 0
 
     /// Named so `isEnabled` is driven by a value, not by a button title.
     private enum TableColumnOperation: Hashable { case add, delete, moveLeft, moveRight }
@@ -69,25 +52,51 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
 
     var rowCountForTesting: Int { values.count }
     var columnCountForTesting: Int { data?.columnCount ?? 0 }
-    var sourceRangeForTesting: NSRange { tableRange }
+    var sourceRangeForTesting: NSRange { sourceRange }
 
-    init(document: ParsedDocument, tableIndex: Int = 0, styleSheet: StyleSheet = .current) {
+    private var draftRange: NSRange? {
+        guard let originalTable else { return nil }
+        return NSRange(location: originalTable.range.location,
+                       length: originalTable.range.length + document.length - originalLength)
+    }
+
+    var draftEdit: TableEditProposal? {
+        guard let originalTable, let draftRange else { return nil }
+        let replacement = document.substring(draftRange)
+        guard !replacement.utf16.elementsEqual(originalTable.text.utf16) else { return nil }
+        return TableEditProposal(
+            range: originalTable.range,
+            replacement: replacement,
+            summary: "Edit Table",
+            expected: originalTable.text
+        )
+    }
+
+    init(document: ParsedDocument, sourceRevision: MarkdownParseRevision, tableIndex: Int = 0,
+         styleSheet: StyleSheet = .current) {
         self.document = document
+        self.sourceRevision = sourceRevision
         self.tableIndex = tableIndex
+        self.originalLength = document.length
         self.styleSheet = styleSheet
         self.backdrop = PanelBackdrop(styleSheet: styleSheet)
         super.init(frame: .zero)
+        if let (block, table) = tableBlock(), let first = table.rows.first, let last = table.rows.last {
+            sourceRange = block.range
+            // Include the physical line prefixes and terminators that row and
+            // column operations can replace.
+            let startLine = document.line(at: first.range.location)
+            let endLine = document.line(at: max(last.range.upperBound, table.delimiterRange.upperBound))
+            let start = document.lineStarts[startLine - 1]
+            let end = document.lineStarts.element(at: endLine) ?? document.length
+            let range = NSRange(location: start, length: end - start)
+            originalTable = (range, document.substring(range))
+        }
         buildInterface()
         reload()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// Replace the parsed snapshot after the host accepts a proposal.
-    func update(document: ParsedDocument) {
-        self.document = document
-        reload()
-    }
 
     /// Select a cell without changing source. Useful for keyboard and tests.
     func select(row: Int, column: Int) {
@@ -104,8 +113,8 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         propose(operation)
     }
 
-    func requestSourceForTesting() {
-        requestSource(nil)
+    func showSourceChanged() {
+        statusLabel.stringValue = L10n.tr("Document changed. Cancel and reopen.")
     }
 
     private func buildInterface() {
@@ -268,27 +277,27 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         document.root.walk { block in
             if case let .table(data) = block.content { matches.append((block, data)) }
         }
-        guard tableIndex >= 0, tableIndex < matches.count else { return nil }
-        return matches[tableIndex]
+        guard let table = matches.element(at: tableIndex) else { return nil }
+        if let draftRange, NSIntersectionRange(table.0.range, draftRange) != table.0.range { return nil }
+        return table
     }
 
-    func reload() {
-        guard let (block, table) = tableBlock() else {
+    private func reload() {
+        guard let (_, table) = tableBlock() else {
             data = nil
             values = []
             alignments = []
             selectedColumnValue = -1
-            tableRange = NSRange(location: 0, length: 0)
             titleLabel.stringValue = L10n.tr("Table")
             statusLabel.stringValue = L10n.tr("No table under the caret")
-            sourceButton.isHidden = true
+            sourceButton.isHidden = sourceRange.length == 0
             tableView.tableColumns.forEach { tableView.removeTableColumn($0) }
             tableView.reloadData()
             updateOperationAvailability()
             return
         }
+        let row = selectedRow
         data = table
-        tableRange = block.range
         alignments = table.alignments
         values = table.rows.map { row in
             row.cells.map { document.substring($0.contentRange).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -299,6 +308,9 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         sourceButton.isHidden = false
         rebuildColumns(count: table.columnCount)
         tableView.reloadData()
+        if values.indices.contains(row) {
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
         updateAlignmentSelection()
         updateOperationAvailability()
     }
@@ -341,100 +353,102 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         columnButtons[.moveLeft]?.isEnabled = column > 0
         columnButtons[.moveRight]?.isEnabled = column >= 0 && column + 1 < columns
         alignmentPopup.isEnabled = column >= 0
-        sourceButton.isEnabled = tableRange.length > 0
+        sourceButton.isEnabled = sourceRange.length > 0
     }
 
     private func propose(_ operation: TableEditOperation) {
+        guard data != nil, let draftRange else { return }
         let result = TableEditing.propose(document, tableIndex: tableIndex, operation: operation)
-        guard let proposal = result.proposal else {
+        guard let proposal = result.proposal,
+              proposal.range.location >= draftRange.location,
+              proposal.range.upperBound <= draftRange.upperBound else {
             statusLabel.stringValue = L10n.tr("Source edit is not available")
             return
         }
-        appliedEditCount += 1
-        delegate?.tableEditor(self, didApply: proposal)
+        guard !proposal.expected.utf16.elementsEqual(proposal.replacement.utf16) else { return }
+        guard let text = proposal.applying(to: document.text) else { return }
+        document = MarkdownParser.parse(text)
+        reload()
     }
 
     // MARK: - Controls
 
     @objc private func addRow(_ sender: Any?) {
-        guard let data else { return }
+        guard commitEditingCell(), let data else { return }
         let index = selectedRow >= 1 ? min(selectedRow + 1, data.rows.count) : data.rows.count
         propose(.insertRow(index: index, cells: Array(repeating: "", count: data.columnCount)))
     }
 
     @objc private func deleteRow(_ sender: Any?) {
-        guard selectedRow > 0 else { return }
+        guard commitEditingCell(), selectedRow > 0 else { return }
         propose(.deleteRow(index: selectedRow))
     }
 
     @objc private func addColumn(_ sender: Any?) {
-        guard let data else { return }
+        guard commitEditingCell(), let data else { return }
         let index = selectedColumn >= 0 ? selectedColumn + 1 : data.columnCount
         propose(.insertColumn(index: index, header: "", cells: []))
     }
 
     @objc private func deleteColumn(_ sender: Any?) {
-        guard selectedColumn >= 0 else { return }
+        guard commitEditingCell(), selectedColumn >= 0 else { return }
         propose(.deleteColumn(index: selectedColumn))
     }
 
     @objc private func moveRowUp(_ sender: Any?) {
-        guard selectedRow > 1 else { return }
+        guard commitEditingCell(), selectedRow > 1 else { return }
         propose(.moveRow(from: selectedRow, to: selectedRow - 1))
     }
 
     @objc private func moveRowDown(_ sender: Any?) {
-        guard let data, selectedRow > 0, selectedRow + 1 < data.rows.count else { return }
+        guard commitEditingCell(), let data, selectedRow > 0, selectedRow + 1 < data.rows.count else { return }
         propose(.moveRow(from: selectedRow, to: selectedRow + 1))
     }
 
     @objc private func moveColumnLeft(_ sender: Any?) {
-        guard selectedColumn > 0 else { return }
+        guard commitEditingCell(), selectedColumn > 0 else { return }
         propose(.moveColumn(from: selectedColumn, to: selectedColumn - 1))
     }
 
     @objc private func moveColumnRight(_ sender: Any?) {
-        guard let data, selectedColumn >= 0, selectedColumn + 1 < data.columnCount else { return }
+        guard commitEditingCell(), let data, selectedColumn >= 0, selectedColumn + 1 < data.columnCount else { return }
         propose(.moveColumn(from: selectedColumn, to: selectedColumn + 1))
     }
 
     @objc private func alignmentChanged(_ sender: NSPopUpButton) {
         guard let alignment = [TableAlignment.none, .left, .center, .right].element(at: sender.indexOfSelectedItem),
-              selectedColumn >= 0 else { return }
+              commitEditingCell(), selectedColumn >= 0 else { return }
         propose(.setAlignment(column: selectedColumn, alignment: alignment))
     }
 
     @objc private func requestSource(_ sender: Any?) {
-        guard tableRange.length > 0 else { return }
-        delegate?.tableEditor(self, didRequestSource: tableRange)
+        guard sourceRange.length > 0, commitEditingCell() else { return }
+        delegate?.tableEditor(self, didRequestSource: sourceRange)
     }
 
     // MARK: - Dismissal
 
     @objc private func finish(_ sender: Any?) {
-        commitEditingCell()
+        guard commitEditingCell() else { return }
         if let delegate { delegate.tableEditorDidFinish(self) } else { dismissHostingWindow() }
     }
 
     @objc private func cancel(_ sender: Any?) {
-        window?.makeFirstResponder(nil)
         if let delegate { delegate.tableEditorDidCancel(self) } else { dismissHostingWindow() }
     }
 
     override func cancelOperation(_ sender: Any?) { cancel(sender) }
 
-    /// The AppKit-correct way out of whatever window is hosting the editor,
-    /// used when no host has claimed the dismissal callbacks.
-    func dismissHostingWindow() {
+    private func dismissHostingWindow() {
         guard let window else { return }
         if let parent = window.sheetParent { parent.endSheet(window) } else { window.close() }
     }
 
-    /// Ends the field editor so a half-typed cell is proposed before the sheet
-    /// goes away rather than lost with it.
-    private func commitEditingCell() {
-        guard let window, window.firstResponder is NSText else { return }
-        window.makeFirstResponder(tableView)
+    private func commitEditingCell() -> Bool {
+        guard let window, let fieldEditor = window.firstResponder as? NSTextView, fieldEditor.isFieldEditor else {
+            return true
+        }
+        return window.makeFirstResponder(tableView)
     }
 
     private func updateAlignmentSelection() {
@@ -563,9 +577,7 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         let row = field.tag / 10_000
         let column = field.tag % 10_000
         guard row >= 0, column >= 0, row < values.count, column < values[row].count else { return }
-        // Tabbing through a table must not write an undo step per cell: only a
-        // value that actually changed is a change.
-        guard values[row][column] != field.stringValue else { return }
+        guard !values[row][column].utf16.elementsEqual(field.stringValue.utf16) else { return }
         propose(.setCell(row: row, column: column, text: field.stringValue))
     }
 }

@@ -288,6 +288,8 @@ final class DocumentWindowController: NSWindowController {
     /// density bands, and diagnostics on every parse commit.
     private var derivedUIRefreshWorkItem: DispatchWorkItem?
     private var findRefreshWorkItem: DispatchWorkItem?
+    private var findQueryWorkItem: DispatchWorkItem?
+    private var findSelectionScope: NSRange?
     /// A closing find bar stays mounted until its material exit completes.
     /// Keep this separate from `findBar` so commands can reopen immediately
     /// without the old animation retiring the new bar.
@@ -369,10 +371,6 @@ final class DocumentWindowController: NSWindowController {
         let requestedMode = mode.normalizedForEditing
         self.mode = requestedMode
 
-        scanner = SiblingScanner(
-            documentURL: url,
-            extraDirectories: Preferences.shared.values.siblingScanDirectories
-        )
         pathResolver = PathResolver(documentURL: url)
         configureLocalAssetAccess(for: primaryContainer.textView, documentURL: url)
 
@@ -396,7 +394,6 @@ final class DocumentWindowController: NSWindowController {
         primaryContainer.textView.setSourceSelectedRanges([
             NSRange(location: 0, length: 0)
         ])
-
         primaryContainer.wantsLayer = true
         primaryContainer.alphaValue = activeStyleSheet.reduceMotion ? 1 : 0
         primaryContainer.layer?.setAffineTransform(CGAffineTransform(translationX: 0, y: -6))
@@ -411,6 +408,13 @@ final class DocumentWindowController: NSWindowController {
 
         scheduleDerivedUIRefresh(immediate: true)
         setSplitView(markdownDocument.state.splitViewEnabled)
+        scanner = SiblingScanner(
+            documentURL: url,
+            extraDirectories: Preferences.shared.values.siblingScanDirectories
+        )
+        if let bar = visibleFindBar, !siblingSearchActive {
+            runFind(bar.currentQuery, scrollToMatch: false)
+        }
         applyFocusMode(Preferences.shared.values.focusMode, animated: false)
 
         // Paint a deterministic first frame. Apply a saved deep offset only
@@ -447,7 +451,7 @@ final class DocumentWindowController: NSWindowController {
     /// Clears find / conflict / change chrome that must not survive a document hop.
     func resetTransientChrome() {
         derivedUIRefreshWorkItem?.cancel()
-        findRefreshWorkItem?.cancel()
+        cancelFindWork()
         cancelSiblingSearch()
         autosaveWorkItem?.cancel()
         cachedMetricsDocumentID = nil
@@ -456,10 +460,8 @@ final class DocumentWindowController: NSWindowController {
 
         stopSpeaking()
         findSession.clear()
-        for pane in documentPanes {
-            pane.textView.searchHits = []
-            pane.textView.currentSearchHit = nil
-        }
+        setFindSelectionScope(nil)
+        clearFindHighlights()
         findBar?.statusText = ""
         dismissConflictBar()
         dismissChangeSummary()
@@ -850,6 +852,10 @@ final class DocumentWindowController: NSWindowController {
     }
 
     private func wireDocument() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(projectFindSelectionAcrossEdit(_:)),
+            name: NSTextStorage.willProcessEditingNotification, object: markdownDocument.storage
+        )
         markdownDocument.onWillApplyEdits = { [weak self] edits in
             guard let self else { return }
             for pane in self.documentPanes {
@@ -892,6 +898,7 @@ final class DocumentWindowController: NSWindowController {
         }
         markdownDocument.onPresentationStateChanged = { [weak self] state in
             self?.toolbarDocumentIdentityView?.documentState = state
+            self?.conflictBar?.canTakeTheirs = state.externalReadFailure == nil
         }
         markdownDocument.onWillApplyUndoRedo = { [weak self] in
             guard let self else { return }
@@ -911,20 +918,18 @@ final class DocumentWindowController: NSWindowController {
         markdownDocument.currentTopOffsetProvider = { [weak self] in
             self?.containerTextView.topVisibleOffset ?? 0
         }
-        markdownDocument.restoreOffsetHandler = { [weak self] offset in
-            guard let self else { return }
-            for pane in self.documentPanes {
-                pane.textView.scroll(toOffset: offset, position: .top, animated: false)
-            }
-        }
-        // An external write replaces the whole buffer, which drops the
-        // selection; put it back on the same text rather than at the same
-        // offset, since the offsets have moved.
-        markdownDocument.currentSelectionProvider = { [weak self] in
-            self?.containerTextView.sourceSelectedRange ?? NSRange(location: 0, length: 0)
-        }
-        markdownDocument.restoreSelectionHandler = { [weak self] range in
-            self?.containerTextView.setSourceSelectedRanges([range])
+        markdownDocument.prepareForExternalReplacement = { [weak self] positions in
+            let restores: [() -> Void] = self?.documentPanes.map { pane in
+                let view = pane.textView
+                let ranges = view.sourceSelectedRanges.map(positions.range)
+                var anchor = view.captureViewportAnchor()
+                anchor.offset = positions.offset(anchor.offset)
+                return { [weak view] in
+                    view?.setSourceSelectedRanges(ranges, preservingEditCaret: true)
+                    view?.preserveReadingPositionOnNextUpdate(anchor)
+                }
+            } ?? []
+            return { restores.forEach { $0() } }
         }
         markdownDocument.onExternalWriteActivity = { [weak self] busy in
             busy ? self?.activityIndicator.begin() : self?.activityIndicator.end()
@@ -1198,12 +1203,22 @@ final class DocumentWindowController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 
-    func scheduleFindRefresh() {
-        guard !currentFindQuery.isEmpty else { return }
+    private func scheduleFindRefresh() {
+        guard let bar = visibleFindBar else {
+            clearFindHighlights()
+            return
+        }
+        guard !currentFindQuery.isEmpty, findQueryWorkItem == nil else { return }
         findRefreshWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.currentFindQuery.isEmpty else { return }
-            self.runFind(self.currentFindQuery)
+        let work = DispatchWorkItem { [weak self, weak bar] in
+            guard let self, let bar, self.visibleFindBar === bar else { return }
+            self.findRefreshWorkItem = nil
+            guard self.findQueryWorkItem == nil else { return }
+            self.updateFindSession(
+                self.currentFindQuery.resolvingScope(self.findSelectionScope),
+                preservingCurrentMatch: true
+            )
+            self.presentFindResults(revealingMatches: false)
         }
         findRefreshWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
@@ -1213,19 +1228,32 @@ final class DocumentWindowController: NSWindowController {
     /// regular-expression match over the whole document synchronously on the
     /// main thread; coalescing them into one run per idle tick makes typing in
     /// the search field cheap instead of O(document) per character.
-    func scheduleFindQuery(_ query: FindQuery) {
+    func scheduleFindQuery(_ query: FindQuery, from bar: FindBarView) {
+        guard visibleFindBar === bar else { return }
+        cancelFindWork()
         stageSiblingSearch(for: query)
         guard !query.isEmpty else {
             runFind(query)  // clearing the field must take effect immediately
             return
         }
-        findRefreshWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.runFind(query)
+        let revision = markdownDocument.revision
+        let work = DispatchWorkItem { [weak self, weak bar] in
+            guard let self, let bar, self.visibleFindBar === bar else { return }
+            self.findQueryWorkItem = nil
+            self.runFind(
+                query.resolvingScope(self.findSelectionScope),
+                scrollToMatch: self.markdownDocument.revision == revision
+            )
         }
-        findRefreshWorkItem = work
+        findQueryWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+    }
+
+    private func cancelFindWork() {
+        findRefreshWorkItem?.cancel()
+        findRefreshWorkItem = nil
+        findQueryWorkItem?.cancel()
+        findQueryWorkItem = nil
     }
 
     // MARK: - Autosave
@@ -1323,7 +1351,7 @@ final class DocumentWindowController: NSWindowController {
         densityGutterView.metricsSummary = L10n.tr("%lld words · %lld min read", wordCount, readMinutes)
         statusBarView.hasFileURL = markdownDocument.url != nil
         densityGutterView.bands = DensityGutterView.bands(
-            for: parsed, changes: [], searchHits: findSession.matches
+            for: parsed, changes: [], searchHits: primaryContainer.textView.searchHits
         )
         let length = CGFloat(max(1, parsed.length))
         let source = containerTextView
@@ -1436,6 +1464,10 @@ final class DocumentWindowController: NSWindowController {
                     : L10n.tr("Changed on disk — %lld blocks", conflict.changedBlockCount)
             )
 
+        case .conflictResolved:
+            dismissConflictBar()
+            toolbarDocumentIdentityView?.hasExternalChanges = markdownDocument.changes.unreadCount > 0
+
         case .fileRemoved:
             toolbarDocumentIdentityView?.documentState = .init(
                 phase: .changedOnDisk, provenance: nil, detail: L10n.tr("File missing")
@@ -1516,6 +1548,7 @@ final class DocumentWindowController: NSWindowController {
             bar.widthAnchor.constraint(equalTo: barStack.widthAnchor).isActive = true
         }
         conflictBar?.message = message
+        conflictBar?.canTakeTheirs = markdownDocument.presentationState.externalReadFailure == nil
         rootView.needsLayout = true
     }
 
@@ -2123,11 +2156,11 @@ final class DocumentWindowController: NSWindowController {
 
     private func inspectorSelectionDidChange(_ section: InspectorSection?) {
         cancelSiblingSearch()
-        guard section == .search,
-              siblingSearchActive,
-              let query = findBar?.currentQuery
-        else { return }
-        runFind(query, scrollToMatch: false)
+        if let bar = visibleFindBar, searchInspector != nil {
+            runFind(bar.currentQuery, scrollToMatch: false)
+        } else if section != .search, let bar = searchInspector?.findBar {
+            suspendFindPresentation(bar)
+        }
     }
 
     /// Closing is the arrival run backwards: the panel folds up toward the
@@ -2140,6 +2173,9 @@ final class DocumentWindowController: NSWindowController {
         guard floatingSurface != nil else {
             refreshToolbarSelectionState()
             return
+        }
+        if let bar = visibleFindBar, searchInspector != nil {
+            suspendFindPresentation(bar)
         }
         progressRing.isActive = false
         floatingDismissViewportRepairs = documentPanes.map { $0.textView.makeViewportRepair() }
@@ -2202,7 +2238,52 @@ final class DocumentWindowController: NSWindowController {
 
     // MARK: - Find (§9.4)
 
+    var visibleFindBar: FindBarView? {
+        guard searchInspector != nil else { return findBar }
+        guard inspectorHost?.selectedSection == .search,
+              floatingSurface?.isDismissing == false else { return nil }
+        return findBar
+    }
+
+    private func selectionForFind() -> NSRange? {
+        guard findBar == nil || (window?.isKeyWindow == true && window?.firstResponder is MarkdownTextView)
+        else { return nil }
+        let range = containerTextView.sourceSelectedRange
+        guard range.length > 0, range.upperBound <= markdownDocument.storage.length else { return nil }
+        return range
+    }
+
+    private func setFindSelectionScope(_ scope: NSRange?) {
+        findSelectionScope = scope
+        findBar?.selectionScope = scope
+    }
+
+    @objc private func projectFindSelectionAcrossEdit(_ note: Notification) {
+        guard let scope = findSelectionScope,
+              let storage = note.object as? NSTextStorage,
+              storage.editedMask.contains(.editedCharacters) else { return }
+        let changed = storage.editedRange
+        let delta = storage.changeInLength
+        let oldEnd = changed.upperBound - delta
+        if oldEnd <= scope.location {
+            setFindSelectionScope(NSRange(location: scope.location + delta, length: scope.length))
+        } else if changed.location >= scope.upperBound {
+            return
+        } else if changed.location >= scope.location, oldEnd <= scope.upperBound,
+                  scope.length + delta > 0 {
+            setFindSelectionScope(NSRange(location: scope.location, length: scope.length + delta))
+        } else {
+            // A transaction crossing an edge does not reveal which inserted
+            // text still belongs to the selection. Leave scoped search empty.
+            setFindSelectionScope(nil)
+        }
+    }
+
     func showFindBar(replace: Bool, queryAfterFocus: FindQuery? = nil) {
+        let previousBar = visibleFindBar
+        let selection = selectionForFind()
+        let scope = selection ?? (previousBar == nil ? nil : findSelectionScope)
+        let requestedQuery = queryAfterFocus ?? previousBar?.currentQuery ?? FindQuery()
         // Reopening while the previous pill is travelling owns the same
         // visual lane. Cancel the stale exit before installing the new bar;
         // otherwise its completion could retire the freshly reopened view.
@@ -2232,7 +2313,6 @@ final class DocumentWindowController: NSWindowController {
             if searchResults == nil { searchResults = retainedSiblingResults }
         }
 
-        let existingQuery = findBar?.currentQuery
         let bar: FindBarView
         if let findBar {
             bar = findBar
@@ -2276,28 +2356,31 @@ final class DocumentWindowController: NSWindowController {
         // Toggling Replace augments an existing search; clearing the query here
         // left stale highlights and a stale match count beside an empty field.
         // A newly summoned ordinary Find still starts clean.
-        let requestedQuery = queryAfterFocus ?? existingQuery ?? FindQuery()
-        bar.setQueryText(requestedQuery.text, notify: false)
-        if !requestedQuery.isEmpty {
-            runFind(requestedQuery)
-        }
+        setFindSelectionScope(scope)
+        bar.setQuery(requestedQuery, selectionScope: scope)
         bar.focusSearchField(selectAll: false)
+        bar.setQueryText(requestedQuery.text, notify: false)
+        let queryRevision = bar.queryRevision
+        runFind(requestedQuery.resolvingScope(scope), scrollToMatch: queryAfterFocus?.isEmpty == false)
         // AppKit may seed the field once more as first responder activation
-        // settles. Reassert the command's query on the next settled layout
-        // turn;
-        // otherwise ⌘F becomes "find the selection" again in a live window.
+        // settles. Reassert the field text only while this invocation still
+        // owns it, so an edit or a second Find command wins.
         DispatchQueue.main.async { [weak self, weak bar] in
-            guard let bar, bar.window != nil else { return }
+            guard let self, let bar, self.visibleFindBar === bar,
+                  bar.window != nil, bar.queryRevision == queryRevision else { return }
             bar.window?.layoutIfNeeded()
-            bar.setQueryText(requestedQuery.text, notify: false)
-            if let self, !requestedQuery.isEmpty, self.findBar === bar {
-                self.runFind(requestedQuery)
+            guard self.visibleFindBar === bar, bar.queryRevision == queryRevision else { return }
+            if bar.currentQuery.text != requestedQuery.text {
+                bar.setQueryText(requestedQuery.text, notify: false)
             }
         }
         refreshToolbarSelectionState()
     }
 
     func showFindInspector(replace: Bool) {
+        let selection = selectionForFind()
+        let transferredQuery = searchInspector == nil ? visibleFindBar?.currentQuery : nil
+        let previousScope = findSelectionScope
         let retainedSiblingResults = searchResults
         if searchInspector == nil, findBar != nil {
             dismissFindBar()
@@ -2316,6 +2399,11 @@ final class DocumentWindowController: NSWindowController {
             findBar = created.findBar
             inspector = created
         }
+        let scope = selection ?? (transferredQuery != nil ? previousScope : inspector.findBar.selectionScope)
+        setFindSelectionScope(scope)
+        if let transferredQuery {
+            inspector.findBar.setQuery(transferredQuery, selectionScope: scope)
+        }
         inspector.showsReplace = replace
         showInInspector(inspector, section: .search)
         inspector.findBar.focusSearchField()
@@ -2331,12 +2419,11 @@ final class DocumentWindowController: NSWindowController {
         exitingFindBar = leaving
         exitingSearchInspector = leavingInspector
 
-        // Clear the command-facing references now, but keep the actual view
-        // hierarchy, inspector shell, and match highlights alive until the
-        // last exit frame. This avoids the abrupt content teardown that used
-        // to expose the document underneath before the pill had left.
+        // Retire Find immediately while the pill and its inspector shell
+        // remain mounted for the exit animation.
         findBar = nil
         searchInspector = nil
+        suspendFindPresentation(leaving)
         leaving.prepareForLiquidExit()
 
         let finish = { [weak self, weak leaving, weak leavingInspector] in
@@ -2416,15 +2503,8 @@ final class DocumentWindowController: NSWindowController {
             if inspectorHost?.hasContent != true { closeInspector(restoringFocus: false) }
         }
         if exitingSearchInspector === inspector { exitingSearchInspector = nil }
-        // Keep ⌘G/Find Next's query in the session, but remove visible marks
-        // only after the pill and its inspector shell have fully left.
         if findBar == nil, searchInspector == nil {
             searchResults = nil
-            for pane in documentPanes {
-                pane.textView.searchHits = []
-                pane.textView.currentSearchHit = nil
-            }
-            refreshDensityBands()
         }
         exitingFindBar = nil
         refreshToolbarSelectionState()
@@ -2477,46 +2557,74 @@ final class DocumentWindowController: NSWindowController {
 
     var currentFindQuery: FindQuery { findSession.query }
 
-    func applyFindQuery(_ query: FindQuery) { runFind(query) }
+    func applyFindQuery(_ query: FindQuery) {
+        setFindSelectionScope(query.scope)
+        runFind(query)
+    }
 
-    func runFind(
-        _ query: FindQuery, scrollToMatch: Bool = true, highlightAll: Bool = true,
-        preservingCurrentMatch: Bool = false
-    ) {
-        findRefreshWorkItem?.cancel()
-        let source = containerTextView
+    private func updateFindSession(_ query: FindQuery, preservingCurrentMatch: Bool = false) {
         findSession.update(
-            query: query, in: markdownDocument.text, caret: source.topVisibleOffset,
+            query: query, in: markdownDocument.text, caret: containerTextView.topVisibleOffset,
             preservingCurrentMatch: preservingCurrentMatch
         )
-        // A hit inside a folded or elided range forces that range visible; the
-        // text view owns that rule (§14's four-way interaction).
+    }
+
+    private func presentFindResults(revealingMatches: Bool) {
         for pane in documentPanes {
-            if highlightAll { pane.textView.searchHits = findSession.matches }
+            pane.textView.setSearchHits(findSession.matches, revealingMatches: revealingMatches)
             pane.textView.currentSearchHit = findSession.currentMatch
         }
-        findBar?.statusText = findSession.statusText
-        findBar?.isQueryValid = FindEngine.isValid(query)
-        refreshSiblingSearch(for: query)
+        visibleFindBar?.statusText = findSession.statusText
+        visibleFindBar?.isQueryValid = FindEngine.isValid(currentFindQuery)
         refreshDensityBands()
+    }
+
+    private func clearFindHighlights() {
+        for pane in documentPanes {
+            pane.textView.searchHits = []
+            pane.textView.currentSearchHit = nil
+        }
+    }
+
+    private func suspendFindPresentation(_ bar: FindBarView) {
+        cancelFindWork()
+        // A typed query may still be debouncing when the bar is dismissed.
+        // Remember it for Find Next without painting it or moving the page.
+        updateFindSession(bar.currentQuery, preservingCurrentMatch: true)
+        clearFindHighlights()
+        refreshDensityBands()
+    }
+
+    func runFind(_ query: FindQuery, scrollToMatch: Bool = true) {
+        cancelFindWork()
+        updateFindSession(query, preservingCurrentMatch: !scrollToMatch)
+        if scrollToMatch || visibleFindBar != nil {
+            presentFindResults(revealingMatches: scrollToMatch)
+        }
+        refreshSiblingSearch(for: query)
         if scrollToMatch, let match = findSession.currentMatch {
+            let source = containerTextView
             source.scroll(toOffset: match.location, position: .center, animated: false)
             synchronizePanes(from: source)
         }
     }
 
     func advanceFind(forward: Bool) {
-        // With the bar closed, ⌘G still advances but first re-checks the query
-        // against the buffer so a stale match set cannot point at moved text.
-        // Only the current match is highlighted — a closed bar shows "here",
-        // not the full sweep it cleared on dismiss.
-        if findBar == nil, !findSession.query.isEmpty {
-            runFind(findSession.query, scrollToMatch: false, highlightAll: false, preservingCurrentMatch: true)
+        let query = visibleFindBar?.currentQuery ?? currentFindQuery.resolvingScope(findSelectionScope)
+        guard !query.isEmpty else { return }
+        let queryWasPending = findQueryWorkItem != nil
+        markdownDocument.ensureParsedCurrent()
+        cancelFindWork()
+        // Navigation always reads current source, even inside either debounce.
+        updateFindSession(query, preservingCurrentMatch: true)
+        if queryWasPending { refreshSiblingSearch(for: query) }
+        let match = findSession.advance(forward: forward)
+        if visibleFindBar != nil { presentFindResults(revealingMatches: true) }
+        else {
+            for pane in documentPanes { pane.textView.currentSearchHit = match }
         }
-        guard let match = findSession.advance(forward: forward) else { return }
+        guard let match else { return }
         let source = containerTextView
-        for pane in documentPanes { pane.textView.currentSearchHit = match }
-        findBar?.statusText = findSession.statusText
         recordJump(to: match.location, label: "Search hit")
         source.scroll(toOffset: match.location, position: .center, animated: true)
         synchronizePanes(from: source)
@@ -2630,9 +2738,8 @@ final class DocumentWindowController: NSWindowController {
             // the primary leaves the window with no text first responder, so
             // the next native key command appears to do nothing.
             let active = containerTextView
-            let activeTopOffset = active.topVisibleOffset
-            let activeViewportY = active.enclosingScrollView?.contentView.bounds.origin.y
-            synchronizePanes(from: active, selection: true, viewport: true)
+            let anchor = active.captureViewportAnchor()
+            synchronizePanes(from: active, selection: true)
             focusDimmingViews.removeAll { view in
                 if view.superview === splitContainer {
                     view.removeFromSuperview()
@@ -2657,15 +2764,7 @@ final class DocumentWindowController: NSWindowController {
             // Reflowing from half-width back to full-width changes physical Y
             // geometry. Restore by source anchor after that reflow, not only
             // while both panes still had their split widths.
-            primaryContainer.textView.scroll(
-                toOffset: activeTopOffset, position: .top, animated: false
-            )
-            if let activeViewportY,
-               let scrollView = primaryContainer.textView.enclosingScrollView {
-                let clip = scrollView.contentView
-                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: activeViewportY))
-                scrollView.reflectScrolledClipView(clip)
-            }
+            primaryContainer.textView.restoreReadingPosition(anchor)
             markdownDocument.state.splitViewEnabled = false
             window?.makeFirstResponder(primaryContainer.textView)
             return
@@ -2817,7 +2916,7 @@ final class DocumentWindowController: NSWindowController {
         discardChangesOnClose = false
         stopSpeaking()
         derivedUIRefreshWorkItem?.cancel()
-        findRefreshWorkItem?.cancel()
+        cancelFindWork()
         cancelSiblingSearch()
         autosaveWorkItem?.cancel()
         removeFocusDimmingViews(animated: false)
