@@ -594,8 +594,8 @@ extension DocumentWindowController: FindBarDelegate {
             in: markdownDocument.text, template: replacement,
             caret: containerTextView.sourceSelectedRange.location
         ) {
-            applyInPlaceDocumentEdits([edit], actionName: "Replace")
-            runFind(bar.currentQuery, scrollToMatch: false)
+            markdownDocument.apply([edit], actionName: "Replace")
+            runFind(bar.currentQuery)
             replaceResults(L10n.tr("Replaced 1"))
         } else {
             // Nothing to replace (empty bar). Surface that rather than silently

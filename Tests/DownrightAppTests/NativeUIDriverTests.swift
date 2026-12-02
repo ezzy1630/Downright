@@ -279,7 +279,7 @@ struct NativeUIDriverTests {
             defer { document.onReparse = originalReparse }
             var scrolled: Result<MarkdownTextView.ViewportAnchor, Error>?
 
-            func wheelFromCurrentPosition() throws -> MarkdownTextView.ViewportAnchor {
+            @MainActor func wheelFromCurrentPosition() throws -> MarkdownTextView.ViewportAnchor {
                 let before = clip.bounds.minY
                 let trace = try ui.scroll(lines: 14)
                 try #require(clip.bounds.minY > before, "The wheel must move before the queued work runs. \(trace)")

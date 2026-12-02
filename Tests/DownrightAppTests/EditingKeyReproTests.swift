@@ -765,6 +765,29 @@ struct EditingKeyReproTests {
         #expect(abs(primary.captureViewportAnchor(at: splitAnchor.offset).gap - splitAnchor.gap) < 1)
     }
 
+    @Test("an external Unicode normalization preserves subsequent source positions")
+    func normalizedExternalTextProjectsLaterSelection() {
+        let before = "caf\u{e9}\nreader"
+        let after = "cafe\u{301}\nreader"
+        let positions = ExternalTextPositions(
+            before: before as NSString, after: after as NSString,
+            hunks: TextDiff.hunks(old: before, new: after)
+        )
+        #expect(positions.range((before as NSString).range(of: "reader")) == (after as NSString).range(of: "reader"))
+    }
+
+    @Test("deleting a repeated line leaves its caret at the edit")
+    func deletingOneOfTwoIdenticalLinesKeepsTheCaretLocal() {
+        let before = "Start\nRemoved section\n---\nKeep this paragraph.\n---\nEnd\n"
+        let after = "Start\nKeep this paragraph.\n---\nEnd\n"
+        let positions = ExternalTextPositions(
+            before: before as NSString, after: after as NSString,
+            hunks: TextDiff.hunks(old: before, new: after)
+        )
+        let caret = (before as NSString).range(of: "---").location + 1
+        #expect(positions.offset(caret) == (after as NSString).range(of: "Keep").location)
+    }
+
     @Test("external insertion preserves each pane's selected occurrence and caret")
     func externalInsertionPreservesBothPanes() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ReloadPanes-\(UUID()).md")
