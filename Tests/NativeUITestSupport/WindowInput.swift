@@ -167,7 +167,7 @@ public final class WindowInput {
     }
 
     @discardableResult
-    public func scroll(deltaY: Int32, at point: NSPoint) throws -> NSEvent {
+    public func scroll(deltaY: Int32, at point: NSPoint, phase: CGScrollPhase? = nil) throws -> NSEvent {
         guard let event = CGEvent(
             scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .pixel, wheelCount: 1,
             wheel1: deltaY, wheel2: 0, wheel3: 0
@@ -177,6 +177,10 @@ public final class WindowInput {
         // point there because NSWindow consumes it as locationInWindow.
         event.location = CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
         event.flags = []
+        if let phase {
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        }
         guard let wheel = NSEvent(cgEvent: event) else { throw Failure("Could not bridge the scroll event") }
         window.sendEvent(wheel)
         return wheel

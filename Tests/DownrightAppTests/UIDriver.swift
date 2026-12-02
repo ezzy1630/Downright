@@ -162,7 +162,7 @@ final class UIDriver {
     func hover(onText text: String) throws { try input.move(to: point(onText: text)) }
 
     @discardableResult
-    func scroll(lines: Int32) throws -> String {
+    func scroll(lines: Int32, trackpad: Bool = false) throws -> String {
         let visible = textView.visibleRect
         let delta = -CGFloat(lines) * textView.styleSheet.lineHeight
         guard let pixels = Int32(exactly: delta.rounded()) else {
@@ -186,7 +186,9 @@ final class UIDriver {
             try input.observeDelivery(to: textView, selector: selector, receive: { wheel in
                 route.append("MarkdownTextView at \(wheel.locationInWindow)")
             }) {
-                event = try input.scroll(deltaY: pixels, at: point)
+                if trackpad { _ = try input.scroll(deltaY: 0, at: point, phase: .began) }
+                event = try input.scroll(deltaY: pixels, at: point, phase: trackpad ? .changed : nil)
+                if trackpad { _ = try input.scroll(deltaY: 0, at: point, phase: .ended) }
             }
         }
         let wheel = try #require(event)

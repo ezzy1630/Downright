@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 import ImageIO
+import MarkdownCore
 import UniformTypeIdentifiers
 
 /// Acceptance coverage for the surface that SwiftPM's AppKit test runner
@@ -469,6 +470,48 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture), original)
     }
 
+    func testEditTableSourceSelectsTheOriginalTable() throws {
+        try assertEditTableSource(discardDraft: false)
+    }
+
+    func testEditTableSourceConfirmsDiscardingADraft() throws {
+        try assertEditTableSource(discardDraft: true)
+    }
+
+    private func assertEditTableSource(discardDraft: Bool) throws {
+        let text = "| Name | Count |\n| :--- | ---: |\n| Ada | 3 |\n\nKeep this paragraph.\n"
+        let table = try XCTUnwrap(MarkdownParser.parse(text).root.children.first)
+        try Data(text.utf8).write(to: fixture)
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.textViews["Document editor"].waitForExistence(timeout: 15))
+        app.menuBars.menuBarItems["Document"].click()
+        app.menuItems["Edit Table…"].click()
+        let source = app.buttons["Edit table source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        if discardDraft { app.buttons["Add Row"].click() }
+        source.click()
+        if discardDraft {
+            let discard = app.buttons["Discard Changes"].firstMatch
+            XCTAssertTrue(discard.waitForExistence(timeout: 5))
+            discard.click()
+        }
+        XCTAssertTrue(source.waitForNonExistence(timeout: 10))
+        let editor = window.textViews["Markdown source editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, text)
+        XCTAssertEqual(try Data(contentsOf: fixture), Data(text.utf8))
+        app.menuBars.menuBarItems["Edit"].click()
+        let undo = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Undo")).firstMatch
+        XCTAssertTrue(undo.exists)
+        XCTAssertFalse(undo.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeText("replacement")
+        XCTAssertEqual(editor.value as? String,
+                       (text as NSString).replacingCharacters(in: table.range, with: "replacement"))
+    }
+
     func testMatchingExternalSaveMakesUndoPromptToSaveOnClose() throws {
         let original = "Original paragraph.\n"
         try Data(original.utf8).write(to: fixture, options: .atomic)
@@ -495,7 +538,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         editor.typeKey("z", modifierFlags: .command)
         XCTAssertEqual(editor.value as? String, original)
         app.typeKey("w", modifierFlags: .command)
-        let save = app.buttons["Save"]
+        let save = app.dialogs.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10), "Undo restored text that now differs from disk")
         save.click()
         XCTAssertTrue(app.windows["Downright"].waitForExistence(timeout: 10))
@@ -557,11 +600,10 @@ final class DownrightActivatedAppTests: XCTestCase {
 
         let pane = window.scrollViews.firstMatch
         func typeAtTopOfDocument(_ text: String) throws {
-            pane.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).click()
-            app.typeKey(.home, modifierFlags: .command)
+            app.menuBars.menuBarItems["Navigate"].click()
+            app.menuItems["Top of Document"].click()
             _ = try waitForScrollPosition(in: window) { $0 < 0.2 }
-            // Click the now-visible page so typing edits the nearby text even
-            // if the keyboard gesture moved the viewport without the caret.
+            // Place the caret in the visible paragraph before typing.
             pane.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).click()
             app.typeText(text)
             XCTAssertTrue((editor.value as? String)?.contains(text) == true)

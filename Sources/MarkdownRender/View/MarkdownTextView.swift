@@ -3699,10 +3699,15 @@ public final class MarkdownTextView: NSTextView {
         if markdownDelegate?.markdownTextView(self, shouldClaimScrollGesture: event) == true {
             return
         }
+        if event.scrollingDeltaY != 0 { discardEditScrollTarget() }
         super.scrollWheel(with: event)
     }
 
     @objc private func userDidScroll(_ notification: Notification) {
+        discardEditScrollTarget()
+    }
+
+    private func discardEditScrollTarget() {
         mouseSelectionPresentation = nil
         interruptAnimatedScroll()
         // Parsing and resizing still have to finish. Their previous targets

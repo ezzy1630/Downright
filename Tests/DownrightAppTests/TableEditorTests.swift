@@ -118,38 +118,6 @@ struct TableEditorTests {
         #expect(controller.markdownDocument.text == source.replacingOccurrences(of: "Ada", with: "Ada Lovelace"))
     }
 
-    @Test
-    func editSourceRevealsOriginalTableWithoutWriting() throws {
-        let controller = makeController()
-        defer { controller.close() }
-        let editor = try openTable(in: controller)
-        try sheetButton(L10n.tr("Edit Source"), in: editor).performClick(nil)
-
-        #expect(controller.tableEditorWindow == nil)
-        #expect(controller.markdownDocument.text == source)
-        #expect(!controller.markdownDocument.undoManager.canUndo)
-        #expect(controller.containerTextView.sourceSelectedRanges == [editor.sourceRangeForTesting])
-    }
-
-    @Test
-    func editSourceConfirmsDiscardBeforeRevealingTheOriginalTable() async throws {
-        let controller = makeController()
-        defer { controller.close() }
-        let editor = try openTable(in: controller)
-        editor.apply(operation: .setCell(row: 1, column: 0, text: "Ada Lovelace"))
-        try sheetButton(L10n.tr("Edit Source"), in: editor).performClick(nil)
-
-        let tableWindow = try #require(controller.tableEditorWindow)
-        let confirmation = try #require(tableWindow.attachedSheet)
-        #expect(controller.markdownDocument.text == source)
-        tableWindow.endSheet(confirmation, returnCode: .alertSecondButtonReturn)
-
-        guard await waitForAppKitState("table editor dismissal", { controller.tableEditorWindow == nil }) else { return }
-        #expect(controller.markdownDocument.text == source)
-        #expect(!controller.markdownDocument.undoManager.canUndo)
-        #expect(controller.containerTextView.sourceSelectedRanges == [editor.sourceRangeForTesting])
-    }
-
     private func makeController() -> DocumentWindowController {
         let controller = DocumentWindowController()
         controller.markdownDocument.adopt(text: source, displayURL: nil)
