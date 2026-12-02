@@ -257,6 +257,76 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func hidingSearchKeepsThePendingQueryForFindNextWithoutRestoringHighlights() async throws {
+        let fixture = try Fixture(files: [
+            "CURRENT.md": "old new\n\n- [ ] A task\n",
+        ])
+        defer { fixture.remove() }
+        let controller = try fixture.openController()
+        defer { controller.close() }
+        controller.showSiblingSearch()
+        let bar = try #require(controller.findBar)
+        let view = controller.primaryContainer.textView
+        bar.setQueryText("old")
+        #expect(await eventually { view.searchHits.count == 1 })
+
+        bar.setQueryText("new")
+        controller.toggleTaskPanel()
+        #expect(controller.inspectorHost?.selectedSection == .tasks)
+        #expect(view.searchHits.isEmpty)
+        defer { controller.markdownDocument.discardUnsavedChanges() }
+        #expect(controller.markdownDocument.replace(
+            NSRange(location: 0, length: 0), with: "start ", actionName: "Insert prefix"
+        ))
+        controller.markdownDocument.ensureParsedCurrent()
+        controller.advanceFind(forward: true)
+        #expect(view.currentSearchHit == NSRange(location: 10, length: 3))
+        #expect(view.searchHits.isEmpty)
+
+        controller.showSiblingSearch()
+        #expect(controller.findBar === bar)
+        #expect(await eventually { view.searchHits == [NSRange(location: 10, length: 3)] })
+        controller.closeInspector(restoringFocus: false)
+        #expect(view.searchHits.isEmpty)
+        #expect(view.currentSearchHit == nil)
+    }
+
+    @Test
+    func aVisibleInspectorKeepsItsQueryButLosesItsSelectionOnADocumentHop() async throws {
+        let fixture = try Fixture(files: [
+            "CURRENT.md": "new outside\n\nold new selected\n",
+            "OTHER.md": "new outside\n\nold new in another file\n",
+        ])
+        defer { fixture.remove() }
+        let controller = try fixture.openController()
+        defer { controller.close() }
+        let selection = (controller.markdownDocument.text as NSString).range(of: "old new selected")
+        controller.primaryContainer.textView.setSourceSelectedRanges([selection])
+        controller.showSiblingSearch()
+        let bar = try #require(controller.findBar)
+        let menu = bar.makeOptionsMenuForTesting()
+        let option = try #require(menu.item(withTitle: "In Selection"))
+        #expect(option.isEnabled)
+        let action = try #require(option.action)
+        #expect(NSApp.sendAction(action, to: option.target, from: option))
+        #expect(bar.currentQuery.scope == selection)
+        bar.setQueryText("old")
+        #expect(await eventually { controller.findSession.count == 1 })
+
+        bar.setQueryText("new")
+        #expect(controller.openInPlace(fixture.url(named: "OTHER.md")) === controller)
+        #expect(controller.findBar === bar)
+        #expect(controller.currentFindQuery.text == "new")
+        #expect(bar.currentQuery.scope == FindQuery.unavailableScope)
+        #expect(controller.primaryContainer.textView.searchHits.isEmpty)
+        let results = try #require(controller.searchResults)
+        #expect(await eventually {
+            results.query == "new" && !results.isSearching && !results.hits.isEmpty
+        })
+        #expect(controller.markdownDocument.text == "new outside\n\nold new in another file\n")
+    }
+
+    @Test
     func removingContextReactivatesTheRetainedSearch() async throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n",

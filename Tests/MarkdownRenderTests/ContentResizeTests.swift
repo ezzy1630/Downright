@@ -691,6 +691,27 @@ struct ContentResizeTests {
         #expect(abs(clip.bounds.minY) < 0.5)
     }
 
+    @Test("a deferred chrome repair respects later navigation in the same document")
+    func navigationSupersedesQueuedChromeRepair() async throws {
+        let text = (0..<100).map { "Paragraph \($0)." }.joined(separator: "\n\n")
+        let container = MarkdownContainerView(storage: NSTextStorage(string: text))
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        let clip = container.scrollView.contentView
+        view.scroll(toOffset: (text as NSString).range(of: "Paragraph 50.").location,
+                    position: .center, animated: false)
+        try #require(clip.bounds.minY > clip.bounds.height)
+        let repair = view.makeViewportRepair()
+        repair()
+        view.scroll(toOffset: 0, position: .top, animated: false)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(abs(clip.bounds.minY) < 0.5)
+    }
+
     @Test("already-visible navigation keeps the queued camera repair")
     func visibleNavigationPreservesQueuedRepair() async throws {
         let text = (0..<100).map { "Paragraph \($0) keeps the document tall." }.joined(separator: "\n\n")

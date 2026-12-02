@@ -272,7 +272,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         // it.  Change marks shift here so they keep pointing at the same text.
         markdownDocument.changes.adjust(forEditIn: range, delta: delta)
         markdownDocument.noteSourceEdit(view.lastMutationProvenance)
-        scheduleFindRefresh()
     }
 
     // MARK: Context menus (§7.1)
@@ -576,26 +575,27 @@ extension DocumentWindowController: BreadcrumbDelegate {
 }
 
 extension DocumentWindowController: FindBarDelegate {
-    func findBar(_ bar: FindBarView, didChange query: FindQuery) { scheduleFindQuery(query) }
+    func findBar(_ bar: FindBarView, didChange query: FindQuery) { scheduleFindQuery(query, from: bar) }
 
     func findBar(_ bar: FindBarView, didRequestAdvance forward: Bool) {
-        flushFindQueryIfNeeded(bar.currentQuery)
+        guard visibleFindBar === bar else { return }
         advanceFind(forward: forward)
     }
 
     func findBar(_ bar: FindBarView, didRequestReplace replacement: String, all: Bool) {
+        guard visibleFindBar === bar else { return }
         flushFindQueryIfNeeded(bar.currentQuery)
         if all {
             let edits = FindEngine.replaceAllEdits(in: markdownDocument.text, query: currentFindQuery, template: replacement)
             markdownDocument.apply(edits, actionName: "Replace All")
-            runFind(currentFindQuery)
+            runFind(bar.currentQuery, scrollToMatch: false)
             replaceResults(L10n.tr("Replaced %lld", edits.count))
         } else if let edit = findSession.replacementEdit(
             in: markdownDocument.text, template: replacement,
             caret: containerTextView.sourceSelectedRange.location
         ) {
-            applyInPlaceDocumentEdits([edit], actionName: "Replace")
-            runFind(currentFindQuery)
+            markdownDocument.apply([edit], actionName: "Replace")
+            runFind(bar.currentQuery)
             replaceResults(L10n.tr("Replaced 1"))
         } else {
             // Nothing to replace (empty bar). Surface that rather than silently
@@ -604,7 +604,10 @@ extension DocumentWindowController: FindBarDelegate {
         }
     }
 
-    func findBarDidRequestClose(_ bar: FindBarView) { dismissFindBar() }
+    func findBarDidRequestClose(_ bar: FindBarView) {
+        guard visibleFindBar === bar else { return }
+        dismissFindBar()
+    }
 
     /// A button or Return must act on the text the reader can see, even when
     /// it lands inside the find-as-you-type debounce window.
@@ -639,8 +642,7 @@ extension DocumentWindowController: ConflictBarDelegate {
     }
 
     func conflictBarDidRequestTakeTheirs(_ bar: ConflictBarView) {
-        guard let conflict = pendingConflict else { return }
-        markdownDocument.resolveConflictTakingTheirs(conflict)
+        guard let conflict = pendingConflict, markdownDocument.resolveConflictTakingTheirs(conflict) else { return }
         dismissConflictBar()
     }
 
@@ -662,15 +664,25 @@ extension DocumentWindowController: ChangeSummaryBarDelegate {
 
 extension DocumentWindowController: TidySheetDelegate {
     func tidySheet(_ sheet: TidySheetView, didApply edits: [TextEdit]) {
+        guard tidySheetWindow?.contentView === sheet else { return }
+        markdownDocument.ensureParsedCurrent()
+        guard sheet.sourceRevision == markdownDocument.revision else {
+            let parsed = markdownDocument.parsed
+            sheet.updatePreview(document: parsed, revision: markdownDocument.revision, edits: TidyDocument.plan(parsed))
+            return
+        }
         markdownDocument.apply(edits, actionName: "Tidy Document")
         closeTidySheet()
     }
 
-    func tidySheetDidCancel(_ sheet: TidySheetView) { closeTidySheet() }
+    func tidySheetDidCancel(_ sheet: TidySheetView) {
+        guard tidySheetWindow?.contentView === sheet else { return }
+        closeTidySheet()
+    }
 
     private func closeTidySheet() {
         guard let sheetWindow = tidySheetWindow else { return }
-        window?.endSheet(sheetWindow)
+        sheetWindow.sheetParent?.endSheet(sheetWindow)
         tidySheetWindow = nil
     }
 }

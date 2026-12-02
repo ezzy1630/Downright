@@ -1,7 +1,9 @@
 import AppKit
 import XCTest
 import ImageIO
+import MarkdownCore
 import UniformTypeIdentifiers
+import Vision
 
 /// Acceptance coverage for the surface that SwiftPM's AppKit test runner
 /// cannot provide: an actual Downright.app with a running display cycle.
@@ -469,6 +471,123 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture), original)
     }
 
+    func testTidyRefreshesThePreviewBeforeApplyingAnExternalRevision() throws {
+        let original = "Tidy this line. \n"
+        let incoming = "External preface.\n" + original
+        try Data(original.utf8).write(to: fixture)
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        let source = app.radioButtons["Source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.click()
+        let editor = window.textViews["Markdown source editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        app.menuBars.menuBarItems["Document"].click()
+        app.menuItems["Tidy Document…"].click()
+        let apply = window.sheets.buttons["Apply 1 Change"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 5))
+        try Data(incoming.utf8).write(to: fixture, options: .atomic)
+        let reloaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            editor.value as? String == incoming
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reloaded], timeout: 10), .completed)
+        apply.click()
+        let refreshed = window.sheets.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@", "Review the updated preview"
+        )).firstMatch
+        XCTAssertTrue(refreshed.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, incoming)
+        apply.click()
+        XCTAssertTrue(apply.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, "External preface.\nTidy this line.\n")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(editor.value as? String, incoming)
+    }
+
+    func testEditTableSourceSelectsTheOriginalTable() throws {
+        try assertEditTableSource(discardDraft: false)
+    }
+
+    func testEditTableSourceConfirmsDiscardingADraft() throws {
+        try assertEditTableSource(discardDraft: true)
+    }
+
+    private func assertEditTableSource(discardDraft: Bool) throws {
+        let text = "| Name | Count |\n| :--- | ---: |\n| Ada | 3 |\n\nKeep this paragraph.\n"
+        let table = try XCTUnwrap(MarkdownParser.parse(text).root.children.first)
+        try Data(text.utf8).write(to: fixture)
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.textViews["Document editor"].waitForExistence(timeout: 15))
+        app.menuBars.menuBarItems["Document"].click()
+        app.menuItems["Edit Table…"].click()
+        let source = app.buttons["Edit table source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        if discardDraft { app.buttons["Add Row"].click() }
+        source.click()
+        if discardDraft {
+            let discard = window.sheets["alert"].buttons["Discard Changes"]
+            XCTAssertTrue(discard.waitForExistence(timeout: 5))
+            discard.click()
+        }
+        XCTAssertTrue(source.waitForNonExistence(timeout: 10))
+        let editor = window.textViews["Markdown source editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, text)
+        XCTAssertEqual(try Data(contentsOf: fixture), Data(text.utf8))
+        app.menuBars.menuBarItems["Edit"].click()
+        let undo = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Undo")).firstMatch
+        XCTAssertTrue(undo.exists)
+        XCTAssertFalse(undo.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeText("replacement")
+        XCTAssertEqual(editor.value as? String,
+                       (text as NSString).replacingCharacters(in: table.range, with: "replacement"))
+    }
+
+    func testMatchingExternalSaveMakesUndoPromptToSaveOnClose() throws {
+        let original = "Original paragraph.\n"
+        try Data(original.utf8).write(to: fixture, options: .atomic)
+        app.launch()
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+
+        let source = app.radioButtons["Source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.click()
+        let editor = app.windows.firstMatch.textViews["Markdown source editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.click()
+        editor.typeText("!")
+        let edited = try XCTUnwrap(editor.value as? String)
+        XCTAssertNotEqual(edited, original)
+
+        try Data("A different external version.\n".utf8).write(to: fixture, options: .atomic)
+        let keepMine = app.buttons["Keep Mine"]
+        XCTAssertTrue(keepMine.waitForExistence(timeout: 10))
+        try Data(edited.utf8).write(to: fixture, options: .atomic)
+        XCTAssertTrue(keepMine.waitForNonExistence(timeout: 10), "The matching version should resolve the conflict")
+
+        editor.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(editor.value as? String, original)
+        app.typeKey("w", modifierFlags: .command)
+        let save = app.dialogs.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10), "Undo restored text that now differs from disk")
+        save.click()
+        XCTAssertTrue(app.windows["Downright"].waitForExistence(timeout: 10))
+        XCTAssertEqual(try Data(contentsOf: fixture), Data(original.utf8))
+
+        app.terminate()
+        app.launch()
+        app.activate()
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.click()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, original)
+    }
+
     func testActivatedBundleRendersAndKeepsSourceEditingLive() throws {
         app.launch()
         app.activate()
@@ -495,6 +614,98 @@ final class DownrightActivatedAppTests: XCTestCase {
 
         XCTAssertTrue(rendered.isSelected || rendered.value as? String == "Selected")
         add(XCTAttachment(screenshot: window.screenshot()))
+    }
+
+    func testTypingAwayFromAFindResultKeepsTheViewportWithFindOpenAndClosed() throws {
+        let paragraphs = (1...100).map { "Paragraph \($0) is ordinary document text." }
+        let text = (["# Find viewport"] + paragraphs + ["The blue lighthouse is here."]).joined(separator: "\n\n")
+        try Data(text.utf8).write(to: fixture)
+        app.launch()
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+        let window = app.windows.firstMatch
+        let editor = window.textViews["Document editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+
+        app.typeKey("f", modifierFlags: .command)
+        let closeFind = window.buttons["Close find bar"]
+        XCTAssertTrue(closeFind.waitForExistence(timeout: 10))
+        app.typeText("lighthouse")
+        _ = try waitForScrollPosition(in: window) { $0 > 0.8 }
+
+        let pane = window.scrollViews.firstMatch
+        func typeAtTopOfDocument(_ text: String) throws {
+            app.menuBars.menuBarItems["Navigate"].click()
+            app.menuItems["Top of Document"].click()
+            _ = try waitForScrollPosition(in: window) { $0 < 0.2 }
+            // Place the caret in the visible paragraph before typing.
+            pane.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).click()
+            app.typeText(text)
+            XCTAssertTrue((editor.value as? String)?.contains(text) == true)
+            let jump = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let scroller = pane.scrollBars.firstMatch
+                guard scroller.exists, let position = self.scrollFraction(scroller.value) else { return false }
+                return position >= 0.2
+            }, object: nil)
+            jump.isInverted = true
+            XCTAssertEqual(XCTWaiter.wait(for: [jump], timeout: 1), .completed,
+                           "Typing returned the viewport to the distant Find result")
+        }
+
+        try typeAtTopOfDocument("openedmarker")
+        closeFind.click()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !closeFind.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        try typeAtTopOfDocument("closedmarker")
+
+        app.typeKey("g", modifierFlags: .command)
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            guard let image = NSBitmapImageRep(data: pane.screenshot().pngRepresentation)?.cgImage else { return false }
+            let handler = VNImageRequestHandler(cgImage: image, options: [:])
+            guard (try? handler.perform([request])) != nil else { return false }
+            return request.results?.contains {
+                $0.topCandidates(1).first?.string.localizedCaseInsensitiveContains("lighthouse") == true
+            } == true
+        }, object: nil)
+        let arrived = XCTWaiter.wait(for: [visible], timeout: 10)
+        add(XCTAttachment(screenshot: pane.screenshot()))
+        XCTAssertEqual(arrived, .completed, "Find Next did not bring the matching sentence into the visible editor")
+    }
+
+    func testWheelAfterTypingMovesTheForegroundEditorAndKeepsItsDestination() throws {
+        let paragraphs = (1...100).map { "Paragraph \($0) is ordinary document text." }
+        try Data(paragraphs.joined(separator: "\n\n").utf8).write(to: fixture)
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        let editor = window.textViews["Document editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        let pane = window.scrollViews.firstMatch
+        let point = pane.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+        let start = try waitForScrollPosition(in: window) { $0 < 0.02 }
+        point.click()
+        app.typeText("firstmarker")
+        point.scroll(byDeltaX: 0, deltaY: -440)
+        _ = try waitForScrollPosition(in: window) { $0 > start + 0.03 }
+        let scroller = pane.scrollBars.firstMatch
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.scrollFraction(scroller.value).map { $0 <= start + 0.01 } ?? false
+        }, object: nil)
+        returned.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 1), .completed)
+        point.click()
+        app.typeText("secondmarker")
+        let source = try XCTUnwrap(editor.value as? String)
+        let lines = source.components(separatedBy: "\n\n")
+        let first = try XCTUnwrap(lines.firstIndex { $0.contains("firstmarker") })
+        let second = try XCTUnwrap(lines.firstIndex { $0.contains("secondmarker") })
+        XCTAssertGreaterThan(second, first)
+        XCTAssertEqual(source.replacingOccurrences(of: "firstmarker", with: "").replacingOccurrences(of: "secondmarker", with: ""),
+                       paragraphs.joined(separator: "\n\n"))
     }
 
     func testNewDocumentCanBeNamedAfterChangingDirectory() throws {
@@ -958,16 +1169,7 @@ final class DownrightActivatedAppTests: XCTestCase {
             guard scroller.exists else { return false }
             let raw = scroller.value
             lastValue = String(describing: raw)
-            let value: Double?
-            if let number = raw as? NSNumber {
-                value = number.doubleValue
-            } else if let text = raw as? String {
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                value = trimmed.hasSuffix("%")
-                    ? Double(trimmed.dropLast()).map { $0 / 100 }
-                    : Double(trimmed)
-            } else { value = nil }
-            guard let value, value.isFinite, (0...1).contains(value), predicate(value) else { return false }
+            guard let value = self.scrollFraction(raw), predicate(value) else { return false }
             position = value
             return true
         }, object: nil)
@@ -981,6 +1183,20 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertEqual(result, .completed,
                        "Expected native document scroll position. Last value: \(lastValue). \(window.debugDescription)")
         return try XCTUnwrap(position)
+    }
+
+    private func scrollFraction(_ value: Any?) -> Double? {
+        let fraction: Double?
+        if let number = value as? NSNumber {
+            fraction = number.doubleValue
+        } else if let text = value as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            fraction = trimmed.hasSuffix("%")
+                ? Double(trimmed.dropLast()).map { $0 / 100 }
+                : Double(trimmed)
+        } else { fraction = nil }
+        guard let fraction, fraction.isFinite, (0...1).contains(fraction) else { return nil }
+        return fraction
     }
 
     private func waitForFile(_ url: URL, timeout: TimeInterval) -> Bool {

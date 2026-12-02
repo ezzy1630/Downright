@@ -72,10 +72,18 @@ public final class WindowInput {
         }
     }
 
-    public func click(at point: NSPoint, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
+    public func click(
+        at point: NSPoint, count: Int = 1, modifiers: NSEvent.ModifierFlags = [],
+        didClick: (Int) -> Void = { _ in }
+    ) throws {
         guard count > 0 else { throw Failure("A click count must be positive") }
+        // The sequence is one batch of input. Time spent in AppKit's first
+        // tracking loop must not turn its later clicks into slow clicks.
+        let timestamp = ProcessInfo.processInfo.systemUptime - Double(count - 1) * 0.01
         for clickCount in 1...count {
-            try gesture(from: point, to: point, clickCount: clickCount, modifiers: modifiers)
+            try gesture(from: point, to: point, clickCount: clickCount, modifiers: modifiers,
+                        timestamp: timestamp + Double(clickCount - 1) * 0.01)
+            didClick(clickCount)
         }
     }
 
@@ -84,17 +92,20 @@ public final class WindowInput {
     }
 
     public func doubleClickAndDrag(from start: NSPoint, to end: NSPoint) throws {
-        try gesture(from: start, to: start, clickCount: 1, modifiers: [])
-        try gesture(from: start, to: end, clickCount: 2, modifiers: [])
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        try gesture(from: start, to: start, clickCount: 1, modifiers: [], timestamp: timestamp - 0.01)
+        try gesture(from: start, to: end, clickCount: 2, modifiers: [], timestamp: timestamp)
     }
 
     private func gesture(
-        from start: NSPoint, to end: NSPoint, clickCount: Int, modifiers: NSEvent.ModifierFlags
+        from start: NSPoint, to end: NSPoint, clickCount: Int, modifiers: NSEvent.ModifierFlags,
+        timestamp: TimeInterval? = nil
     ) throws {
         eventNumber += 1
-        let down = try mouse(.leftMouseDown, at: start, count: clickCount, modifiers: modifiers)
-        let up = try mouse(.leftMouseUp, at: end, count: clickCount, modifiers: modifiers)
-        let drag = start == end ? nil : try mouse(.leftMouseDragged, at: end, count: clickCount, modifiers: modifiers)
+        let down = try mouse(.leftMouseDown, at: start, count: clickCount, modifiers: modifiers, timestamp: timestamp)
+        let up = try mouse(.leftMouseUp, at: end, count: clickCount, modifiers: modifiers, timestamp: timestamp)
+        let drag = start == end ? nil : try mouse(
+            .leftMouseDragged, at: end, count: clickCount, modifiers: modifiers, timestamp: timestamp)
         // The real NSTextView tracking loop consumes drag/up while
         // processing the initial down. Give those events to this window only.
         DRSendWindowMouseGesture(window, down, [drag, up].compactMap { $0 })
@@ -143,18 +154,20 @@ public final class WindowInput {
     }
 
     private func mouse(
-        _ type: NSEvent.EventType, at point: NSPoint, count: Int, modifiers: NSEvent.ModifierFlags
+        _ type: NSEvent.EventType, at point: NSPoint, count: Int, modifiers: NSEvent.ModifierFlags,
+        timestamp: TimeInterval? = nil
     ) throws -> NSEvent {
         guard let event = NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: modifiers,
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            timestamp: timestamp ?? ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: eventNumber, clickCount: count,
             pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0
         ) else { throw Failure("Could not construct \(type) at \(point)") }
         return event
     }
 
-    public func scroll(deltaY: Int32, at point: NSPoint) throws {
+    @discardableResult
+    public func scroll(deltaY: Int32, at point: NSPoint, phase: CGScrollPhase? = nil) throws -> NSEvent {
         guard let event = CGEvent(
             scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .pixel, wheelCount: 1,
             wheel1: deltaY, wheel2: 0, wheel3: 0
@@ -164,8 +177,25 @@ public final class WindowInput {
         // point there because NSWindow consumes it as locationInWindow.
         event.location = CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
         event.flags = []
+        if let phase {
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        }
         guard let wheel = NSEvent(cgEvent: event) else { throw Failure("Could not bridge the scroll event") }
         window.sendEvent(wheel)
+        return wheel
+    }
+
+    public func observeDelivery(
+        to responder: NSResponder, selector: Selector,
+        receive: @escaping (NSEvent) -> Void, during run: () throws -> Void
+    ) throws {
+        var failure: Error?
+        DRObserveResponderEvent(responder, selector, receive) {
+            do { try run() } catch { failure = error }
+        }
+        // Keep the error on the Swift side of the Objective-C dispatch scope.
+        if let failure { throw failure }
     }
 
     public func wait(

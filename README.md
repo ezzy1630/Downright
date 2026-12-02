@@ -146,6 +146,8 @@ If another app or coding agent rewrites an open file, Downright can show the
 change in place, preserve dirty local edits, and let you review word-level
 differences. **Keep Mine** saves your current text over the external version
 shown in the conflict. A newer external edit prompts you to review it first.
+If Downright can’t load an external change, it keeps your open text and shows
+a warning in the title bar until it can read the file again.
 
 ## Reading and window preferences
 
