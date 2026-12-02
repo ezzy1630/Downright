@@ -12,6 +12,8 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.0.30] - 2026-12-02
+
 ### Fixed
 
 - Typing with Find open updates the matches in place. After you close Find, ⌘G still takes you to the next match.
