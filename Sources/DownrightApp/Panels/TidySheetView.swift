@@ -17,6 +17,7 @@ protocol TidySheetDelegate: AnyObject {
 /// that a chore instead of two clicks.
 final class TidySheetView: NSView {
     weak var delegate: TidySheetDelegate?
+    private(set) var sourceRevision: MarkdownParseRevision
 
     var styleSheet: StyleSheet {
         didSet {
@@ -26,12 +27,8 @@ final class TidySheetView: NSView {
     }
 
     /// Each edit with the before/after text to show.
-    var proposals: [(edit: TextEdit, before: String, after: String)] = [] {
-        didSet {
-            accepted = Set(proposals.map(\.edit.id))
-            reload()
-        }
-    }
+    private var proposals: [(edit: TextEdit, before: String, after: String)] = []
+    private var previewWasRefreshed = false
 
     // MARK: - Views
 
@@ -63,11 +60,8 @@ final class TidySheetView: NSView {
 
     // MARK: - Init
 
-    /// Hosts build panels before they have a theme in hand and assign
-    /// `styleSheet` immediately afterwards.
-    convenience init() { self.init(styleSheet: .current) }
-
-    init(styleSheet: StyleSheet) {
+    init(document: ParsedDocument, revision: MarkdownParseRevision, edits: [TextEdit], styleSheet: StyleSheet) {
+        self.sourceRevision = revision
         self.styleSheet = styleSheet
         self.backdrop = PanelBackdrop(styleSheet: styleSheet, material: .windowBackground)
         super.init(frame: NSRect(x: 0, y: 0, width: 620, height: 460))
@@ -78,12 +72,22 @@ final class TidySheetView: NSView {
         buildFooter()
         buildTable()
         applyStyle()
+        updatePreview(document: document, revision: revision, edits: edits)
 
         setAccessibilityRole(.group)
         setAccessibilityLabel(L10n.tr("Tidy Document changes"))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func updatePreview(document: ParsedDocument, revision: MarkdownParseRevision, edits: [TextEdit]) {
+        previewWasRefreshed = sourceRevision != revision
+        sourceRevision = revision
+        proposals = edits.map { ($0, document.substring($0.range), $0.replacement) }
+        accepted = Set(proposals.map(\.edit.id))
+        expanded.removeAll()
+        reload()
+    }
 
     private func buildHeader() {
         titleLabel.font = PanelFont.title
@@ -158,7 +162,7 @@ final class TidySheetView: NSView {
 
     // MARK: - Reload
 
-    func reload() {
+    private func reload() {
         rebuildRows()
         heightCache.removeAll()
         table.reloadData()
@@ -244,7 +248,9 @@ final class TidySheetView: NSView {
         let count = accepted.count
         applyButton.title = count == 1 ? L10n.tr("Apply 1 Change") : L10n.tr("Apply %lld Changes", count)
         applyButton.isEnabled = count > 0
-        subtitleLabel.stringValue = proposals.isEmpty ? "" : L10n.tr("%lld of %lld selected", count, proposals.count)
+        let selection = proposals.isEmpty ? "" : L10n.tr("%lld of %lld selected", count, proposals.count)
+        let message = previewWasRefreshed ? L10n.tr("Document changed. Review the updated preview.") : ""
+        subtitleLabel.stringValue = [message, selection].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     private func applyStyle() {

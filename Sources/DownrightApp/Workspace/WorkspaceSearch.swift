@@ -1,5 +1,4 @@
 import Foundation
-import MarkdownCore
 
 public struct WorkspaceSearchQuery: Sendable, Equatable {
     public var text: String
@@ -78,7 +77,7 @@ enum WorkspaceSearch {
                 options: query.caseSensitive ? [] : [.caseInsensitive]
               ) else { return [] }
         return snapshot.entries.flatMap { entry -> [WorkspaceSearchResult] in
-            guard let text = resolvedText(for: entry) else { return [] }
+            guard let text = resolvedText(for: entry), !text.isEmpty else { return [] }
             let ns = text as NSString
             let lineStarts = lineStartOffsets(in: ns)
             let full = NSRange(location: 0, length: ns.length)
@@ -86,7 +85,7 @@ enum WorkspaceSearch {
                 .prefix(limitPerFile)
                 .map { match in
                     let line = lineNumber(at: match.range.location, starts: lineStarts)
-                    let context = rangeOfLine(line, starts: lineStarts, length: ns.length)
+                    let context = rangeOfLine(line, starts: lineStarts, in: ns)
                     let heading = entry.headings.last { $0.range.location <= match.range.location }?.title
                     return WorkspaceSearchResult(
                         fileID: entry.id, url: entry.url, relativePath: entry.relativePath,
@@ -138,26 +137,21 @@ enum WorkspaceSearch {
 
     private static func resolvedText(for entry: WorkspaceIndexEntry) -> String? {
         if !entry.text.isEmpty { return entry.text }
-        // The index bounds every accepted file, but a file can grow after the
-        // scan. A whole-file read here bypasses that bound. Read one byte past
-        // the indexed size and reject stale oversized entries; the watcher
-        // will publish a fresh snapshot.
-        guard entry.byteCount >= 0,
-              entry.byteCount < Int64(Int.max),
-              let handle = try? FileHandle(forReadingFrom: entry.url)
-        else { return nil }
-        defer { try? handle.close() }
-        let limit = Int(entry.byteCount) + 1
-        guard let data = try? handle.read(upToCount: limit),
-              data.count <= entry.byteCount
-        else { return nil }
-        return String(data: data, encoding: .utf8)
+        return WorkspaceIndex.readFile(entry.url, maximumBytes: entry.byteCount)?.text
     }
 
     private static func lineStartOffsets(in text: NSString) -> [Int] {
         var starts = [0]
-        for index in 0..<text.length where text.character(at: index) == 0x0A {
-            starts.append(index + 1)
+        let length = text.length
+        for index in 0..<length {
+            switch text.character(at: index) {
+            case 0x0D where index + 1 < length && text.character(at: index + 1) == 0x0A:
+                continue
+            case 0x0A, 0x0D:
+                starts.append(index + 1)
+            default:
+                break
+            }
         }
         return starts
     }
@@ -176,11 +170,16 @@ enum WorkspaceSearch {
         return max(1, high + 1)
     }
 
-    private static func rangeOfLine(_ line: Int, starts: [Int], length: Int) -> NSRange {
-        let index = max(0, min(starts.count - 1, line - 1))
+    private static func rangeOfLine(_ line: Int, starts: [Int], in text: NSString) -> NSRange {
+        let index = line - 1
         let start = starts[index]
-        let end = index + 1 < starts.count ? starts[index + 1] - 1 : length
-        return NSRange(location: start, length: max(0, end - start))
+        var end = index + 1 < starts.count ? starts[index + 1] : text.length
+        while end > start {
+            let unit = text.character(at: end - 1)
+            guard unit == 0x0A || unit == 0x0D else { break }
+            end -= 1
+        }
+        return NSRange(location: start, length: end - start)
     }
 }
 

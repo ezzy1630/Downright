@@ -59,6 +59,63 @@ struct DocumentDirtyStateTests {
         #expect(!document.isDirty)
     }
 
+    @Test(arguments: [false, true])
+    func matchingExternalSaveMakesUndoDirtyAndSavable(hadConflict: Bool) async throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = MarkdownDocument()
+        try document.open(url)
+        defer { document.close() }
+        document.replace(NSRange(location: 2, length: 0), with: "local ", actionName: "Typing")
+        if hadConflict {
+            try Data("# Agent version\n".utf8).write(to: url, options: .atomic)
+            try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+            try #require(document.pendingConflict != nil)
+        }
+        let matchingBytes = Data([0xEF, 0xBB, 0xBF]) + Data("# local Original\r\n".utf8)
+        try matchingBytes.write(to: url, options: .atomic)
+        try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+        #expect(!document.isDirty)
+        #expect(document.pendingConflict == nil)
+        #expect(document.text == "# local Original\n")
+        #expect(try Data(contentsOf: url) == matchingBytes)
+
+        document.undoManager.undo()
+        #expect(document.text == "# Original\n")
+        #expect(document.isDirty)
+        try document.saveIfNeeded().get()
+        #expect(!document.isDirty)
+        #expect(try Data(contentsOf: url) == Data([0xEF, 0xBB, 0xBF]) + Data("# Original\r\n".utf8))
+
+        let reopened = MarkdownDocument()
+        try reopened.open(url)
+        defer { reopened.close() }
+        #expect(reopened.text == "# Original\n")
+        #expect(!reopened.isDirty)
+    }
+
+    @Test func matchingEditDuringExternalReadAlsoConverges() async throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = MarkdownDocument()
+        try document.open(url)
+        defer { document.close() }
+        document.onExternalSnapshotReadForTesting = { [weak document] in
+            guard let document else { return }
+            document.onExternalSnapshotReadForTesting = nil
+            document.replace(NSRange(location: 2, length: 0), with: "local ", actionName: "Typing")
+        }
+        try Data("# local Original\n".utf8).write(to: url, options: .atomic)
+        try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+
+        #expect(document.text == "# local Original\n")
+        #expect(!document.isDirty)
+        #expect(document.pendingConflict == nil)
+        document.undoManager.undo()
+        #expect(document.text == "# Original\n")
+        #expect(document.isDirty)
+    }
+
     @Test func returningToSavedTextDoesNotEraseAnExternalConflict() throws {
         let url = try fixture()
         defer { try? FileManager.default.removeItem(at: url) }

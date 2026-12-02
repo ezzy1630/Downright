@@ -1225,6 +1225,7 @@ public final class DecorationEngine {
         for image in BlockImageLines.images(in: block, text: state.document.text as NSString) {
             let payload = FragmentPayload(kind: .image, sourceRange: image.range,
                                           blockIdentity: block.identity, detail: image.source)
+            payload.imageSyntaxRange = image.syntaxRange
             apply([.drFragment: payload, .drLink: image.source, .drReference: image.alt], to: image.range, state: &state)
             state.fragmentCount += 1
         }

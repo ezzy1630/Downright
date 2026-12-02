@@ -265,18 +265,14 @@ final class FindBarView: NSView {
         }
     }
 
-    /// Range the "in selection" toggle scopes to.  The bar cannot know the
-    /// document's selection, so the host pushes it in; the toggle is disabled
-    /// while it is nil.
+    /// Source selection supplied by the host. If the range is lost while
+    /// scoped Find is on, the same menu item can still turn it off.
     var selectionScope: NSRange? {
         didSet {
-            scopeToggle.isEnabled = selectionScope != nil
-            if selectionScope == nil, scopeToggle.state == .on {
-                scopeToggle.state = .off
-                emitQuery()
-            }
+            scopeToggle.isEnabled = selectionScope != nil || scopeToggle.state == .on
         }
     }
+    private(set) var queryRevision = 0
 
     // MARK: - Views
 
@@ -557,7 +553,7 @@ final class FindBarView: NSView {
             title: L10n.tr("In Selection"),
             action: #selector(toggleScopeOption(_:)),
             state: scopeToggle.state,
-            enabled: selectionScope != nil
+            enabled: scopeToggle.isEnabled
         ))
         return menu
     }
@@ -588,8 +584,9 @@ final class FindBarView: NSView {
     @objc private func toggleCaseOption(_ sender: NSMenuItem) { toggle(caseToggle) }
     @objc private func toggleWordOption(_ sender: NSMenuItem) { toggle(wordToggle) }
     @objc private func toggleScopeOption(_ sender: NSMenuItem) {
-        guard selectionScope != nil else { return }
+        guard scopeToggle.isEnabled else { return }
         toggle(scopeToggle)
+        scopeToggle.isEnabled = selectionScope != nil || scopeToggle.state == .on
     }
 
     private func toggle(_ control: NSButton) {
@@ -833,6 +830,16 @@ final class FindBarView: NSView {
         searchField.stringValue = text
         updateControlEnablement()
         if notify { emitQuery() }
+        else { queryRevision &+= 1 }
+    }
+
+    func setQuery(_ query: FindQuery, selectionScope: NSRange?) {
+        regexToggle.state = query.isRegex ? .on : .off
+        caseToggle.state = query.caseSensitive ? .on : .off
+        wordToggle.state = query.wholeWord ? .on : .off
+        scopeToggle.state = query.scope == nil ? .off : .on
+        self.selectionScope = selectionScope
+        setQueryText(query.text, notify: false)
     }
 
     /// Buttons that walk or rewrite matches only mean something while there is
@@ -856,11 +863,15 @@ final class FindBarView: NSView {
         query.isRegex = regexToggle.state == .on
         query.caseSensitive = caseToggle.state == .on
         query.wholeWord = wordToggle.state == .on
-        query.scope = scopeToggle.state == .on ? selectionScope : nil
+        // A lost selection must yield zero hits until the user clears the
+        // option or supplies a new selection. In particular, Replace All
+        // must never silently expand to the whole file.
+        query.scope = scopeToggle.state == .on ? selectionScope ?? FindQuery.unavailableScope : nil
         return query
     }
 
     private func emitQuery() {
+        queryRevision &+= 1
         delegate?.findBar(self, didChange: currentQuery)
     }
 
@@ -989,6 +1000,7 @@ extension FindBarView: NSSearchFieldDelegate {
     func controlTextDidChange(_ notification: Notification) {
         guard (notification.object as? NSSearchField) === searchField else { return }
         if let editor = searchField.currentEditor() as? NSTextView, editor.hasMarkedText() {
+            queryRevision &+= 1
             return
         }
         updateControlEnablement()

@@ -123,11 +123,13 @@ final class MarkdownDocument: NSObject {
         var phase: Phase
         var provenance: String?
         var detail: String?
+        var externalReadFailure: String? = nil
 
         static let neutral = PresentationState(phase: .neutral, provenance: nil, detail: nil)
     }
     /// What an external write did while the buffer was dirty (§8.1).
     struct Conflict {
+        let comparedText: String
         var incomingText: String
         var hunks: [ChangeHunk]
         var changedBlockCount: Int
@@ -140,6 +142,7 @@ final class MarkdownDocument: NSObject {
         case applied(hunks: [ChangeHunk])
         /// Buffer was dirty — never clobber.  Ask the user.
         case conflict(Conflict)
+        case conflictResolved
         case fileRemoved
         case fileRestored
     }
@@ -239,16 +242,10 @@ final class MarkdownDocument: NSObject {
     /// Called when a save reaches the disk boundary and fails.  The buffer and
     /// dirty state remain untouched so the controller can offer recovery.
     var onSaveFailure: ((Error) -> Void)?
-    /// Asked for the source offset at the top of the viewport, so an external
-    /// rewrite can restore the reader's place by heading anchor (§8.1).
     var currentTopOffsetProvider: (() -> Int)?
-    /// Asked to scroll to a source offset after an external rewrite.
-    var restoreOffsetHandler: ((Int) -> Void)?
-    /// Asked for the current source selection, and asked to put it back after
-    /// an external rewrite.  A burst of agent writes must not eat the reader's
-    /// selection five times over.
-    var currentSelectionProvider: (() -> NSRange)?
-    var restoreSelectionHandler: ((NSRange) -> Void)?
+    /// Capture each pane before shared storage changes, then install its new
+    /// source coordinates before the next input event can use the old ones.
+    var prepareForExternalReplacement: ((ExternalTextPositions) -> () -> Void)?
     /// True while a burst of external writes is still landing, false once the
     /// document has settled.  Drives a "receiving changes" cue rather than five
     /// separate "1 new change" banners.
@@ -295,12 +292,6 @@ final class MarkdownDocument: NSObject {
     private var isClosed = false
     private var preferencesObservation: NSObjectProtocol?
     private var savedStateWorkItem: DispatchWorkItem?
-    private struct PendingExternalRestore {
-        var previousText: String
-        var selection: NSRange
-        var anchor: ScrollAnchor
-    }
-    private var pendingExternalRestore: PendingExternalRestore?
     /// Source ranges actually mutated by an external reconciliation. Existing
     /// attributed runs move with an incremental NSTextStorage edit, so AST
     /// identity churn from shifted offsets must not force a document-wide
@@ -403,9 +394,10 @@ final class MarkdownDocument: NSObject {
         diskHash = DocumentIO.contentHash(text)
         diskByteHash = DocumentIO.contentHash(snapshot.data)
         lastCommittedText = text
+        pendingConflict = nil
         isDirty = false
         lastCompletedParseRevision = nil
-        publishPresentationState(.neutral)
+        updatePresentationState(.neutral)
 
         // Both passes used the full CommonMark parse. Building a structure
         // tree here and a full tree immediately afterward duplicated the AST,
@@ -518,7 +510,7 @@ final class MarkdownDocument: NSObject {
         suppressReparse = false
         reparseSynchronously(notifying: true, wholesale: true)
         isDirty = false
-        publishPresentationState(.neutral)
+        updatePresentationState(.neutral)
     }
 
     func save(intent: SaveIntent = .normal) throws {
@@ -553,6 +545,7 @@ final class MarkdownDocument: NSObject {
                 let approvedHash = pendingConflict.map { SnapshotStore.hash($0.incomingText) }
                 guard case .keepMine = intent, incomingHash == approvedHash else {
                     let conflict = Conflict(
+                        comparedText: storage.string,
                         incomingText: incoming,
                         hunks: hunks,
                         changedBlockCount: hunks.count,
@@ -622,6 +615,7 @@ final class MarkdownDocument: NSObject {
             switch inspectDiskState() {
             case .changed(let incoming, let hunks, let data, let freshFidelity):
                 let conflict = Conflict(
+                    comparedText: storage.string,
                     incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
                     incomingFidelity: freshFidelity, incomingByteHash: DocumentIO.contentHash(data)
                 )
@@ -728,7 +722,7 @@ final class MarkdownDocument: NSObject {
             if s.hasSuffix("\n") || s.hasSuffix("\r") { return String(s.dropLast()) }
             return s
         }
-        return strippedNewline(a) == strippedNewline(b)
+        return strippedNewline(a).utf16.elementsEqual(strippedNewline(b).utf16)
     }
 
     /// Records the external snapshot, marks the conflict pending, publishes the
@@ -785,16 +779,16 @@ final class MarkdownDocument: NSObject {
             diskHash = DocumentIO.contentHash(snapshot.text)
             diskByteHash = DocumentIO.contentHash(snapshot.data)
             lastCommittedText = snapshot.text
+            publishExternalReadFailure(nil)
         } else {
             replacement = lastCommittedText
         }
-        suppressReparse = true
-        storage.beginEditing()
-        storage.replaceCharacters(
-            in: NSRange(location: 0, length: storage.length), with: replacement
-        )
-        storage.endEditing()
-        suppressReparse = false
+        if !storage.string.utf16.elementsEqual(replacement.utf16) {
+            let hunks = TextDiff.hunks(old: storage.string, new: replacement)
+            suppressReparse = true
+            replaceStorageText(with: replacement, hunks: hunks)
+            suppressReparse = false
+        }
         undoManager.removeAllActions()
         reparseSynchronously(notifying: true, wholesale: true)
         pendingConflict = nil
@@ -806,7 +800,6 @@ final class MarkdownDocument: NSObject {
     func close() {
         isClosed = true
         savedStateWorkItem?.cancel()
-        pendingExternalRestore = nil
         cancelParseWork()
         cancelPendingExternalWrite()
         // Persist *before* discarding: closing a window is not a review, and the
@@ -1027,6 +1020,20 @@ final class MarkdownDocument: NSObject {
     }
 
     private func publishPresentationState(_ state: PresentationState) {
+        var state = state
+        state.externalReadFailure = presentationState.externalReadFailure
+        updatePresentationState(state)
+    }
+
+    private func publishExternalReadFailure(_ error: Error?) {
+        let failure = error?.localizedDescription
+        guard failure != presentationState.externalReadFailure else { return }
+        var state = presentationState
+        state.externalReadFailure = failure
+        updatePresentationState(state)
+    }
+
+    private func updatePresentationState(_ state: PresentationState) {
         savedStateWorkItem?.cancel()
         savedStateWorkItem = nil
         guard state != presentationState else { return }
@@ -1045,7 +1052,7 @@ final class MarkdownDocument: NSObject {
 
     private func publishSavedState() {
         let provenance = presentationState.provenance
-        publishPresentationState(PresentationState(
+        updatePresentationState(PresentationState(
             phase: .saved, provenance: provenance, detail: nil
         ))
         let item = DispatchWorkItem { [weak self] in
@@ -1179,12 +1186,6 @@ final class MarkdownDocument: NSObject {
         let dirty = nextExternalDirtyOverride ?? result.dirty
         nextExternalDirtyOverride = nil
         onReparse?(result.document, dirty)
-        if let restore = pendingExternalRestore {
-            pendingExternalRestore = nil
-            let restored = ScrollAnchoring.offset(for: restore.anchor, in: result.document)
-            restoreOffsetHandler?(restored)
-            restoreSelection(restore.previousText, restore.selection, near: restored)
-        }
     }
 
     private func cancelParseWork() {
@@ -1266,7 +1267,8 @@ final class MarkdownDocument: NSObject {
         guard !isClosed else { return }
         switch event {
         case .removed:
-            publishPresentationState(PresentationState(
+            cancelPendingExternalWrite()
+            updatePresentationState(PresentationState(
                 phase: .changedOnDisk,
                 provenance: presentationState.provenance,
                 detail: "File missing"
@@ -1279,6 +1281,9 @@ final class MarkdownDocument: NSObject {
             handleExternalWrite()
         case .renamed(let newURL):
             adoptRenamedFile(newURL)
+            if isAbsorbingBurst || presentationState.externalReadFailure != nil {
+                handleExternalWrite()
+            }
         }
     }
 
@@ -1337,7 +1342,6 @@ final class MarkdownDocument: NSObject {
     }
 
     private struct PreparedExternalWrite: @unchecked Sendable {
-        let generation: UInt64
         let url: URL
         let capturedText: String
         let baseline: String
@@ -1357,6 +1361,7 @@ final class MarkdownDocument: NSObject {
         }
         let generation = externalPreparationGeneration
         let capturedText = storage.string
+        let knownDiskHash = diskHash
         let baseline = effectiveBaselineText(fallback: capturedText)
         let snapshotStore = snapshotStore
         let onSnapshotRead = onExternalSnapshotReadForTesting
@@ -1365,8 +1370,11 @@ final class MarkdownDocument: NSObject {
         // internally synchronized. Keeping them off the main actor is what
         // lets a reader continue scrolling while a large agent rewrite lands.
         return Task.detached(priority: .userInitiated) { [weak self] in
-            guard let snapshot = try? DocumentIO.readSnapshot(contentsOf: url) else {
-                await self?.finishExternalPreparation(generation: generation, prepared: nil)
+            let snapshot: (text: String, fidelity: ByteFidelity, data: Data)
+            do {
+                snapshot = try DocumentIO.readSnapshot(contentsOf: url)
+            } catch {
+                await self?.finishExternalReadFailure(error, at: url, generation: generation)
                 return
             }
             await onSnapshotRead?()
@@ -1375,7 +1383,7 @@ final class MarkdownDocument: NSObject {
             let incomingHash = SnapshotStore.hash(incoming)
             let incomingByteHash = DocumentIO.contentHash(snapshot.data)
             let currentHash = SnapshotStore.hash(capturedText)
-            if incomingHash != currentHash {
+            if incomingHash != currentHash || incomingHash != knownDiskHash {
                 snapshotStore.record(incoming, for: url, kind: .external)
             }
             let baselineHunks = incomingHash == currentHash
@@ -1383,7 +1391,6 @@ final class MarkdownDocument: NSObject {
             let applicationHunks = incomingHash == currentHash
                 ? [] : TextDiff.hunks(old: capturedText, new: incoming)
             let prepared = PreparedExternalWrite(
-                generation: generation,
                 url: url,
                 capturedText: capturedText,
                 baseline: baseline,
@@ -1398,64 +1405,69 @@ final class MarkdownDocument: NSObject {
         }
     }
 
-    private func finishExternalPreparation(
-        generation: UInt64,
-        prepared: PreparedExternalWrite?
-    ) {
-        guard !isClosed else { return }
-        guard generation == externalPreparationGeneration else { return }
+    private func finishExternalReadFailure(_ error: Error, at url: URL, generation: UInt64) {
+        guard !isClosed, self.url == url, generation == externalPreparationGeneration else { return }
         defer { endBurstIfNeeded() }
-        guard let prepared, url == prepared.url else { return }
+        if let error = error as? CocoaError,
+           error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return }
+        publishExternalReadFailure(error)
+    }
+
+    private func finishExternalPreparation(generation: UInt64, prepared: PreparedExternalWrite) {
+        guard !isClosed, url == prepared.url, generation == externalPreparationGeneration else { return }
+        if reconcileMatchingExternalText(prepared) {
+            publishExternalReadFailure(nil)
+            endBurstIfNeeded()
+            return
+        }
+
+        // Restoring read access can report the same saved generation again.
+        if isDirty, pendingConflict == nil,
+           prepared.incoming.utf16.elementsEqual(lastCommittedText.utf16) {
+            adoptExternalDiskVersion(prepared)
+            if presentationState.detail == "File missing" {
+                publishPresentationState(PresentationState(
+                    phase: .edited, provenance: presentationState.provenance, detail: nil
+                ))
+            }
+            publishExternalReadFailure(nil)
+            endBurstIfNeeded()
+            return
+        }
 
         // A local edit that landed while the background diff ran wins. The
         // captured clean snapshot is no longer safe to apply, so compute the
         // conflict against the current buffer on a fresh background turn.
-        guard storage.string == prepared.capturedText else {
+        guard storage.string.utf16.elementsEqual(prepared.capturedText.utf16) else {
             let current = storage.string
-            externalPreparationGeneration &+= 1
-            let nextGeneration = externalPreparationGeneration
-            isAbsorbingBurst = true
             Task.detached(priority: .userInitiated) { [weak self] in
                 let hunks = TextDiff.hunks(old: current, new: prepared.incoming)
-                await self?.finishPreparedConflict(
-                    generation: nextGeneration,
-                    incoming: prepared.incoming,
-                    incomingHash: prepared.incomingHash,
-                    incomingFidelity: prepared.fidelity,
-                    incomingByteHash: prepared.incomingByteHash,
-                    hunks: hunks
-                )
+                await self?.finishPreparedConflict(generation: generation, prepared: prepared, comparedText: current, hunks: hunks)
             }
             return
         }
 
-        guard prepared.incomingHash != SnapshotStore.hash(prepared.capturedText) else {
-            diskHash = prepared.incomingHash
-            diskByteHash = prepared.incomingByteHash
-            fidelity = prepared.fidelity
-            if !isDirty, pendingConflict == nil { publishPresentationState(.neutral) }
-            return
+        defer {
+            publishExternalReadFailure(nil)
+            endBurstIfNeeded()
         }
-        if isDirty, finalNewlineDifferenceOnly(prepared.capturedText, prepared.incoming) {
-            diskHash = prepared.incomingHash
-            diskByteHash = prepared.incomingByteHash
-            fidelity = prepared.fidelity
+        if isDirty, pendingConflict == nil, finalNewlineDifferenceOnly(prepared.capturedText, prepared.incoming) {
+            adoptExternalDiskVersion(prepared)
+            refreshDirtyState()
             return
         }
 
         diskHash = prepared.incomingHash
         diskByteHash = prepared.incomingByteHash
-        if isDirty {
+        if isDirty || pendingConflict != nil {
             presentPreparedConflict(
-                incoming: prepared.incoming, hunks: prepared.applicationHunks,
+                comparedText: prepared.capturedText, incoming: prepared.incoming, hunks: prepared.applicationHunks,
                 fidelity: prepared.fidelity, byteHash: prepared.incomingByteHash
             )
             return
         }
 
-        pendingConflict = nil
-        fidelity = prepared.fidelity
-        lastCommittedText = prepared.incoming
+        adoptExternalDiskVersion(prepared)
         applyExternalText(
             prepared.incoming,
             hunks: prepared.baselineHunks,
@@ -1474,26 +1486,46 @@ final class MarkdownDocument: NSObject {
 
     private func finishPreparedConflict(
         generation: UInt64,
-        incoming: String,
-        incomingHash: String,
-        incomingFidelity: ByteFidelity,
-        incomingByteHash: String,
-        hunks: [ChangeHunk]
+        prepared: PreparedExternalWrite,
+        comparedText: String, hunks: [ChangeHunk]
     ) {
-        guard !isClosed, generation == externalPreparationGeneration else { return }
-        defer { endBurstIfNeeded() }
-        diskHash = incomingHash
+        guard !isClosed, url == prepared.url, generation == externalPreparationGeneration else { return }
+        defer {
+            publishExternalReadFailure(nil)
+            endBurstIfNeeded()
+        }
+        guard !reconcileMatchingExternalText(prepared) else { return }
+        diskHash = prepared.incomingHash
+        diskByteHash = prepared.incomingByteHash
         presentPreparedConflict(
-            incoming: incoming, hunks: hunks,
-            fidelity: incomingFidelity, byteHash: incomingByteHash
+            comparedText: comparedText, incoming: prepared.incoming, hunks: hunks,
+            fidelity: prepared.fidelity, byteHash: prepared.incomingByteHash
         )
     }
 
+    private func reconcileMatchingExternalText(_ prepared: PreparedExternalWrite) -> Bool {
+        guard storage.string.utf16.elementsEqual(prepared.incoming.utf16) else { return false }
+        adoptExternalDiskVersion(prepared)
+        let resolvedConflict = pendingConflict != nil
+        pendingConflict = nil
+        setDirty(false)
+        publishPresentationState(.neutral)
+        if resolvedConflict { onExternalEvent?(.conflictResolved) }
+        return true
+    }
+
+    private func adoptExternalDiskVersion(_ prepared: PreparedExternalWrite) {
+        diskHash = prepared.incomingHash
+        diskByteHash = prepared.incomingByteHash
+        fidelity = prepared.fidelity
+        lastCommittedText = prepared.incoming
+    }
+
     private func presentPreparedConflict(
-        incoming: String, hunks: [ChangeHunk], fidelity: ByteFidelity, byteHash: String
+        comparedText: String, incoming: String, hunks: [ChangeHunk], fidelity: ByteFidelity, byteHash: String
     ) {
         let conflict = Conflict(
-            incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
+            comparedText: comparedText, incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
             incomingFidelity: fidelity, incomingByteHash: byteHash
         )
         pendingConflict = conflict
@@ -1512,9 +1544,7 @@ final class MarkdownDocument: NSObject {
         reviewBaselineText.isEmpty ? fallback : reviewBaselineText
     }
 
-    /// Replaces the buffer in place, holding the reader's position by anchoring
-    /// to the nearest unchanged heading rather than to a byte offset (§8.1),
-    /// and putting the selection back afterwards.
+    /// Each pane projects its own selection and reading position through the buffer edit.
     func applyExternalText(
         _ incoming: String,
         hunks: [ChangeHunk],
@@ -1523,10 +1553,7 @@ final class MarkdownDocument: NSObject {
     ) {
         // Adopting the on-disk version resolves any outstanding conflict.
         pendingConflict = nil
-        let topOffset = currentTopOffsetProvider?() ?? 0
-        let anchor = ScrollAnchoring.anchor(for: topOffset, in: parsed)
         let previousText = storage.string
-        let previousSelection = currentSelectionProvider?() ?? NSRange(location: 0, length: 0)
 
         // External replacement is a new immutable source generation just like
         // a local character edit. Without advancing here, an initial/open parse
@@ -1534,7 +1561,7 @@ final class MarkdownDocument: NSObject {
         // to reject this newer snapshot as a duplicate.
         invalidateParseWorkForEdit()
         let applicationHunks = preparedApplicationHunks ?? (
-            (baseline ?? previousText) == previousText
+            (baseline ?? previousText).utf16.elementsEqual(previousText.utf16)
                 ? hunks
                 : TextDiff.hunks(old: previousText, new: incoming)
         )
@@ -1542,11 +1569,6 @@ final class MarkdownDocument: NSObject {
         setDirty(false)
 
         changes.apply(hunks: hunks, newText: incoming, oldText: baseline ?? previousText)
-        pendingExternalRestore = PendingExternalRestore(
-            previousText: previousText,
-            selection: previousSelection,
-            anchor: anchor
-        )
         nextExternalDirtyOverride = DirtySet(
             ranges: applicationHunks.map {
                 TextDiff.anchorRange(for: $0, inNewTextOfLength: (incoming as NSString).length)
@@ -1568,7 +1590,6 @@ final class MarkdownDocument: NSObject {
     /// other buffer-versus-disk disagreement uses.
     private func adoptExternalBuffer(_ incoming: String, hunks: [ChangeHunk]? = nil) {
         let previous = storage.string
-        let whole = NSRange(location: 0, length: storage.length)
 
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { document in
@@ -1595,6 +1616,18 @@ final class MarkdownDocument: NSObject {
         if ignoredExternalStorageCallbackTexts.count > Self.maximumIgnoredExternalCallbackTexts {
             ignoredExternalStorageCallbackTexts.removeFirst()
         }
+        replaceStorageText(with: incoming, hunks: hunks)
+        isApplyingExternalChange = false
+    }
+
+    private func replaceStorageText(with incoming: String, hunks: [ChangeHunk]?) {
+        // Capture both panes while their fragments still belong to the current text.
+        // Grouped redo has its own viewport restoration and supplies no hunks.
+        let restore = hunks.flatMap { hunks in
+            prepareForExternalReplacement?(ExternalTextPositions(
+                before: storage.string as NSString, after: incoming as NSString, hunks: hunks
+            ))
+        }
         storage.beginEditing()
         if let hunks, !hunks.isEmpty {
             let incomingText = incoming as NSString
@@ -1617,17 +1650,17 @@ final class MarkdownDocument: NSObject {
             // Diff hunks are an optimisation, never a source of truth. If a
             // capped/fallback diff cannot express the exact transformation,
             // repair to the byte-faithful incoming text before publishing.
-            if storage.string != incoming {
+            if !storage.string.utf16.elementsEqual(incoming.utf16) {
                 storage.replaceCharacters(
                     in: NSRange(location: 0, length: storage.length),
                     with: incoming
                 )
             }
         } else {
-            storage.replaceCharacters(in: whole, with: incoming)
+            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: incoming)
         }
         storage.endEditing()
-        isApplyingExternalChange = false
+        restore?()
     }
 
     /// Undo of an external absorb.  The buffer goes back to what the reader had;
@@ -1655,7 +1688,7 @@ final class MarkdownDocument: NSObject {
 
         let hunks = TextDiff.hunks(old: previous, new: incoming)
         let conflict = Conflict(
-            incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
+            comparedText: previous, incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
             incomingFidelity: fidelity, incomingByteHash: diskByteHash
         )
         pendingConflict = conflict
@@ -1663,40 +1696,10 @@ final class MarkdownDocument: NSObject {
         onExternalEvent?(.conflict(conflict))
     }
 
-    /// Restores the reader's selection after the buffer was replaced.
-    ///
-    /// Matched on the selected *text* rather than on byte offsets, for the same
-    /// reason the scroll position is anchored to a heading: an agent inserting
-    /// two paragraphs above you must not move what you had selected.  A
-    /// selection whose text is gone collapses to a caret at the restored
-    /// reading position rather than jumping to the top of the file.
-    private func restoreSelection(_ previousText: String, _ selection: NSRange, near offset: Int) {
-        guard let restoreSelectionHandler else { return }
-        let previous = previousText as NSString
-        guard selection.length > 0, selection.upperBound <= previous.length,
-              selection.length <= 4096 else {
-            restoreSelectionHandler(NSRange(location: min(offset, storage.length), length: 0))
-            return
-        }
-        let needle = previous.substring(with: selection)
-        let haystack = storage.string as NSString
-        let forward = haystack.range(
-            of: needle,
-            options: [.literal],
-            range: NSRange(location: min(offset, haystack.length), length: haystack.length - min(offset, haystack.length))
-        )
-        let found = forward.location != NSNotFound
-            ? forward
-            : haystack.range(of: needle, options: [.literal, .backwards])
-        restoreSelectionHandler(
-            found.location != NSNotFound
-                ? found
-                : NSRange(location: min(offset, haystack.length), length: 0)
-        )
-    }
-
     /// Conflict resolution: take the version on disk, dropping local edits.
-    func resolveConflictTakingTheirs(_ conflict: Conflict) {
+    @discardableResult
+    func resolveConflictTakingTheirs(_ conflict: Conflict) -> Bool {
+        guard presentationState.externalReadFailure == nil else { return false }
         // The accepted generation is also the recovery baseline. A subsequent
         // deletion and Discard must not revive the text from before the conflict.
         lastCommittedText = conflict.incomingText
@@ -1705,8 +1708,9 @@ final class MarkdownDocument: NSObject {
         if let incomingFidelity = conflict.incomingFidelity { fidelity = incomingFidelity }
         diskHash = DocumentIO.contentHash(conflict.incomingText)
         if let incomingByteHash = conflict.incomingByteHash { diskByteHash = incomingByteHash }
-        applyExternalText(conflict.incomingText, hunks: conflict.hunks)
+        applyExternalText(conflict.incomingText, hunks: conflict.hunks, baseline: conflict.comparedText)
         publishPresentationState(.neutral)
+        return true
     }
 
     /// Conflict resolution: keep the buffer and write it over the file.
@@ -1814,7 +1818,6 @@ extension MarkdownDocument: NSTextStorageDelegate {
         // external transaction already submitted this exact snapshot; consume
         // only its callback above. A subsequent user edit must take the normal
         // path, invalidate the external parse, and own the camera.
-        pendingExternalRestore = nil
         nextExternalDirtyOverride = nil
         invalidateParseWorkForEdit()
         if undoManager.isApplyingUndoRedo || isApplyingBatch {

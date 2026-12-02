@@ -756,13 +756,75 @@ struct EditingKeyReproTests {
         #expect(abs((primary.enclosingScrollView?.contentView.bounds.origin.y ?? 0) - primaryViewport) < 1)
 
         controller.window?.makeFirstResponder(split)
-        let splitViewport = split.enclosingScrollView?.contentView.bounds.origin.y ?? 0
+        let splitAnchor = split.captureViewportAnchor()
         controller.toggleSplitView()
 
         #expect(controller.splitContainer == nil)
         #expect(controller.window?.firstResponder === primary)
         #expect(primary.sourceSelectedRange == splitSelection)
-        #expect(abs((primary.enclosingScrollView?.contentView.bounds.origin.y ?? 0) - splitViewport) < 1)
+        #expect(abs(primary.captureViewportAnchor(at: splitAnchor.offset).gap - splitAnchor.gap) < 1)
+    }
+
+    @Test("an external Unicode normalization preserves subsequent source positions")
+    func normalizedExternalTextProjectsLaterSelection() {
+        let before = "caf\u{e9}\nreader"
+        let after = "cafe\u{301}\nreader"
+        let positions = ExternalTextPositions(
+            before: before as NSString, after: after as NSString,
+            hunks: TextDiff.hunks(old: before, new: after)
+        )
+        #expect(positions.range((before as NSString).range(of: "reader")) == (after as NSString).range(of: "reader"))
+    }
+
+    @Test("deleting a repeated line leaves its caret at the edit")
+    func deletingOneOfTwoIdenticalLinesKeepsTheCaretLocal() {
+        let before = "Start\nRemoved section\n---\nKeep this paragraph.\n---\nEnd\n"
+        let after = "Start\nKeep this paragraph.\n---\nEnd\n"
+        let positions = ExternalTextPositions(
+            before: before as NSString, after: after as NSString,
+            hunks: TextDiff.hunks(old: before, new: after)
+        )
+        let caret = (before as NSString).range(of: "---").location + 1
+        #expect(positions.offset(caret) == (after as NSString).range(of: "Keep").location)
+    }
+
+    @Test("external insertion preserves each pane's selected occurrence and caret")
+    func externalInsertionPreservesBothPanes() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ReloadPanes-\(UUID()).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let text = (0..<45).map { "## Part \($0)\n\nRepeated text here.\n" }.joined(separator: "\n")
+        let controller = try makeController(text: text, file: url)
+        defer { controller.close() }
+        controller.showWindow(nil)
+        controller.toggleSplitView()
+        controller.window?.layoutIfNeeded()
+        let left = controller.primaryContainer.textView
+        let right = try #require(controller.splitContainer?.textView)
+        let ns = text as NSString
+        func paragraph(_ section: Int) -> Int {
+            ns.range(of: "## Part \(section)\n\n").upperBound
+        }
+        let caret = NSRange(location: paragraph(9) + 5, length: 0)
+        let selection = NSRange(location: paragraph(32), length: 8)
+        left.setSourceSelectedRanges([caret])
+        right.setSourceSelectedRanges([selection])
+        left.scroll(toOffset: paragraph(7), position: .top, animated: false)
+        right.scroll(toOffset: paragraph(30), position: .top, animated: false)
+        let leftAnchor = left.captureViewportAnchor()
+        let rightAnchor = right.captureViewportAnchor()
+        let prefix = "New first paragraph.\n\n"
+        let incoming = prefix + text
+        controller.markdownDocument.applyExternalText(incoming, hunks: TextDiff.hunks(old: text, new: incoming))
+        try #require(await waitForAppKitState("external edit and both pane layouts") {
+            controller.markdownDocument.parsed.text == incoming &&
+                left.pendingResizeRequestForTesting == nil && right.pendingResizeRequestForTesting == nil
+        })
+        #expect(left.sourceSelectedRange == NSRange(location: caret.location + prefix.utf16.count, length: 0))
+        #expect(right.sourceSelectedRange == NSRange(location: selection.location + prefix.utf16.count, length: selection.length))
+        for (view, anchor) in [(left, leftAnchor), (right, rightAnchor)] {
+            let restored = view.captureViewportAnchor(at: anchor.offset + prefix.utf16.count)
+            #expect(abs(restored.gap - anchor.gap) < 2)
+        }
     }
 
     @Test("opening split view preserves the current reading position")

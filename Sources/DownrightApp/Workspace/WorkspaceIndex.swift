@@ -178,7 +178,9 @@ final class WorkspaceIndex {
     private var revision = 0
 
     convenience init(policy: WorkspaceIndexPolicy = .default) {
-        self.init(policy: policy, streamingEnumerator: Self.defaultEnumerator, reader: Self.defaultReader)
+        self.init(policy: policy, streamingEnumerator: Self.defaultEnumerator) { url in
+            Self.readFile(url, maximumBytes: policy.maximumBytesPerFile)
+        }
     }
 
     convenience init(policy: WorkspaceIndexPolicy, enumerator: @escaping Enumerator, reader: @escaping Reader) {
@@ -385,9 +387,21 @@ final class WorkspaceIndex {
         }
     }
 
-    private static let defaultReader: Reader = { url in
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8) else { return nil }
-        return (text, Int64(data.count))
+    nonisolated static func readFile(_ url: URL, maximumBytes: Int64) -> (text: String, byteCount: Int64)? {
+        guard maximumBytes >= 0, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+
+        // The file may have grown since the caller checked its size. Read one
+        // extra byte so an oversized file is never treated as a complete one.
+        let limit = Int(min(maximumBytes, Int64(Int.max - 1))) + 1
+        do {
+            let data = try handle.read(upToCount: limit) ?? Data()
+            let byteCount = Int64(data.count)
+            guard byteCount <= maximumBytes else { return nil }
+            let decoded = try DocumentIO.decodeSnapshot(data, sourceURL: url)
+            return (decoded.text, byteCount)
+        } catch {
+            return nil
+        }
     }
 }

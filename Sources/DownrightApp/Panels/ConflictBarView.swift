@@ -19,6 +19,10 @@ protocol ConflictBarDelegate: AnyObject {
 /// keyboard: no default button, no first responder, no modal session.
 final class ConflictBarView: MessageBarView {
     weak var delegate: ConflictBarDelegate?
+    private weak var takeTheirsButton: NSButton?
+    var canTakeTheirs = true {
+        didSet { takeTheirsButton?.isEnabled = canTakeTheirs }
+    }
 
     /// Hosts build panels before they have a theme in hand and assign
     /// `styleSheet` immediately afterwards.
@@ -51,6 +55,7 @@ final class ConflictBarView: MessageBarView {
             guard let self else { return }
             self.delegate?.conflictBarDidRequestTakeTheirs(self)
         }
+        takeTheirsButton = takeTheirs
         takeTheirs.hasDestructiveAction = true
         describe(takeTheirs, L10n.tr("Load the version on disk, discarding your unsaved edits."))
 

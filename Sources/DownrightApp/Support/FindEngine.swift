@@ -9,6 +9,8 @@ import MarkdownCore
 /// the hit, which it can only do if the engine reports hits it currently isn't
 /// showing.  A search over the rendered text would silently lose them.
 struct FindQuery: Equatable, Sendable {
+    static let unavailableScope = NSRange(location: 0, length: 0)
+
     var text: String = ""
     var isRegex: Bool = false
     var caseSensitive: Bool = false
@@ -17,6 +19,19 @@ struct FindQuery: Equatable, Sendable {
     var scope: NSRange?
 
     var isEmpty: Bool { text.isEmpty }
+
+    var withoutScope: FindQuery {
+        var query = self
+        query.scope = nil
+        return query
+    }
+
+    func resolvingScope(_ selection: NSRange?) -> FindQuery {
+        guard scope != nil else { return self }
+        var query = self
+        query.scope = selection ?? Self.unavailableScope
+        return query
+    }
 
     fileprivate var pattern: String? {
         guard !text.isEmpty else { return nil }

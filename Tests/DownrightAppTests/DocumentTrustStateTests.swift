@@ -520,6 +520,48 @@ struct DocumentTrustStateTests {
         document.close()
     }
 
+    @Test(arguments: [false, true]) @MainActor
+    func watcherReportsPermissionFailureUntilTheFileIsReadable(dirty: Bool) async throws {
+        let fixture = try Fixture(text: "original\n")
+        defer { fixture.remove() }
+        let document = MarkdownDocument()
+        try document.open(fixture.url)
+        defer { document.close() }
+        if dirty {
+            document.replace(NSRange(location: 0, length: document.storage.length), with: "mine\n", actionName: "Typing")
+        }
+        let visible = document.text
+        let diskHash = document.diskHash
+        let path = fixture.url.path
+        let manager = FileManager.default
+        let permissions = try #require(manager.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)
+        try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: path) }
+        guard case .unreadable(let error as CocoaError, nil) = document.inspectDiskState() else {
+            Issue.record("The permission fixture must block reading while the path exists")
+            return
+        }
+        #expect(error.code == .fileReadNoPermission)
+        var saveFailures = 0
+        document.onSaveFailure = { _ in saveFailures += 1 }
+
+        try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+        #expect(document.presentationState.externalReadFailure != nil)
+        #expect(document.text == visible)
+        #expect(document.diskHash == diskHash)
+        #expect(document.isDirty == dirty)
+        #expect(document.pendingConflict == nil)
+        #expect(saveFailures == 0)
+
+        try manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
+        try await completeExternalWrite(document) { document.handleWatchEvent(.changed) }
+        #expect(document.presentationState.externalReadFailure == nil)
+        #expect(document.text == visible)
+        #expect(document.isDirty == dirty)
+        #expect(document.pendingConflict == nil)
+        #expect(try String(contentsOf: fixture.url, encoding: .utf8) == "original\n")
+    }
+
     @Test @MainActor
     func parsingAndOtherNonMutatingWorkNeverMarksDirty() throws {
         let fixture = try Fixture(text: "# Heading\n\nBody.\n")

@@ -37,7 +37,7 @@ func selectsRenderedHeadingExactly() async throws {
 | `UIDriver.withDocument(_:mode:files:run:)` | Opens disposable Markdown in a real `DocumentWindowController`. |
 | `click(onText:modifiers:)`, `doubleClick(onText:)`, `drag(fromText:toText:)` | Resolve explicit visible source text through TextKit. Drag presses inside the first match's first glyph (which resolves to the boundary before it, clear of the margin rail) and ends after the second. A drag that would start outside the editor fails and names the view under the point. |
 | `point(atSourceOffset:in:)`, `point(onText:)` | Locate a UTF-16 insertion boundary or the interior of a glyph. A target must be in the visible viewport. An explicit pane can be selected in Split View. |
-| `hover(onText:)`, `scroll(lines:)`, `resize(width:)` | Dispatch pointer movement or a pixel-wheel event at the current document, or change the native window’s content size. |
+| `hover(onText:)`, `scroll(lines:)`, `resize(width:)` | Dispatch pointer movement or a pixel-wheel event (a phased trackpad gesture with `trackpad: true`) at the current document, or change the native window’s content size. |
 | `type(_:)`, `press(_:modifiers:)` | Send key-down and key-up to the window. `type` sends graphemes as event text. Use a named key for Return, Delete, Escape, and arrows. |
 | `source`, `selectedSourceRange`, `selectedSourceText`, `isDirty`, `window` | Observe the live document and window. Selection offsets are always UTF-16 source positions. |
 | `wait(until:_:)` | Await an observed condition with a one-second deadline and a specific failure description. Use a completion or notification when one is available. |
@@ -45,11 +45,19 @@ func selectsRenderedHeadingExactly() async throws {
 
 `WindowInput` is also available in renderer and Quick Look tests. Those tests install the view or view controller and own window and file teardown. Events use `NSWindow.sendEvent`. For selection and native control tracking, the bridge supplies drag and mouse-up events when AppKit asks that window for them. It also keeps AppKit’s repost of those same events in the fixture. For hover, AppKit’s ordinary synthetic mouse move goes through the registered tracking owner. WindowServer-generated entered/exited transitions, physical cursor changes, and cross-window pointer handoffs remain activated acceptance surfaces.
 
-For multi-click selection, resolve the window point once and use `input.click(at:count:modifiers:)`. Each mouse-down keeps that point and has the next click count. Use count three for paragraph selection and Option in Document mode to select link text. `input.doubleClickAndDrag(from:to:)` drags during the second click’s native tracking loop.
+For multi-click selection, resolve the window point once and use `input.click(at:count:modifiers:)`. Each mouse-down keeps that point and has the next click count. The driver timestamps the sequence before dispatch so time spent in AppKit’s first tracking loop cannot lengthen the gap between clicks. Use count three for paragraph selection and Option in Document mode to select link text. `input.doubleClickAndDrag(from:to:)` drags during the second click’s native tracking loop.
+
+Set `DOWNRIGHT_UI_TRACE_INPUT=1` on a hosted Mac to print wheel routing and centered-formula click details even on passing runs. The trace records delivery to the fixture’s editor and scroll view. The formula test also records the selection and fragment frame after the first click while preserving the original window target for the rest of the sequence.
 
 Use `input.sendAction(_:to:)` for Undo, Redo, Copy, Cut, and Paste. These menu commands normally resolve against the system key window. Supplying the fixture window or its actual first responder runs AppKit’s action dispatch without requiring system focus. Use `input.withPrivatePasteboard` for clipboard tests. This scope supplies a real named pasteboard in place of the general pasteboard inside the test process. Settings tests exercise real controls, notifications, and support-directory persistence. The test-only bridge suppresses the mirrored global Quick Look writes while the source gate runs.
 
 Typography tests choose an item and dispatch the real popup action. AppKit’s native popup menu tracking and keyboard menu targeting require activated coverage. A bitmap from `cacheDisplay` covers the view-tree drawing path. Desktop compositing, animation frames, and the accessibility tree of the packaged app have their own acceptance surface.
+
+The editor race tests dispatch the wheel to the editor, move the non-key window’s
+clip in the same turn, and measure the source line at its actual destination.
+The activated suite exercises wheel displacement through WindowServer and types
+at the new reading position. Table and Tidy transaction tests use native
+controls in an unattached window. The activated suite exercises the real sheets.
 
 ## Turn a report into a driver test
 
