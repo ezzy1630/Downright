@@ -783,13 +783,12 @@ final class MarkdownDocument: NSObject {
         } else {
             replacement = lastCommittedText
         }
-        suppressReparse = true
-        storage.beginEditing()
-        storage.replaceCharacters(
-            in: NSRange(location: 0, length: storage.length), with: replacement
-        )
-        storage.endEditing()
-        suppressReparse = false
+        if !storage.string.utf16.elementsEqual(replacement.utf16) {
+            let hunks = TextDiff.hunks(old: storage.string, new: replacement)
+            suppressReparse = true
+            replaceStorageText(with: replacement, hunks: hunks)
+            suppressReparse = false
+        }
         undoManager.removeAllActions()
         reparseSynchronously(notifying: true, wholesale: true)
         pendingConflict = nil
@@ -1566,11 +1565,7 @@ final class MarkdownDocument: NSObject {
                 ? hunks
                 : TextDiff.hunks(old: previousText, new: incoming)
         )
-        let restore = prepareForExternalReplacement?(ExternalTextPositions(
-            before: previousText as NSString, after: incoming as NSString, hunks: applicationHunks
-        ))
         adoptExternalBuffer(incoming, hunks: applicationHunks)
-        restore?()
         setDirty(false)
 
         changes.apply(hunks: hunks, newText: incoming, oldText: baseline ?? previousText)
@@ -1595,7 +1590,6 @@ final class MarkdownDocument: NSObject {
     /// other buffer-versus-disk disagreement uses.
     private func adoptExternalBuffer(_ incoming: String, hunks: [ChangeHunk]? = nil) {
         let previous = storage.string
-        let whole = NSRange(location: 0, length: storage.length)
 
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { document in
@@ -1621,6 +1615,18 @@ final class MarkdownDocument: NSObject {
         ignoredExternalStorageCallbackTexts.append(incoming)
         if ignoredExternalStorageCallbackTexts.count > Self.maximumIgnoredExternalCallbackTexts {
             ignoredExternalStorageCallbackTexts.removeFirst()
+        }
+        replaceStorageText(with: incoming, hunks: hunks)
+        isApplyingExternalChange = false
+    }
+
+    private func replaceStorageText(with incoming: String, hunks: [ChangeHunk]?) {
+        // Capture both panes while their fragments still belong to the current text.
+        // Grouped redo has its own viewport restoration and supplies no hunks.
+        let restore = hunks.flatMap { hunks in
+            prepareForExternalReplacement?(ExternalTextPositions(
+                before: storage.string as NSString, after: incoming as NSString, hunks: hunks
+            ))
         }
         storage.beginEditing()
         if let hunks, !hunks.isEmpty {
@@ -1651,10 +1657,10 @@ final class MarkdownDocument: NSObject {
                 )
             }
         } else {
-            storage.replaceCharacters(in: whole, with: incoming)
+            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: incoming)
         }
         storage.endEditing()
-        isApplyingExternalChange = false
+        restore?()
     }
 
     /// Undo of an external absorb.  The buffer goes back to what the reader had;

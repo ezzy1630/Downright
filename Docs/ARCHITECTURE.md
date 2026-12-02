@@ -259,6 +259,11 @@ Replacing a document discards the previous buffer's queued viewport/resize repai
 before sizing the new presentation. Its shrink must not capture a reading anchor
 from the old camera; ordinary edits and mode changes continue preserving anchors.
 
+Discarding local edits restores the saved source through the same range mapping
+as an external write. Each pane captures its reading position and selection
+before the shared storage changes. Discard clears the undo history and does
+not write to disk.
+
 Undo remains text undo. Copy as Markdown reads the source range. Rich-text copy
 is a separate explicit command. AppKit's typing undo and redo mutate the shared
 storage directly. The document projects surviving fragment payloads across those

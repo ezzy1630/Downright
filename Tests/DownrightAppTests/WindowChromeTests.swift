@@ -6,19 +6,6 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct WindowChromeTests {
-    @discardableResult
-    private func pumpMainRunLoop(
-        until condition: () -> Bool,
-        timeout: TimeInterval = 1
-    ) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() && Date() < deadline {
-            RunLoop.main.run(mode: .common, before: min(
-                deadline, Date().addingTimeInterval(0.01)))
-        }
-        return condition()
-    }
-
     @Test
     func toolbarChromePolicyKeepsFeedbackSubtleAndContrastAware() {
         #expect(ToolbarChromePolicy.feedbackOpacity(for: .idle, increaseContrast: false) == 0)
@@ -622,7 +609,7 @@ struct WindowChromeTests {
 
     @Test("Rapid Replace toggles cannot leave a faded ghost row")
     @MainActor
-    func replaceBarRapidToggleSettlesVisible() throws {
+    func replaceBarRapidToggleSettlesVisible() async throws {
         let style = StyleSheet(
             theme: ThemeStore.shared.current,
             appearance: NSAppearance(named: .darkAqua)!,
@@ -641,7 +628,7 @@ struct WindowChromeTests {
         // Wait for the fade-in to actually settle instead of sleeping a fixed
         // interval: animation timers coalesce on loaded machines, so any
         // constant can expire mid-fade and fail a correct implementation.
-        let settled = pumpMainRunLoop(until: { abs(bar.replaceRowAlphaForTesting - 1) < 0.001 })
+        let settled = await waitForAppKitState("Replace row to finish appearing") { abs(bar.replaceRowAlphaForTesting - 1) < 0.001 }
         #expect(settled, "the replace row never reached full alpha")
         bar.layoutSubtreeIfNeeded()
 
@@ -699,7 +686,7 @@ struct WindowChromeTests {
     }
 
     @Test("Find entrance and exit keep the document geometry fixed")
-    func findMotionDoesNotShiftDocument() throws {
+    func findMotionDoesNotShiftDocument() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-find-motion-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -732,7 +719,7 @@ struct WindowChromeTests {
         controller.showFindBar(replace: false)
         controller.window?.layoutIfNeeded()
         controller.dismissFindBar()
-        #expect(pumpMainRunLoop {
+        #expect(await waitForAppKitState("Find dismissal to preserve the viewport") {
             container.frame == beforeFrame
                 && abs(clip.bounds.origin.y - beforeBounds.origin.y) < 0.5
         })
@@ -967,7 +954,7 @@ struct WindowChromeTests {
     }
 
     @Test
-    func singleReplaceShowsTheNextMatchAfterLayoutSettles() throws {
+    func singleReplaceShowsTheNextMatchAfterLayoutSettles() async throws {
         let text = "needle\n\n" + String(repeating: "Filler paragraph.\n\n", count: 100) + "needle\n"
         let (controller, file) = try openFindFixture(text)
         defer { closeFindFixture(controller, file: file) }
@@ -977,12 +964,12 @@ struct WindowChromeTests {
         controller.showFindBar(replace: true)
         let bar = try #require(controller.findBar)
         bar.setQueryText("needle")
-        try #require(pumpMainRunLoop { view.searchHits.count == 2 })
+        try #require(await waitForAppKitState("both Find results") { view.searchHits.count == 2 })
         controller.findBar(bar, didRequestReplace: "found", all: false)
         #expect(controller.markdownDocument.text.hasPrefix("found"))
         let remaining = try #require(view.currentSearchHit)
         #expect(remaining == (controller.markdownDocument.text as NSString).range(of: "needle"))
-        #expect(pumpMainRunLoop {
+        #expect(await waitForAppKitState("the remaining match after replacement") {
             guard view.pendingResizeRequestForTesting == nil,
                   let rect = view.rect(forOffset: remaining.location) else { return false }
             return view.visibleRect.intersects(rect)
@@ -990,7 +977,7 @@ struct WindowChromeTests {
     }
 
     @Test
-    func editingRefreshesFindInPlaceAndDismissalLeavesOnlyFindNext() throws {
+    func editingRefreshesFindInPlaceAndDismissalLeavesOnlyFindNext() async throws {
         let text = (0..<80).map { "## Section \($0)\n\nReader paragraph \($0)." }
             .joined(separator: "\n\n") + "\n\nThe distant needle.\n"
         let (controller, file) = try openFindFixture(text)
@@ -1003,7 +990,7 @@ struct WindowChromeTests {
         controller.showFindBar(replace: false)
         let bar = try #require(controller.findBar)
         bar.setQueryText("needle")
-        #expect(pumpMainRunLoop { view.searchHits.count == 1 })
+        #expect(await waitForAppKitState("the distant Find result") { view.searchHits.count == 1 })
 
         let readingLine = (text as NSString).range(of: "Reader paragraph 13.").location
         view.scroll(toOffset: readingLine, position: .center, animated: false)
@@ -1012,7 +999,7 @@ struct WindowChromeTests {
         let originalHit = try #require(view.searchHits.first)
         #expect(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "edited "))
         controller.markdownDocument.ensureParsedCurrent()
-        #expect(pumpMainRunLoop { view.searchHits.first?.location == originalHit.location + 7 })
+        #expect(await waitForAppKitState("the edited Find result") { view.searchHits.first?.location == originalHit.location + 7 })
         #expect(abs(container.scrollView.contentView.bounds.origin.y - before) < 2)
 
         controller.dismissFindBar()
@@ -1020,7 +1007,10 @@ struct WindowChromeTests {
         #expect(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "still here "))
         controller.markdownDocument.ensureParsedCurrent()
         // Let the previous edit-refresh and dismissal deadlines pass.
-        pumpMainRunLoop(until: { false }, timeout: 0.25)
+        let deadline = ContinuousClock.now + .milliseconds(250)
+        try #require(await waitForAppKitState("the edit and Find dismissal to settle") {
+            ContinuousClock.now >= deadline && view.pendingResizeRequestForTesting == nil
+        })
         #expect(abs(container.scrollView.contentView.bounds.origin.y - before) < 2)
         #expect(view.searchHits.isEmpty)
         #expect(view.currentSearchHit == nil)
@@ -1037,13 +1027,13 @@ struct WindowChromeTests {
     }
 
     @Test
-    func aNewFindQuerySurvivesRefocusAndAnEditorParse() throws {
+    func aNewFindQuerySurvivesRefocusAndAnEditorParse() async throws {
         let (controller, file) = try openFindFixture("old new\n")
         defer { closeFindFixture(controller, file: file) }
         controller.showFindBar(replace: false)
         let bar = try #require(controller.findBar)
         bar.setQueryText("old")
-        #expect(pumpMainRunLoop { controller.currentFindQuery.text == "old" })
+        #expect(await waitForAppKitState("the initial Find query") { controller.currentFindQuery.text == "old" })
 
         controller.showFindBar(replace: true)
         bar.setQueryText("new")
@@ -1052,7 +1042,7 @@ struct WindowChromeTests {
         ))
         controller.markdownDocument.ensureParsedCurrent()
 
-        #expect(pumpMainRunLoop {
+        #expect(await waitForAppKitState("the new query after the edit") {
             controller.currentFindQuery.text == "new" && controller.findSession.count == 2
         })
         #expect(bar.currentQuery.text == "new")
@@ -1086,10 +1076,21 @@ struct WindowChromeTests {
         #expect(controller.markdownDocument.text ==
             "😀 😀 needle outside\n\n**replacement** inside\n\nreplacement inside too\n\nneedle outside\n")
         #expect(bar.currentQuery.scope?.length == selected.length + 10)
+
+        let document = controller.markdownDocument
+        let lastMatch = (document.text as NSString).range(of: "needle outside", options: .backwards)
+        view.setSourceSelectedRanges([lastMatch])
+        document.discardUnsavedChanges()
+        #expect(document.text == text)
+        #expect(view.parsedDocument.text == text)
+        #expect(controller.primaryContainer.textView.parsedDocument.text == text)
+        #expect(view.sourceSelectedRange == (text as NSString).range(of: "needle outside", options: .backwards))
+        #expect(!document.isDirty && !document.undoManager.canUndo)
+        #expect(try Data(contentsOf: file) == Data(text.utf8))
     }
 
     @Test
-    func anEditCrossingTheSelectionCannotTurnReplaceAllIntoAWholeFileEdit() throws {
+    func anEditCrossingTheSelectionCannotTurnReplaceAllIntoAWholeFileEdit() async throws {
         let text = "needle outside\n\nneedle selected\n\nneedle outside\n"
         let (controller, file) = try openFindFixture(text)
         defer { closeFindFixture(controller, file: file) }
@@ -1100,7 +1101,7 @@ struct WindowChromeTests {
         let bar = try #require(controller.findBar)
         bar.setQueryText("needle")
         try enableFindInSelection(bar)
-        #expect(pumpMainRunLoop { controller.findSession.count == 1 })
+        #expect(await waitForAppKitState("the scoped Find result") { controller.findSession.count == 1 })
 
         #expect(view.performSourceEdit(
             range: NSRange(location: selected.location - 1, length: 3), replacement: "!"
