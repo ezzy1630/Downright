@@ -1,5 +1,5 @@
 import AppKit
-import MarkdownRender
+@testable import MarkdownRender
 import Testing
 @testable import DownrightApp
 
@@ -964,6 +964,29 @@ struct WindowChromeTests {
         replacement.stringValue = "omega"
         try findButton("All", in: bar).performClick(nil)
         #expect(controller.markdownDocument.text == "omega gamma omega\n")
+    }
+
+    @Test
+    func singleReplaceShowsTheNextMatchAfterLayoutSettles() throws {
+        let text = "needle\n\n" + String(repeating: "Filler paragraph.\n\n", count: 100) + "needle\n"
+        let (controller, file) = try openFindFixture(text)
+        defer { closeFindFixture(controller, file: file) }
+        let view = controller.primaryContainer.textView
+        controller.window?.layoutIfNeeded()
+        view.resizeToFitContent()
+        controller.showFindBar(replace: true)
+        let bar = try #require(controller.findBar)
+        bar.setQueryText("needle")
+        try #require(pumpMainRunLoop { view.searchHits.count == 2 })
+        controller.findBar(bar, didRequestReplace: "found", all: false)
+        #expect(controller.markdownDocument.text.hasPrefix("found"))
+        let remaining = try #require(view.currentSearchHit)
+        #expect(remaining == (controller.markdownDocument.text as NSString).range(of: "needle"))
+        #expect(pumpMainRunLoop {
+            guard view.pendingResizeRequestForTesting == nil,
+                  let rect = view.rect(forOffset: remaining.location) else { return false }
+            return view.visibleRect.intersects(rect)
+        })
     }
 
     @Test

@@ -1,8 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// The watcher already diffed these snapshots. Map positions through that same
-/// diff so two occurrences of the same word in different paragraphs stay distinct.
 struct ExternalTextPositions {
     let before: NSString
     let after: NSString
@@ -47,7 +45,10 @@ struct ExternalTextPositions {
         if line.length > 1 {
             let first = after.range(of: text, options: .literal)
             if first.location != NSNotFound,
-               first == after.range(of: text, options: [.literal, .backwards]) {
+               after.lineRange(for: NSRange(location: first.location, length: 0)) == first,
+               first == after.range(of: text, options: [.literal, .backwards]),
+               before.range(of: text, options: .literal) == line,
+               before.range(of: text, options: [.literal, .backwards]) == line {
                 return first.location + offset - line.location
             }
         }

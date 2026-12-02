@@ -2613,19 +2613,18 @@ final class DocumentWindowController: NSWindowController {
         let query = visibleFindBar?.currentQuery ?? currentFindQuery.resolvingScope(findSelectionScope)
         guard !query.isEmpty else { return }
         let queryWasPending = findQueryWorkItem != nil
-        markdownDocument.ensureParsedCurrent()
         cancelFindWork()
         // Navigation always reads current source, even inside either debounce.
         updateFindSession(query, preservingCurrentMatch: true)
         if queryWasPending { refreshSiblingSearch(for: query) }
         let match = findSession.advance(forward: forward)
+        if let match { recordJump(to: match.location, label: "Search hit") }
         if visibleFindBar != nil { presentFindResults(revealingMatches: true) }
         else {
             for pane in documentPanes { pane.textView.currentSearchHit = match }
         }
         guard let match else { return }
         let source = containerTextView
-        recordJump(to: match.location, label: "Search hit")
         source.scroll(toOffset: match.location, position: .center, animated: true)
         synchronizePanes(from: source)
     }

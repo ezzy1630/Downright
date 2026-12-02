@@ -129,6 +129,7 @@ final class MarkdownDocument: NSObject {
     }
     /// What an external write did while the buffer was dirty (§8.1).
     struct Conflict {
+        let comparedText: String
         var incomingText: String
         var hunks: [ChangeHunk]
         var changedBlockCount: Int
@@ -544,6 +545,7 @@ final class MarkdownDocument: NSObject {
                 let approvedHash = pendingConflict.map { SnapshotStore.hash($0.incomingText) }
                 guard case .keepMine = intent, incomingHash == approvedHash else {
                     let conflict = Conflict(
+                        comparedText: storage.string,
                         incomingText: incoming,
                         hunks: hunks,
                         changedBlockCount: hunks.count,
@@ -613,6 +615,7 @@ final class MarkdownDocument: NSObject {
             switch inspectDiskState() {
             case .changed(let incoming, let hunks, let data, let freshFidelity):
                 let conflict = Conflict(
+                    comparedText: storage.string,
                     incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
                     incomingFidelity: freshFidelity, incomingByteHash: DocumentIO.contentHash(data)
                 )
@@ -1440,7 +1443,7 @@ final class MarkdownDocument: NSObject {
             let current = storage.string
             Task.detached(priority: .userInitiated) { [weak self] in
                 let hunks = TextDiff.hunks(old: current, new: prepared.incoming)
-                await self?.finishPreparedConflict(generation: generation, prepared: prepared, hunks: hunks)
+                await self?.finishPreparedConflict(generation: generation, prepared: prepared, comparedText: current, hunks: hunks)
             }
             return
         }
@@ -1459,7 +1462,7 @@ final class MarkdownDocument: NSObject {
         diskByteHash = prepared.incomingByteHash
         if isDirty || pendingConflict != nil {
             presentPreparedConflict(
-                incoming: prepared.incoming, hunks: prepared.applicationHunks,
+                comparedText: prepared.capturedText, incoming: prepared.incoming, hunks: prepared.applicationHunks,
                 fidelity: prepared.fidelity, byteHash: prepared.incomingByteHash
             )
             return
@@ -1485,7 +1488,7 @@ final class MarkdownDocument: NSObject {
     private func finishPreparedConflict(
         generation: UInt64,
         prepared: PreparedExternalWrite,
-        hunks: [ChangeHunk]
+        comparedText: String, hunks: [ChangeHunk]
     ) {
         guard !isClosed, url == prepared.url, generation == externalPreparationGeneration else { return }
         defer {
@@ -1496,7 +1499,7 @@ final class MarkdownDocument: NSObject {
         diskHash = prepared.incomingHash
         diskByteHash = prepared.incomingByteHash
         presentPreparedConflict(
-            incoming: prepared.incoming, hunks: hunks,
+            comparedText: comparedText, incoming: prepared.incoming, hunks: hunks,
             fidelity: prepared.fidelity, byteHash: prepared.incomingByteHash
         )
     }
@@ -1520,10 +1523,10 @@ final class MarkdownDocument: NSObject {
     }
 
     private func presentPreparedConflict(
-        incoming: String, hunks: [ChangeHunk], fidelity: ByteFidelity, byteHash: String
+        comparedText: String, incoming: String, hunks: [ChangeHunk], fidelity: ByteFidelity, byteHash: String
     ) {
         let conflict = Conflict(
-            incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
+            comparedText: comparedText, incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
             incomingFidelity: fidelity, incomingByteHash: byteHash
         )
         pendingConflict = conflict
@@ -1542,9 +1545,7 @@ final class MarkdownDocument: NSObject {
         reviewBaselineText.isEmpty ? fallback : reviewBaselineText
     }
 
-    /// Replaces the buffer in place, holding the reader's position by anchoring
-    /// to the nearest unchanged heading rather than to a byte offset (§8.1),
-    /// and putting the selection back afterwards.
+    /// Each pane projects its own selection and reading position through the buffer edit.
     func applyExternalText(
         _ incoming: String,
         hunks: [ChangeHunk],
@@ -1561,7 +1562,7 @@ final class MarkdownDocument: NSObject {
         // to reject this newer snapshot as a duplicate.
         invalidateParseWorkForEdit()
         let applicationHunks = preparedApplicationHunks ?? (
-            (baseline ?? previousText) == previousText
+            (baseline ?? previousText).utf16.elementsEqual(previousText.utf16)
                 ? hunks
                 : TextDiff.hunks(old: previousText, new: incoming)
         )
@@ -1643,7 +1644,7 @@ final class MarkdownDocument: NSObject {
             // Diff hunks are an optimisation, never a source of truth. If a
             // capped/fallback diff cannot express the exact transformation,
             // repair to the byte-faithful incoming text before publishing.
-            if storage.string != incoming {
+            if !storage.string.utf16.elementsEqual(incoming.utf16) {
                 storage.replaceCharacters(
                     in: NSRange(location: 0, length: storage.length),
                     with: incoming
@@ -1681,7 +1682,7 @@ final class MarkdownDocument: NSObject {
 
         let hunks = TextDiff.hunks(old: previous, new: incoming)
         let conflict = Conflict(
-            incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
+            comparedText: previous, incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
             incomingFidelity: fidelity, incomingByteHash: diskByteHash
         )
         pendingConflict = conflict
@@ -1701,10 +1702,7 @@ final class MarkdownDocument: NSObject {
         if let incomingFidelity = conflict.incomingFidelity { fidelity = incomingFidelity }
         diskHash = DocumentIO.contentHash(conflict.incomingText)
         if let incomingByteHash = conflict.incomingByteHash { diskByteHash = incomingByteHash }
-        applyExternalText(
-            conflict.incomingText, hunks: conflict.hunks,
-            applicationHunks: TextDiff.hunks(old: storage.string, new: conflict.incomingText)
-        )
+        applyExternalText(conflict.incomingText, hunks: conflict.hunks, baseline: conflict.comparedText)
         publishPresentationState(.neutral)
         return true
     }

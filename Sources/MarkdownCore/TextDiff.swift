@@ -14,7 +14,7 @@ import Foundation
 
 public enum TextDiff {
     public static func hunks(old: String, new: String) -> [ChangeHunk] {
-        if old == new { return [] }
+        if old.utf8.elementsEqual(new.utf8) { return [] }
         let oldNS = old as NSString
         let newNS = new as NSString
         let (oldLines, oldHashes) = indexedLines(of: oldNS)
