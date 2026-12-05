@@ -40,10 +40,9 @@ struct FrontMatterEditorTests {
     func editorDelegateReceivesSourceModeRequest() {
         let editor = FrontMatterEditorView(styleSheet: .current)
         let delegate = FrontMatterEditorSpy()
-        editor.delegate = delegate
-        delegate.editor = editor
+        editor.onWantsSourceMode = { delegate.didRequestSourceMode = true }
 
-        delegate.editorWantsSourceMode()
+        editor.onWantsSourceMode?()
         #expect(delegate.didRequestSourceMode)
     }
 
@@ -72,21 +71,6 @@ struct FrontMatterEditorTests {
 }
 
 @MainActor
-private final class FrontMatterEditorSpy: FrontMatterEditorDelegate {
-    weak var editor: FrontMatterEditorView?
+private final class FrontMatterEditorSpy {
     var didRequestSourceMode = false
-
-    func frontMatterEditor(
-        _ editor: FrontMatterEditorView,
-        didRequest operation: FrontMatterEditOperation
-    ) { }
-
-    func frontMatterEditorWantsSourceMode(_ editor: FrontMatterEditorView) {
-        didRequestSourceMode = true
-    }
-
-    func editorWantsSourceMode() {
-        guard let editor else { return }
-        frontMatterEditorWantsSourceMode(editor)
-    }
 }

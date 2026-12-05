@@ -1,15 +1,11 @@
 @preconcurrency import AVFoundation
 
-@MainActor
-protocol SpeechCoordinatorDelegate: AnyObject {
-    func speechCoordinator(_ coordinator: SpeechCoordinator, willSpeak range: NSRange)
-    func speechCoordinatorDidFinish(_ coordinator: SpeechCoordinator)
-}
 
 /// Small native speech boundary. It owns one synthesizer and one active text.
 @MainActor
 final class SpeechCoordinator: NSObject {
-    weak var delegate: SpeechCoordinatorDelegate?
+    var onWillSpeak: ((_ range: NSRange) -> Void)?
+    var onDidFinish: (() -> Void)?
 
     private let synthesizer: AVSpeechSynthesizer
     private(set) var isSpeaking = false
@@ -45,7 +41,7 @@ extension SpeechCoordinator: AVSpeechSynthesizerDelegate {
     ) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            delegate?.speechCoordinator(self, willSpeak: characterRange)
+            onWillSpeak?(characterRange)
         }
     }
 
@@ -61,7 +57,7 @@ extension SpeechCoordinator: AVSpeechSynthesizerDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             isSpeaking = false
-            delegate?.speechCoordinatorDidFinish(self)
+            onDidFinish?()
         }
     }
 }

@@ -5,7 +5,7 @@ import MarkdownRender
 /// never mutate the document.  This extension owns validation, one-step undo,
 /// and source selection.
 @MainActor
-extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsViewDelegate {
+extension DocumentWindowController {
     func toggleDocumentHealthPanel() {
         if let panel = healthPanel {
             dismissTrailing(panel)
@@ -19,7 +19,18 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func configureDocumentHealth(_ panel: DocumentHealthView) {
-        panel.delegate = self
+        panel.onSelectDiagnostic = { [weak self, weak panel] d in
+            guard let self, let panel else { return }
+            documentHealthView(panel, didSelect: d)
+        }
+        panel.onApplyFixes = { [weak self, weak panel] fixes in
+            guard let self, let panel else { return }
+            documentHealthView(panel, didApply: fixes)
+        }
+        panel.onWantsSourceMode = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            documentHealthViewWantsSourceMode(panel)
+        }
         panel.styleSheet = activeStyleSheet
         panel.sourceText = markdownDocument.text
         panel.diagnostics = DocumentHealth.analyze(markdownDocument.parsed)
@@ -38,7 +49,22 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func configureRenderTargets(_ panel: RenderTargetsView) {
-        panel.delegate = self
+        panel.onSelectProfile = { [weak self, weak panel] profile in
+            guard let self, let panel else { return }
+            renderTargetsView(panel, didSelect: profile)
+        }
+        panel.onSelectDiagnostic = { [weak self, weak panel] d in
+            guard let self, let panel else { return }
+            renderTargetsView(panel, didSelect: d)
+        }
+        panel.onApplyFixes = { [weak self, weak panel] fixes in
+            guard let self, let panel else { return }
+            renderTargetsView(panel, didApply: fixes)
+        }
+        panel.onWantsSourceMode = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            renderTargetsViewWantsSourceMode(panel)
+        }
         panel.styleSheet = activeStyleSheet
         panel.sourceText = markdownDocument.text
         panel.document = markdownDocument.parsed

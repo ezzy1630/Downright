@@ -9,10 +9,6 @@ enum TrustPromptDecision: Sendable, Equatable {
     case revoke
 }
 
-@MainActor
-protocol TrustPromptViewDelegate: AnyObject {
-    func trustPrompt(_ view: TrustPromptView, didChoose decision: TrustPromptDecision, request: TrustRequest)
-}
 
 /// Non-modal, read-only prompt for an external effect.  It reports a typed
 /// decision; it never opens a URL, reads a file, or launches an application.
@@ -24,7 +20,7 @@ protocol TrustPromptViewDelegate: AnyObject {
 /// like the recommended answer.
 @MainActor
 final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
-    weak var delegate: TrustPromptViewDelegate?
+    var onChoose: ((_ decision: TrustPromptDecision, _ request: TrustRequest) -> Void)?
 
     var request: TrustRequest? {
         didSet { reload() }
@@ -292,7 +288,7 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
 
     private func choose(_ decision: TrustPromptDecision) {
         guard let request else { return }
-        delegate?.trustPrompt(self, didChoose: decision, request: request)
+        onChoose?(decision, request)
     }
 
     private func applyStyle() {

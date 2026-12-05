@@ -2,12 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol ChangeSummaryBarDelegate: AnyObject {
-    func changeSummaryBar(_ bar: ChangeSummaryBarView, didRequestJump forward: Bool)
-    func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView)
-    func changeSummaryBarDidRequestDismiss(_ bar: ChangeSummaryBarView)
-}
 
 /// The clean-buffer change summary (§8.1).
 ///
@@ -121,7 +115,9 @@ final class ChangeSummaryBarView: MessageBarView {
         }
     }
 
-    weak var delegate: ChangeSummaryBarDelegate?
+    var onJumpRequested: ((_ forward: Bool) -> Void)?
+    var onMarkReviewedRequested: (() -> Void)?
+    var onDismissRequested: (() -> Void)?
     private var summary = Summary(changeCount: 0)
     private var changeCount: Int { summary.total }
     private var currentPosition: Int?
@@ -141,12 +137,12 @@ final class ChangeSummaryBarView: MessageBarView {
         let previousButton = addSymbolAction("chevron.up", label: L10n.tr("Previous change")) { [weak self] in
             guard let self else { return }
             self.advancePosition(forward: false)
-            self.delegate?.changeSummaryBar(self, didRequestJump: false)
+            onJumpRequested?(false)
         }
         let nextButton = addSymbolAction("chevron.down", label: L10n.tr("Next change")) { [weak self] in
             guard let self else { return }
             self.advancePosition(forward: true)
-            self.delegate?.changeSummaryBar(self, didRequestJump: true)
+            onJumpRequested?(true)
         }
         for button in [previousButton, nextButton] {
             button.widthAnchor.constraint(equalToConstant: 28).isActive = true
@@ -165,14 +161,14 @@ final class ChangeSummaryBarView: MessageBarView {
             label: L10n.tr("Mark changes as reviewed")
         ) { [weak self] in
             guard let self else { return }
-            self.delegate?.changeSummaryBarDidRequestMarkReviewed(self)
+            onMarkReviewedRequested?()
         }
         reviewedButton.isBordered = false
         reviewedButton.toolTip = L10n.tr("Clear unread change marks")
         self.reviewedButton = reviewedButton
         onDismiss = { [weak self] in
             guard let self else { return }
-            self.delegate?.changeSummaryBarDidRequestDismiss(self)
+            onDismissRequested?()
         }
 
         // This is a transient notice, not a review toolbar.  Review remains

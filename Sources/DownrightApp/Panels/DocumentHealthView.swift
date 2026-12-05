@@ -2,18 +2,14 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol DocumentHealthViewDelegate: AnyObject {
-    func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic)
-    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit])
-    func documentHealthViewWantsSourceMode(_ view: DocumentHealthView)
-}
 
 /// A source-first health report.  The panel owns only presentation state.
 /// The document controller owns parsing, selection, and edits.
 @MainActor
 final class DocumentHealthView: NSView, PanelSurface {
-    weak var delegate: DocumentHealthViewDelegate?
+    var onSelectDiagnostic: ((_ diagnostic: DocumentHealthDiagnostic) -> Void)?
+    var onApplyFixes: ((_ fixes: [TextEdit]) -> Void)?
+    var onWantsSourceMode: (() -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -124,7 +120,7 @@ final class DocumentHealthView: NSView, PanelSurface {
 
         let source = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.documentHealthViewWantsSourceMode(self)
+            onWantsSourceMode?()
         }
         sourceAction = source
         sourceButton.target = source
@@ -285,7 +281,7 @@ final class DocumentHealthView: NSView, PanelSurface {
         actionStatus = nil
         reloadPreview()
         updateActionState()
-        delegate?.documentHealthView(self, didSelect: diagnostics[index])
+        onSelectDiagnostic?(diagnostics[index])
     }
 
     /// Every fix this button would apply, in the order they will be written.
@@ -308,7 +304,7 @@ final class DocumentHealthView: NSView, PanelSurface {
             : L10n.tr("Applied %lld safe fixes.", fixes.count)
         isApplyingFixes = true
         defer { isApplyingFixes = false }
-        delegate?.documentHealthView(self, didApply: fixes)
+        onApplyFixes?(fixes)
         reloadPreview()
     }
 

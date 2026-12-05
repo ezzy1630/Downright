@@ -2,17 +2,13 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol TableEditorDelegate: AnyObject {
-    func tableEditor(_ editor: TableEditorView, didRequestSource range: NSRange)
-    func tableEditorDidFinish(_ editor: TableEditorView)
-    func tableEditorDidCancel(_ editor: TableEditorView)
-}
 
 /// Stages the core's source edits against a private parsed snapshot.
 @MainActor
 final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    weak var delegate: TableEditorDelegate?
+    var onRequestSource: ((_ range: NSRange) -> Void)?
+    var onFinishRequested: (() -> Void)?
+    var onCancelRequested: (() -> Void)?
     let sourceRevision: MarkdownParseRevision
 
     var preferredWidth: CGFloat { PanelMetrics.wideWidth }
@@ -423,18 +419,18 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
 
     @objc private func requestSource(_ sender: Any?) {
         guard sourceRange.length > 0, commitEditingCell() else { return }
-        delegate?.tableEditor(self, didRequestSource: sourceRange)
+        onRequestSource?(sourceRange)
     }
 
     // MARK: - Dismissal
 
     @objc private func finish(_ sender: Any?) {
         guard commitEditingCell() else { return }
-        if let delegate { delegate.tableEditorDidFinish(self) } else { dismissHostingWindow() }
+        if let onFinishRequested { onFinishRequested() } else { dismissHostingWindow() }
     }
 
     @objc private func cancel(_ sender: Any?) {
-        if let delegate { delegate.tableEditorDidCancel(self) } else { dismissHostingWindow() }
+        if let onCancelRequested { onCancelRequested() } else { dismissHostingWindow() }
     }
 
     override func cancelOperation(_ sender: Any?) { cancel(sender) }

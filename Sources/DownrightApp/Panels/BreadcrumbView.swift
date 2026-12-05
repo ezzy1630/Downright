@@ -2,10 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol BreadcrumbDelegate: AnyObject {
-    func breadcrumb(_ view: BreadcrumbView, didSelectHeadingAt index: Int)
-}
 
 /// Stable current-section control (§5.1).
 ///
@@ -27,7 +23,7 @@ final class BreadcrumbView: NSView {
         static let sectionChangeDuration: CFTimeInterval = Motion.quick
     }
 
-    weak var delegate: BreadcrumbDelegate?
+    var onSelectHeading: ((_ index: Int) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -385,7 +381,7 @@ final class BreadcrumbView: NSView {
 
     @objc private func selectPathItem(_ sender: NSMenuItem) {
         guard let index = sender.representedObject as? Int else { return }
-        delegate?.breadcrumb(self, didSelectHeadingAt: index)
+        onSelectHeading?(index)
     }
 
     override func viewDidChangeEffectiveAppearance() {

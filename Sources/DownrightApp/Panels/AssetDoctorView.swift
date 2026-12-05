@@ -1,13 +1,6 @@
 import AppKit
 import MarkdownRender
 
-@MainActor
-protocol AssetDoctorViewDelegate: AnyObject {
-    func assetDoctorView(_ view: AssetDoctorView, didSelect diagnostic: AssetDiagnostic)
-    func assetDoctorView(_ view: AssetDoctorView, didReveal diagnostic: AssetDiagnostic)
-    func assetDoctorView(_ view: AssetDoctorView, didRequestProposal kind: AssetProposalKind, for diagnostic: AssetDiagnostic)
-    func assetDoctorView(_ view: AssetDoctorView, didApply proposal: AssetSourceProposal)
-}
 
 /// A local, source-first report for image references.
 ///
@@ -17,7 +10,10 @@ protocol AssetDoctorViewDelegate: AnyObject {
 /// through the document's normal undo path.
 @MainActor
 final class AssetDoctorView: NSView, PanelSurface {
-    weak var delegate: AssetDoctorViewDelegate?
+    var onSelectDiagnostic: ((_ diagnostic: AssetDiagnostic) -> Void)?
+    var onRevealDiagnostic: ((_ diagnostic: AssetDiagnostic) -> Void)?
+    var onRequestProposal: ((_ kind: AssetProposalKind, _ diagnostic: AssetDiagnostic) -> Void)?
+    var onApplyProposal: ((_ proposal: AssetSourceProposal) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -181,7 +177,7 @@ final class AssetDoctorView: NSView, PanelSurface {
     private func activateSelection() {
         let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
         guard let index = diagnosticIndex(for: row) else { return }
-        delegate?.assetDoctorView(self, didSelect: diagnostics[index])
+        onSelectDiagnostic?(diagnostics[index])
     }
 
     private func diagnosticIndex(for row: Int) -> Int? {
@@ -192,19 +188,19 @@ final class AssetDoctorView: NSView, PanelSurface {
 
     fileprivate func requestProposal(_ kind: AssetProposalKind, row: Int) {
         guard let index = diagnosticIndex(for: row) else { return }
-        delegate?.assetDoctorView(self, didRequestProposal: kind, for: diagnostics[index])
+        onRequestProposal?(kind, diagnostics[index])
     }
 
     fileprivate func reveal(row: Int) {
         guard let index = diagnosticIndex(for: row) else { return }
-        delegate?.assetDoctorView(self, didReveal: diagnostics[index])
+        onRevealDiagnostic?(diagnostics[index])
     }
 
     /// Used by a host after it validates a replacement.  The panel does not
     /// mutate source text itself; this method only forwards the proposal so a
     /// caller can test the same one-edit path as the buttons.
     func apply(_ proposal: AssetSourceProposal) {
-        delegate?.assetDoctorView(self, didApply: proposal)
+        onApplyProposal?(proposal)
     }
 }
 
@@ -251,7 +247,7 @@ extension AssetDoctorView: NSTableViewDataSource, NSTableViewDelegate {
                 diagnostic: diagnostics[index], styleSheet: styleSheet,
                 onSelect: { [weak self] in
                     guard let self, index < self.diagnostics.count else { return }
-                    self.delegate?.assetDoctorView(self, didSelect: self.diagnostics[index])
+                    onSelectDiagnostic?(diagnostics[index])
                 },
                 onReveal: { [weak self] in self?.reveal(row: row) },
                 onRelink: { [weak self] in self?.requestProposal(.relink, row: row) },

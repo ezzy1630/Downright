@@ -1,17 +1,13 @@
 import AppKit
 import MarkdownRender
 
-@MainActor
-protocol CommandPaletteViewDelegate: AnyObject {
-    func commandPalette(_ palette: CommandPaletteView, didChoose result: QuickOpenResult)
-    func commandPaletteDidCancel(_ palette: CommandPaletteView)
-}
 
 /// A compact, keyboard-first command launcher.  It owns only search state;
 /// command execution stays with the window's single `perform(_:)` owner.
 @MainActor
 final class CommandPaletteView: NSView, PanelSurface {
-    weak var delegate: CommandPaletteViewDelegate?
+    var onChoose: ((_ result: QuickOpenResult) -> Void)?
+    var onCancelRequested: (() -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -293,7 +289,7 @@ final class CommandPaletteView: NSView, PanelSurface {
         case 125: model.moveSelection(by: 1); reloadResults(); return true
         case 126: model.moveSelection(by: -1); reloadResults(); return true
         case 36, 76: chooseSelection(); return true
-        case 53: delegate?.commandPaletteDidCancel(self); return true
+        case 53: onCancelRequested?(); return true
         default: return false
         }
     }
@@ -304,13 +300,13 @@ final class CommandPaletteView: NSView, PanelSurface {
             model.record(command)
             recentStore.record(command)
         }
-        delegate?.commandPalette(self, didChoose: result)
+        onChoose?(result)
     }
 
     /// Esc closes the palette even if the local key monitor is not installed —
     /// the responder chain answers as well as the monitor does.
     override func cancelOperation(_ sender: Any?) {
-        delegate?.commandPaletteDidCancel(self)
+        onCancelRequested?()
     }
 
     @objc private func doubleClick(_ sender: NSTableView) {

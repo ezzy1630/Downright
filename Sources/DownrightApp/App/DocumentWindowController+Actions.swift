@@ -734,7 +734,11 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
     func showHistoryInspector() {
         let inspector = historyInspector ?? HistoryInspectorView(styleSheet: activeStyleSheet)
         if historyInspector == nil {
-            inspector.delegate = self
+            inspector.onFullHistoryRequested = { [weak self] in self?.handleFullHistoryRequest() }
+            inspector.onRestoreRequested = { [weak self, weak inspector] record in
+                guard let self, let inspector else { return }
+                historyInspector(inspector, didRequestRestore: record)
+            }
             historyInspector = inspector
         }
         inspector.versions = markdownDocument.versions()

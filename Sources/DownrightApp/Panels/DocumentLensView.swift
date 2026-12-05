@@ -2,17 +2,13 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol DocumentLensViewDelegate: AnyObject {
-    func documentLens(_ view: DocumentLensView, didSelect range: NSRange, item: DocumentLensItem)
-    func documentLens(_ view: DocumentLensView, didSelectRenderTarget profile: RenderTargetProfile)
-}
 
 /// A compact source map for the current document.  The panel only owns view
 /// state.  The host owns parsing, diagnostics, and selection.
 @MainActor
 final class DocumentLensView: NSView, PanelSurface {
-    weak var delegate: DocumentLensViewDelegate?
+    var onSelectItem: ((_ range: NSRange, _ item: DocumentLensItem) -> Void)?
+    var onSelectRenderTarget: ((_ profile: RenderTargetProfile) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -283,7 +279,7 @@ final class DocumentLensView: NSView, PanelSurface {
               sender.indexOfSelectedItem < RenderTargetProfile.builtIns.count else { return }
         let profile = RenderTargetProfile.builtIns[sender.indexOfSelectedItem]
         renderTargetProfile = profile
-        delegate?.documentLens(self, didSelectRenderTarget: profile)
+        onSelectRenderTarget?(profile)
     }
 
     private func syncTargetControl() {
@@ -298,7 +294,7 @@ final class DocumentLensView: NSView, PanelSurface {
         let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
         guard row >= 0, row < rows.count, case .item(let item) = rows[row] else { return }
         selectedItemID = item.id
-        delegate?.documentLens(self, didSelect: item.range, item: item)
+        onSelectItem?(item.range, item)
     }
 
     override func viewDidChangeEffectiveAppearance() {

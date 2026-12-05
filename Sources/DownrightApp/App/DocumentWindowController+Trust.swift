@@ -3,7 +3,7 @@ import MarkdownRender
 /// Trust hooks for external effects.  Existing link, asset, and path handlers
 /// call `authorizeTrust(_:action:)`; this extension owns the decision UI only.
 @MainActor
-extension DocumentWindowController: TrustPromptViewDelegate {
+extension DocumentWindowController {
     func configureLocalAssetAccess(
         for textView: MarkdownTextView, documentURL: URL?
     ) {
@@ -115,7 +115,10 @@ extension DocumentWindowController: TrustPromptViewDelegate {
             return
         }
         let prompt = TrustPromptView(styleSheet: activeStyleSheet)
-        prompt.delegate = self
+        prompt.onChoose = { [weak self, weak prompt] decision, request in
+            guard let self, let prompt else { return }
+            trustPrompt(prompt, didChoose: decision, request: request)
+        }
         prompt.request = request
         trustPrompt = prompt
         installTrailing(prompt)

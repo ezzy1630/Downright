@@ -1,6 +1,6 @@
 import AppKit
 @MainActor
-extension DocumentWindowController: LocalAIPanelViewDelegate {
+extension DocumentWindowController {
     private var localAIProvider: LocalAIProvider {
         if let localAIProviderStorage { return localAIProviderStorage }
         let provider = AppleOnDeviceAIProvider()
@@ -23,7 +23,18 @@ extension DocumentWindowController: LocalAIPanelViewDelegate {
             return
         }
         let panel = LocalAIPanelView(styleSheet: activeStyleSheet)
-        panel.delegate = self
+        panel.onRequestTask = { [weak self, weak panel] task in
+            guard let self, let panel else { return }
+            localAIPanel(panel, didRequest: task)
+        }
+        panel.onApplyPreview = { [weak self, weak panel] preview in
+            guard let self, let panel else { return }
+            localAIPanel(panel, didApply: preview)
+        }
+        panel.onCancelRequested = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            localAIPanelDidCancel(panel)
+        }
         panel.availability = localAIProvider.availability
         localAIPanel = panel
         installTrailing(panel)

@@ -2,11 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol TidySheetDelegate: AnyObject {
-    func tidySheet(_ sheet: TidySheetView, didApply edits: [TextEdit])
-    func tidySheetDidCancel(_ sheet: TidySheetView)
-}
 
 /// Tidy Document's accept/reject sheet (§9.1).
 ///
@@ -16,7 +11,8 @@ protocol TidySheetDelegate: AnyObject {
 /// guessed fence languages — and a flat list of forty checkboxes would make
 /// that a chore instead of two clicks.
 final class TidySheetView: NSView {
-    weak var delegate: TidySheetDelegate?
+    var onApply: ((_ edits: [TextEdit]) -> Void)?
+    var onCancelRequested: (() -> Void)?
     private(set) var sourceRevision: MarkdownParseRevision
 
     var styleSheet: StyleSheet {
@@ -111,11 +107,11 @@ final class TidySheetView: NSView {
         let selectNone = ButtonAction { [weak self] in self?.setAll(accepted: false) }
         let cancel = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.tidySheetDidCancel(self)
+            onCancelRequested?()
         }
         let apply = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.tidySheet(self, didApply: self.acceptedEdits())
+            onApply?(acceptedEdits())
         }
         actions.append(contentsOf: [selectAll, selectNone, cancel, apply])
 

@@ -4,7 +4,7 @@ import MarkdownCore
 /// Front matter editing is a source-preserving panel.  The controller owns
 /// the document mutation, so each field change is one normal undo step.
 @MainActor
-extension DocumentWindowController: FrontMatterEditorDelegate {
+extension DocumentWindowController {
     func showFrontMatterEditor(focus: String? = nil) {
         let viewportRepairs = documentPanes.map { $0.textView.makeViewportRepair() }
         assetDoctorPanel = nil
@@ -13,7 +13,14 @@ extension DocumentWindowController: FrontMatterEditorDelegate {
             editor = current
         } else {
             let created = FrontMatterEditorView(styleSheet: activeStyleSheet)
-            created.delegate = self
+            created.onRequestOperation = { [weak self, weak created] operation in
+                guard let self, let created else { return }
+                frontMatterEditor(created, didRequest: operation)
+            }
+            created.onWantsSourceMode = { [weak self, weak created] in
+                guard let self, let created else { return }
+                frontMatterEditorWantsSourceMode(created)
+            }
             frontMatterEditor = created
             editor = created
         }

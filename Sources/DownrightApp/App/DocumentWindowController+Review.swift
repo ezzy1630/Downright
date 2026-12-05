@@ -2,7 +2,7 @@ import AppKit
 import MarkdownCore
 
 @MainActor
-extension DocumentWindowController: ReviewPanelViewDelegate {
+extension DocumentWindowController {
     private var reviewStore: ReviewSidecarStore {
         if let reviewStoreStorage { return reviewStoreStorage }
         let store = LocalReviewSidecarStore()
@@ -17,7 +17,22 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
             return
         }
         let panel = ReviewPanelView(styleSheet: activeStyleSheet)
-        panel.delegate = self
+        panel.onSelectReview = { [weak self, weak panel] review in
+            guard let self, let panel else { return }
+            reviewPanel(panel, didSelect: review)
+        }
+        panel.onApplyReview = { [weak self, weak panel] review in
+            guard let self, let panel else { return }
+            reviewPanel(panel, didApply: review)
+        }
+        panel.onRejectReview = { [weak self, weak panel] review in
+            guard let self, let panel else { return }
+            reviewPanel(panel, didReject: review)
+        }
+        panel.onResolveReview = { [weak self, weak panel] review in
+            guard let self, let panel else { return }
+            reviewPanel(panel, didResolve: review)
+        }
         reviewPanel = panel
         configureReviewPanel(panel)
         installTrailing(panel, title: Command.reviewPanel.panelTitle)

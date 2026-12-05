@@ -1,16 +1,12 @@
 import AppKit
 import MarkdownRender
 
-@MainActor
-protocol LocalAIPanelViewDelegate: AnyObject {
-    func localAIPanel(_ panel: LocalAIPanelView, didRequest task: LocalAITask)
-    func localAIPanel(_ panel: LocalAIPanelView, didApply preview: LocalAIPreview)
-    func localAIPanelDidCancel(_ panel: LocalAIPanelView)
-}
 
 @MainActor
 final class LocalAIPanelView: NSView, PanelSurface {
-    weak var delegate: LocalAIPanelViewDelegate?
+    var onRequestTask: ((_ task: LocalAITask) -> Void)?
+    var onApplyPreview: ((_ preview: LocalAIPreview) -> Void)?
+    var onCancelRequested: (() -> Void)?
 
     var styleSheet: StyleSheet { didSet { backdrop.styleSheet = styleSheet; applyStyle() } }
     var availability: LocalAIAvailability = .systemUnavailable { didSet { updateStatus() } }
@@ -57,7 +53,7 @@ final class LocalAIPanelView: NSView, PanelSurface {
         let applyAction = ButtonAction { [weak self] in self?.applyRequested() }
         let cancelAction = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.localAIPanelDidCancel(self)
+            onCancelRequested?()
         }
         actions = [applyAction, cancelAction]
         let apply = PanelButton.text(L10n.tr("Apply Preview"), action: applyAction)
@@ -128,12 +124,12 @@ final class LocalAIPanelView: NSView, PanelSurface {
 
     @objc private func runRequested(_ sender: NSPopUpButton) {
         guard let task = LocalAITask.allCases[safe: sender.indexOfSelectedItem] else { return }
-        delegate?.localAIPanel(self, didRequest: task)
+        onRequestTask?(task)
     }
 
     private func applyRequested() {
         guard let preview = result?.preview else { return }
-        delegate?.localAIPanel(self, didApply: preview)
+        onApplyPreview?(preview)
     }
 }
 
