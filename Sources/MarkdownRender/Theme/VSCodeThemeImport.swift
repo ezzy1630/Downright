@@ -312,7 +312,16 @@ struct RGBA {
         return copy
     }
 
-    var relativeLuminance: CGFloat { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    /// WCAG relative luminance with sRGB linearization, matching
+    /// `StyleSheet.relativeLuminance` for `NSColor` inputs.
+    var relativeLuminance: CGFloat {
+        func linear(_ component: CGFloat) -> CGFloat {
+            component <= 0.03928
+                ? component / 12.92
+                : pow((component + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
 
     var hexString: String {
         func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
