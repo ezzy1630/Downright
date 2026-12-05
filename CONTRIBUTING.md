@@ -98,12 +98,6 @@ architecture documentation.
 
 ## Releases
 
-Merging or pushing to `main` does not publish. When preparing a release, move
-the pending `[Unreleased]` notes into the matching version section and update
-`Config/version.env` only when the marketing version changes. Obtain release
-authorization for the exact `main` commit, then explicitly dispatch
-`release.yml` on `main`. All source, performance, native and production checks
-must pass before signing and publication. Existing release tags and app artifacts
-are never overwritten; deployment recovery reuses the original artifacts.
-Feature branches can run CI manually without publishing customer-facing
-builds. See [Docs/CI.md](Docs/CI.md) and [Docs/RELEASE.md](Docs/RELEASE.md).
+Merging to `main` does not publish. Release authorization, the exact-commit
+dispatch, and every publication gate live in [Docs/RELEASE.md](Docs/RELEASE.md),
+with cadence and check boundaries in [Docs/CI.md](Docs/CI.md).
