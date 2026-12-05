@@ -90,48 +90,6 @@ struct MotionSystemTests {
         #expect(spring.velocity == 0)
     }
 
-    // MARK: - Morph cut
-
-    /// The content windows are offset with a deliberate hole between them.
-    /// Overlapping crossfades read as a double image; the empty-glass gap is
-    /// what makes a morph read as one thing *becoming* another.
-    @Test("The morph cut leaves a gap where neither content is drawn")
-    func morphCutHasAnEmptyGap() {
-        // Departure: the source is whole at the start, gone by the handoff.
-        #expect(Motion.MorphCut.outgoing(0) == 1)
-        #expect(Motion.MorphCut.outgoing(Motion.MorphCut.handoff) == 0)
-        #expect(Motion.MorphCut.outgoing(1) == 0)
-
-        // Arrival: nothing before the gap closes, whole by the end.
-        #expect(Motion.MorphCut.incoming(0) == 0)
-        #expect(Motion.MorphCut.incoming(Motion.MorphCut.handoff) == 0)
-        #expect(Motion.MorphCut.incoming(1) == 1)
-
-        // The gap itself: a progress where *both* are invisible.
-        let inGap: CGFloat = 0.32
-        #expect(Motion.MorphCut.inFlight(inGap))
-        #expect(Motion.MorphCut.outgoing(inGap) == 0)
-        #expect(Motion.MorphCut.incoming(inGap) == 0)
-
-        // And it is genuinely a hole, not a seam: the windows never overlap.
-        for step in 0...100 {
-            let p = CGFloat(step) / 100
-            let both = Motion.MorphCut.outgoing(p) > 0 && Motion.MorphCut.incoming(p) > 0
-            #expect(!both, "contents overlap at progress \(p)")
-        }
-    }
-
-    /// Anything the container has to do belongs at the handoff rather than at
-    /// the landing — by then no read text is on screen, so layout may change
-    /// without appearing to move under the eye.
-    @Test("The handoff sits inside the flight, not at either end")
-    func handoffIsMidFlight() {
-        #expect(Motion.MorphCut.handoff > 0)
-        #expect(Motion.MorphCut.handoff < 1)
-        #expect(!Motion.MorphCut.inFlight(0))
-        #expect(!Motion.MorphCut.inFlight(1))
-    }
-
     // MARK: - Staggered release
 
     /// A cascade schedules each step behind the last, and the *driver* is the

@@ -76,14 +76,9 @@ run_swift_tests() {
         ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} ${TEST_SELECTION[@]+"${TEST_SELECTION[@]}"}
 }
 if [ "${CI:-}" = "true" ]; then
-    # Preserve progress and collect stack evidence from this gate's own descendants.
-    python3 -u "$ROOT/Scripts/sample-test-processes.py" \
-        --parent-pid "$$" --output-prefix "$LOG_PREFIX" &
-    TEST_DIAGNOSTICS_PID=$!
+    # Preserve source-test progress in CI. pipefail keeps the swift test status.
     NSUnbufferedIO=YES run_swift_tests 2>&1 | tee "$TEST_LOG"
     TEST_STATUS=$?
-    kill "$TEST_DIAGNOSTICS_PID" 2>/dev/null || true
-    wait "$TEST_DIAGNOSTICS_PID" 2>/dev/null || true
 else
     run_swift_tests > "$TEST_LOG" 2>&1
     TEST_STATUS=$?

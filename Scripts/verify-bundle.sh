@@ -133,8 +133,8 @@ if [ -x "$SPOTLIGHT_BIN" ]; then
 fi
 
 # --- Quick Look extensions ---------------------------------------------------
-# Two .appex layouts reach this script: flat, as Scripts/bundle-quicklook.sh
-# assembles them, and deep (Contents/MacOS, Contents/Resources) from Xcode.
+# Two .appex layouts reach this script: flat bundles and deep ones
+# (Contents/MacOS, Contents/Resources) from Xcode.
 # Resolve each file against both rather than pinning one pipeline's shape.
 appex_plist() {
     local appex="$1"
