@@ -2,15 +2,11 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol WorkspaceSidebarViewDelegate: AnyObject {
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSelect url: URL, range: NSRange?, inNewWindow: Bool)
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery)
-}
 
 @MainActor
 final class WorkspaceSidebarView: NSView, PanelSurface {
-    weak var delegate: WorkspaceSidebarViewDelegate?
+    var onSelectFile: ((_ url: URL, _ range: NSRange?, _ inNewWindow: Bool) -> Void)?
+    var onSearch: ((_ query: WorkspaceSearchQuery) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet { backdrop.styleSheet = styleSheet; applyStyle() }
@@ -257,7 +253,7 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         isSearching = !searchField.stringValue.isEmpty
         selectedTab = .search
         reload()
-        delegate?.workspaceSidebar(self, didSearch: WorkspaceSearchQuery(text: searchField.stringValue))
+        onSearch?(WorkspaceSearchQuery(text: searchField.stringValue))
     }
 
     private func activateSelection() {
@@ -267,14 +263,14 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         switch rows[row] {
         case .group: return
         case .file(let index) where index < entries.count:
-            delegate?.workspaceSidebar(self, didSelect: entries[index].url, range: nil, inNewWindow: inNewWindow)
+            onSelectFile?(entries[index].url, nil, inNewWindow)
         case .result(let index) where index < searchResults.count:
             let result = searchResults[index]
-            delegate?.workspaceSidebar(self, didSelect: result.url, range: result.range, inNewWindow: inNewWindow)
+            onSelectFile?(result.url, result.range, inNewWindow)
         case .backlink(let index) where index < backlinks.count:
             let backlink = backlinks[index]
             let url = URL(fileURLWithPath: backlink.sourceFile)
-            delegate?.workspaceSidebar(self, didSelect: url, range: backlink.sourceRange, inNewWindow: inNewWindow)
+            onSelectFile?(url, backlink.sourceRange, inNewWindow)
         default: return
         }
     }

@@ -285,7 +285,7 @@ struct WorkspaceTests {
         )
         let view = WorkspaceSidebarView()
         let delegate = RecordingWorkspaceDelegate()
-        view.delegate = delegate
+        delegate.wire(to: view)
         view.entries = [entry]
         #expect(view.numberOfRows(in: NSTableView()) == 1)
         let row = try #require(view.tableView(NSTableView(), viewFor: nil, row: 0))
@@ -349,9 +349,10 @@ private final class WorkspaceReadGate: @unchecked Sendable {
 }
 
 @MainActor
-private final class RecordingWorkspaceDelegate: WorkspaceSidebarViewDelegate {
+private final class RecordingWorkspaceDelegate {
     var queries: [WorkspaceSearchQuery] = []
 
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSelect url: URL, range: NSRange?, inNewWindow: Bool) {}
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery) { queries.append(query) }
+    func wire(to view: WorkspaceSidebarView) {
+        view.onSearch = { [self] query in queries.append(query) }
+    }
 }

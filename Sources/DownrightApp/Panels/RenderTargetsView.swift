@@ -2,19 +2,15 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol RenderTargetsViewDelegate: AnyObject {
-    func renderTargetsView(_ view: RenderTargetsView, didSelect profile: RenderTargetProfile)
-    func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic)
-    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit])
-    func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView)
-}
 
 /// A renderer compatibility report.  Profiles are data, so the host can add
 /// custom targets without changing this panel or the core analyzer.
 @MainActor
 final class RenderTargetsView: NSView, PanelSurface {
-    weak var delegate: RenderTargetsViewDelegate?
+    var onSelectProfile: ((_ profile: RenderTargetProfile) -> Void)?
+    var onSelectDiagnostic: ((_ diagnostic: CompatibilityDiagnostic) -> Void)?
+    var onApplyFixes: ((_ fixes: [TextEdit]) -> Void)?
+    var onWantsSourceMode: (() -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -45,7 +41,7 @@ final class RenderTargetsView: NSView, PanelSurface {
             guard selectedProfile != oldValue else { return }
             syncTargetControl()
             recomputeReport()
-            delegate?.renderTargetsView(self, didSelect: selectedProfile)
+            onSelectProfile?(selectedProfile)
         }
     }
 
@@ -136,7 +132,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         applyButton.setAccessibilityLabel(L10n.tr("Apply all safe render target fixes"))
         let source = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.renderTargetsViewWantsSourceMode(self)
+            onWantsSourceMode?()
         }
         sourceAction = source
         sourceButton.target = source
@@ -307,7 +303,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         selectedDiagnosticID = report.diagnostics[index].id
         actionStatus = nil
         reloadPreview()
-        delegate?.renderTargetsView(self, didSelect: report.diagnostics[index])
+        onSelectDiagnostic?(report.diagnostics[index])
     }
 
     /// Every edit the apply button would write, in the order it will write them.
@@ -329,7 +325,7 @@ final class RenderTargetsView: NSView, PanelSurface {
             : L10n.tr("Applied %lld safe fixes.", edits.count)
         isApplyingFixes = true
         defer { isApplyingFixes = false }
-        delegate?.renderTargetsView(self, didApply: edits)
+        onApplyFixes?(edits)
         reloadPreview()
     }
 

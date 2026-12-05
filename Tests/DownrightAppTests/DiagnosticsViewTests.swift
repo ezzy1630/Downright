@@ -28,7 +28,7 @@ struct DiagnosticsViewTests {
         let findings = DocumentHealth.analyze(source)
         let view = DocumentHealthView()
         let delegate = RecordingDiagnosticsDelegate()
-        view.delegate = delegate
+        delegate.wireHealth(to: view)
         view.sourceText = source
         view.diagnostics = findings
 
@@ -60,7 +60,7 @@ struct DiagnosticsViewTests {
         let custom = RenderTargetProfile.custom(name: "Strict docs", capabilities: [.rawHTML])
         let view = RenderTargetsView()
         let delegate = RecordingDiagnosticsDelegate()
-        view.delegate = delegate
+        delegate.wireTargets(to: view)
         view.profiles = [custom, .gitHub]
         view.selectedProfile = custom
         view.sourceText = source
@@ -87,16 +87,15 @@ struct DiagnosticsViewTests {
 }
 
 @MainActor
-private final class RecordingDiagnosticsDelegate: DocumentHealthViewDelegate, RenderTargetsViewDelegate {
+private final class RecordingDiagnosticsDelegate {
     var healthFixes: [TextEdit] = []
     var targetFixes: [TextEdit] = []
 
-    func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic) {}
-    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) { healthFixes = fixes }
-    func documentHealthViewWantsSourceMode(_ view: DocumentHealthView) {}
+    func wireHealth(to view: DocumentHealthView) {
+        view.onApplyFixes = { [self] fixes in healthFixes = fixes }
+    }
 
-    func renderTargetsView(_ view: RenderTargetsView, didSelect profile: RenderTargetProfile) {}
-    func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic) {}
-    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) { targetFixes = fixes }
-    func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView) {}
+    func wireTargets(to view: RenderTargetsView) {
+        view.onApplyFixes = { [self] fixes in targetFixes = fixes }
+    }
 }

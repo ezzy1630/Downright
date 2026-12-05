@@ -2,17 +2,13 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol ReviewPanelViewDelegate: AnyObject {
-    func reviewPanel(_ panel: ReviewPanelView, didSelect review: ReviewItem)
-    func reviewPanel(_ panel: ReviewPanelView, didApply review: ReviewItem)
-    func reviewPanel(_ panel: ReviewPanelView, didReject review: ReviewItem)
-    func reviewPanel(_ panel: ReviewPanelView, didResolve review: ReviewItem)
-}
 
 @MainActor
 final class ReviewPanelView: NSView, PanelSurface {
-    weak var delegate: ReviewPanelViewDelegate?
+    var onSelectReview: ((_ review: ReviewItem) -> Void)?
+    var onApplyReview: ((_ review: ReviewItem) -> Void)?
+    var onRejectReview: ((_ review: ReviewItem) -> Void)?
+    var onResolveReview: ((_ review: ReviewItem) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet { backdrop.styleSheet = styleSheet; applyStyle() }
@@ -178,22 +174,22 @@ final class ReviewPanelView: NSView, PanelSurface {
 
     private func activateSelection() {
         guard let review = selectedReview() else { return }
-        delegate?.reviewPanel(self, didSelect: review)
+        onSelectReview?(review)
     }
 
     private func applySelected() {
         guard let review = selectedReview(), review.kind == .suggestion else { return }
-        act(L10n.tr("Applied “%@”.", review.title)) { self.delegate?.reviewPanel(self, didApply: review) }
+        act(L10n.tr("Applied “%@”.", review.title)) { onApplyReview?(review) }
     }
 
     private func resolveSelected() {
         guard let review = selectedReview() else { return }
-        act(L10n.tr("Resolved “%@”.", review.title)) { self.delegate?.reviewPanel(self, didResolve: review) }
+        act(L10n.tr("Resolved “%@”.", review.title)) { onResolveReview?(review) }
     }
 
     private func rejectSelected() {
         guard let review = selectedReview(), review.kind == .suggestion else { return }
-        act(L10n.tr("Rejected “%@”.", review.title)) { self.delegate?.reviewPanel(self, didReject: review) }
+        act(L10n.tr("Rejected “%@”.", review.title)) { onRejectReview?(review) }
     }
 
     /// Reports the outcome in the status label and keeps it there through the
@@ -246,7 +242,7 @@ extension ReviewPanelView: NSTableViewDataSource, NSTableViewDelegate {
     func tableViewSelectionDidChange(_ notification: Notification) {
         updateActionState()
         guard let review = selectedReview() else { return }
-        delegate?.reviewPanel(self, didSelect: review)
+        onSelectReview?(review)
     }
 }
 

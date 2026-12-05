@@ -13,7 +13,7 @@ final class ReaderProfileControllerState: NSObject {
 }
 
 @MainActor
-extension DocumentWindowController: ReaderProfilePickerDelegate {
+extension DocumentWindowController {
     private var readerProfileState: ReaderProfileControllerState {
         if let readerProfileStateStorage { return readerProfileStateStorage }
         let state = ReaderProfileControllerState()
@@ -35,7 +35,14 @@ extension DocumentWindowController: ReaderProfilePickerDelegate {
             return
         }
         let picker = ReaderProfilePickerView(store: readerProfileState.store, styleSheet: activeStyleSheet)
-        picker.delegate = self
+        picker.onPreviewProfile = { [weak self, weak picker] profile in
+            guard let self, let picker else { return }
+            readerProfilePicker(picker, didPreview: profile)
+        }
+        picker.onSelectProfile = { [weak self, weak picker] profile in
+            guard let self, let picker else { return }
+            readerProfilePicker(picker, didSelect: profile)
+        }
         readerProfileState.picker = picker
         // Establishes the Revert baseline: without a selection the picker has
         // nothing to revert a preview to.

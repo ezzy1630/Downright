@@ -330,7 +330,7 @@ struct TrustPromptViewTests {
             documentURL: URL(fileURLWithPath: "/workspace/README.md")
         )
         let delegate = RecordingTrustDelegate()
-        view.delegate = delegate
+        delegate.wire(to: view)
         view.request = request
         view.chooseForTesting(.deny)
 
@@ -375,12 +375,14 @@ struct TrustPromptViewTests {
 }
 
 @MainActor
-private final class RecordingTrustDelegate: TrustPromptViewDelegate {
+private final class RecordingTrustDelegate {
     var decision: TrustPromptDecision?
     var request: TrustRequest?
 
-    func trustPrompt(_ view: TrustPromptView, didChoose decision: TrustPromptDecision, request: TrustRequest) {
-        self.decision = decision
-        self.request = request
+    func wire(to view: TrustPromptView) {
+        view.onChoose = { [self] decision, request in
+            self.decision = decision
+            self.request = request
+        }
     }
 }

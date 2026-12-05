@@ -2,13 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol ConflictBarDelegate: AnyObject {
-    func conflictBarDidRequestReview(_ bar: ConflictBarView)
-    func conflictBarDidRequestKeepMine(_ bar: ConflictBarView)
-    func conflictBarDidRequestTakeTheirs(_ bar: ConflictBarView)
-    func conflictBarDidRequestDismiss(_ bar: ConflictBarView)
-}
 
 /// The dirty-buffer conflict bar (§8.1).
 ///
@@ -18,7 +11,10 @@ protocol ConflictBarDelegate: AnyObject {
 /// makes you answer before you can keep reading.  Nothing here takes the
 /// keyboard: no default button, no first responder, no modal session.
 final class ConflictBarView: MessageBarView {
-    weak var delegate: ConflictBarDelegate?
+    var onReviewRequested: (() -> Void)?
+    var onKeepMineRequested: (() -> Void)?
+    var onTakeTheirsRequested: (() -> Void)?
+    var onDismissRequested: (() -> Void)?
     private weak var takeTheirsButton: NSButton?
     var canTakeTheirs = true {
         didSet { takeTheirsButton?.isEnabled = canTakeTheirs }
@@ -40,20 +36,20 @@ final class ConflictBarView: MessageBarView {
         // the one moment in the app where guessing wrong costs work.
         let review = addAction(L10n.tr("Review")) { [weak self] in
             guard let self else { return }
-            self.delegate?.conflictBarDidRequestReview(self)
+            onReviewRequested?()
         }
         describe(review, L10n.tr("Compare your version with the one on disk. Changes nothing."))
 
         let keepMine = addAction(L10n.tr("Keep Mine")) { [weak self] in
             guard let self else { return }
-            self.delegate?.conflictBarDidRequestKeepMine(self)
+            onKeepMineRequested?()
         }
         keepMine.hasDestructiveAction = true
         describe(keepMine, L10n.tr("Save your version over the file, discarding the change on disk."))
 
         let takeTheirs = addAction(L10n.tr("Take Theirs")) { [weak self] in
             guard let self else { return }
-            self.delegate?.conflictBarDidRequestTakeTheirs(self)
+            onTakeTheirsRequested?()
         }
         takeTheirsButton = takeTheirs
         takeTheirs.hasDestructiveAction = true
@@ -61,7 +57,7 @@ final class ConflictBarView: MessageBarView {
 
         onDismiss = { [weak self] in
             guard let self else { return }
-            self.delegate?.conflictBarDidRequestDismiss(self)
+            onDismissRequested?()
         }
 
         setAccessibilityLabel(

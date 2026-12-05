@@ -2,7 +2,7 @@ import AppKit
 /// Floating command palette presentation.  The palette asks this controller to
 /// run one `Command`; it never edits the document or dispatches actions itself.
 @MainActor
-extension DocumentWindowController: CommandPaletteViewDelegate {
+extension DocumentWindowController {
     func setQuickOpenProviders(_ providers: [any QuickOpenProvider]) {
         quickOpenProviders = providers
     }
@@ -38,7 +38,14 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
                 ),
             ] + quickOpenProviders
         )
-        palette.delegate = self
+        palette.onChoose = { [weak self, weak palette] result in
+            guard let self, let palette else { return }
+            commandPalette(palette, didChoose: result)
+        }
+        palette.onCancelRequested = { [weak self, weak palette] in
+            guard let self, let palette else { return }
+            commandPaletteDidCancel(palette)
+        }
 
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: palette.preferredWidth, height: 460),

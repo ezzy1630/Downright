@@ -6,7 +6,7 @@ import MarkdownRender
 /// focused on the document surface.  Its transient panel and theme
 /// observation are stored properties declared on the controller.
 @MainActor
-extension DocumentWindowController: DocumentLensViewDelegate {
+extension DocumentWindowController {
     func toggleDocumentLensPanel() {
         if let panel = documentLensPanel {
             dismissTrailing(panel)
@@ -16,7 +16,14 @@ extension DocumentWindowController: DocumentLensViewDelegate {
         }
 
         let panel = DocumentLensView(styleSheet: activeStyleSheet)
-        panel.delegate = self
+        panel.onSelectItem = { [weak self, weak panel] range, item in
+            guard let self, let panel else { return }
+            documentLens(panel, didSelect: range, item: item)
+        }
+        panel.onSelectRenderTarget = { [weak self, weak panel] profile in
+            guard let self, let panel else { return }
+            documentLens(panel, didSelectRenderTarget: profile)
+        }
         documentLensPanel = panel
         configureDocumentLens(panel)
         installTrailing(panel, title: Command.documentLens.panelTitle)

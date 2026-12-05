@@ -299,7 +299,7 @@ struct LocalizationTests {
             model: CommandPaletteModel(commands: [.exportPDF, .open, .preferences], bindings: { _ in [] })
         )
         let paletteRecorder = CommandPaletteRecorder()
-        palette.delegate = paletteRecorder
+        paletteRecorder.wire(to: palette)
         let paletteWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
             styleMask: [.titled],
@@ -345,7 +345,7 @@ struct LocalizationTests {
         // 2. Find Bar
         let findBar = FindBarView(styleSheet: .current)
         let findRecorder = FindBarRecorder()
-        findBar.delegate = findRecorder
+        findRecorder.wire(to: findBar)
         let findWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 120),
             styleMask: [.titled],
@@ -470,33 +470,23 @@ struct LocalizationTests {
 }
 
 @MainActor
-private final class CommandPaletteRecorder: CommandPaletteViewDelegate {
+private final class CommandPaletteRecorder {
     var chosenCount = 0
     var cancelledCount = 0
 
-    func commandPalette(_ view: CommandPaletteView, didChoose result: QuickOpenResult) {
-        chosenCount += 1
-    }
-
-    func commandPaletteDidCancel(_ view: CommandPaletteView) {
-        cancelledCount += 1
+    func wire(to view: CommandPaletteView) {
+        view.onChoose = { [self] _ in chosenCount += 1 }
+        view.onCancelRequested = { [self] in cancelledCount += 1 }
     }
 }
 
 @MainActor
-private final class FindBarRecorder: FindBarDelegate {
+private final class FindBarRecorder {
     var queries: [String] = []
     var advanceCount = 0
 
-    func findBar(_ view: FindBarView, didChange query: FindQuery) {
-        queries.append(query.text)
+    func wire(to view: FindBarView) {
+        view.onQueryChanged = { [self] query in queries.append(query.text) }
+        view.onAdvanceRequested = { [self] _ in advanceCount += 1 }
     }
-
-    func findBar(_ view: FindBarView, didRequestAdvance forward: Bool) {
-        advanceCount += 1
-    }
-
-    func findBar(_ view: FindBarView, didRequestReplace replacement: String, all: Bool) {}
-
-    func findBarDidRequestClose(_ view: FindBarView) {}
 }

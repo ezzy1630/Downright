@@ -7,7 +7,7 @@ import AppKit
 /// The owner may keep an `AssetDoctorView` in any inspector slot and call
 /// `configureAssetDoctor(_:)` after each parse.
 @MainActor
-extension DocumentWindowController: AssetDoctorViewDelegate {
+extension DocumentWindowController {
     func toggleAssetDoctorPanel() {
         if let assetDoctorPanel {
             dismissTrailing(assetDoctorPanel)
@@ -37,7 +37,22 @@ extension DocumentWindowController: AssetDoctorViewDelegate {
     }
 
     func configureAssetDoctor(_ view: AssetDoctorView) {
-        view.delegate = self
+        view.onSelectDiagnostic = { [weak self, weak view] d in
+            guard let self, let view else { return }
+            assetDoctorView(view, didSelect: d)
+        }
+        view.onRevealDiagnostic = { [weak self, weak view] d in
+            guard let self, let view else { return }
+            assetDoctorView(view, didReveal: d)
+        }
+        view.onRequestProposal = { [weak self, weak view] kind, d in
+            guard let self, let view else { return }
+            assetDoctorView(view, didRequestProposal: kind, for: d)
+        }
+        view.onApplyProposal = { [weak self, weak view] proposal in
+            guard let self, let view else { return }
+            assetDoctorView(view, didApply: proposal)
+        }
         view.styleSheet = activeStyleSheet
         let context = AssetResolutionContext(
             documentURL: markdownDocument.url,

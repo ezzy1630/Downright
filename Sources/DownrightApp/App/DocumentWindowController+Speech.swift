@@ -1,12 +1,19 @@
 import AppKit
 import MarkdownRender
 @MainActor
-extension DocumentWindowController: SpeechCoordinatorDelegate {
+extension DocumentWindowController {
     var isSpeakingDocument: Bool { speechCoordinator.isSpeaking }
     private var speechCoordinator: SpeechCoordinator {
         if let speechCoordinatorStorage { return speechCoordinatorStorage }
         let value = SpeechCoordinator()
-        value.delegate = self
+        value.onWillSpeak = { [weak self, weak value] range in
+            guard let self, let value else { return }
+            speechCoordinator(value, willSpeak: range)
+        }
+        value.onDidFinish = { [weak self, weak value] in
+            guard let self, let value else { return }
+            speechCoordinatorDidFinish(value)
+        }
         speechCoordinatorStorage = value
         return value
     }

@@ -1,7 +1,7 @@
 import AppKit
 import MarkdownCore
 
-extension DocumentWindowController: TableEditorDelegate {
+extension DocumentWindowController {
     var caretIsInTable: Bool { tableIndex(at: caretOffset()) != nil }
     func presentTableEditor() {
         guard let window, tableEditorWindow == nil else { return }
@@ -13,7 +13,18 @@ extension DocumentWindowController: TableEditorDelegate {
             tableIndex: index,
             styleSheet: currentStyleSheet
         )
-        editor.delegate = self
+        editor.onRequestSource = { [weak self, weak editor] range in
+            guard let self, let editor else { return }
+            tableEditor(editor, didRequestSource: range)
+        }
+        editor.onFinishRequested = { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            tableEditorDidFinish(editor)
+        }
+        editor.onCancelRequested = { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            tableEditorDidCancel(editor)
+        }
 
         let sheetWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),

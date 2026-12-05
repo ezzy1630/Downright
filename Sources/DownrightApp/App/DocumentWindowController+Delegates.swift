@@ -484,8 +484,8 @@ final class BlockActionTarget: NSObject {
 
 // MARK: - Panels
 
-extension DocumentWindowController: TaskPanelDelegate {
-    func taskPanel(_ panel: TaskPanelView, didToggleTaskAt markOffset: Int) {
+extension DocumentWindowController {
+    func handleToggleTask(markOffset: Int) {
         markdownDocument.ensureParsedCurrent()
         primaryContainer.textView.preserveViewportOnNextDocumentUpdate()
         splitContainer?.textView.preserveViewportOnNextDocumentUpdate()
@@ -493,17 +493,17 @@ extension DocumentWindowController: TaskPanelDelegate {
         refitFloatingSurfaceAfterContentChange()
     }
 
-    func taskPanel(_ panel: TaskPanelView, didSelectTaskAt contentOffset: Int) {
+    func handleSelectTask(contentOffset: Int) {
         jump(to: contentOffset, label: "Task")
     }
 
-    func taskPanel(_ panel: TaskPanelView, didRequestNewTask text: String, headingIndex: Int?) {
+    func handleNewTask(text: String, headingIndex: Int?) {
         markdownDocument.ensureParsedCurrent()
         let edits = Restructure.insertTask(markdownDocument.parsed, text: text, headingIndex: headingIndex)
         commitTaskEdits(edits, actionName: "Add Task")
     }
 
-    func taskPanel(_ panel: TaskPanelView, didMoveTask taskIndex: Int, before targetIndex: Int?) {
+    func handleMoveTask(taskIndex: Int, before targetIndex: Int?) {
         markdownDocument.ensureParsedCurrent()
         let edits = Restructure.moveTask(markdownDocument.parsed, taskIndex: taskIndex, before: targetIndex)
         commitTaskEdits(edits, actionName: "Move Task")
@@ -565,15 +565,36 @@ extension DocumentWindowController: DensityGutterDelegate {
     }
 }
 
-extension DocumentWindowController: BreadcrumbDelegate {
-    func breadcrumb(_ view: BreadcrumbView, didSelectHeadingAt index: Int) {
+extension DocumentWindowController {
+    func handleBreadcrumbSelect(headingAt index: Int) {
         guard index < markdownDocument.parsed.headings.count else { return }
         jump(to: markdownDocument.parsed.headings[index].range.location, label: markdownDocument.parsed.headings[index].title)
     }
 
 }
 
-extension DocumentWindowController: FindBarDelegate {
+extension DocumentWindowController {
+
+    /// Closure wiring for a find bar. The handlers keep the bar parameter
+    /// because they identity-check against the visible bar.
+    func wireFindBar(_ bar: FindBarView) {
+        bar.onQueryChanged = { [weak self, weak bar] query in
+            guard let self, let bar else { return }
+            findBar(bar, didChange: query)
+        }
+        bar.onAdvanceRequested = { [weak self, weak bar] forward in
+            guard let self, let bar else { return }
+            findBar(bar, didRequestAdvance: forward)
+        }
+        bar.onReplaceRequested = { [weak self, weak bar] replacement, all in
+            guard let self, let bar else { return }
+            findBar(bar, didRequestReplace: replacement, all: all)
+        }
+        bar.onCloseRequested = { [weak self, weak bar] in
+            guard let self, let bar else { return }
+            findBarDidRequestClose(bar)
+        }
+    }
     func findBar(_ bar: FindBarView, didChange query: FindQuery) { scheduleFindQuery(query, from: bar) }
 
     func findBar(_ bar: FindBarView, didRequestAdvance forward: Bool) {
@@ -622,8 +643,8 @@ extension DocumentWindowController: FindBarDelegate {
     }
 }
 
-extension DocumentWindowController: ConflictBarDelegate {
-    func conflictBarDidRequestReview(_ bar: ConflictBarView) {
+extension DocumentWindowController {
+    func handleConflictReview() {
         guard let conflict = pendingConflict, let url = markdownDocument.url else { return }
         let controller = CompareWindowController(
             leftText: markdownDocument.text, leftTitle: L10n.tr("Yours"),
@@ -634,34 +655,34 @@ extension DocumentWindowController: ConflictBarDelegate {
         retainTimeline(controller)
     }
 
-    func conflictBarDidRequestKeepMine(_ bar: ConflictBarView) {
+    func handleConflictKeepMine() {
         if case .success = markdownDocument.resolveConflictKeepingMine() {
             dismissConflictBar()
         }
     }
 
-    func conflictBarDidRequestTakeTheirs(_ bar: ConflictBarView) {
+    func handleConflictTakeTheirs() {
         guard let conflict = pendingConflict, markdownDocument.resolveConflictTakingTheirs(conflict) else { return }
         dismissConflictBar()
     }
 
-    func conflictBarDidRequestDismiss(_ bar: ConflictBarView) { dismissConflictBar() }
+    func handleConflictDismiss() { dismissConflictBar() }
 }
 
-extension DocumentWindowController: ChangeSummaryBarDelegate {
-    func changeSummaryBar(_ bar: ChangeSummaryBarView, didRequestJump forward: Bool) {
+extension DocumentWindowController {
+    func handleChangeJump(forward: Bool) {
         perform(forward ? .nextChange : .previousChange)
     }
 
-    func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView) {
+    func handleChangeMarkReviewed() {
         markdownDocument.changes.clear()
         dismissChangeSummary()
     }
 
-    func changeSummaryBarDidRequestDismiss(_ bar: ChangeSummaryBarView) { dismissChangeSummary() }
+    func handleChangeDismiss() { dismissChangeSummary() }
 }
 
-extension DocumentWindowController: TidySheetDelegate {
+extension DocumentWindowController {
     func tidySheet(_ sheet: TidySheetView, didApply edits: [TextEdit]) {
         guard tidySheetWindow?.contentView === sheet else { return }
         markdownDocument.ensureParsedCurrent()
@@ -686,8 +707,8 @@ extension DocumentWindowController: TidySheetDelegate {
     }
 }
 
-extension DocumentWindowController: SearchResultsDelegate {
-    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SiblingSearch.Hit) {
+extension DocumentWindowController {
+    func handleSearchHit(_ hit: SiblingSearch.Hit) {
         if hit.url.path == markdownDocument.url?.path {
             jump(to: hit.range.location, label: "Search hit")
         } else if let controller = (NSApp.delegate as? AppDelegate)?.open(hit.url) {
@@ -696,8 +717,8 @@ extension DocumentWindowController: SearchResultsDelegate {
     }
 }
 
-extension DocumentWindowController: HistoryInspectorViewDelegate {
-    func historyInspectorDidRequestFullHistory(_ inspector: HistoryInspectorView) {
+extension DocumentWindowController {
+    func handleFullHistoryRequest() {
         perform(.versionTimeline)
     }
 

@@ -66,7 +66,7 @@ struct DocumentLensViewTests {
         let view = DocumentLensView()
         view.model = DocumentLensModel(input: DocumentLensInput(document: document))
         let delegate = RecordingLensDelegate()
-        view.delegate = delegate
+        delegate.wire(to: view)
 
         view.selectedTab = .tasks
         #expect(view.numberOfRows(in: NSTableView()) == 2)
@@ -79,15 +79,12 @@ struct DocumentLensViewTests {
 }
 
 @MainActor
-private final class RecordingLensDelegate: DocumentLensViewDelegate {
+private final class RecordingLensDelegate {
     var range: NSRange?
     var profile: RenderTargetProfile?
 
-    func documentLens(_ view: DocumentLensView, didSelect range: NSRange, item: DocumentLensItem) {
-        self.range = range
-    }
-
-    func documentLens(_ view: DocumentLensView, didSelectRenderTarget profile: RenderTargetProfile) {
-        self.profile = profile
+    func wire(to view: DocumentLensView) {
+        view.onSelectItem = { [self] range, _ in self.range = range }
+        view.onSelectRenderTarget = { [self] profile in self.profile = profile }
     }
 }

@@ -712,7 +712,7 @@ final class DocumentWindowController: NSWindowController {
         // The document map is navigation, not a second scrollbar. Keep it in
         // the leading lane where the outline it expands into belongs.
         primaryContainer.leadingAccessory = densityGutterView
-        breadcrumbView.delegate = self
+        breadcrumbView.onSelectHeading = { [weak self] index in self?.handleBreadcrumbSelect(headingAt: index) }
         breadcrumbView.onZoomChange = { [weak self] level in
             self?.setSharedZoom(level)
         }
@@ -1537,7 +1537,9 @@ final class DocumentWindowController: NSWindowController {
         changeSummaryDismissWorkItem?.cancel()
         if changeSummaryBar == nil {
             let bar = ChangeSummaryBarView()
-            bar.delegate = self
+            bar.onJumpRequested = { [weak self] forward in self?.handleChangeJump(forward: forward) }
+            bar.onMarkReviewedRequested = { [weak self] in self?.handleChangeMarkReviewed() }
+            bar.onDismissRequested = { [weak self] in self?.handleChangeDismiss() }
             bar.styleSheet = activeStyleSheet
             changeSummaryBar = bar
             bar.translatesAutoresizingMaskIntoConstraints = false
@@ -1569,7 +1571,10 @@ final class DocumentWindowController: NSWindowController {
     func showConflictBar(_ message: String) {
         if conflictBar == nil {
             let bar = ConflictBarView()
-            bar.delegate = self
+            bar.onReviewRequested = { [weak self] in self?.handleConflictReview() }
+            bar.onKeepMineRequested = { [weak self] in self?.handleConflictKeepMine() }
+            bar.onTakeTheirsRequested = { [weak self] in self?.handleConflictTakeTheirs() }
+            bar.onDismissRequested = { [weak self] in self?.handleConflictDismiss() }
             bar.styleSheet = activeStyleSheet
             conflictBar = bar
             barStack.addArrangedSubview(bar)
@@ -2080,7 +2085,10 @@ final class DocumentWindowController: NSWindowController {
         }
         let panel = taskPanel ?? TaskPanelView()
         if taskPanel == nil {
-            panel.delegate = self
+            panel.onToggleTask = { [weak self] offset in self?.handleToggleTask(markOffset: offset) }
+            panel.onSelectTask = { [weak self] offset in self?.handleSelectTask(contentOffset: offset) }
+            panel.onRequestNewTask = { [weak self] text, headingIndex in self?.handleNewTask(text: text, headingIndex: headingIndex) }
+            panel.onMoveTask = { [weak self] taskIndex, before in self?.handleMoveTask(taskIndex: taskIndex, before: before) }
             panel.styleSheet = activeStyleSheet
             panel.onContentSizeChange = { [weak self] in self?.refitFloatingSurface() }
             panel.onImmediateContentSizeChange = { [weak self] in
@@ -2346,7 +2354,7 @@ final class DocumentWindowController: NSWindowController {
             bar = findBar
         } else {
             let created = FindBarView(styleSheet: activeStyleSheet, presentation: .bar)
-            created.delegate = self
+            wireFindBar(created)
             findBar = created
             created.prepareForLiquidEntrance()
             created.translatesAutoresizingMaskIntoConstraints = false
@@ -2422,7 +2430,7 @@ final class DocumentWindowController: NSWindowController {
         if let searchInspector { inspector = searchInspector }
         else {
             let created = SearchInspectorView(styleSheet: activeStyleSheet)
-            created.findBar.delegate = self
+            wireFindBar(created.findBar)
             searchInspector = created
             findBar = created.findBar
             inspector = created

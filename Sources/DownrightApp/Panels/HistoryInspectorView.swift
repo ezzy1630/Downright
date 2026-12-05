@@ -1,17 +1,13 @@
 import AppKit
 import MarkdownRender
 
-@MainActor
-protocol HistoryInspectorViewDelegate: AnyObject {
-    func historyInspectorDidRequestFullHistory(_ inspector: HistoryInspectorView)
-    func historyInspector(_ inspector: HistoryInspectorView, didRequestRestore record: SnapshotStore.VersionRecord)
-}
 
 /// Compact history controls for the shared inspector. Full rendered comparison
 /// remains a separate window because it needs document-scale room.
 @MainActor
 final class HistoryInspectorView: NSView {
-    weak var delegate: HistoryInspectorViewDelegate?
+    var onFullHistoryRequested: (() -> Void)?
+    var onRestoreRequested: ((_ record: SnapshotStore.VersionRecord) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -43,7 +39,8 @@ final class HistoryInspectorView: NSView {
 
         installBackdrop(backdrop)
 
-        timeline.delegate = self
+        timeline.onScrubTo = { [weak self] _ in self?.updateCaption() }
+        timeline.onRequestRestore = { [weak self] record in self?.onRestoreRequested?(record) }
         timeline.translatesAutoresizingMaskIntoConstraints = false
         addSubview(timeline)
 
@@ -54,7 +51,7 @@ final class HistoryInspectorView: NSView {
 
         let action = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.historyInspectorDidRequestFullHistory(self)
+            onFullHistoryRequested?()
         }
         openAction = action
         openButton.target = action
@@ -96,12 +93,3 @@ final class HistoryInspectorView: NSView {
     }
 }
 
-extension HistoryInspectorView: VersionTimelineDelegate {
-    func versionTimeline(_ view: VersionTimelineView, didScrubTo record: SnapshotStore.VersionRecord) {
-        updateCaption()
-    }
-
-    func versionTimeline(_ view: VersionTimelineView, didRequestRestore record: SnapshotStore.VersionRecord) {
-        delegate?.historyInspector(self, didRequestRestore: record)
-    }
-}
