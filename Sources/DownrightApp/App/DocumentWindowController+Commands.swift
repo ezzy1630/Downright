@@ -136,7 +136,6 @@ extension DocumentWindowController: CommandResponder {
             for pane in documentPanes { pane.textView.remoteImageLoader = loader }
         case .documentHealth: toggleDocumentHealthPanel()
         case .renderTargets: toggleRenderTargetsPanel()
-        case .visualDebugger: toggleVisualDebuggerPanel()
         case .reviewPanel: showReviewPanel()
         case .workspace: toggleWorkspaceSidebar()
         case .localAI: showLocalAIPanel()

@@ -14,7 +14,7 @@ enum Command: String, CaseIterable, Codable {
     case taskPanel, versionTimeline, compareFiles
     case frontMatterEditor, tableEditor, assetDoctor
     case commandPalette, documentLens, readerProfiles, loadRemoteImages
-    case documentHealth, renderTargets, visualDebugger, reviewPanel, workspace, localAI
+    case documentHealth, renderTargets, reviewPanel, workspace, localAI
 
     // Navigation
     case nextHeading, previousHeading, nextChange, previousChange
@@ -95,7 +95,6 @@ enum Command: String, CaseIterable, Codable {
         case .loadRemoteImages: return "Load Remote Images"
         case .documentHealth: return "Document Health"
         case .renderTargets: return "Render Targets"
-        case .visualDebugger: return "Visual Debugger"
         case .reviewPanel: return "Review"
         case .workspace: return "Workspace"
         case .localAI: return "On-Device AI"
@@ -238,7 +237,7 @@ enum Command: String, CaseIterable, Codable {
              .zoomLevel5, .zoomIn, .zoomOut, .increaseTextSize, .decreaseTextSize, .resetTextSize,
              .focusMode, .typewriterScrolling, .statusBar, .taskPanel,
              .reloadTheme, .commandPalette, .documentLens,
-             .readerProfiles, .loadRemoteImages, .documentHealth, .renderTargets, .visualDebugger,
+             .readerProfiles, .loadRemoteImages, .documentHealth, .renderTargets,
              .reviewPanel, .workspace, .localAI:
             return .view
         case .nextHeading, .previousHeading, .nextChange, .previousChange,

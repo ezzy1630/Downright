@@ -32,7 +32,6 @@ not public releases.
 | Render Targets | Built-in and custom renderer profiles | P5 | Exact findings and reversible proposals |
 | Review | Local comments, suggestions, and resolved state in sidecars | P6 | Markdown stays clean; stale anchors are visible |
 | Reader profiles | Saved typography, finite 60–120 character or Full width measure, chrome, and motion sets | P4/P10 | Profiles do not change source |
-| Visual Debugger | Source range, AST block, style, target, and asset state | P5 | A render element explains its inputs |
 | Command palette | Searchable actions, keys, scope, and recent use | P4 | Every action has one command owner |
 | Trust | Per-file and per-folder link, asset, and automation trust | P7/P8 | Untrusted content cannot cause an external effect |
 | Quick Look | Preview and thumbnail extensions | P2 | Preview meets time and memory limits |
@@ -65,7 +64,7 @@ not public releases.
 | P2 | Correctness, concurrency, incremental render, large-file policy | Typing stays under budget; stale work cannot commit |
 | P3 | Smart Paste, visual tables, front matter, assets, Source mode | Each tool creates one safe source edit and one undo step |
 | P4 | Navigation, command palette, reader profiles, Document Lens | Large documents are direct to inspect and move through |
-| P5 | Document Health, Render Targets, Asset Doctor, Visual Debugger | Findings have exact ranges, clear reasons, and safe proposals |
+| P5 | Document Health, Render Targets, Asset Doctor | Findings have exact ranges, clear reasons, and safe proposals |
 | P6 | Review sidecars, suggestions, and history | Review state stays local and never pollutes Markdown |
 | P7 | Optional folder workspace, local links, backlinks, search, trust | A single file stays first class |
 | P8 | Quick Look, Spotlight, Services, Share, App Intents, CLI, updates | Native entry points share safe command owners |

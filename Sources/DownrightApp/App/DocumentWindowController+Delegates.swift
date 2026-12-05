@@ -235,7 +235,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         markdownDocument.state.selectionLength = selection.length
         updateFocusDimmingViews()
         window?.toolbar?.validateVisibleItems()
-        refreshVisualDebuggerIfVisible()
         // Push cursor position to the status bar.
         statusBarView.cursorPosition = view.sourcePosition(at: selection.location)
     }

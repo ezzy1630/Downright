@@ -233,14 +233,12 @@
 "Copy Section" = "拷贝章节";
 "Copy Section as Rich Text" = "将章节拷贝为富文本";
 "Copy Status Report" = "拷贝状态报告";
-"Copy Summary" = "拷贝摘要";
 "Copy Target" = "拷贝链接目标";
 "Copy Task Text" = "拷贝任务文本";
 "Copy as Markdown" = "拷贝为 Markdown";
 "Copy as Plain Text" = "拷贝为纯文本";
 "Copy as Rich Text" = "拷贝为富文本";
 "Copy diagnostics" = "复制诊断信息";
-"Copy visual debugger summary" = "拷贝可视化调试器摘要";
 "Correct Spelling Automatically" = "自动纠正拼写";
 "Couldn't create %@" = "无法创建 %@";
 "Couldn't import that theme" = "无法导入该主题";
@@ -504,7 +502,6 @@
 "Light theme" = "浅色主题";
 "Line %lld" = "第 %lld 行";
 "Line %lld · %@" = "第 %lld 行 · %@";
-"Line %lld, column %lld" = "第 %lld 行，第 %lld 列";
 "Line height" = "行高";
 "Line number" = "行号";
 "Line width" = "行宽";
@@ -1048,8 +1045,6 @@
 "Version Timeline" = "版本时间线";
 "Version history" = "历史版本";
 "Version timeline" = "版本时间线";
-"Visual Debugger" = "可视化调试器";
-"Visual debugger details" = "可视化调试器详情";
 "Warning" = "警告";
 "Watch files for external changes" = "监听文件外部修改";
 "Welcome to Downright" = "欢迎使用 Downright";
