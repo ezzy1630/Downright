@@ -23,12 +23,8 @@ fi
 
 if [ "${1:-}" != "--bench-only" ]; then
     run_source() {
-        echo "==> Test honesty"
-        python3 -B Scripts/lint-tests.py || exit 1
-
-        echo "==> Localization integrity and UI literal lint"
-        python3 -B Scripts/check-localization.py || exit 1
-        python3 -B Scripts/lint-localization.py || exit 1
+        echo "==> Fast checks (Scripts/check-fast.sh)"
+        Scripts/check-fast.sh || exit 1
 
         echo "==> Python script regression tests"
         if ! python3 -B - <<'PY'
@@ -82,15 +78,6 @@ PY
         echo "==> Tests"
         Scripts/test.sh || exit 1
 
-        echo "==> Version consistency (single source: Config/version.env)"
-        # This script runs without `set -e` on purpose (the test step inspects its own
-        # status), so every gate here must be checked explicitly.  A drift report that
-        # only prints is a release gate that always passes.
-        if ! "$ROOT/Scripts/sync-versions.sh"; then
-            echo "    FAILED"
-            exit 1
-        fi
-
         echo
         echo "==> Sparkle is linked only by the host app"
         SPARKLE_IMPORTS="$(grep -rln 'import Sparkle' Sources --include='*.swift' || true)"
@@ -107,14 +94,6 @@ PY
         done
         echo "    ok"
 
-        echo
-        echo "==> Theme contrast"
-        # Same rule as the version gate above: a WCAG regression must fail the run,
-        # not just decorate its output.
-        if ! python3 "$ROOT/Scripts/check-contrast.py"; then
-            echo "    FAILED"
-            exit 1
-        fi
 
         echo
     }
