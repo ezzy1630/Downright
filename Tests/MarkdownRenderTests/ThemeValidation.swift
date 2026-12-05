@@ -1,11 +1,12 @@
 import AppKit
+@testable import MarkdownRender
 
-public struct ThemeContrastFailure: Equatable, Sendable {
-    public let path: String
-    public let ratio: CGFloat
-    public let minimum: CGFloat
+struct ThemeContrastFailure: Equatable, Sendable {
+    let path: String
+    let ratio: CGFloat
+    let minimum: CGFloat
 
-    public init(path: String, ratio: CGFloat, minimum: CGFloat) {
+    init(path: String, ratio: CGFloat, minimum: CGFloat) {
         self.path = path
         self.ratio = ratio
         self.minimum = minimum
@@ -21,14 +22,14 @@ public struct ThemeContrastFailure: Equatable, Sendable {
 extension ThemeColor {
     /// `nil` when `raw` is neither a parseable hex literal nor a known
     /// `system:` colour name.
-    public func validated() -> NSColor? {
+    func validated() -> NSColor? {
         if raw.hasPrefix("system:") {
             return NSColor.systemColorNamed(String(raw.dropFirst("system:".count)))
         }
         return NSColor(hexString: raw)
     }
 
-    public var isValid: Bool { validated() != nil }
+    var isValid: Bool { validated() != nil }
 }
 
 extension Theme {
@@ -37,12 +38,12 @@ extension Theme {
     /// Found reflectively on purpose: a colour added to `ThemePalette` or
     /// `CodeTheme` later is covered by validation the moment it exists, with no
     /// second list to keep in sync.
-    public func allColors() -> [(path: String, color: ThemeColor)] {
+    func allColors() -> [(path: String, color: ThemeColor)] {
         Theme.colors(in: palette, prefix: "palette") + Theme.colors(in: code, prefix: "code")
     }
 
     /// Paths of every colour that would silently fall back at runtime.
-    public func invalidColorPaths() -> [String] {
+    func invalidColorPaths() -> [String] {
         allColors().filter { !$0.color.isValid }.map(\.path)
     }
 
@@ -50,7 +51,7 @@ extension Theme {
     /// renderer actually draws them. Decorative accents and intentionally
     /// faint rail ticks are excluded; failing this list means body content,
     /// links, headings, or code can become unreadable.
-    public func semanticContrastFailures(appearance: NSAppearance? = nil) -> [ThemeContrastFailure] {
+    func semanticContrastFailures(appearance: NSAppearance? = nil) -> [ThemeContrastFailure] {
         let appearance = appearance ?? (self.appearance == .dark
             ? NSAppearance(named: .darkAqua)
             : NSAppearance(named: .aqua))

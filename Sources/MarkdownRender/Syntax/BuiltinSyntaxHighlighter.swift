@@ -1,11 +1,11 @@
 import Foundation
 
-/// The shipped `SyntaxHighlighter` (see `SyntaxContracts.swift` for why this is
+/// The shipped highlighter (see `SyntaxContracts.swift` for why this is
 /// a hand-written lexer rather than tree-sitter).
 ///
 /// Stateless and therefore safe to share; `shared` exists so the decoration
 /// engine does not rebuild language tables per code block.
-public final class BuiltinSyntaxHighlighter: SyntaxHighlighter {
+public final class BuiltinSyntaxHighlighter {
     public static let shared = BuiltinSyntaxHighlighter()
 
     public init() {}

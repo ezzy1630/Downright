@@ -72,7 +72,7 @@ public final class DecorationEngine {
         set { collapseLineCount = min(10_000, max(1, newValue)) }
     }
 
-    private let highlighter: SyntaxHighlighter
+    private let highlighter: BuiltinSyntaxHighlighter
     private var collapseLineCount = RenderMetrics.codeCollapseLineCount
     private var styles: BlockStyleFactory
     private let syntaxCache = SyntaxRunCache()
@@ -90,7 +90,7 @@ public final class DecorationEngine {
         !policy.rendersFragments && !policy.hidesBlockMarkers && !policy.hidesInlineMarkers
     }
 
-    public init(styleSheet: StyleSheet, highlighter: SyntaxHighlighter = BuiltinSyntaxHighlighter.shared) {
+    public init(styleSheet: StyleSheet, highlighter: BuiltinSyntaxHighlighter = BuiltinSyntaxHighlighter.shared) {
         self.styleSheet = styleSheet
         self.highlighter = highlighter
         self.styles = BlockStyleFactory(styleSheet: styleSheet)

@@ -74,7 +74,7 @@ public enum Motion {
 
     /// The empty-glass handoff has a deliberately short lead before incoming
     /// panel content appears. It is not another animation duration: it is the
-    /// staging window inside `MorphCut`, long enough for the material to read
+    /// staging window before incoming panel content appears, long enough for the material to read
     /// as continuous and short enough that the destination never feels late.
     public static let floatingContentRevealLead: TimeInterval = 0.08
 
@@ -969,43 +969,4 @@ public enum Motion {
         }
     }
 
-    /// Content-cut windows for a morph. The travelling glass is continuous;
-    /// the *contents* rasterise across a narrow progress band so the eye never
-    /// has to watch two full-resolution surfaces crosscut:
-    ///
-    /// * outgoing p ∈ [0.00, 0.30] — the source's content hands it off.
-    /// * gap      p ∈ [0.30, 0.35] — empty glass in flight.
-    /// * incoming p ∈ [0.35, 0.75] — the destination's content fills it in.
-    ///
-    /// The gap is the whole trick: one clear window beats any crossfade.
-    public enum MorphCut {
-        /// The progress at which the outgoing content has fully handed off and
-        /// the vessel is empty glass.  Anything the *container* around a morph
-        /// has to do — a pane giving its width back, a divider moving — belongs
-        /// here rather than at the landing: by this point nothing the reader is
-        /// reading is still on screen, so the layout may change without the
-        /// text appearing to jump underneath it.
-        public static let handoff: CGFloat = 0.30
-
-        /// p ∈ [0, 0.30], 1 → 0.
-        public static func outgoing(_ p: CGFloat) -> CGFloat {
-            clamp01(1 - p / handoff)
-        }
-
-        /// p ∈ [0.35, 0.75], 0 → 1.
-        public static func incoming(_ p: CGFloat) -> CGFloat {
-            guard p > 0.35 else { return 0 }
-            guard p < 0.75 else { return 1 }
-            return (p - 0.35) / 0.40
-        }
-
-        /// The glass is alone and resting: p ∈ (0.30, 0.35).
-        public static func inFlight(_ p: CGFloat) -> Bool {
-            p > 0.30 && p < 0.35
-        }
-
-        private static func clamp01(_ v: CGFloat) -> CGFloat {
-            min(1, max(0, v))
-        }
-    }
 }

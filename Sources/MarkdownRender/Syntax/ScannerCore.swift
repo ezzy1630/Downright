@@ -67,7 +67,7 @@ func asciiTable(_ characters: String) -> [Bool] {
 
 // MARK: - Run accumulation
 
-/// Collects runs while maintaining the three invariants `SyntaxHighlighter`
+/// Collects runs while maintaining the three invariants `BuiltinSyntaxHighlighter`
 /// promises: ascending, non-overlapping, inside the input.  Adjacent runs of
 /// the same token are merged, which keeps the attribute-run count down on code
 /// that is mostly one class (a long comment, a `diff` hunk).
