@@ -261,7 +261,7 @@ enum MainMenu {
                 .commands([.taskPanel]),
                 .commands([.commandPalette, .documentLens, .readerProfiles]),
                 .commands([.loadRemoteImages]),
-                .commands([.documentHealth, .renderTargets, .visualDebugger, .reviewPanel]),
+                .commands([.documentHealth, .renderTargets, .reviewPanel]),
                 .commands([.workspace, .localAI]),
                 .commands([.focusMode, .typewriterScrolling, .statusBar]),
                 .dynamicSubmenu(title: L10n.tr("Theme"), delegate: ThemeMenuDelegate.shared),
