@@ -104,7 +104,7 @@ enum TableCellPresentation {
             for child in span.children { collect(child) }
         }
         for span in spans { collect(span) }
-        return RangeSet.normalized(result)
+        return RangeSet.disjoint(result)
     }
 
     /// The same attachment `InlineMathDisplay` substitutes in prose, keyed by
