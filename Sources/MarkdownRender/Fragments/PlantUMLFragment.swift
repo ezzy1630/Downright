@@ -15,9 +15,28 @@ public enum PlantUMLFence {
     }
 }
 
-final class PlantUMLFragment: DownrightFragment {
+final class PlantUMLFragment: ImagePlaceholderFragment {
     private var requested = false
-    override var suppressesText: Bool { true }
+
+    override var failureHeightPadding: CGFloat { 1 }
+    override var snapsFailureHeight: Bool { false }
+
+    override var failurePlaceholder: FailedObject {
+        guard let loader = context?.plantUMLRenderer, let style = styleSheet else {
+            return FailedObject(label: "PlantUML preview unavailable", source: payload.detail)
+        }
+        let dark = StyleSheet.relativeLuminance(style.background) < 0.5
+        let label = loader.hasFailed(source: payload.detail, dark: dark)
+            ? "PlantUML could not be rendered" : "Rendering PlantUML\u{2026}"
+        return FailedObject(label: label, source: payload.detail)
+    }
+
+    override func fittedSize(_ image: NSImage) -> CGSize {
+        let ratio = min(1, contentWidth / max(1, image.size.width))
+        return CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+    }
+
+    override func renderedImage() -> NSImage? { image }
 
     private var image: NSImage? {
         guard let loader = context?.plantUMLRenderer, let style = styleSheet else { return nil }
@@ -37,44 +56,5 @@ final class PlantUMLFragment: DownrightFragment {
                                    blockHash: payload.parsedBlockHash, generation: generation)
         }
         return nil
-    }
-
-    private func fittedSize(_ image: NSImage) -> CGSize {
-        let ratio = min(1, contentWidth / max(1, image.size.width))
-        return CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
-    }
-
-    private var placeholder: FailedObject {
-        guard let loader = context?.plantUMLRenderer, let style = styleSheet else {
-            return FailedObject(label: "PlantUML preview unavailable", source: payload.detail)
-        }
-        let dark = StyleSheet.relativeLuminance(style.background) < 0.5
-        let label = loader.hasFailed(source: payload.detail, dark: dark)
-            ? "PlantUML could not be rendered" : "Rendering PlantUML…"
-        return FailedObject(label: label, source: payload.detail)
-    }
-
-    override var overrideHeight: CGFloat? {
-        guard isFirstParagraphOfBlock else { return 0 }
-        guard let style = styleSheet else { return nil }
-        if let image {
-            return RenderMetrics.snap(fittedSize(image).height + style.lineHeight, grid: style.baselineGrid)
-        }
-        return failedObjectHeight(placeholder, style: style) + style.lineHeight
-    }
-
-    override func drawObject(at point: CGPoint, in cg: CGContext) {
-        guard isFirstParagraphOfBlock, let style = styleSheet else { return }
-        if let image {
-            let size = fittedSize(image)
-            draw(image: image, in: CGRect(
-                x: point.x + max(0, (contentWidth - size.width) / 2),
-                y: point.y + max(0, (layoutFragmentFrame.height - size.height) / 2),
-                width: size.width, height: size.height), in: cg)
-        } else {
-            drawFailedObject(placeholder, in: CGRect(
-                x: point.x, y: point.y, width: contentWidth,
-                height: failedObjectHeight(placeholder, style: style)), style: style, in: cg)
-        }
     }
 }

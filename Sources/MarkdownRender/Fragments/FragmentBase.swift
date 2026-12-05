@@ -689,3 +689,79 @@ extension CGContext {
         NSGraphicsContext.current = previous
     }
 }
+
+// MARK: - Image placeholder fragments
+
+extension DownrightFragment {
+    /// Draws an `NSImage` into a flipped CGContext without going through
+    /// AppKit's focus stack, which is not valid inside a layout fragment.
+    func draw(image: NSImage, in target: CGRect, in cg: CGContext, cornerRadius: CGFloat = 0) {
+        drawNSImage(image, in: target, in: cg, cornerRadius: cornerRadius)
+    }
+
+    func draw(image: NSImage, at origin: CGPoint, in cg: CGContext) {
+        draw(image: image, in: CGRect(origin: origin, size: image.size), in: cg)
+    }
+}
+
+/// Shared skeleton for block fragments that center a rendered image over their
+/// source range and state a `FailedObject` when rendering fails: block math,
+/// Mermaid diagrams, PlantUML previews. Subclasses supply the image, the
+/// failure label, and their padding constants.
+class ImagePlaceholderFragment: DownrightFragment {
+
+    override var suppressesText: Bool { true }
+
+    var failureLabel: String { "" }
+
+    /// PlantUML overrides this because its label follows render state.
+    var failurePlaceholder: FailedObject {
+        FailedObject(label: failureLabel, source: payload.detail)
+    }
+
+    /// Extra height around the image, in line heights.
+    var imageHeightPadding: CGFloat { 1 }
+
+    /// Extra height around the failure placeholder, in line heights.
+    var failureHeightPadding: CGFloat { 0.5 }
+
+    var snapsFailureHeight: Bool { true }
+
+    func renderedImage() -> NSImage? { nil }
+
+    /// The size the image is drawn at. Equation images draw at natural size;
+    /// diagrams that outgrow the measure scale down to fit.
+    func fittedSize(_ image: NSImage) -> CGSize { image.size }
+
+    override var overrideHeight: CGFloat? {
+        guard isFirstParagraphOfBlock else { return 0 }
+        guard let style = styleSheet else { return nil }
+        let grid = max(1, style.baselineGrid)
+        if let image = renderedImage() {
+            return RenderMetrics.snap(
+                fittedSize(image).height + style.lineHeight * imageHeightPadding, grid: grid)
+        }
+        let height = failedObjectHeight(failurePlaceholder, style: style)
+            + style.lineHeight * failureHeightPadding
+        return snapsFailureHeight ? RenderMetrics.snap(height, grid: grid) : height
+    }
+
+    override func drawObject(at point: CGPoint, in cg: CGContext) {
+        guard isFirstParagraphOfBlock, let style = styleSheet else { return }
+        guard let image = renderedImage() else {
+            drawFailedObject(
+                failurePlaceholder,
+                in: CGRect(x: point.x, y: point.y, width: contentWidth,
+                           height: failedObjectHeight(failurePlaceholder, style: style)),
+                style: style,
+                in: cg
+            )
+            return
+        }
+        let size = fittedSize(image)
+        let origin = CGPoint(
+            x: point.x + max(0, (contentWidth - size.width) / 2),
+            y: point.y + max(0, (layoutFragmentFrame.height - size.height) / 2))
+        draw(image: image, in: CGRect(origin: origin, size: size), in: cg)
+    }
+}

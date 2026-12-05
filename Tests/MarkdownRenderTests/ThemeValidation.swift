@@ -78,8 +78,8 @@ extension Theme {
         } ?? [])
         return roles.compactMap { path, foreground, background, minimum in
             guard foreground.isValid, background.isValid else { return nil }
-            let ratio = ThemeContrast.ratio(
-                foreground: resolver.resolve(foreground), background: resolver.resolve(background))
+            let ratio = StyleSheet.contrastRatio(
+                resolver.resolve(foreground), resolver.resolve(background))
             guard ratio < minimum else { return nil }
             return ThemeContrastFailure(path: path, ratio: ratio, minimum: minimum)
         }
@@ -90,27 +90,5 @@ extension Theme {
             guard let color = child.value as? ThemeColor else { return nil }
             return ("\(prefix).\(child.label ?? "?")", color)
         }
-    }
-}
-
-private enum ThemeContrast {
-    static func ratio(foreground: NSColor, background: NSColor) -> CGFloat {
-        let foreground = relativeLuminance(foreground)
-        let background = relativeLuminance(background)
-        let lighter = max(foreground, background)
-        let darker = min(foreground, background)
-        return (lighter + 0.05) / (darker + 0.05)
-    }
-
-    private static func relativeLuminance(_ color: NSColor) -> CGFloat {
-        let color = color.usingColorSpace(.sRGB) ?? color
-        func linear(_ component: CGFloat) -> CGFloat {
-            component <= 0.04045
-                ? component / 12.92
-                : pow((component + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(color.redComponent)
-            + 0.7152 * linear(color.greenComponent)
-            + 0.0722 * linear(color.blueComponent)
     }
 }
