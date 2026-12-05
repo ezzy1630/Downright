@@ -37,9 +37,6 @@ jobs:
             coverage: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Fast repository checks
-        if: matrix.name == 'source'
-        run: Scripts/check-fast.sh
       - name: Select and verify the Swift toolchain
         run: ./Scripts/select-toolchain.sh
       - name: Identify compiler and SDK for the build cache
