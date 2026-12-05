@@ -18,7 +18,7 @@ struct MathMatch {
     var isDisplay: Bool
 }
 
-enum MathScanner {
+public enum MathScanner {
     /// All math in `range` of `text`, in ascending order and non-overlapping.
     static func matches(in text: NSString, range: NSRange) -> [MathMatch] {
         var out: [MathMatch] = []
@@ -241,7 +241,7 @@ extension MathScanner {
     }
 
     /// `<br>`, `<br/>` or `<br />`, in any case.
-    private static func isLineBreakTag(_ tag: String) -> Bool {
+    public static func isLineBreakTag(_ tag: String) -> Bool {
         let lower = tag.lowercased()
         guard lower.hasPrefix("<br"), lower.hasSuffix(">"), lower.count >= 4 else { return false }
         let inside = lower.dropFirst(3).dropLast().trimmingCharacters(in: .whitespaces)

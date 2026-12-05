@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Tables show a new line where a cell contains `<br>`, instead of showing the tag itself.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed
