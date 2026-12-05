@@ -48,6 +48,25 @@ if [ "$CLI_VERSION" != "$MARKETING_VERSION" ]; then
     fi
 fi
 
+# --- Sparkle pin --------------------------------------------------------------
+# Sparkle is pinned in two manifests because both build systems need it: the
+# SwiftPM package (Package.swift, canonical) and the XcodeGen project
+# (project.yml, the app target's only Sparkle declaration). They must agree,
+# or the two builds ship different updater code.
+SPARKLE_PACKAGE_VERSION="$(sed -n 's/.*exact: "\([^"]*\)".*/\1/p' Package.swift | head -1)"
+SPARKLE_PROJECT_VERSION="$(grep -E '^[[:space:]]+exactVersion:' project.yml | awk '{print $2}' | sort -u)"
+if [ -z "$SPARKLE_PACKAGE_VERSION" ] || [ -z "$SPARKLE_PROJECT_VERSION" ]; then
+    fail "could not read both Sparkle pins (Package.swift: '$SPARKLE_PACKAGE_VERSION', project.yml: '$SPARKLE_PROJECT_VERSION')"
+fi
+if [ "$SPARKLE_PROJECT_VERSION" != "$SPARKLE_PACKAGE_VERSION" ]; then
+    if [ "$MODE" = "fix" ]; then
+        sed -i '' "s/^\([[:space:]]*exactVersion:\) .*/\1 $SPARKLE_PACKAGE_VERSION/" project.yml
+        echo "fixed project.yml Sparkle pin -> $SPARKLE_PACKAGE_VERSION"
+    else
+        fail "project.yml pins Sparkle '$SPARKLE_PROJECT_VERSION', Package.swift pins '$SPARKLE_PACKAGE_VERSION'. Run: Scripts/sync-versions.sh fix"
+    fi
+fi
+
 # --- Info.plist templates ----------------------------------------------------
 # The templates use $(MARKETING_VERSION)/$(CURRENT_PROJECT_VERSION) build
 # settings; verify they really do.
