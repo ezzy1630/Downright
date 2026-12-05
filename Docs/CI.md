@@ -66,7 +66,8 @@ and waits for hosted CI. Use `--fast` for local lint only.
   (Package.swift owns the Testing.framework flags) with a fresh sandbox each run. A filter
   that matches zero executed tests fails. Use the same `SCRATCH` as the source
   gate to reuse build products.
-- `Scripts/check.sh`: complete source gate and informational debug benchmark.
+- `Scripts/check.sh`: complete source gate (fast checks first, via
+  `Scripts/check-fast.sh`) and informational debug benchmark.
   `--source-only` and `--bench-only` run the independent CI gates. The latter
   always enforces the release performance budgets.
 - `Scripts/install-hooks.sh`: install the tracked pre-push hook while preserving
