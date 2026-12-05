@@ -38,8 +38,6 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         installTrailing(panel, title: Command.reviewPanel.panelTitle)
     }
 
-    /// Command-line review requests are idempotent: reopening an already
-    /// visible panel should leave it visible rather than toggling it closed.
     func ensureReviewPanelVisible() {
         guard reviewPanel == nil else { return }
         showReviewPanel()
@@ -64,8 +62,6 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         configureReviewPanel(reviewPanel)
     }
 
-    /// Create a local review for the current source selection.  The caller
-    /// supplies the text shown to the reviewer; no network account is needed.
     @discardableResult
     func addReview(kind: ReviewKind, body: String, replacement: String? = nil) -> ReviewItem? {
         guard let url = markdownDocument.url else { return nil }

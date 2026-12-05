@@ -1,5 +1,4 @@
 #!/bin/bash
-# Print a stable build number for committed trees and a unique one for local builds.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,8 +12,6 @@ if git diff --quiet --ignore-submodules -- \
     exit 0
 fi
 
-# CFBundleVersion accepts up to three numeric components. Encode the current
-# epoch in base 100 so every dirty build gets fresh Launch Services metadata.
 EPOCH="$(date -u +%s)"
 MAJOR="$((EPOCH / 10000 % 10000))"
 MINOR="$((EPOCH / 100 % 100))"

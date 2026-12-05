@@ -1,14 +1,4 @@
 #!/bin/bash
-# Verify the public Sparkle channel after a release deploy.
-#
-# Usage:
-#   Scripts/verify-public-update.sh FEED_URL SHORT_VERSION BUILD RELEASE_TAG
-#
-# The release job already verifies the generated appcast with Sparkle's
-# signing tool before publication. This post-deploy gate checks the different
-# failure modes that only exist at the public boundary: Pages serving the old
-# feed, malformed XML, a missing item/enclosure signature, or a release asset
-# URL that does not resolve.
 set -euo pipefail
 
 FEED_URL="${1:?usage: verify-public-update.sh FEED_URL SHORT_VERSION BUILD RELEASE_TAG}"
@@ -38,15 +28,9 @@ FEED_FILE="$WORK_DIR/appcast.xml"
 ERROR_FILE="$WORK_DIR/error.txt"
 
 validate_feed() {
-    # This function is called in an `if`, so Bash disables errexit inside it.
-    # Return explicitly on every failed prerequisite, including a failed fetch
-    # that leaves a previous attempt's feed on disk.
     curl -fsSL --max-time 30 --retry 2 --retry-delay 1 "$FEED_URL" -o "$FEED_FILE" || return 1
     xmllint --noout "$FEED_FILE" || return 1
 
-    # Feed signatures are appended Sparkle comments rather than XML nodes.
-    # Keep both checks explicit so a valid-looking but unsigned
-    # feed cannot pass this public-boundary gate.
     grep -Eq 'sparkle-signatures:' "$FEED_FILE" || return 1
     grep -Eq 'edSignature:[[:space:]]*[A-Za-z0-9+/=]+' "$FEED_FILE" || return 1
 
@@ -110,8 +94,6 @@ signature = enclosure.attrib.get(f"{{{sparkle}}}edSignature", "")
 if not signature:
     fail("latest enclosure has no Sparkle EdDSA signature")
 
-# Only emit a public URL. Never echo feed signatures or updater keys into CI
-# logs, even though they are not credentials.
 print(url)
 PY
 }

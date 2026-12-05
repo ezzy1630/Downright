@@ -21,8 +21,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
     }
 
     var searchResults: [WorkspaceSearchResult] = [] {
-        // Results arriving is what ends a search.  Until they do the panel must
-        // not claim there are none (§11.4).
         didSet { isSearching = false; reload() }
     }
 
@@ -32,8 +30,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         didSet { guard selectedTab != oldValue else { return }; syncTab(); reload() }
     }
 
-    /// Set while the host is scanning the folder for the first time.  A folder
-    /// scan is work in progress, not an empty folder.
     var isScanning: Bool = false { didSet { reload() } }
     var errorMessage: String? { didSet { if errorMessage != oldValue { reload() } } }
 
@@ -49,8 +45,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
     private let table = PanelList.makeTableView(identifier: "workspaceSidebar")
     private lazy var scroll = PanelList.makeScrollView(documentView: table)
     private var rows: [Row] = []
-    /// True once the host has handed over a file list, so "no files" can be
-    /// told apart from "not scanned yet".
     private var hasScanned = false
     private var isSearching = false
 
@@ -93,8 +87,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         spinner.translatesAutoresizingMaskIntoConstraints = false
         addSubview(spinner)
 
-        // Sized from its labels and free to compress, so the tab strip cannot
-        // out-measure a narrow inspector the way three 76pt segments did.
         tabControl.onChange = { [weak self] index in
             guard let tab = WorkspaceSidebarTab.allCases.element(at: index) else { return }
             self?.selectedTab = tab
@@ -165,8 +157,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         searchField.isHidden = selectedTab == .backlinks
     }
 
-    /// True while the tab on screen is still waiting for its content.  Nothing
-    /// may say "none" until this is false.
     private var isBusy: Bool {
         switch selectedTab {
         case .files: return errorMessage == nil && (isScanning || !hasScanned)
@@ -332,8 +322,6 @@ extension WorkspaceSidebarView: NSTableViewDataSource, NSTableViewDelegate {
         return "Markdown file"
     }
 
-    /// Reuse rather than a fresh cell per `viewFor`: this table reloads on every
-    /// keystroke in the search field.
     private func makeRow(
         in tableView: NSTableView, id: String, title: String, detail: String, color: NSColor
     ) -> NSView {

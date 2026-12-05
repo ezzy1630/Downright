@@ -17,17 +17,12 @@ enum InspectorSection: Int, CaseIterable, Equatable {
     }
 }
 
-/// Owns the one trailing inspector surface. The toolbar chooses the section;
-/// this view owns only its header, close affordance, and content lifecycle.
 @MainActor
 final class InspectorHostView: NSView {
     private static let switcherSections: [InspectorSection] = [.tasks, .history, .context]
     var onClose: (() -> Void)?
     var onSelectionChange: ((InspectorSection?) -> Void)?
 
-    /// The header is chrome like any other panel's, so it follows the theme
-    /// rather than the system label colours (§11.3).  A host may assign this;
-    /// left alone it tracks the current theme and appearance on its own.
     var styleSheet: StyleSheet = .current {
         didSet {
             sectionControl.styleSheet = styleSheet
@@ -39,27 +34,15 @@ final class InspectorHostView: NSView {
     private let closeButton: NSButton
     private let sectionControl: PanelSegmentedControl
     private let content = NSView()
-    /// One rule between the host's chrome and whatever panel is inside it, so
-    /// the header reads as the panel's own cap rather than as part of the list
-    /// that happens to start below it.
     private let rule = NSView()
-    /// The header is one row whose contents follow how much the host holds.
-    /// A single surface gets a slim title-plus-close row — a one-item tab
-    /// strip would be chrome saying nothing.  Two or more surfaces trade the
-    /// title for the switcher, which then *is* the title (and carries the
-    /// close button), unless a command renamed the surface and the name row
-    /// still earns its line.
     private var titleHeight: NSLayoutConstraint!
     private var switcherHeight: NSLayoutConstraint!
-    /// The close button rides whichever row is on screen.
     private var closeOnTitleRow: NSLayoutConstraint!
     private var closeOnSwitcherRow: NSLayoutConstraint!
     private var ruleBelowTitle: NSLayoutConstraint!
     private var ruleBelowSwitcher: NSLayoutConstraint!
     private var closeAction: ButtonAction?
     private var views: [InspectorSection: NSView] = [:]
-    /// Overrides for the header text, so the surface a command opened is named
-    /// after that command rather than after its slot.
     private var sectionTitles: [InspectorSection: String] = [:]
 
     private(set) var selectedSection: InspectorSection?
@@ -78,9 +61,6 @@ final class InspectorHostView: NSView {
         )
         super.init(frame: frameRect)
 
-        // The slim title row is the surface's name, not a caption — it takes
-        // the panel-title font and full text colour so it can carry the pane
-        // on its own (the switcher carries it for multi-surface panes).
         titleLabel.font = PanelFont.floatingTitle
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -94,8 +74,6 @@ final class InspectorHostView: NSView {
             self?.onClose?()
         }
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        // Closing is a primary panel action, not hover-only decoration. Keep
-        // the full 28pt target visible and live from the first frame.
         closeButton.alphaValue = 1
 
         rule.wantsLayer = true
@@ -121,9 +99,6 @@ final class InspectorHostView: NSView {
         addSubview(sectionControl)
         addSubview(closeButton)
         addSubview(rule)
-        // The close button rides whichever header row is on screen, and the
-        // rule sits under whichever is lower — both pairs swap in
-        // `updateHeaderChrome()` as sections come and go.
         titleHeight = titleLabel.heightAnchor.constraint(equalToConstant: 0)
         switcherHeight = sectionControl.heightAnchor.constraint(
             equalToConstant: PanelSegmentedControl.controlHeight
@@ -178,14 +153,9 @@ final class InspectorHostView: NSView {
     private enum Metrics {
         static let horizontalInset: CGFloat = 18
         static let closeTrailingInset: CGFloat = 14
-        /// Air above the switcher and between it and the rule.
         static let topPadding: CGFloat = 10
-        /// Air above the slim title row — two points more than the switcher's,
-        /// so the header's first line never feels nailed to the toolbar rule.
         static let titleTopPadding: CGFloat = 14
-        /// Air between the slim title row and the rule under it.
         static let titleBottomGap: CGFloat = 10
-        /// Title row: one line of `PanelFont.header` plus the gap under it.
         static let titleRowHeight: CGFloat = 22
     }
 
@@ -196,20 +166,13 @@ final class InspectorHostView: NSView {
             .panelAlpha(styleSheet.increaseContrast ? 0.9 : 0.30, increaseContrast: false).cgColor
     }
 
-    /// Esc closes the inspector, whatever is inside it.  Doing it here rather
-    /// than in each panel is what makes the key work for all of them — a panel
-    /// that forgot to implement it used to swallow the key silently (§11.4).
     override func cancelOperation(_ sender: Any?) { onClose?() }
 
-    /// The same close a panel's own Done button should perform.
     func requestClose() { onClose?() }
 
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
 
-    /// The selected panel is the first key-loop stop when the shared floating
-    /// body opens. Tasks forwards this to its table; other panels land on the
-    /// host so Esc and the section switcher remain reachable.
     func focusForPresentation() {
         switch selectedSection {
         case .tasks:
@@ -255,14 +218,8 @@ final class InspectorHostView: NSView {
         if selectionChanged { onSelectionChange?(section) }
     }
 
-    /// How many surfaces the host is holding — a caller closing one needs to
-    /// know whether the pane goes with it or another panel takes over.
     var contentCount: Int { views.count }
 
-    /// One measurement contract for every floating inspector. The header is
-    /// part of the host, not the selected panel, so measuring the child alone
-    /// clips the last task row and the add affordance as soon as Tasks is
-    /// routed through this shared host.
     var floatingFittingHeight: CGFloat {
         layoutSubtreeIfNeeded()
         content.layoutSubtreeIfNeeded()
@@ -292,27 +249,14 @@ final class InspectorHostView: NSView {
         return Metrics.titleTopPadding + titleHeight + rowHeight + PanelMetrics.hairline
     }
 
-    /// The surface installed for a section, if any — so a caller that has to
-    /// animate a panel out can name the view it is carrying.
     func content(for section: InspectorSection) -> NSView? { views[section] }
 
-    /// A panel may name itself — the header should say "Review", not the
-    /// generic "Inspector", when the Review command opened it (§7.2).
     func setTitle(_ title: String, for section: InspectorSection) {
         sectionTitles[section] = title
         guard selectedSection == section else { return }
         updateHeaderChrome()
     }
 
-    /// One header, three shapes:
-    ///
-    /// * one surface — a slim title-plus-close row.  A one-segment switcher
-    ///   would be a tab strip with nothing to switch to.
-    /// * several surfaces — the switcher carries the close button, and the
-    ///   title row collapses, because a header saying "Tasks" above a segment
-    ///   saying "Tasks" is the same line twice.
-    /// * several surfaces and a command-named one ("Review") — the title row
-    ///   stays, because it says something the switcher cannot.
     private func updateHeaderChrome() {
         guard let section = selectedSection else {
             titleLabel.stringValue = ""
@@ -341,9 +285,6 @@ final class InspectorHostView: NSView {
         switcherHeight.constant = switcherVisible ? PanelSegmentedControl.controlHeight : 0
         closeButton.isHidden = false
 
-        // Close rides the switcher row when it is on screen, the title row
-        // otherwise; the rule sits under whichever row is lower.  A dead
-        // anchor would centre the button on a collapsed row.
         closeOnSwitcherRow.isActive = switcherVisible
         closeOnTitleRow.isActive = titleVisible && !switcherVisible
         ruleBelowSwitcher.isActive = switcherVisible

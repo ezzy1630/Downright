@@ -2,18 +2,9 @@ import Foundation
 import MarkdownCore
 import MarkdownRender
 
-/// Per-document reading state (§8.2, §9.3).
-///
-/// Long documents behave like books: you get your place back.  The position is
-/// stored as a **heading anchor plus an offset into that section**, never as a
-/// byte offset — an agent that inserts two paragraphs at the top of the file
-/// would otherwise land you two paragraphs off every time.
 struct ScrollAnchor: Codable, Equatable {
-    /// Slug of the nearest heading at or above the viewport top.
     var headingSlug: String
-    /// Index of that heading, as a tiebreak when slugs repeat.
     var headingIndex: Int
-    /// Fraction of the way through that section, 0…1.
     var fractionThroughSection: Double
 
     static let top = ScrollAnchor(headingSlug: "", headingIndex: 0, fractionThroughSection: 0)
@@ -21,28 +12,13 @@ struct ScrollAnchor: Codable, Equatable {
 
 struct DocumentState: Codable, Equatable {
     var path: String
-    /// Content hash of what was on disk when the document was last closed.
-    /// Pure disk-state bookkeeping: it moves the instant a write is absorbed,
-    /// so it says nothing about what the reader has read.
     var lastSeenHash: String
-    /// Content hash of the document as the reader last *finished reviewing* it.
-    ///
-    /// This is the one hash the app diffs incoming writes against, and the only
-    /// one a user action moves.  Keeping it separate from `lastSeenHash` is what
-    /// makes "close a window with twelve unreviewed marks and reopen it" show
-    /// twelve marks instead of none.  Empty means "never reviewed", in which
-    /// case the state the document was first opened in is the baseline.
     var reviewBaselineHash: String
-    /// The unreviewed mark set, re-anchored on reopen (§8.2).  Persisted so a
-    /// window close is not silently counted as a review.
     var marks: [ChangeTracker.PersistedMark]
     var anchor: ScrollAnchor
     var mode: RenderMode
     var zoomLevel: ZoomLevel
-    /// Heading slugs whose sections are folded.
     var foldedHeadings: Set<String>
-    /// Source offsets of code blocks the user explicitly expanded or collapsed,
-    /// overriding the auto-collapse rule (§5.1).
     var expandedCodeBlocks: Set<Int>
     var collapsedCodeBlocks: Set<Int>
     var lastOpened: Date
@@ -69,28 +45,16 @@ struct DocumentState: Codable, Equatable {
         self.splitViewEnabled = false
     }
 
-    // Older state files won't have every key; decode leniently so a version
-    // bump never costs the user their reading positions.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
         lastSeenHash = try c.decodeIfPresent(String.self, forKey: .lastSeenHash) ?? ""
-        // A state file written before the review baseline existed has only the
-        // disk hash to offer.  Adopting it means the first session after the
-        // upgrade shows nothing new, which is honest — it is exactly what the
-        // old build already showed — rather than re-marking the whole document.
         reviewBaselineHash = try c.decodeIfPresent(String.self, forKey: .reviewBaselineHash)
             ?? lastSeenHash
         marks = try c.decodeIfPresent([ChangeTracker.PersistedMark].self, forKey: .marks) ?? []
         anchor = try c.decodeIfPresent(ScrollAnchor.self, forKey: .anchor) ?? .top
-        // Mode used to persist Read/Source.  The adaptive Document surface is
-        // now the only restorable state; Source Focus is always transient.
         _ = try c.decodeIfPresent(RenderMode.self, forKey: .mode)
         mode = .live
-        // Structural zoom belonged to the old read-only mode. Restoring it in
-        // the editable Document surface makes paragraphs disappear around the
-        // caret and looks like data loss. Keep it transient and always reopen
-        // a complete document.
         _ = try c.decodeIfPresent(ZoomLevel.self, forKey: .zoomLevel)
         zoomLevel = .everything
         foldedHeadings = try c.decodeIfPresent(Set<String>.self, forKey: .foldedHeadings) ?? []
@@ -104,8 +68,6 @@ struct DocumentState: Codable, Equatable {
     }
 }
 
-/// Entry in the recents list, kept with enough detail to draw a rendered
-/// thumbnail without opening the file (§9.3).
 struct RecentDocument: Codable, Equatable, Identifiable {
     var id: String { path }
     var path: String
@@ -126,15 +88,12 @@ final class DocumentStateStore {
     private let supportDirectory: URL
     private let stateDirectory: URL
 
-    /// `supportDirectory` is injectable so tests cannot touch the user's real
-    /// reading positions or recents.
     init(supportDirectory: URL = AppPaths.supportDirectory) {
         self.supportDirectory = supportDirectory.standardizedFileURL
         self.stateDirectory = self.supportDirectory.appendingPathComponent("state", isDirectory: true)
         AppPaths.ensure(self.stateDirectory)
     }
 
-    // MARK: - Per-document state
 
     func state(for url: URL) -> DocumentState {
         let key = SnapshotStore.documentKey(for: url)
@@ -168,7 +127,6 @@ final class DocumentStateStore {
         }
     }
 
-    // MARK: - Recents
 
     private var recentsURL: URL { supportDirectory.appendingPathComponent("recents.json") }
 
@@ -188,10 +146,6 @@ final class DocumentStateStore {
         return Array(liveDocuments.sorted { $0.lastOpened > $1.lastOpened }.prefix(limit))
     }
 
-    /// Resolves a stored path the same way `AppDelegate.open` identifies a
-    /// window, so a file reached through a symlink is the same recent entry
-    /// everywhere instead of a duplicate.  Internal so tests can lock the
-    /// identity contract with `AppDelegate.open`.
     static func canonicalPath(_ path: String) -> String {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
     }
@@ -207,9 +161,6 @@ final class DocumentStateStore {
                 displayName: url.deletingPathExtension().lastPathComponent,
                 firstHeading: document.headings.first?.title ?? "",
                 lastOpened: Date(),
-                // The caller already parsed this text; `Metrics.metrics(for:)`
-                // would reparse it and then tokenize every sentence to compute
-                // two figures this row throws away.
                 wordCount: Metrics.documentWordCount(document)
             ),
             at: 0
@@ -220,10 +171,6 @@ final class DocumentStateStore {
         }
     }
 
-    /// Drops one entry and leaves the rest alone.  Matched on the canonical
-    /// path for the same reason `noteOpened` stores one: a file reached through
-    /// a symlink is the same recent everywhere, so forgetting it once has to
-    /// forget it however it was reached.
     func removeRecent(path: String) {
         let canonical = Self.canonicalPath(path)
         let list = recents(limit: 200).filter { Self.canonicalPath($0.path) != canonical }
@@ -250,11 +197,8 @@ final class DocumentStateStore {
     }
 }
 
-// MARK: - Anchoring
 
 enum ScrollAnchoring {
-    /// Builds an anchor for a source offset.  Used when the buffer is about to
-    /// be replaced under the reader (§8.1) and when closing the document.
     static func anchor(for offset: Int, in document: ParsedDocument) -> ScrollAnchor {
         guard let firstHeading = document.headings.first, offset >= firstHeading.range.location else {
             let preambleLength = document.headings.first?.range.location ?? document.length
@@ -276,9 +220,6 @@ enum ScrollAnchoring {
         )
     }
 
-    /// Resolves an anchor back to a source offset in a possibly-rewritten
-    /// document.  Matching by slug first is what makes the position survive an
-    /// agent inserting a whole new section above where you were reading.
     static func offset(for anchor: ScrollAnchor, in document: ParsedDocument) -> Int {
         guard !document.headings.isEmpty else {
             return Int(anchor.fractionThroughSection * Double(document.length))
@@ -297,7 +238,6 @@ enum ScrollAnchoring {
         })?.element {
             heading = nearest
         } else if anchor.headingIndex < document.headings.count {
-            // The heading is gone entirely — fall back to positional.
             heading = document.headings[anchor.headingIndex]
         } else {
             heading = document.headings[document.headings.count - 1]

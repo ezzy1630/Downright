@@ -1,39 +1,6 @@
 import Foundation
 import MarkdownTextKitBridge
 
-// The single highest-risk piece of arithmetic in the app (§6.1).
-//
-// §3.1 forbids ever mutating characters, so hiding a marker cannot mean
-// deleting it. It means handing TextKit 2 a *different attributed string* for
-// the paragraph that contains it. The physical fallback uses
-// `NSTextContentStorageDelegate.textContentStorage(_:textParagraphWith:)`,
-// while grouped prose uses `MarkdownContentStorage` to vend source-length
-// elements. Both keep the backing source untouched and coordinate-safe.
-//
-// Substitution creates two coordinate spaces that must never be confused:
-//
-//   * **Source offsets** — UTF-16 offsets into `NSTextStorage`.  The only
-//     truth.  Every public API in this package speaks source offsets.
-//
-//   * **TextKit offsets** — what TextKit 2 reports back.  When the layout
-//     manager resolves a point or a caret inside a substituted paragraph it
-//     forms the location as
-//     `contentManager.location(element.elementRange.location, offsetBy: i)`
-//     where `i` indexes the *substituted* string.  So a TextKit offset is
-//     "source offset of the paragraph start, plus the display index inside
-//     it".  It is neither a source offset nor a document-wide display offset.
-//
-// Two consequences worth stating out loud, because both are easy to get wrong:
-//
-//   1. The TextKit space is **not contiguous**.  Paragraph `n`'s TextKit
-//      offsets stop short of paragraph `n+1`'s start by exactly the number of
-//      characters paragraph `n` lost.  Never do length arithmetic in the
-//      TextKit space — convert both endpoints of a range independently.
-//
-//   2. The map is monotonic non-decreasing in both directions, which is what
-//      keeps selection order and hit testing stable.
-
-// MARK: - Paragraph index
 
 /// Start offsets of every paragraph of the source text, where "paragraph"
 /// means what `NSTextContentStorage` means by it: a run terminated by `\n`,
@@ -99,7 +66,6 @@ public struct ParagraphIndex: Sendable, Equatable {
     }
 }
 
-// MARK: - Range normalisation
 
 public enum RangeSet {
     /// Ascending, non-overlapping, zero-length ranges dropped.  Every hidden
@@ -147,8 +113,6 @@ public enum RangeSet {
                 out.append(r)
                 continue
             }
-            // A true overlap is ambiguous and still fuses; touching at a
-            // boundary is two markers standing next to each other.
             if r.location < last.upperBound {
                 if r.upperBound > last.upperBound {
                     last.length = r.upperBound - last.location
@@ -202,9 +166,6 @@ public enum RangeSet {
 
 }
 
-/// Immutable coordinate policy for the interval between a source edit and its
-/// asynchronous parse commit. Ranges outside the touched physical paragraphs
-/// remain valid; later ranges move by the edit delta; touched ranges expire.
 struct SourceEditProjection: Sendable {
     let edit: NSRange
     let invalidatedRange: NSRange
@@ -231,9 +192,6 @@ struct SourceEditProjection: Sendable {
         return nil
     }
 
-    /// Projects a coordinate-stable substitution. Only a substitution whose
-    /// own source bytes were edited expires; siblings in the same paragraph
-    /// remain safe and must not flash back to literal Markdown.
     func projectUnchanged(_ range: NSRange) -> NSRange? {
         if range.upperBound <= edit.location { return range }
         if range.location >= edit.upperBound {
@@ -242,9 +200,6 @@ struct SourceEditProjection: Sendable {
         return nil
     }
 
-    /// Projects a grouped layout range through an ordinary character edit.
-    /// Adding or removing a paragraph separator changes element topology, so
-    /// callers must opt out and use the conservative paragraph invalidation.
     func projectContainer(_ range: NSRange, preservingStructure: Bool) -> NSRange? {
         if range.upperBound <= edit.location { return range }
         if range.location >= edit.upperBound {
@@ -260,7 +215,6 @@ struct SourceEditProjection: Sendable {
     }
 }
 
-// MARK: - Substitutions
 
 /// One source range replaced in the display string.
 ///
@@ -320,9 +274,6 @@ public struct DisplaySubstitution: Equatable {
         DisplaySubstitution(sourceRange: range, displayLength: 0, replacement: nil, isHidden: true)
     }
 
-    /// A source-length layout placeholder whose attributes are read only when
-    /// TextKit requests its paragraph. An offscreen marker retains no string,
-    /// attribute dictionary, or copy of the document's storage.
     static func sourceStyledHidden(_ range: NSRange) -> DisplaySubstitution {
         var substitution = DisplaySubstitution(
             sourceRange: range, displayLength: range.length,
@@ -352,8 +303,6 @@ public struct DisplaySubstitution: Equatable {
             guard offset >= 0, offset < storage.length else {
                 return NSAttributedString(string: joiners)
             }
-            // Preserve Foundation's own attribute dictionary without a Swift
-            // dictionary round trip. Only a requested paragraph pays this cost.
             let styled = NSMutableAttributedString(attributedString:
                 storage.attributedSubstring(from: NSRange(location: offset, length: 1)))
             styled.replaceCharacters(in: NSRange(location: 0, length: 1), with: joiners)
@@ -400,7 +349,6 @@ public struct DisplaySubstitution: Equatable {
     }
 }
 
-// MARK: - Display map
 
 /// Source ⇄ TextKit offset conversion for a given set of substitutions.
 ///
@@ -409,27 +357,11 @@ public struct DisplaySubstitution: Equatable {
 /// move or a mode change).
 public struct DisplayMap {
     public let paragraphs: ParagraphIndex
-    /// Ascending, non-overlapping, never crossing a paragraph boundary and
-    /// never covering a paragraph terminator.
     private let base: [DisplaySubstitution]
-    /// Layout can share logical marker ranges and style each requested entry.
-    /// It does not need a second document-wide array of hidden descriptors.
     let stylesHiddenMarkersFromSource: Bool
-    /// Index into `base` of the first entry in each paragraph, so a conversion
-    /// only ever touches its own paragraph's entries.
     private let firstInParagraph: [Int]
-    /// One paragraph whose entries replace the base's (§6.1c).
-    ///
-    /// A caret move changes the substitutions of exactly one paragraph, and a
-    /// 5k-line document carries tens of thousands of them.  Rebuilding the
-    /// whole set to reveal two asterisks costs milliseconds the keystroke
-    /// budget does not have (§12), so a reveal is expressed as an override on
-    /// top of the document's collapsed map instead.
     private let overrideParagraph: Int?
     private let overrideEntries: [DisplaySubstitution]
-    /// Hidden ranges from `base`, cached while the map is built. Edit
-    /// projection must not materialize all effective substitutions when a
-    /// transient paragraph override is active.
     private let normalizedBaseHiddenRanges: [NSRange]
 
     public static let identity = DisplayMap(paragraphs: .empty, substitutions: [])
@@ -441,8 +373,6 @@ public struct DisplayMap {
     public init(paragraphs: ParagraphIndex, substitutions: [DisplaySubstitution]) {
         self.paragraphs = paragraphs
         self.stylesHiddenMarkersFromSource = false
-        // Source presentation has no substitutions. Its identity map needs
-        // neither a per-paragraph lookup array nor a pass over every line.
         if substitutions.isEmpty {
             self.base = []
             self.normalizedBaseHiddenRanges = []
@@ -453,8 +383,6 @@ public struct DisplayMap {
         }
 
         let ordered = DisplayMap.ordered(substitutions)
-        // Valid ordered maps can retain the caller's immutable array. Allocate
-        // a compacted copy only when an entry actually needs rejecting.
         var filtered: [DisplaySubstitution]?
         var acceptedCount = 0
         func reject(at index: Int) {
@@ -478,7 +406,6 @@ public struct DisplayMap {
             while paragraph + 1 < paragraphs.starts.count, paragraphs.starts[paragraph + 1] <= range.location {
                 paragraph += 1
             }
-            // Reject a substitution that would cross a paragraph separator.
             guard range.upperBound <= paragraphs.end(ofParagraphAt: paragraph) else {
                 reject(at: index)
                 continue
@@ -497,8 +424,6 @@ public struct DisplayMap {
             sub.isHidden ? sub.sourceRange : nil
         }
 
-        // Paragraphs with nothing of their own point at the next paragraph's
-        // first entry, so `entries(inParagraphAt:)` is defined everywhere.
         var running = kept.count
         for p in stride(from: paragraphs.starts.count - 1, through: 0, by: -1) {
             if seen[p] { running = first[p] } else { first[p] = running }
@@ -527,7 +452,6 @@ public struct DisplayMap {
         self.normalizedBaseHiddenRanges = normalizedBaseHiddenRanges
     }
 
-    /// A source-length layout view over this map's immutable range storage.
     func stylingHiddenMarkersFromSource() -> DisplayMap {
         DisplayMap(
             paragraphs: paragraphs, base: base, firstInParagraph: firstInParagraph,
@@ -540,9 +464,6 @@ public struct DisplayMap {
     func hasSameSubstitutions(as other: DisplayMap) -> Bool {
         if stylesHiddenMarkersFromSource == other.stylesHiddenMarkersFromSource,
            base == other.base {
-            // Bases are shared across a caret move. Only the overridden
-            // paragraphs can differ; comparing global arrays would allocate a
-            // complete layout map just to decide whether to invalidate it.
             return [overrideParagraph, other.overrideParagraph].compactMap { $0 }.allSatisfy { p in
                 entries(inParagraphAt: p).elementsEqual(other.entries(inParagraphAt: p))
             }
@@ -550,10 +471,6 @@ public struct DisplayMap {
         return substitutions == other.substitutions
     }
 
-    /// Projects an ordinary character edit without rebuilding the paragraph
-    /// lookup table. When paragraph topology and substitution cardinality are
-    /// unchanged, every entry keeps the same paragraph slot; only source
-    /// offsets move. Structural edits fall back to the validating initializer.
     func projectingStableTopology(
         paragraphs newParagraphs: ParagraphIndex,
         substitutions: [DisplaySubstitution],
@@ -648,8 +565,6 @@ public struct DisplayMap {
         return result
     }
 
-    /// Ascending by location.  Already-ordered input — which is what every
-    /// caller in this package produces — skips the sort after one linear check.
     private static func ordered(_ subs: [DisplaySubstitution]) -> [DisplaySubstitution] {
         var isSorted = true
         for i in 1..<Swift.max(1, subs.count)
@@ -681,9 +596,6 @@ public struct DisplayMap {
         return out
     }
 
-    /// Effective hidden ranges for edit projection. The base set is cached;
-    /// when a transient paragraph override exists, only that paragraph is
-    /// replaced in the cached sequence.
     internal var hiddenRangesForEditProjection: [NSRange] {
         guard let overrideParagraph else { return normalizedBaseHiddenRanges }
 
@@ -702,10 +614,6 @@ public struct DisplayMap {
         return result
     }
 
-    /// The cached base set is already normalized and does not include a
-    /// transient caret override. Source edits replace the affected paragraph
-    /// with identity presentation, so this is the only set needed for the
-    /// projection hot path.
     internal var baseHiddenRangesForEditProjection: [NSRange] {
         normalizedBaseHiddenRanges
     }
@@ -715,8 +623,6 @@ public struct DisplayMap {
         hiddenRangesForEditProjection
     }
 
-    /// The entries in force for a paragraph: its override if it has one, its
-    /// slice of the base otherwise.
     private func entries(inParagraphAt p: Int) -> LazyMapCollection<ArraySlice<DisplaySubstitution>, DisplaySubstitution> {
         let entries: ArraySlice<DisplaySubstitution>
         if p == overrideParagraph {
@@ -736,7 +642,6 @@ public struct DisplayMap {
         }
     }
 
-    // MARK: Source → TextKit
 
     /// Total function.  Source offsets strictly inside a substitution collapse
     /// onto the TextKit offset of that substitution's start.
@@ -770,7 +675,6 @@ public struct DisplayMap {
         return NSRange(location: a, length: Swift.max(0, b - a))
     }
 
-    // MARK: TextKit → Source
 
     /// Exact right inverse of `textKitOffset(forSource:)`:
     /// `textKitOffset(forSource: sourceOffset(forTextKit: t)) == t` for every
@@ -803,9 +707,6 @@ public struct DisplayMap {
             if remaining < visible { return cursor + remaining }
             remaining -= visible
             if remaining < sub.displayLength {
-                // Hidden runs may carry same-length joiners for layout safety.
-                // Resolve past them so typing never lands inside a marker the
-                // user cannot see (§6.1b).
                 if sub.isHidden { return sub.sourceRange.upperBound }
                 return sub.preservesSourceOffsets
                     ? sub.sourceRange.location + remaining
@@ -814,11 +715,6 @@ public struct DisplayMap {
             remaining -= sub.displayLength
             cursor = sub.sourceRange.upperBound
         }
-        // Landing exactly on a paragraph break puts us at the start of the next
-        // paragraph, which may itself open with a hidden run — a heading's `# `
-        // or a list item's `- [ ] `.  Resolve forward past it so the two
-        // spellings of the break agree, and so a caret at the visible start of
-        // such a line sits after its marker rather than on it (§6.1a).
         var result = Swift.min(cursor + remaining, paragraphEnd)
         while let next = substitutionStarting(at: result), next.isHidden {
             result = next.sourceRange.upperBound
@@ -840,12 +736,9 @@ public struct DisplayMap {
         var remaining = t - cursor
         for sub in entries(inParagraphAt: p) {
             let visible = sub.sourceRange.location - cursor
-            // `<=` rather than `<`: stop *before* the run instead of after it.
             if remaining <= visible { return cursor + remaining }
             remaining -= visible
             if remaining <= sub.displayLength {
-                // Selection ends stop *before* a hidden run, including layout
-                // fillers, so ⌘C never picks up invisible marker characters.
                 if sub.isHidden { return sub.sourceRange.location }
                 return sub.preservesSourceOffsets
                     ? sub.sourceRange.location + remaining
@@ -879,7 +772,6 @@ public struct DisplayMap {
     public func substitutionEnding(at offset: Int) -> DisplaySubstitution? {
         let p = paragraphs.index(containing: Swift.max(0, Swift.min(offset, paragraphs.length)))
         for sub in entries(inParagraphAt: p) where sub.sourceRange.upperBound == offset { return sub }
-        // A run ending at a paragraph's first offset belongs to the previous one.
         guard p > 0 else { return nil }
         for sub in entries(inParagraphAt: p - 1) where sub.sourceRange.upperBound == offset { return sub }
         return nil
@@ -912,7 +804,6 @@ public struct DisplayMap {
         Swift.max(0, Swift.min(offset, paragraphs.length))
     }
 
-    // MARK: Display strings
 
     /// The substituted attributed string for a paragraph, or `nil` when the
     /// paragraph is untouched and TextKit should use the storage as-is.

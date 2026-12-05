@@ -1,10 +1,4 @@
 #!/bin/bash
-# Report GitHub Release asset download counts for Downright.
-#
-# GitHub counts asset downloads, not unique people. DMGs represent acquisition
-# requests across all installation channels (direct download, Homebrew cask,
-# curl script, npm/npx installer). Sparkle ZIPs represent updates and must not
-# be added to the acquisition total.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,10 +6,6 @@ RELEASE="latest"
 JSON=0
 ALL=0
 
-# One asset-naming contract for every mode: a versioned artifact may carry the
-# "-<build>-<sha>" release suffix, and a milestone-style bare version counts
-# the same whether the report covers one release or all of them.  These are
-# handed to jq through --arg, which takes the value raw — single backslashes.
 VERSIONED_DMG_PATTERN='^Downright-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+-[0-9a-f]+)?\.dmg$'
 UPDATE_ZIP_PATTERN='^Downright-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+-[0-9a-f]+)?\.zip$'
 
@@ -52,8 +42,6 @@ done
 command -v curl >/dev/null || { echo "curl is required" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-# Temporary files removed on exit. A single handler because the pagination
-# loop below re-points nothing: every consumer appends here.
 CLEANUP_FILES=()
 cleanup() {
     local file
@@ -65,9 +53,6 @@ trap cleanup EXIT
 
 CURL_ARGS=(-fsSL -H 'Accept: application/vnd.github+json')
 if [ -n "${GITHUB_TOKEN:-}" ]; then
-    # The token goes through a curl config file rather than the command
-    # line: arguments are world-readable in `ps` output for as long as the
-    # request runs, and this report can run on developer machines.
     CURL_CONFIG="$(mktemp)"
     chmod 600 "$CURL_CONFIG"
     CLEANUP_FILES+=("$CURL_CONFIG")
@@ -83,8 +68,6 @@ case "$REPOSITORY" in
 esac
 
 if [ "$ALL" = "1" ]; then
-    # The releases endpoint defaults to 30 results. Keep following pages so
-    # the README counter remains cumulative as the project grows.
     RELEASES_FILE="$(mktemp)"
     CLEANUP_FILES+=("$RELEASES_FILE")
     PAGE=1

@@ -6,9 +6,6 @@ import ObjectiveC
 private var healthPanelKey: UInt8 = 0
 private var targetPanelKey: UInt8 = 0
 
-/// Window hooks for the two source-first diagnostics surfaces.  The panels
-/// never mutate the document.  This extension owns validation, one-step undo,
-/// and source selection.
 @MainActor
 extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsViewDelegate {
     private var healthPanel: DocumentHealthView? {
@@ -89,7 +86,6 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         openSourceMode()
     }
 
-    /// Call after a parse when a diagnostics panel is visible.
     func refreshDiagnosticsPanels() {
         if let healthPanel { configureDocumentHealth(healthPanel) }
         if let renderTargetsPanel { configureRenderTargets(renderTargetsPanel) }

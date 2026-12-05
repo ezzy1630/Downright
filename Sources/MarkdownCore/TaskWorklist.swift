@@ -1,16 +1,5 @@
 import Foundation
 
-// MARK: - Task worklist
-//
-// The Tasks panel does not want the raw `tasks` array: it wants tasks grouped
-// under the heading they belong to, split into open and done, with progress
-// numbers, a one-line status summary, and a clipboard-ready report.  All of
-// that is a pure function of `doc.tasks` and `doc.headings`, so it lives here
-// as a value type the panel can diff and cache instead of recomputing ad hoc.
-//
-// The derivation is one pass over the tasks to bucket them into sections —
-// `doc.tasks` is already in document order, so appending preserves order
-// everywhere — followed by a handful of counts and the two string renders.
 
 /// A document's tasks, organised for the Tasks panel.
 public struct TaskWorklist: Sendable, Equatable {
@@ -114,9 +103,6 @@ public struct TaskWorklist: Sendable, Equatable {
     /// Clipboard-ready Markdown summary; empty when there are no tasks.
     public var statusReport: String
 
-    // Tuples have `==` operators but cannot *conform* to Equatable (SE-0283
-    // is accepted yet unimplemented), so `upNext` blocks synthesis and the
-    // conformance is written out by hand.
     public static func == (lhs: TaskWorklist, rhs: TaskWorklist) -> Bool {
         guard lhs.sections == rhs.sections,
               lhs.totalCount == rhs.totalCount,
@@ -157,7 +143,6 @@ public struct TaskWorklist: Sendable, Equatable {
                 isChecked: task.isChecked,
                 indentLevel: task.indentLevel
             )
-            // Validate against the live `headings` array, not the task's word.
             let headingIndex = task.headingIndex.flatMap {
                 headings.indices.contains($0) ? $0 : nil
             }
@@ -182,7 +167,6 @@ public struct TaskWorklist: Sendable, Equatable {
             } else {
                 sections[sectionIndex].openEntries.append(entry)
                 sections[sectionIndex].openCount += 1
-                // The first open task met is the first in document order.
                 if upNext == nil { upNext = (sectionIndex, entry) }
             }
         }
@@ -215,9 +199,7 @@ public struct TaskWorklist: Sendable, Equatable {
             TaskWorklist.appendSections(to: &report, sections)
             self.statusReport = report
         } else {
-            // doneCount < totalCount means an open task exists, so upNext is set.
             let next = upNext?.entry.text ?? ""
-            // U+00B7 middle dot for the one-liner, U+2014 em dash for Markdown.
             self.statusLine = "\(doneCount) of \(tasks.count) done · next: \(next)"
             self.countLine = "\(doneCount) of \(tasks.count) done"
             var report = "**\(doneCount) of \(tasks.count) done** — next: \(next)"
@@ -226,9 +208,6 @@ public struct TaskWorklist: Sendable, Equatable {
         }
     }
 
-    /// Renders every section below the report's first line: a blank line, the
-    /// `##` heading with its done/total counts, then each task in document
-    /// order as a GFM checkbox indented two spaces per `indentLevel`.
     private static func appendSections(to report: inout String, _ sections: [Section]) {
         for section in sections {
             report += "\n\n## \(section.title) (\(section.doneCount)/\(section.entries.count))"

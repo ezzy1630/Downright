@@ -5,10 +5,6 @@ import Testing
 
 @testable import DownrightApp
 
-/// The change-review surface is the one thing this app does that a plain
-/// Markdown reader does not, and it is the surface a reader meets at the worst
-/// possible moment — after something rewrote the document they were reading.
-/// These tests hold the claims it makes about that write.
 @Suite(.serialized)
 @MainActor
 struct ChangeReviewTests {
@@ -16,7 +12,6 @@ struct ChangeReviewTests {
         ChangeTracker.Mark(kind: kind, range: NSRange(location: location, length: length))
     }
 
-    // MARK: - Counting
 
     @Test("Marks are counted by the kind of change they are")
     func countsByKind() {
@@ -44,10 +39,7 @@ struct ChangeReviewTests {
         #expect(summary.distributionDescription == nil)
     }
 
-    // MARK: - Headline
 
-    /// The breakdown is the information.  "2 rewritten" and "2 added" ask for
-    /// very different amounts of attention, and a bare total says neither.
     @Test("A single kind reads as a sentence, several read as a breakdown")
     func headlineWording() {
         let added = ChangeSummaryBarView.Summary(marks: [mark(.inserted, at: 0)], documentLength: 100)
@@ -76,7 +68,6 @@ struct ChangeReviewTests {
         #expect(!summary.headline.contains("rewritten"))
     }
 
-    // MARK: - Positions
 
     @Test("Positions are the midpoint of each change as a fraction of the document")
     func positionsAreNormalisedMidpoints() {
@@ -99,8 +90,6 @@ struct ChangeReviewTests {
         #expect(fractions == fractions.sorted())
     }
 
-    /// A mark can outlive the edit that shortened the buffer beneath it, so the
-    /// fraction has to stay inside the document rather than falling off its end.
     @Test("A change beyond the end of the document clamps into range")
     func positionsClamp() {
         let summary = ChangeSummaryBarView.Summary(
@@ -110,8 +99,6 @@ struct ChangeReviewTests {
         #expect(summary.positions[0].fraction == 1)
     }
 
-    /// Nothing to place the changes against means no positions, rather than a
-    /// division by zero.
     @Test("An empty document yields counts but no positions", arguments: [0, -1])
     func emptyDocumentHasNoPositions(_ length: Int) {
         let summary = ChangeSummaryBarView.Summary(marks: [mark(.modified, at: 0)], documentLength: length)
@@ -119,7 +106,6 @@ struct ChangeReviewTests {
         #expect(summary.positions.isEmpty)
     }
 
-    // MARK: - Distribution
 
     @Test("Clustered changes are described by where they cluster")
     func describesClusters() {
@@ -151,18 +137,13 @@ struct ChangeReviewTests {
         #expect(summary.distributionDescription == "Spread through the document")
     }
 
-    /// One change has no distribution, and saying it clusters anywhere would be
-    /// a claim made from a single data point.
     @Test("A single change makes no claim about distribution")
     func singleChangeHasNoDistribution() {
         let summary = ChangeSummaryBarView.Summary(marks: [mark(.modified, at: 50)], documentLength: 100)
         #expect(summary.distributionDescription == nil)
     }
 
-    // MARK: - Accessibility
 
-    /// Position is information a sighted reader gets from the marked-up
-    /// document; the spoken form has to carry it in words.
     @Test("The spoken description carries the breakdown and the distribution")
     func accessibilityDescriptionCarriesTheDistribution() {
         let summary = ChangeSummaryBarView.Summary(
@@ -180,7 +161,6 @@ struct ChangeReviewTests {
         #expect(summary.accessibilityDescription.contains("No unread changes"))
     }
 
-    // MARK: - The bar
 
     @Test("Configuring from marks leads with the breakdown")
     func barShowsBreakdown() {
@@ -214,8 +194,6 @@ struct ChangeReviewTests {
         bar.displayIfNeeded()
     }
 
-    /// Positions keep the identity of their mark and land in document order
-    /// even when the tracker's own array does not.
     @Test("Positions carry the identity of their mark, in document order")
     func positionsCarryMarkIdentity() {
         let late = mark(.inserted, at: 900, length: 0)
@@ -224,11 +202,7 @@ struct ChangeReviewTests {
         #expect(summary.positions.map(\.id) == [early.id, late.id])
     }
 
-    // MARK: - Action hierarchy
 
-    /// The weakest action cannot be the brightest pixel: dismiss sits a step
-    /// below the walk chevrons, and the bar's one strong colour belongs to
-    /// the way out — the confirm key wears the stripe's green.
     @Test("The tint ladder follows the action hierarchy")
     func actionTintHierarchy() {
         let bar = ChangeSummaryBarView()
@@ -242,7 +216,6 @@ struct ChangeReviewTests {
         #expect(byLabel["Dismiss"]?.contentTintColor == sheet.textFaint)
     }
 
-    // MARK: - Conflict bar
 
     private func buttons(in view: NSView) -> [NSButton] {
         view.subviews.flatMap { subview -> [NSButton] in
@@ -250,9 +223,6 @@ struct ChangeReviewTests {
         }
     }
 
-    /// Both resolutions throw one version away and neither verb says which, so
-    /// the consequence has to be stated somewhere the user can reach before
-    /// committing to it.
     @Test("Every conflict action states its consequence")
     func conflictActionsExplainThemselves() throws {
         let bar = ConflictBarView()
@@ -269,8 +239,6 @@ struct ChangeReviewTests {
         #expect(takeTheirs.toolTip?.contains("discarding your unsaved edits") == true)
     }
 
-    /// An explanation only a sighted hovering user receives is not an
-    /// explanation.
     @Test("Consequences reach VoiceOver as well as the pointer")
     func conflictConsequencesAreAccessible() {
         let bar = ConflictBarView()
@@ -286,15 +254,12 @@ struct ChangeReviewTests {
         #expect(bar.message.contains("while you were editing"))
     }
 
-    /// Nothing here may take the keyboard: an agent rewriting the file you are
-    /// editing is an ordinary event, not a reason to stop the world.
     @Test("Neither review bar becomes first responder")
     func reviewBarsNeverTakeTheKeyboard() {
         #expect(!ConflictBarView().acceptsFirstResponder)
         #expect(!ChangeSummaryBarView().acceptsFirstResponder)
     }
 
-    // MARK: - Expiry
 
     private func tracker(marksAgedBy ages: [TimeInterval]) -> ChangeTracker {
         let tracker = ChangeTracker()
@@ -317,11 +282,6 @@ struct ChangeReviewTests {
         return tracker
     }
 
-    /// The fade was documented, measured, and never applied to anything that
-    /// draws.  `unreadMarks` filtered on the cutoff for the *counts*, the fade
-    /// timer computed one and then only asked for a redraw of the same
-    /// undiminished set, and the decorator was handed `marks` whole — so a file
-    /// an agent rewrote stayed lit for as long as the window stayed open.
     @Test("Expired marks leave the page")
     func expiredMarksAreNotDecorated() {
         let tracker = tracker(marksAgedBy: [30, 10_000])
@@ -332,8 +292,6 @@ struct ChangeReviewTests {
         #expect(fresh.decoratedMarks.isEmpty)
     }
 
-    /// Restoring is what makes closing a window not a claim to have read
-    /// anything — but that is an argument about minutes, not weeks.
     @Test("Restore drops marks that outlived their session")
     func restoreDropsExpiredMarks() {
         #expect(tracker(marksAgedBy: [1, 2, 3]).count == 3)
@@ -341,8 +299,6 @@ struct ChangeReviewTests {
         #expect(tracker(marksAgedBy: [10_000, 20_000]).count == 0)
     }
 
-    /// Ageing out is the queue emptying itself, not the reader saying they read
-    /// it, so it must never advance the review baseline the way `clear()` does.
     @Test("Expiry retires marks without claiming they were reviewed")
     func expiryDoesNotAdvanceTheBaseline() {
         let tracker = tracker(marksAgedBy: [30])
@@ -363,8 +319,6 @@ struct ChangeReviewTests {
         #expect(reviewed == 1, "explicitly finishing review is")
     }
 
-    /// Navigation walks what the reader can see.  `]` jumping to a highlight
-    /// that is no longer drawn is the same defect from the other side.
     @Test("Change navigation skips expired marks")
     func navigationSkipsExpiredMarks() {
         #expect(tracker(marksAgedBy: [10_000]).next(after: 0) == nil)
@@ -372,16 +326,12 @@ struct ChangeReviewTests {
         #expect(tracker(marksAgedBy: [30]).next(after: 0) != nil)
     }
 
-    /// The review queue's one explicit exit has to be reachable when the
-    /// summary bar is not on screen — which is most of the time, since the bar
-    /// is raised by a live external write and dismissed with it.
     @Test("Mark Changes Reviewed is a first-class command")
     func markReviewedIsReachable() {
         #expect(Command.markChangesReviewed.title == "Mark Changes Reviewed")
         #expect(Command.markChangesReviewed.menu == .navigate)
         #expect(KeybindingDefaults.table[.markChangesReviewed]?.isEmpty == false)
 
-        // Enabled only when there is something to retire.
         let withMarks = CommandContext(hasDocument: true, hasChangeMarks: true)
         let without = CommandContext(hasDocument: true, hasChangeMarks: false)
         #expect(Command.markChangesReviewed.isEnabled(in: withMarks))

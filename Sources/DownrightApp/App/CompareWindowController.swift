@@ -2,10 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Compare any two files, or two versions of one file, as a **rendered** diff
-/// (§9.3) — not two columns of `+`/`-` source lines.  Changed blocks get a
-/// margin bar and changed words are highlighted inside the prose on the side
-/// they belong to, which is the same treatment §8.1 gives an external write.
 @MainActor
 final class CompareWindowController: NSWindowController {
     private let leftStorage = NSTextStorage()
@@ -55,8 +51,6 @@ final class CompareWindowController: NSWindowController {
             container.textView.update(document: document, dirty: .wholesale)
         }
 
-        // Diff each direction so deletions mark up on the left and insertions
-        // on the right, rather than both sides showing the same hunk list.
         let forward = TextDiff.hunks(old: leftText, new: rightText)
         rightContainer.textView.changeMarks = forward.map {
             MarkdownTextView.ChangeMark(
@@ -122,9 +116,6 @@ final class CompareWindowController: NSWindowController {
         return pane
     }
 
-    /// Scroll-locked by default: comparing two documents means reading the same
-    /// place in both.  Locking on *fraction* rather than on point offset keeps
-    /// the panes together even when one side is substantially longer.
     private func observeScroll(_ source: MarkdownContainerView, mirror: MarkdownContainerView) {
         source.scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(

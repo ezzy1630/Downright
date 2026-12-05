@@ -1,8 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// The seven views in Document Lens.  The order is the order shown in the
-/// panel and is part of the keyboard contract.
 enum DocumentLensTab: String, CaseIterable, Identifiable, Sendable {
     case structure
     case health
@@ -89,9 +87,6 @@ struct DocumentLensSection: Identifiable, Sendable {
     var items: [DocumentLensItem] { groups.flatMap(\.items) }
 }
 
-/// A small, Sendable representation of a change mark.  The app keeps the
-/// tracker private; this value is the dependency boundary for the pure Lens
-/// builder and also makes tests deterministic.
 struct DocumentLensChange: Sendable {
     let id: String
     let kind: ChangeKind
@@ -131,9 +126,6 @@ struct DocumentLensInput: Sendable {
     }
 }
 
-/// Pure, injected data for the Document Lens panel.  It performs no file I/O,
-/// no URL resolution, and no AppKit work.  All item ranges are UTF-16 ranges
-/// into `DocumentLensInput.document.text`.
 struct DocumentLensModel: Sendable {
     let sections: [DocumentLensSection]
 

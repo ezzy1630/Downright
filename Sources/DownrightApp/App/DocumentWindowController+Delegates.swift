@@ -25,8 +25,6 @@ enum MarkdownLinkDestination: Equatable {
     }
 }
 
-/// Resolve URL syntax before touching the filesystem. URL.path decodes once;
-/// fragments identify headings and must never become part of a filename.
 struct LocalDocumentLink {
     let url: URL
     let fragment: String?
@@ -45,7 +43,6 @@ struct LocalDocumentLink {
     }
 }
 
-// MARK: - Text surface
 
 extension DocumentWindowController: MarkdownTextViewDelegate {
     func markdownTextView(_ view: MarkdownTextView, didRequestTextSizeSteps steps: Int) {
@@ -59,12 +56,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         }
     }
 
-    /// Four things can happen on this surface's wheel: ⌘ sizes the text, ⌥
-    /// steps structural detail, ⇧ and two fingers sideways move through jump
-    /// history, and two bare fingers sideways switch Document↔Source.  They
-    /// are asked in that order and the first to claim wins; anything none of
-    /// them has claimed goes straight back, so vertical scrolling — which is
-    /// what almost every one of these events is — is untouched.
     func markdownTextView(
         _ view: MarkdownTextView, shouldClaimScrollGesture event: NSEvent
     ) -> Bool {
@@ -80,9 +71,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
                 markdownDocument.parsed, headingIndex: headingIndex, level: level
             )
             guard !edits.isEmpty else { return }
-            // The heading chip is a rendered control, not an insertion gesture.
-            // Preserve both cameras before mutating the shared storage so the
-            // async decoration pass cannot make either pane follow the menu.
             applyInPlaceDocumentEdits(
                 edits,
                 actionName: "Set Heading \(level)",
@@ -186,7 +174,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
     }
 
     func markdownTextView(_ view: MarkdownTextView, didToggleCheckboxAtMarkOffset offset: Int) {
-        // Writes the file immediately (§7.1, §8.5).
         primaryContainer.textView.preserveViewportOnNextDocumentUpdate()
         splitContainer?.textView.preserveViewportOnNextDocumentUpdate()
         markdownDocument.toggleTask(atMarkOffset: offset)
@@ -199,7 +186,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         guard headingIndex < markdownDocument.parsed.headings.count else { return }
         let heading = markdownDocument.parsed.headings[headingIndex]
         if modifiers.contains(.option) {
-            // ⌥-click folds the section (§7.1).
             var folds = view.foldedHeadingSlugs
             if folds.contains(heading.slug) { folds.remove(heading.slug) }
             else { folds.insert(heading.slug) }
@@ -210,16 +196,11 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
     }
 
     func markdownTextView(_ view: MarkdownTextView, didNavigateTo destination: Int) {
-        // A footnote jump is a navigation like any other, so Back has to undo
-        // it — landing at the bottom of a long document used to be a one-way
-        // trip.
         recordJump(to: destination, label: "Footnote")
     }
 
     func markdownTextView(_ view: MarkdownTextView, pathExistsFor token: PathToken) -> Bool {
         guard Preferences.shared.values.resolvePathTokens else { return true }
-        // Decoration is a main-thread operation. A cold cache is neutral until
-        // the revision-aware background warm completes and refreshes the view.
         return pathResolver?.cachedResolution(for: token)?.exists ?? true
     }
 
@@ -236,7 +217,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         updateFocusDimmingViews()
         window?.toolbar?.validateVisibleItems()
         refreshVisualDebuggerIfVisible()
-        // Push cursor position to the status bar.
         statusBarView.cursorPosition = view.sourcePosition(at: selection.location)
     }
 
@@ -268,18 +248,12 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
     }
 
     func markdownTextView(_ view: MarkdownTextView, didEdit range: NSRange, delta: Int) {
-        // The document owns reparsing; the storage delegate already scheduled
-        // it.  Change marks shift here so they keep pointing at the same text.
         markdownDocument.changes.adjust(forEditIn: range, delta: delta)
         markdownDocument.noteSourceEdit(view.lastMutationProvenance)
         scheduleFindRefresh()
     }
 
-    // MARK: Context menus (§7.1)
 
-    /// Opens a path token in the user's editor.  Returns false — and touches
-    /// nothing — when the token does not resolve to an existing file, matching
-    /// `didActivatePathToken` and the documented missing-path contract.
     @discardableResult
     func openPathTokenInEditor(_ token: PathToken) -> Bool {
         guard let resolution = pathResolver?.resolve(token),
@@ -291,8 +265,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         return true
     }
 
-    /// Reveals a path token's file in Finder; same missing-path rule as
-    /// `openPathTokenInEditor`.
     @discardableResult
     func revealPathTokenInFinder(_ token: PathToken) -> Bool {
         guard let resolution = pathResolver?.resolve(token),
@@ -341,9 +313,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         case .pathToken(let token):
             menu.addItem(editMarkdownItem(view: view, range: target.sourceRange))
             menu.addItem(.separator())
-            // Missing paths stay inert on every surface, including this one:
-            // no editor launch and no Finder reveal may run for a target that
-            // does not exist (§ Workspace and path resolution).
             menu.addItem(actionItem("Open in Editor") { [weak self] in
                 _ = self?.openPathTokenInEditor(token)
             })
@@ -464,20 +433,17 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         let item = NSMenuItem(title: title, action: #selector(BlockActionTarget.run(_:)), keyEquivalent: "")
         let target = BlockActionTarget(handler: handler)
         item.target = target
-        item.representedObject = target  // keeps the target alive with the item
+        item.representedObject = target
         return item
     }
 }
 
-/// Menu items hold their target weakly, so a closure-backed item needs
-/// something to own the closure for as long as the menu exists.
 final class BlockActionTarget: NSObject {
     private let handler: () -> Void
     init(handler: @escaping () -> Void) { self.handler = handler }
     @objc func run(_ sender: Any?) { handler() }
 }
 
-// MARK: - Panels
 
 extension DocumentWindowController: TaskPanelDelegate {
     func taskPanel(_ panel: TaskPanelView, didToggleTaskAt markOffset: Int) {
@@ -504,11 +470,6 @@ extension DocumentWindowController: TaskPanelDelegate {
         commitTaskEdits(edits, actionName: "Move Task")
     }
 
-    /// Task edits behave like checkbox toggles (§7.1): a standalone edit
-    /// writes through immediately, the viewport does not jump, and the parse —
-    /// which repopulates the panel — lands in the same turn.  An already-dirty
-    /// buffer keeps its normal save policy, so a task edit never persists
-    /// other unsaved (possibly discarded) text along with it.
     private func commitTaskEdits(_ edits: [TextEdit], actionName: String) {
         guard !edits.isEmpty else { return }
         let shouldSaveImmediately = markdownDocument.url != nil && !markdownDocument.isDirty
@@ -591,23 +552,17 @@ extension DocumentWindowController: FindBarDelegate {
             runFind(currentFindQuery)
             replaceResults("Replaced 1")
         } else {
-            // Nothing to replace (empty bar). Surface that rather than silently
-            // doing nothing when the pill is in replace mode.
             replaceResults("Nothing to replace")
         }
     }
 
     func findBarDidRequestClose(_ bar: FindBarView) { dismissFindBar() }
 
-    /// A button or Return must act on the text the reader can see, even when
-    /// it lands inside the find-as-you-type debounce window.
     private func flushFindQueryIfNeeded(_ query: FindQuery) {
         guard query != currentFindQuery else { return }
         runFind(query, scrollToMatch: false)
     }
 
-    /// A short-lived row confirmation after a replace, so the reader sees the
-    /// result instead of a stale "N of M" count.
     private func replaceResults(_ message: String) {
         findBar?.statusText = message
     }

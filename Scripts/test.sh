@@ -1,5 +1,4 @@
 #!/bin/bash
-# Run Swift tests through the same toolchain and isolation as the source gate.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -17,14 +16,12 @@ case "$#" in
     *) echo "Usage: Scripts/test.sh [--filter REGEX]" >&2; exit 2 ;;
 esac
 
-# Never inherit a development or installed app's support state.
 if ! TEST_SUPPORT_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/downright-test-support.XXXXXX")"; then
     echo "test: could not create an isolated Application Support directory" >&2
     exit 1
 fi
 export DOWNRIGHT_SUPPORT_DIRECTORY="$TEST_SUPPORT_DIRECTORY"
 trap 'find "$TEST_SUPPORT_DIRECTORY" -depth -delete' EXIT
-# UI driver failure snapshots land with the run's evidence, which CI uploads.
 if [ -n "${CHECK_EVIDENCE_DIRECTORY:-}" ] && [ -z "${DOWNRIGHT_UI_TEST_ARTIFACTS:-}" ]; then
     export DOWNRIGHT_UI_TEST_ARTIFACTS="$CHECK_EVIDENCE_DIRECTORY/ui-failures"
 fi
@@ -50,8 +47,6 @@ else
     TEST_SCRATCH="${TEST_SCRATCH:-$SCRATCH}"
 fi
 
-# Worker tests launch the actual CLI. Build that product even on a cold
-# focused run. In the source gate it is already in the debug build graph.
 if ! swift build --scratch-path "$SCRATCH" --product down > "$CLI_BUILD_LOG" 2>&1; then
     tail -40 "$CLI_BUILD_LOG" >&2
     exit 1
@@ -67,7 +62,6 @@ run_swift_tests() {
         ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} ${TEST_SELECTION[@]+"${TEST_SELECTION[@]}"}
 }
 if [ "${CI:-}" = "true" ]; then
-    # Preserve progress and collect stack evidence from this gate's own descendants.
     python3 -u "$ROOT/Scripts/sample-test-processes.py" \
         --parent-pid "$$" --output-prefix "$LOG_PREFIX" &
     TEST_DIAGNOSTICS_PID=$!
@@ -88,8 +82,6 @@ if [ "$TEST_STATUS" -ne 0 ]; then
     exit 1
 fi
 
-# Read completed Swift Testing summaries, subtracting skipped tests. XCTest
-# can also emit a successful zero count on a Swift Testing-only toolchain.
 COUNT="$(LC_ALL=en_US.UTF-8 awk '
     /^[✔✘] Test run with [0-9]+ tests?/ { count += $5 }
     /^➜ Test .* skipped/ { skipped++ }

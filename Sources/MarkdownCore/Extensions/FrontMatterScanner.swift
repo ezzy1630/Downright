@@ -1,20 +1,7 @@
 import Foundation
 
-// MARK: - YAML front matter (§4.1)
-//
-// This runs *before* cmark sees the text and the body is parsed without it.
-// That is not an optimisation: `---` on line 1 followed by `title: X` parses as
-// a thematic break plus a setext H2, which is both wrong and would shift every
-// range after it.
-//
-// This is a metadata card, not a YAML engine.  It handles scalars, quoted
-// strings, inline `[a, b]` lists and block sequences, and silently ignores
-// anything else rather than failing — a document with exotic YAML should still
-// open, it just gets fewer fields in its card (§5.1).
 
 enum FrontMatterScanner {
-    /// Detects front matter, which is only front matter when `---` is the very
-    /// first line of the file.
     static func scan(_ map: SourceMap) -> FrontMatter? {
         guard map.lineCount > 1 else { return nil }
         guard isFence(map.string(ofLine: 0), opening: true) else { return nil }
@@ -62,10 +49,6 @@ enum FrontMatterScanner {
             let valueStart = lineRange.location + text.utf16.count - rawValue.utf16.count
             let trimmedValue = rawValue.trimmingCharacters(in: .whitespaces)
 
-            // `key: |` and `key: >` YAML block scalars span following indented
-            // lines.  A card is not a YAML engine, but a block scalar whose
-            // value was read as the literal "|" or ">" rendered the card
-            // wrong, so the continuation lines are folded into the value.
             if isBlockScalarIndicator(trimmedValue) {
                 let style = trimmedValue.contains(">") ? BlockScalarStyle.folded : .literal
                 let (parts, consumed) = blockScalar(map, startingAt: line + 1, limit: to)
@@ -84,7 +67,6 @@ enum FrontMatterScanner {
             }
 
             if trimmedValue.isEmpty {
-                // `tags:` followed by an indented `- a` block sequence.
                 let (items, consumed) = blockSequence(map, startingAt: line + 1, limit: to)
                 if !items.isEmpty {
                     let end = map.contentRange(ofLine: line + consumed).upperBound
@@ -111,8 +93,8 @@ enum FrontMatterScanner {
     }
 
     private enum BlockScalarStyle {
-        case literal   // `|`: newlines kept
-        case folded    // `>`: continuation lines folded on spaces
+        case literal
+        case folded
     }
 
     private static func isBlockScalarIndicator(_ value: String) -> Bool {
@@ -124,8 +106,6 @@ enum FrontMatterScanner {
             || value == "|+" || value == ">+"
     }
 
-    /// Consumes the indented (or blank) lines that make up a block scalar,
-    /// returning the folded content lines and how many lines were consumed.
     private static func blockScalar(
         _ map: SourceMap, startingAt start: Int, limit: Int
     ) -> ([String], Int) {
@@ -141,7 +121,6 @@ enum FrontMatterScanner {
         return (parts, line - start)
     }
 
-    /// Consumes `  - item` lines, returning the items and how many lines they took.
     private static func blockSequence(_ map: SourceMap, startingAt start: Int, limit: Int) -> ([String], Int) {
         var items: [String] = []
         var line = start
@@ -155,7 +134,6 @@ enum FrontMatterScanner {
         return (items, line - start)
     }
 
-    /// Unquotes scalars and flattens inline `[a, b]` lists to `a, b`.
     private static func normalise(_ value: String) -> String {
         var v = value
         if v.count >= 2, (v.hasPrefix("\"") && v.hasSuffix("\"")) || (v.hasPrefix("'") && v.hasSuffix("'")) {

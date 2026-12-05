@@ -1,11 +1,6 @@
 import AppKit
 import MarkdownCore
 
-// The render layer's stable surface.  §3.2's "one text surface, three modes" is
-// enforced here: a mode is a `DecorationPolicy` value, not a separate code
-// path, so Read and Live literally cannot disagree about what the document is.
-
-// MARK: - Modes
 
 public enum RenderMode: String, Codable, Sendable, CaseIterable {
     case read, live, source
@@ -147,11 +142,6 @@ public struct MarkdownRenderConfiguration: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Custom attributes
-//
-// All decoration is carried as attributes on the text storage.  The §14 warning
-// about TextKit 2 rendering attributes being unreliable is taken literally:
-// nothing dynamic goes through `NSTextLayoutManager.addRenderingAttribute`.
 
 extension NSAttributedString.Key {
     /// Marks a range as a syntax marker the display string omits.
@@ -199,7 +189,6 @@ extension NSAttributedString.Key {
     public static let drInvisible = NSAttributedString.Key("drInvisible")
 }
 
-// MARK: - Fragments
 
 public enum FragmentKind: String, Sendable {
     case codeBlock, collapsedCodeBlock, table, inlineMath, blockMath, mermaid, plantUML, image, thematicBreak, frontMatter, callout, listOrnament
@@ -216,8 +205,6 @@ public enum FragmentKind: String, Sendable {
         switch self {
         case .table, .collapsedCodeBlock, .blockMath, .mermaid, .plantUML, .image, .thematicBreak, .frontMatter:
             return true
-        // Code keeps its glyphs (that is the point of it), and a callout, a list
-        // ornament and inline math are chrome drawn *around* real text.
         case .codeBlock, .callout, .listOrnament, .inlineMath:
             return false
         }
@@ -234,10 +221,8 @@ public final class FragmentPayload: NSObject {
     public let detail: String
     /// Table geometry, populated by the table fragment.
     public var tableData: TableData?
-    /// Literal source inside a parsed code block, excluding its fences.
     var codeContentRange: NSRange?
     public var isCollapsed: Bool = false
-    /// Parser-computed identity for locating an unchanged diagram after edits.
     var parsedBlockHash: UInt64?
 
     public init(kind: FragmentKind, sourceRange: NSRange, blockIdentity: BlockIdentity, detail: String) {
@@ -321,8 +306,6 @@ public final class FragmentPayload: NSObject {
             return NSRange(location: max(0, range.location + delta), length: range.length)
         }
 
-        // The edit intersects this semantic range. Preserve the part on each
-        // side and let the replacement occupy the intersected interval.
         let prefix = max(0, edit.location - range.location)
         let suffix = max(0, range.upperBound - edit.upperBound)
         let location = min(range.location, edit.location)
@@ -330,11 +313,6 @@ public final class FragmentPayload: NSObject {
     }
 }
 
-// MARK: - Theme (§11.2)
-//
-// JSON, not CSS (§11.2).  Colours may be literal hex or a reference to an
-// `NSColor` system colour, so a theme that opts into system colours adapts to
-// light/dark, the accent colour, and Increase Contrast for free.
 
 public struct ThemeColor: Codable, Sendable, Equatable {
     public var raw: String
@@ -432,8 +410,8 @@ public struct TypographyConfig: Codable, Sendable, Equatable {
     }
 
     public enum BodyPreset: String, Codable, Sendable, CaseIterable {
-        case reading   // New York — Apple's serif
-        case working   // SF Pro Text
+        case reading
+        case working
 
         public var title: String { self == .reading ? "Reading" : "Working" }
     }
@@ -505,7 +483,6 @@ public struct Theme: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Colour helpers
 
 extension NSColor {
     public convenience init?(hexString: String) {

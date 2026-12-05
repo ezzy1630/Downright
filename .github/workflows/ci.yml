@@ -12,15 +12,12 @@ on:
 permissions:
   contents: read
 
-# Manual branch runs cancel older manual runs. Main release calls never
-# cancel an in-flight release or its validation.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   source-check:
-    # AppKit Liquid Glass requires the macOS 26 SDK.
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -36,7 +33,7 @@ jobs:
             scratch: .build-ci-main-bench
             coverage: ''
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Fast repository checks
         if: matrix.name == 'source'
         run: Scripts/check-fast.sh
@@ -49,7 +46,7 @@ jobs:
           echo "id=$ID" >> "$GITHUB_OUTPUT"
       - name: Restore Swift build graph
         id: cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ${{ matrix.scratch }}
@@ -73,7 +70,7 @@ jobs:
             ${CHECK_COVERAGE:+"$CHECK_COVERAGE"} -- Scripts/check.sh "$CHECK_MODE"
       - name: Save validated Swift build graph
         if: success() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           key: ${{ steps.cache.outputs.cache-primary-key }}
           path: |
@@ -81,15 +78,13 @@ jobs:
             !${{ matrix.scratch }}/**/index
       - name: Retain diagnostics and timing report
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .build-ci-evidence/${{ matrix.name }}
           retention-days: 7
           if-no-files-found: warn
 
-  # Keep the existing PR readback contract. The matrix reports success only
-  # when both source tests and the release performance budgets have passed.
   swift:
     if: always()
     needs: source-check
@@ -105,7 +100,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/native-check
         with:
           name: native-acceptance
@@ -116,7 +111,7 @@ jobs:
     environment: release
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - uses: ./.github/actions/native-check

@@ -4,8 +4,6 @@ import ObjectiveC
 import AppKit
 
 public final class AnimatedImageSource: @unchecked Sendable {
-    /// Browsers show a GIF delay of 10 ms or less as 100 ms; many GIFs rely
-    /// on it (a delay of 0 is common), so play them the same.
     static let minimumDelay: TimeInterval = 0.011
     static let substitutedDelay: TimeInterval = 0.1
 
@@ -46,16 +44,12 @@ public final class AnimatedImageSource: @unchecked Sendable {
         self.data = data
     }
 
-    /// A fresh ImageIO source.  Each player decodes on its own queue with its
-    /// own source rather than sharing one across threads.
     func makeImageSource() -> CGImageSource? {
         if let url { return CGImageSourceCreateWithURL(url as CFURL, nil) }
         if let data { return CGImageSourceCreateWithData(data as CFData, nil) }
         return nil
     }
 
-    /// The fully composed frame `index` (ImageIO applies GIF disposal), no
-    /// larger than `maxPixelDimension`.
     static func frame(_ index: Int, of source: CGImageSource, maxPixelDimension: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

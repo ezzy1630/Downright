@@ -1,20 +1,8 @@
 import AppKit
 
-/// Synthetic trackpad and wheel scroll events.
-///
-/// Every scroll gesture over the document surface is decided by reading an
-/// `NSEvent` — its phase, its momentum phase, whether its deltas are precise,
-/// which modifiers are held, and how far it travelled.  That decoding is part
-/// of what the tests are testing, so they drive real `NSEvent`s built from
-/// `CGEvent`s rather than a stand-in that would only ever agree with whatever
-/// the coordinator already believed.
 enum SyntheticScroll {
     struct Unavailable: Error {}
 
-    /// - Parameters:
-    ///   - precise: `true` for a trackpad, whose deltas are points and whose
-    ///     gestures have phases; `false` for a wheel, whose deltas are lines
-    ///     and which has neither phases nor a momentum tail.
     static func event(
         deltaX: CGFloat = 0,
         deltaY: CGFloat = 0,
@@ -36,9 +24,6 @@ enum SyntheticScroll {
         event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: Double(deltaY))
         event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: Double(deltaX))
         if !precise {
-            // A wheel's `scrollingDelta` is read out of the line fields, not
-            // the point ones — the difference the whole coarse-device path
-            // turns on, so it has to be real here too.
             event.setIntegerValueField(
                 .scrollWheelEventDeltaAxis1, value: Int64(deltaY.rounded())
             )
@@ -52,9 +37,6 @@ enum SyntheticScroll {
         event.setIntegerValueField(
             .scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue)
         )
-        // Always set, including to nothing: a `CGEvent` built with no source
-        // is entitled to pick up whatever the keyboard happens to be doing,
-        // and a stray ⌘ on the developer's hand must not decide a test.
         event.flags = flags(for: modifiers)
         event.timestamp = UInt64(max(0, seconds) * 1_000_000_000)
         guard let decoded = NSEvent(cgEvent: event) else { throw Unavailable() }

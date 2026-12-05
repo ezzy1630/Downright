@@ -1,33 +1,10 @@
 import AppKit
 import MarkdownRender
 
-/// A compact, themed status control for the update flow.  One instance lives
-/// in every document titlebar and one in the start window; each observes the
-/// coordinator and renders the same `pillModel`, so all surfaces agree.
-///
-/// It remains absent (zero width, hidden) when the coordinator is idle, and
-/// appears with a restrained fade/slide for the states the spec surfaces:
-/// "Update Now", a progress ring, "Restart to Update", and a warning/retry
-/// badge.  All motion honors Reduce Motion.
-///
-/// The actionable pill *acts*: one press installs and relaunches, rather than
-/// opening a window to ask the question the label already answered.  What a
-/// press costs is therefore owed to the reader before they make it, which is
-/// what `UpdateNotesPopover` is for — resting on the pill unfurls the release
-/// notes without committing to anything.
-///
-/// One consequence governs the whole control: **the pill must never move or
-/// reshape under the pointer.**  It is a button that restarts the app, so the
-/// target cannot shift while it is being aimed at.  The hover notes are a
-/// separate window hanging below it, and the arrival emphasis is a colour
-/// pass with no geometry in it at all.
 @MainActor
 final class UpdateStatusPill: NSButton {
     enum Presentation {
         case standard
-        /// The start window already has a strong task hierarchy. An update
-        /// failure stays actionable, but collapses to a quiet warning button
-        /// instead of competing with Open/New.
         case compactWarning
     }
 
@@ -41,9 +18,6 @@ final class UpdateStatusPill: NSButton {
 
     private let presentation: Presentation
     private let shell = NSView()
-    /// The same hover/press wash every neighbouring toolbar control uses, so
-    /// the pill answers the pointer instead of sitting inert among controls
-    /// that do (§11.3).
     private let feedbackLayer = CALayer()
     private var interaction: ToolbarChromePolicy.InteractionState = .idle {
         didSet {
@@ -59,13 +33,8 @@ final class UpdateStatusPill: NSButton {
     private var stateObserver: NSObjectProtocol?
     private var sheet: StyleSheet
     private var currentModel: UpdatePillModel?
-    /// A single accent pass when an update lands while the reader is here.
-    /// Separate from `feedbackLayer` so an emphasis in flight cannot be
-    /// cancelled by a hover, and a hover cannot inherit the emphasis colour.
     private let emphasisLayer = CALayer()
     private var hoverNotesWork: DispatchWorkItem?
-    /// Strong: the panel takes itself down on pointer-exit, so it has to
-    /// survive the method that opened it.
     private var notesPopover: UpdateNotesPopover?
 
     override var intrinsicContentSize: NSSize {
@@ -78,10 +47,6 @@ final class UpdateStatusPill: NSButton {
         if presentation == .compactWarning, currentModel == .warning {
             return NSSize(width: Metrics.compactWarningWidth, height: Metrics.height)
         }
-        // NSTextField's attributed-string measurement can under-report a
-        // fallback glyph such as the warning copy at small sizes. fittingSize
-        // reflects the actual cell layout; retain the explicit measurement as
-        // a lower-bound guard for custom fonts/themes.
         let textWidth = ceil(max(
             label.fittingSize.width,
             label.attributedStringValue.size().width
@@ -136,8 +101,6 @@ final class UpdateStatusPill: NSButton {
         shell.addSubview(progressIndicator)
 
         isBordered = false
-        // The pill owns its content through `shell` and `label`; leaving the
-        // NSButton title in place draws a second, colliding string underneath.
         title = ""
         setButtonType(.momentaryChange)
         focusRingType = .default
@@ -145,7 +108,6 @@ final class UpdateStatusPill: NSButton {
         action = #selector(clicked(_:))
         setAccessibilityRole(.button)
         setAccessibilityHelp("Downright update status")
-        // Pointer users get the same sentence VoiceOver does.
         toolTip = "Install the update and relaunch Downright"
 
         NSLayoutConstraint.activate([
@@ -201,14 +163,10 @@ final class UpdateStatusPill: NSButton {
     }
 
     @objc private func clicked(_ sender: Any?) {
-        // The notes were the preview; the click is the decision. Take the
-        // panel down first so the app does not relaunch out from under a
-        // window still animating.
         dismissNotesPopover(animated: false)
         UpdateCoordinator.shared.userDidPressUpdateNow()
     }
 
-    // MARK: - Pointer feedback
 
     override func layout() {
         super.layout()
@@ -231,14 +189,10 @@ final class UpdateStatusPill: NSButton {
 
     override func mouseExited(with event: NSEvent) {
         interaction = .idle
-        // Only the *pending* presentation is cancelled here. A panel already
-        // on screen dismisses itself once the pointer has left the pill, the
-        // bridge, and its own body — that union is what makes it enterable.
         hoverNotesWork?.cancel()
         hoverNotesWork = nil
     }
 
-    // MARK: - Hover notes
 
     private func scheduleNotesPopover() {
         hoverNotesWork?.cancel()
@@ -266,9 +220,6 @@ final class UpdateStatusPill: NSButton {
             sheet: sheet
         )
         guard let notesPopover else { return }
-        // The tooltip and the panel answer the same question, and the system
-        // would float the tooltip over the panel a second later. The panel is
-        // the better answer, so it takes the tooltip's place while it is up.
         toolTip = nil
         notesPopover.onDismiss = { [weak self] in
             MainActor.assumeIsolated {
@@ -285,11 +236,7 @@ final class UpdateStatusPill: NSButton {
         notesPopover = nil
     }
 
-    // MARK: - Arrival
 
-    /// One accent pass, once, when an update lands while the reader is
-    /// actually here.  A pill that was already offering an update when the
-    /// window opened has not just *arrived* and must not pretend it did.
     private func playArrivalEmphasis() {
         guard !sheet.reduceMotion else { return }
         emphasisLayer.backgroundColor = sheet.accent.cgColor
@@ -330,7 +277,6 @@ final class UpdateStatusPill: NSButton {
         feedbackLayer.opacity = opacity
     }
 
-    // MARK: - Coordinator binding
 
     private func refreshFromCoordinator() {
         let model = UpdateCoordinator.shared.pillModel
@@ -341,23 +287,14 @@ final class UpdateStatusPill: NSButton {
         guard changed else { return }
         let visible = model != UpdatePillModel.hidden
         if !(model?.offersInstall ?? false) { dismissNotesPopover(animated: true) }
-        // "Landed while you were sitting here" is the only case that earns
-        // emphasis. A pill built for a window that is opening now, or one
-        // whose app is in the background, has not interrupted anybody — and
-        // the window check is what tells those apart, because a pill built
-        // before it is in a window has no window to have interrupted.
         if visible, !wasVisible, NSApp.isActive,
            let window, window.isVisible, window.occlusionState.contains(.visible) {
             playArrivalEmphasis()
         }
-        // Set in both branches: a hidden control that still reports the last
-        // visible state is a stale answer for VoiceOver.
         setAccessibilityLabel(accessibilityLabel(for: model))
         setAccessibilityValue(visible ? label.stringValue : "")
         if visible { isHidden = false }
         let reduce = sheet.reduceMotion
-        // Collapse to 1pt, never 0: the toolbar auto-measures this view and a
-        // zero-width frame logs an ambiguous-layout warning on every launch.
         let targetWidth: CGFloat = visible ? intrinsicContentSize.width : 1
         if reduce {
             widthConstraint.constant = targetWidth
@@ -383,9 +320,6 @@ final class UpdateStatusPill: NSButton {
         case .updateNow(let version, let isReady):
             iconView.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: "Update available")
             iconView.contentTintColor = sheet.accent
-            // The button says what pressing it does; the version it installs
-            // is one hover away, and in the tooltip for pointer users who
-            // never rest long enough to see the notes.
             label.textColor = sheet.text
             label.stringValue = "Update Now"
             label.isHidden = false
@@ -439,8 +373,6 @@ final class UpdateStatusPill: NSButton {
 
         case .warning:
             iconView.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Update failed")
-            // The theme owns the warning colour; a raw system orange ignores
-            // the warm light and dark palettes entirely (§11.3).
             let warning = sheet.calloutColor(.warning)
             iconView.contentTintColor = warning
             label.textColor = warning
@@ -501,7 +433,6 @@ final class UpdateStatusPill: NSButton {
     private func setHidden(_ hidden: Bool, animated: Bool) {
         isHidden = hidden
         shell.alphaValue = hidden ? 0 : 1
-        // 1pt rather than 0 — see `refreshFromCoordinator`.
         widthConstraint.constant = hidden ? 1 : intrinsicContentSize.width
     }
 }

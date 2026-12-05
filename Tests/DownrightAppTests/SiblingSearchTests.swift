@@ -60,8 +60,6 @@ struct SiblingSearchTests {
         #expect(await gate.waitUntilStarted())
 
         bar.setQueryText("new")
-        // The keystroke retires the visible old result immediately, before
-        // the debounced filesystem pass has a chance to begin.
         #expect(results.query == "new")
         #expect(results.hits.isEmpty)
         #expect(results.isSearching)
@@ -249,8 +247,6 @@ struct SiblingSearchTests {
         #expect(controller.inspectorHost?.selectedSection == .tasks)
         #expect(!controller.siblingSearchActive)
 
-        // Document edits eventually call this same Find refresh path. A hidden
-        // sibling panel must not turn that local refresh into filesystem work.
         controller.runFind(controller.currentFindQuery, scrollToMatch: false)
         await drainSiblingSearchQueue(controller)
         #expect(counter.count == completedSearches)
@@ -321,7 +317,6 @@ struct SiblingSearchTests {
         #expect(!reopened.isDismissing)
         #expect(controller.siblingSearchActive)
 
-        // Settling the retired surface must not tear down the replacement.
         first.settleForTesting()
         #expect(controller.floatingSurface === reopened)
     }

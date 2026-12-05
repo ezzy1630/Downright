@@ -22,7 +22,7 @@ def main():
             raise ValueError("malformed Git pre-push ref input")
         local_ref, revision, _, _ = fields
         if set(revision) == {"0"} or revision in seen:
-            continue  # A deletion has no proposed tree to validate.
+            continue
         seen.add(revision)
         commit = subprocess.check_output(["git", "rev-parse", "--verify", revision + "^{commit}"], text=True).strip()
         print(f"Checking proposed {local_ref} at {commit}", flush=True)

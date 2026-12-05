@@ -1,16 +1,5 @@
 import Foundation
 
-// MARK: - AST diff (§3.5)
-//
-// "Reparse the whole document on every edit, diff the resulting AST against the
-// previous one by subtree hash, and re-decorate only the changed blocks."
-//
-// The important property is *locality*: inserting a line near the top of a
-// 5,000-line document must not dirty the whole file.  Walking the two trees in
-// lockstep by position would do exactly that, because every block after the
-// insertion shifts by one.  So sibling lists are matched by hash with Myers
-// first, and only the blocks left unmatched are compared pairwise and
-// recursed into.
 
 public enum ASTDiff {
     public static func dirtySet(old: ParsedDocument?, new: ParsedDocument) -> DirtySet {
@@ -19,9 +8,6 @@ public enum ASTDiff {
 
         let oldTop = old.root.children
         let newTop = new.root.children
-        // A structural rewrite is cheaper to redecorate wholesale than to
-        // reconcile, and the threshold is where the block-level bookkeeping
-        // stops paying for itself.
         let larger = Swift.max(oldTop.count, newTop.count)
         if larger > 0, abs(oldTop.count - newTop.count) * 2 > larger { return .wholesale }
 
@@ -30,12 +16,9 @@ public enum ASTDiff {
         return DirtySet(ranges: coalesce(ranges), isWholesale: false)
     }
 
-    /// Returns false when the diff gave up and the caller should go wholesale.
     private static func reconcile(
         old: [MDBlock], new: [MDBlock], into ranges: inout [NSRange], oldText: NSString, newText: NSString
     ) -> Bool {
-        // Unchanged siblings need no script entries. A local edit usually
-        // leaves thousands of equal nodes on either side of its one block.
         var first = 0
         while first < old.count, first < new.count,
               old[first].subtreeHash == new[first].subtreeHash { first += 1 }
@@ -53,7 +36,6 @@ public enum ASTDiff {
             return false
         }
 
-        // Collect the unmatched runs between anchors, then pair them up.
         var oldRun: [MDBlock] = []
         var newRun: [MDBlock] = []
 
@@ -77,11 +59,6 @@ public enum ASTDiff {
         return true
     }
 
-    /// Pairs a run of changed old blocks against a run of changed new blocks.
-    /// Same-kind pairs recurse so an edit inside one list item dirties that item
-    /// rather than the list; everything else is dirty in full.  When the
-    /// container's own bytes (markers, blank quote lines) changed underneath
-    /// unchanged children, the container itself is dirtied too.
     private static func pair(
         old: [MDBlock], new: [MDBlock], into ranges: inout [NSRange], oldText: NSString, newText: NSString
     ) {
@@ -115,9 +92,6 @@ public enum ASTDiff {
         }
     }
 
-    /// Child hashes do not describe a container's own marker metadata. A task
-    /// toggle, list start change, or callout-kind edit can leave every child
-    /// byte unchanged while still requiring the parent decoration to refresh.
     private static func containerSemanticsMatch(
         _ old: BlockContent,
         _ new: BlockContent

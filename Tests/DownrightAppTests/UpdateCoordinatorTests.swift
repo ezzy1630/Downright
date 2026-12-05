@@ -4,7 +4,6 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-// MARK: - Fixtures
 
 private let sampleMetadata = UpdateMetadata(
     versionString: "47",
@@ -34,7 +33,6 @@ private let informationalMetadata = UpdateMetadata(
     minimumSystemVersion: nil
 )
 
-// MARK: - State machine transitions
 
 @Suite(.serialized)
 struct UpdateStateMachineTests {
@@ -80,17 +78,14 @@ struct UpdateStateMachineTests {
         m.reduce(.downloadInitiated)
         #expect(m.phase == .downloading(received: 0, expected: nil))
 
-        // Unknown content length then a late length callback: latest wins.
         m.reduce(.dataReceived(500))
         #expect(m.phase == .downloading(received: 500, expected: nil))
         m.reduce(.expectedLength(1_000))
         #expect(m.phase == .downloading(received: 500, expected: 1_000))
 
-        // Repeated length callbacks for the same download are tolerated.
         m.reduce(.expectedLength(1_200))
         #expect(m.phase == .downloading(received: 500, expected: 1_200))
 
-        // Overrun is clamped to the expected size: progress never exceeds 100%.
         m.reduce(.dataReceived(100_000))
         #expect(m.phase == .downloading(received: 1_200, expected: 1_200))
     }
@@ -157,7 +152,6 @@ struct UpdateStateMachineTests {
         }
     }
 
-    /// The complete happy-path ordering from a manual check to relaunch.
     @Test func fullHappyPathOrdering() {
         var m = machine
         let expected: [UpdateStateMachine.UpdatePhase] = [
@@ -191,7 +185,6 @@ struct UpdateStateMachineTests {
     }
 }
 
-// MARK: - Exactly-once capabilities
 
 @Suite(.serialized)
 struct UpdateCapabilityTests {
@@ -215,7 +208,6 @@ struct UpdateCapabilityTests {
     }
 }
 
-// MARK: - Production configuration
 
 @Suite
 struct UpdateConfigurationTests {
@@ -243,7 +235,6 @@ struct UpdateConfigurationTests {
     }
 }
 
-// MARK: - Coordinator flows
 
 @Suite(.serialized)
 @MainActor
@@ -256,14 +247,13 @@ struct UpdateCoordinatorFlowTests {
         return (coordinator, engine)
     }
 
-    // MARK: Exactly-once through the coordinator
 
     @Test func installReplyIsExactlyOnce() {
         let (coordinator, _) = makeCoordinator()
         var replies: [UpdateUserChoice] = []
         coordinator.driverDidFindUpdate(sampleMetadata, stage: .notDownloaded) { replies.append($0) }
         coordinator.userDidChooseInstall()
-        coordinator.userDidChooseInstall()  // second click must be a no-op
+        coordinator.userDidChooseInstall()
         #expect(replies == [.install])
     }
 
@@ -290,7 +280,6 @@ struct UpdateCoordinatorFlowTests {
         var readyReplies: [UpdateUserChoice] = []
         var foundReplies: [UpdateUserChoice] = []
         coordinator.driverDidFindUpdate(sampleMetadata, stage: .notDownloaded) { foundReplies.append($0) }
-        // A stale found-update reply is replaced when the ready reply arrives.
         coordinator.driverDidBecomeReadyToRelaunch { readyReplies.append($0) }
         coordinator.userDidChooseInstall()
         #expect(readyReplies == [.install])
@@ -310,8 +299,6 @@ struct UpdateCoordinatorFlowTests {
         let (coordinator, _) = makeCoordinator()
         var acks = 0
         coordinator.driverDidFindNoUpdate(userInitiated: true) { acks += 1 }
-        // The result stays visible until the user dismisses it; a second
-        // dismissal must not acknowledge Sparkle twice.
         #expect(acks == 0)
         coordinator.userDidChooseLater()
         coordinator.userDidDismissPanel()
@@ -345,9 +332,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(retries == 1)
     }
 
-    /// Closing the panel mid-check must invoke Sparkle's cancellation exactly
-    /// once and leave the machine idle — a leaked cancellation would leave the
-    /// check running with nobody able to stop it.
     @Test func dismissalDuringCheckCancelsExactlyOnce() {
         let (coordinator, _) = makeCoordinator()
         var cancels = 0
@@ -359,7 +343,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.phase == .idle)
     }
 
-    /// Closing the panel mid-download must cancel the download exactly once.
     @Test func dismissalDuringDownloadCancelsExactlyOnce() {
         let (coordinator, _) = makeCoordinator()
         var cancels = 0
@@ -371,7 +354,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.phase == .idle)
     }
 
-    /// The panel's Cancel buttons resolve the machine out of the active state.
     @Test func cancelButtonsResolveTheMachine() {
         let (coordinator, _) = makeCoordinator()
         var checkCancels = 0
@@ -387,8 +369,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.phase == .idle)
     }
 
-    /// Choosing Later/Skip from an offered update must leave `.available` so
-    /// the pill stops offering the update.
     @Test func laterAndSkipLeaveTheOfferedState() {
         let (coordinator, _) = makeCoordinator()
         coordinator.driverDidFindUpdate(sampleMetadata, stage: .notDownloaded) { _ in }
@@ -400,10 +380,7 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.phase == .idle)
     }
 
-    // MARK: Background cycles stay on the pill
 
-    /// An automatically-scheduled presentation must not open the panel; a
-    /// user-initiated one must.
     @Test func backgroundUpdateDoesNotOpenThePanel() {
         let (coordinator, _) = makeCoordinator()
         coordinator.driverDidFindUpdate(sampleMetadata, stage: .downloaded, userInitiated: false) { _ in }
@@ -415,8 +392,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.panelShowCount > 0)
     }
 
-    /// Automatic download + ready-to-relaunch must proceed silently on the
-    /// pill; the panel opens only when the user clicks it.
     @Test func backgroundDownloadAndReadyStayOnThePill() {
         let (coordinator, _) = makeCoordinator()
         coordinator.driverDidBeginDownload { }
@@ -428,10 +403,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.pillModel?.offersInstall == true)
     }
 
-    /// A background-cycle failure is a non-event: no window, and no warning
-    /// pill either.  It used to leave an orange badge on every window because
-    /// a laptop was opened without wifi, which is the alarm DESIGN.md rules
-    /// out; the coordinator now acknowledges and finishes the cycle instead.
     @Test func backgroundErrorIsSilentAndFinishesTheCycle() {
         let (coordinator, _) = makeCoordinator()
         coordinator.driverDidEncounterError(NSError(domain: "Sparkle", code: 1002)) { }
@@ -487,7 +458,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.releaseNotes == .none)
     }
 
-    // MARK: Background downloads
 
     @Test func backgroundDownloadDrivesUpdateNowPill() {
         let (coordinator, engine) = makeCoordinator()
@@ -500,8 +470,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.pillModel == nil)
     }
 
-    /// A silent background download is how most installs meet an update, and
-    /// the pill's hover notes read it: the appcast's notes must survive it.
     @Test func backgroundDownloadKeepsTheAppcastReleaseNotes() {
         let (coordinator, engine) = makeCoordinator()
         engine.completeBackgroundDownload(sampleMetadata)
@@ -509,10 +477,7 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.pendingUpdate?.infoURL == sampleMetadata.infoURL)
     }
 
-    // MARK: Error handling
 
-    /// Only a check the user asked for reports its failure.  The begin call is
-    /// what marks the cycle user-initiated, exactly as Sparkle drives it.
     @Test func userInitiatedErrorProducesWarningPillAndRetryableState() {
         let (coordinator, _) = makeCoordinator()
         coordinator.driverDidBeginUserCheck { }
@@ -532,12 +497,6 @@ struct UpdateCoordinatorFlowTests {
         var acks = 0
         coordinator.driverDidEncounterError(NSError(domain: "sparkle", code: 3001)) { acks += 1 }
         coordinator.userDidRetry()
-        // The retried check is scheduled for the next runloop turn; in a test
-        // bundle there is no feed configuration, so checkForUpdates() gates at
-        // isConfigured and stays quiet.  Hopping through the main queue lets
-        // that turn happen — the queue is FIFO, so our block runs after the
-        // retry's.  What must hold: the failed cycle is acknowledged exactly
-        // once and the machine returns to idle.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async { continuation.resume() }
         }
@@ -545,7 +504,6 @@ struct UpdateCoordinatorFlowTests {
         #expect(coordinator.phase == .idle)
     }
 
-    // MARK: Informational / critical
 
     @Test func informationalUpdateNeverOffersInstall() {
         let (coordinator, _) = makeCoordinator()
@@ -562,13 +520,10 @@ struct UpdateCoordinatorFlowTests {
         critical.isCritical = true
         var replies: [UpdateUserChoice] = []
         coordinator.driverDidFindUpdate(critical, stage: .notDownloaded) { replies.append($0) }
-        // The machine still supports skip; the UI hides the button for critical
-        // updates (asserted by the panel's own logic in UpdateWindowController).
         coordinator.userDidChooseSkip()
         #expect(replies == [.skip])
     }
 
-    // MARK: Settings
 
     @Test func settingsProxyWritesThroughToEngine() {
         let (coordinator, engine) = makeCoordinator()
@@ -582,13 +537,11 @@ struct UpdateCoordinatorFlowTests {
 
     @Test func canCheckForUpdatesReflectsEngine() {
         let (coordinator, engine) = makeCoordinator()
-        // This test bundle has no SUFeedURL, so the configuration gate says no.
         #expect(!coordinator.canCheckForUpdates)
         engine._canCheckForUpdates = false
         #expect(!coordinator.canCheckForUpdates)
     }
 
-    // MARK: Pill synchronization (multiwindow)
 
     @Test func stateChangeBroadcastsToOneCoordinatorForAllPills() {
         let (coordinator, _) = makeCoordinator()
@@ -607,9 +560,6 @@ struct UpdateCoordinatorFlowTests {
 @Suite(.serialized)
 @MainActor
 struct UpdatePanelFooterTests {
-    /// Sparkle first presents the checking state, then replaces its Cancel
-    /// button with the result actions. The footer has two columns, so this
-    /// transition must remove each button from its owning stack only.
     @Test func rebuildsAfterCheckIntoAvailableState() {
         _ = NSApplication.shared
         let engine = FakeUpdateEngine()
@@ -687,17 +637,14 @@ struct UpdatePanelTransitionTests {
     }
 }
 
-// MARK: - Build contract
 
 @Suite(.serialized)
 struct UpdateBuildContractTests {
-    /// Sparkle must be linked by the host app only — never by MarkdownCore,
-    /// MarkdownRender, the CLI, or the Quick Look targets.
     @Test func sparkleIsImportedOnlyByTheHostApp() throws {
         let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()  // DownrightAppTests
-            .deletingLastPathComponent()  // Tests
-            .deletingLastPathComponent()  // repo root
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
         let enumerator = FileManager.default.enumerator(
             at: root.appendingPathComponent("Sources"),
             includingPropertiesForKeys: nil
@@ -714,8 +661,6 @@ struct UpdateBuildContractTests {
         #expect(offenders.isEmpty, "Sparkle imported outside the host app: \(offenders)")
     }
 
-    /// The `Downright` product (not `down`, `drbench`, `MarkdownCore`, …) must
-    /// declare the Sparkle dependency in Package.swift.
     @Test func packageAndXcodeProjectDeclareSparkleExactly() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -745,8 +690,6 @@ struct UpdateBuildContractTests {
             #expect(source.contains(toolsURL), "\(path) must use matching Sparkle signing tools")
             #expect(source.contains(checksum), "\(path) must use the same verified signing-tools checksum")
         }
-        // The DownrightApp target block is the `...name: "DownrightApp"...}`
-        // region; assert Sparkle is wired into it.
         guard let marker = manifest.range(of: "\"DownrightApp\"") else {
             Issue.record("DownrightApp target not found in Package.swift")
             return
@@ -757,7 +700,6 @@ struct UpdateBuildContractTests {
     }
 }
 
-// MARK: - Release watch policy
 
 @Suite
 struct ReleaseWatchPolicyTests {
@@ -769,7 +711,6 @@ struct ReleaseWatchPolicyTests {
         #expect(policy.interval == ReleaseWatchPolicy.backgroundInterval)
     }
 
-    /// No network is not a failure state; it is simply nothing to do.
     @Test func noNetworkSuspendsEntirely() {
         var policy = ReleaseWatchPolicy(isAppActive: true, isLowPower: false, hasNetwork: false)
         #expect(policy.interval == nil)
@@ -777,8 +718,6 @@ struct ReleaseWatchPolicyTests {
         #expect(policy.interval != nil)
     }
 
-    /// Low Power Mode is an explicit request to stop doing optional work, and
-    /// polling for a build nobody asked for is exactly that.
     @Test func lowPowerBacksOffInFrontAndStopsBehind() {
         var policy = ReleaseWatchPolicy(isAppActive: true, isLowPower: true, hasNetwork: true)
         #expect(policy.interval == ReleaseWatchPolicy.backgroundInterval)
@@ -787,13 +726,10 @@ struct ReleaseWatchPolicyTests {
     }
 }
 
-// MARK: - Release watch
 
 @MainActor
 private final class FakeReleaseFeedProbe: ReleaseFeedProbe {
     private var results: [ReleaseFeedProbeResult]
-    /// Every validator the watch offered, in order — the evidence that a
-    /// conditional request is actually conditional.
     private(set) var validators: [String?] = []
 
     init(_ results: [ReleaseFeedProbeResult]) { self.results = results }
@@ -809,8 +745,6 @@ private final class FakeReleaseFeedProbe: ReleaseFeedProbe {
 struct ReleaseWatchTests {
     private let feed = URL(string: "https://example.invalid/appcast.xml")!
 
-    /// The watch hands its work to a `Task`; yield until it has landed rather
-    /// than sleeping for a duration that would only ever be a guess.
     private func settle(_ watch: ReleaseWatch, probes: Int) async {
         for _ in 0..<500 where watch.completedProbeCount < probes {
             await Task.yield()
@@ -824,8 +758,6 @@ struct ReleaseWatchTests {
         return (ReleaseWatch(feed: feed, prober: probe), probe)
     }
 
-    /// Sparkle's own post-launch check already answers "was something waiting
-    /// when I opened the app". The first probe only learns where to start.
     @Test func firstProbeEstablishesTheBaselineWithoutFiring() async {
         let (watch, _) = makeWatch([.changed(validator: "etag:a")])
         var fired = 0
@@ -846,7 +778,6 @@ struct ReleaseWatchTests {
         watch.probeNow()
         await settle(watch, probes: 2)
         #expect(fired == 1)
-        // The second request carried the first response's validator back.
         #expect(probe.validators == [nil, "etag:a"])
         watch.stop()
     }
@@ -865,8 +796,6 @@ struct ReleaseWatchTests {
         watch.stop()
     }
 
-    /// An unreachable feed must not be mistaken for a baseline, or the first
-    /// successful probe after a flight would look like a brand-new release.
     @Test func anUnreachableFeedDoesNotEstablishTheBaseline() async {
         let (watch, _) = makeWatch([.unreachable, .changed(validator: "etag:a")])
         var fired = 0
@@ -881,8 +810,6 @@ struct ReleaseWatchTests {
         watch.stop()
     }
 
-    /// Wake fires activation too, and a held Cmd-Tab flaps it several times a
-    /// second. Without a floor each of those becomes its own request.
     @Test func coincidingEventsCollapseIntoOneProbe() async {
         let (watch, _) = makeWatch([.changed(validator: "etag:a")])
         watch.start(observingSystemEvents: false)
@@ -907,12 +834,9 @@ struct ReleaseWatchTests {
     }
 }
 
-// MARK: - Notes summary
 
 @Suite
 struct UpdateNotesSummaryTests {
-    /// The panel header already names the version, so a leading title line
-    /// would be the same sentence twice.
     @Test func dropsTheLeadingTitle() {
         let summary = UpdateNotesSummary.summary(from: "# Downright 1.1.0\n\n- Faster parsing")
         #expect(!summary.contains("Downright 1.1.0"))
@@ -938,7 +862,6 @@ struct UpdateNotesSummaryTests {
     }
 }
 
-// MARK: - Update Now (one press installs)
 
 @Suite(.serialized)
 @MainActor
@@ -959,8 +882,6 @@ struct UpdateNowPressTests {
         #expect(!UpdatePillModel.informational("1.2.0").offersInstall)
     }
 
-    /// The whole point of the control: the press is the decision, so no window
-    /// opens to ask it again.
     @Test func pressInstallsWithoutOpeningThePanel() {
         let (coordinator, _) = makeCoordinator()
         var replies: [UpdateUserChoice] = []
@@ -973,8 +894,6 @@ struct UpdateNowPressTests {
         #expect(coordinator.panelShowCount == 0)
     }
 
-    /// A background download leaves no prompt armed, so the press has to
-    /// re-enter Sparkle — and that cycle must stay as silent as the press.
     @Test func pressOnABackgroundDownloadReentersSparkleSilently() {
         let (coordinator, engine) = makeCoordinator()
         engine.completeBackgroundDownload(sampleMetadata)
@@ -1008,8 +927,6 @@ struct UpdateNowPressTests {
         #expect(coordinator.panelShowCount == 0)
     }
 
-    /// A press that could not be honoured owes an explanation, so the failure
-    /// path deliberately drops back to the ordinary panel.
     @Test func anExpeditedFailureFallsBackToThePanel() {
         let (coordinator, engine) = makeCoordinator()
         engine.completeBackgroundDownload(sampleMetadata)
@@ -1023,8 +940,6 @@ struct UpdateNowPressTests {
         #expect(coordinator.pillModel == .warning)
     }
 
-    /// Once installation has begun only the quit is outstanding, so the pill
-    /// says so and the press retries the quit rather than starting again.
     @Test func pressWhileWaitingForTerminationRetriesTheQuit() {
         let (coordinator, _) = makeCoordinator()
         var retries = 0
@@ -1034,9 +949,6 @@ struct UpdateNowPressTests {
         #expect(retries == 1)
     }
 
-    /// The phases after `.available` carry no metadata of their own; without
-    /// the cycle keeping hold of it, the tooltip and hover notes go blank
-    /// halfway through the install they are describing.
     @Test func theVersionSurvivesToReadyToRelaunch() {
         let (coordinator, _) = makeCoordinator()
         coordinator.driverDidFindUpdate(sampleMetadata, stage: .notDownloaded, userInitiated: false) { _ in }
@@ -1049,7 +961,6 @@ struct UpdateNowPressTests {
     }
 }
 
-// MARK: - Release watch → coordinator
 
 @Suite(.serialized)
 @MainActor
@@ -1062,7 +973,6 @@ struct ReleaseWatchTriggerTests {
         return (coordinator, engine)
     }
 
-    /// The full extent of the watch's authority: it asks Sparkle to look.
     @Test func aMovedFeedAsksSparkleToLook() {
         let (coordinator, engine) = makeCoordinator()
         #expect(engine.backgroundCheckCount == 0)
@@ -1071,8 +981,6 @@ struct ReleaseWatchTriggerTests {
         #expect(coordinator.releaseWatchTriggerCount == 1)
     }
 
-    /// The reader is watching a download or reading a prompt; restarting
-    /// underneath them replaces what they are looking at with the same answer.
     @Test func aLiveCycleIsLeftAlone() {
         let (coordinator, engine) = makeCoordinator()
         coordinator.driverDidBeginUserCheck { }
@@ -1087,7 +995,6 @@ struct ReleaseWatchTriggerTests {
         #expect(engine.backgroundCheckCount == 0)
     }
 
-    /// A bundle with no updater has nothing to trigger.
     @Test func aStoppedEngineIsNeverTriggered() {
         let engine = FakeUpdateEngine()
         let coordinator = UpdateCoordinator(engine: engine)
@@ -1098,14 +1005,10 @@ struct ReleaseWatchTriggerTests {
     }
 }
 
-// MARK: - The automatic-check setting governs the watch too
 
 @Suite(.serialized)
 @MainActor
 struct ReleaseWatchSettingTests {
-    /// "Check for updates automatically" has to mean every automatic check.
-    /// A setting that stopped Sparkle's schedule and left the watch polling
-    /// would be a narrower promise than the one the settings pane makes.
     @Test func turningAutomaticChecksOffSilencesTheWatch() {
         let engine = FakeUpdateEngine()
         let coordinator = UpdateCoordinator(engine: engine)
@@ -1125,10 +1028,6 @@ struct ReleaseWatchSettingTests {
     }
 }
 
-/// Linked release notes must never reach the WebKit-backed html document
-/// type: the update channel's host is outside the app's documented network
-/// surface, and a web engine would fetch remote subresources. The reduction
-/// keeps the text, drops the machinery.
 @Suite struct UpdateReleaseNotesReductionTests {
     @Test @MainActor func stripsTagsAndKeepsReadableText() {
         let html = """

@@ -8,13 +8,6 @@ protocol VersionTimelineDelegate: AnyObject {
     func versionTimeline(_ view: VersionTimelineView, didRequestRestore record: SnapshotStore.VersionRecord)
 }
 
-/// Version timeline scrubber (§8.3, `⌘⇧V`).
-///
-/// Ticks are positioned **by time, not by index**.  That is the whole design:
-/// an agent that rewrote the file five times in one minute should look like a
-/// burst, and the afternoon you spent editing it yourself should look like a
-/// gap.  Evenly spaced ticks would erase exactly the information you opened the
-/// timeline to find.
 final class VersionTimelineView: NSView {
     weak var delegate: VersionTimelineDelegate?
 
@@ -50,10 +43,7 @@ final class VersionTimelineView: NSView {
     private let horizontalInset: CGFloat = 16
     private let restoreWidth: CGFloat = 84
 
-    // MARK: - Init
 
-    /// Hosts build panels before they have a theme in hand and assign
-    /// `styleSheet` immediately afterwards.
     convenience init() { self.init(styleSheet: .current) }
 
     init(styleSheet: StyleSheet) {
@@ -117,7 +107,6 @@ final class VersionTimelineView: NSView {
         needsDisplay = true
     }
 
-    // MARK: - Geometry
 
     private var trackRect: NSRect {
         NSRect(
@@ -132,8 +121,6 @@ final class VersionTimelineView: NSView {
         let track = trackRect
         guard let first = versions.first?.date, let last = versions.last?.date else { return track.minX }
         let span = last.timeIntervalSince(first)
-        // A history that is one burst has no meaningful time axis; centre it
-        // rather than pile every tick on the left edge.
         guard span > 1 else { return track.midX }
         let fraction = CGFloat(date.timeIntervalSince(first) / span)
         return track.minX + min(1, max(0, fraction)) * track.width
@@ -156,7 +143,6 @@ final class VersionTimelineView: NSView {
     private func color(for kind: SnapshotStore.SnapshotKind) -> NSColor {
         switch kind {
         case .external:
-            // The writes you did not make are the ones you came here for.
             return styleSheet.changeColor(.modified)
         case .local:
             return styleSheet.textSecondary
@@ -173,7 +159,6 @@ final class VersionTimelineView: NSView {
         }
     }
 
-    // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         let track = trackRect
@@ -188,9 +173,6 @@ final class VersionTimelineView: NSView {
         }
 
         for (index, record) in versions.enumerated() where index != selectedIndex {
-            // Semi-transparent so a cluster of writes reads darker than a lone
-            // one — the density *is* the signal.  The tick under the pointer
-            // comes forward, so a burst is scrubbable rather than a smudge.
             let hovered = index == hoveredIndex
             color(for: record.kind)
                 .panelAlpha(hovered ? 0.95 : 0.55, increaseContrast: contrast)
@@ -243,10 +225,6 @@ final class VersionTimelineView: NSView {
         ]
         let size = (text as NSString).size(withAttributes: attributes)
         let track = trackRect
-        // The caption may not run under the Restore button: it lives inside
-        // the track's span, centred on the knob where it fits, truncated
-        // where it does not — the inspector's minimum width is exactly the
-        // case that used to let it bleed across the button.
         let available = max(40, track.width)
         let lower = track.minX
         let upper = max(lower, track.maxX - min(size.width, available))
@@ -258,12 +236,10 @@ final class VersionTimelineView: NSView {
         )
     }
 
-    // MARK: - Scrubbing
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    /// The scrubber takes the keyboard, so it has to show that it has it.
     override var focusRingMaskBounds: NSRect { trackRect.insetBy(dx: -4, dy: -tickHeight) }
 
     override func drawFocusRingMask() {
@@ -286,7 +262,6 @@ final class VersionTimelineView: NSView {
     override func mouseDown(with event: NSEvent) { scrub(event) }
     override func mouseDragged(with event: NSEvent) { scrub(event) }
 
-    // MARK: - Hover
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -298,8 +273,6 @@ final class VersionTimelineView: NSView {
         let index = abs(point.y - trackRect.midY) <= tickHeight ? nearestIndex(toX: point.x) : nil
         guard index != hoveredIndex else { return }
         hoveredIndex = index
-        // The tooltip names the version the pointer is over, which is the one
-        // thing a tick cannot say by itself.
         toolTip = index.flatMap { versions.element(at: $0) }.map { record in
             let kind = kindLabel(record.kind)
             if let selected = selectedRecord {

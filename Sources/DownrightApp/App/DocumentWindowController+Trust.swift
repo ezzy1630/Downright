@@ -7,8 +7,6 @@ private var trustPromptKey: UInt8 = 0
 private var trustActionKey: UInt8 = 0
 private var trustThemeKey: UInt8 = 0
 
-/// Trust hooks for external effects.  Existing link, asset, and path handlers
-/// call `authorizeTrust(_:action:)`; this extension owns the decision UI only.
 @MainActor
 extension DocumentWindowController: TrustPromptViewDelegate {
     func configureLocalAssetAccess(
@@ -20,8 +18,6 @@ extension DocumentWindowController: TrustPromptViewDelegate {
         }
     }
 
-    /// Render-time trust check. `.ask` is intentionally treated as blocked;
-    /// prompts are only legal from an explicit user action, never from draw.
     private func allowsLocalAsset(_ url: URL) -> Bool {
         guard let canonical = DocumentTrust.canonicalFilePath(url) else { return false }
         let request = TrustRequest(
@@ -109,8 +105,6 @@ extension DocumentWindowController: TrustPromptViewDelegate {
         )
     }
 
-    /// Runs `action` only after policy allows it.  An ask is non-modal and
-    /// returns `.ask`; the action runs later if the user grants it.
     @discardableResult
     func authorizeTrust(_ request: TrustRequest, action: @escaping () -> Void) -> TrustDecision {
         switch trustDecision(for: request) {
@@ -217,9 +211,6 @@ extension DocumentWindowController: TrustPromptViewDelegate {
         }
     }
 
-    /// The folder a "Allow for Folder" grant covers for a target.  A file
-    /// target grants its parent directory; a directory target grants the
-    /// directory itself, so consenting on a folder never widens to its parent.
     private func folderScopeURL(for target: URL) -> URL {
         let isDirectory = (try? target.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
         return DocumentTrust.folderScope(for: target, isDirectory: isDirectory)

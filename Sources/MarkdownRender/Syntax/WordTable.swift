@@ -1,8 +1,5 @@
 import Foundation
 
-/// Hash each identifier once, then check its exact spelling. Entries and
-/// collision buckets are built once with the language catalog; lookup never
-/// allocates a String and preserves first-group precedence.
 struct WordTable {
     private struct Entry {
         let word: [UInt8]

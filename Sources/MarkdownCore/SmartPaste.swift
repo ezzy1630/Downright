@@ -1,15 +1,5 @@
 import Foundation
 
-// MARK: - Smart paste (§6.4)
-//
-// "A URL over a selection makes a link; HTML on the clipboard converts to
-// markdown; spreadsheet data becomes a markdown table."
-//
-// The HTML converter is deliberately small and tag-driven rather than a general
-// parser.  What actually lands on the clipboard is browser-generated markup for
-// a selection: headings, paragraphs, lists, links, emphasis, code and tables.
-// Anything it does not recognise degrades to its text content, which is the
-// right failure mode for a paste — you get the words, just not the formatting.
 
 public enum SmartPaste {
     public static func markdown(forHTML html: String) -> String {
@@ -176,12 +166,10 @@ private struct HTMLTextOnly {
     }
 }
 
-// MARK: - HTML → markdown
 
 private struct HTMLToMarkdown {
     let html: String
     private var out = ""
-    /// Open block context, so `<li>` inside `<ol>` numbers itself.
     private var listStack: [(ordered: Bool, index: Int)] = []
     private var quoteDepth = 0
     private var skipDepth = 0
@@ -211,14 +199,7 @@ private struct HTMLToMarkdown {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Block tags each contribute their own `\n\n`, so a `</h2><p>` boundary
-    /// produces four newlines.  Collapse any run to a single blank line.
     static func collapseBlankRuns(_ text: String) -> String {
-        // Browser fragments commonly carry indentation/newlines between tags.
-        // Those become a literal space when inline text is collapsed, leaving
-        // whitespace-only lines between list/table blocks.  Remove only those
-        // lines outside fenced code so a code sample's indentation remains
-        // lossless enough for a Markdown paste.
         var cleanedLines: [String] = []
         var inFence = false
         for line in text.components(separatedBy: "\n") {
@@ -287,10 +268,6 @@ private struct HTMLToMarkdown {
         case "ul", "ol":
             if isClosing {
                 if !listStack.isEmpty { listStack.removeLast() }
-                // Nested lists are part of the current list item; adding a
-                // boundary here would turn every nested item into a separate
-                // paragraph. The outer list still needs a boundary before the
-                // next block.
                 if listStack.isEmpty { append("\n") }
             } else {
                 listStack.append((ordered: name == "ol", index: 0))
@@ -356,9 +333,6 @@ private struct HTMLToMarkdown {
 
     private var activeAnchorDestination: String?
 
-    /// Clipboard HTML is untrusted interchange data. Preserve useful web,
-    /// mail, file, fragment, and relative destinations while dropping schemes
-    /// that could become executable when the resulting Markdown is clicked.
     private func safeDestination(_ raw: String) -> String? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !value.contains(where: { $0.isWhitespace }) else { return nil }
@@ -424,9 +398,6 @@ private struct HTMLToMarkdown {
     }
 
     private func attribute(_ name: String, in tag: String) -> String? {
-        // `href=` must start at an attribute boundary: matching it as a bare
-        // substring would also hit `data-href=` or `xlink-href=` and pull the
-        // wrong value out of the tag.
         guard let start = tag.range(of: "\(name)=", options: .caseInsensitive),
               start.lowerBound == tag.startIndex
                   || tag[tag.index(before: start.lowerBound)].isWhitespace
@@ -445,8 +416,6 @@ private struct HTMLToMarkdown {
     static func decodeEntities(_ text: String) -> String {
         guard text.contains("&") else { return text }
         var out = text
-        // `&amp;` must be decoded last so an escaped entity such as `&amp;lt;`
-        // resolves to the literal text `&lt;` rather than double-decoding to `<`.
         let named = [
             "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'",
             "&apos;": "'", "&nbsp;": " ", "&mdash;": "—", "&ndash;": "–", "&hellip;": "…",

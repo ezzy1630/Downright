@@ -19,8 +19,6 @@ enum ReviewAnchorStatus: String, Codable {
     case orphan
 }
 
-/// A source anchor keeps the original UTF-16 range and enough context to find
-/// it again after an edit.  The selected source is local sidecar data only.
 struct ReviewAnchor: Codable, Equatable, Hashable {
     let range: NSRange
     let selectedText: String
@@ -97,9 +95,6 @@ protocol ReviewSidecarStore: AnyObject {
 }
 
 final class LocalReviewSidecarStore: ReviewSidecarStore {
-    /// Sidecars are repository-controlled input. Bound the read before JSON
-    /// decoding so a checkout cannot make opening a small Markdown file pull
-    /// an arbitrarily large adjacent review file into memory.
     static let maximumBytes = 8 * 1024 * 1024
 
     private let encoder: JSONEncoder

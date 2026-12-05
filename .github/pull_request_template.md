@@ -1,10 +1,8 @@
 ## What this changes
 
-<!-- One paragraph. What was wrong or missing, and what you did about it. -->
 
 ## Why this way
 
-<!-- Only if the approach is not obvious. Alternatives you rejected and why. -->
 
 ## Checks
 
@@ -21,7 +19,6 @@
       in the matching version section when preparing a release
       (see `Docs/RELEASE.md`).
 
-<!-- Link final-revision hosted checks, or describe the documentation-only review. -->
 
 ## If it touches the render or storage path
 

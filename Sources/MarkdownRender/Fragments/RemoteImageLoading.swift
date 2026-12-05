@@ -1,4 +1,3 @@
-// Authored by Claude Code as directed by Brad Nicholas <70774+bradn@users.noreply.github.com>
 import AppKit
 
 /// Supplies web images to image fragments.

@@ -3,13 +3,6 @@ import MarkdownCore
 import MarkdownRender
 import QuickLookUI
 
-/// The Quick Look preview extension (§10).
-///
-/// Not a reduced-fidelity fallback: it imports the same `MarkdownRender`
-/// package the app draws with, so it *cannot* drift from the app's rendering.
-/// That is the entire reason §3.3 forbids a WebView — a `WKWebView` carrying
-/// KaTeX and Mermaid.js would not reliably fit under the extension's hard
-/// ~120MB ceiling, and an extension that exceeds it is killed outright.
 @available(macOS 14.0, *)
 final class PreviewViewController: NSViewController, QLPreviewingController {
     private enum LoadResult: Sendable {
@@ -31,14 +24,8 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     private var currentHeadingIndex: Int?
     private var previewAppearance: PreviewAppearance { PreviewAppearanceStore.appearance }
 
-    /// Well under the ~120MB kill threshold, per §10's non-negotiable budget.
     private let memoryCeiling = QuickLookPolicy.memoryCeilingBytes
-    /// Quick Look's host process already owns AppKit, TextKit, and extension
-    /// infrastructure before our document is presented. Budget the preview's
-    /// incremental footprint, not the host's unrelated baseline, or every
-    /// normal preview falls back to raw source a moment after rendering.
     private var memoryBaselineBytes = 0
-    /// Number of top-level blocks rendered for an oversized file.
     private let prefixBlockCount = QuickLookPolicy.prefixBlockCount
 
     private var memoryTimer: Timer?
@@ -49,8 +36,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         let surface = PreviewSurface(frame: NSRect(x: 0, y: 0, width: 720, height: 800))
         surface.onAppearanceChange = { [weak self] in self?.refreshAppearance() }
         view = surface
-        // nil preserves the host's native macOS appearance. An explicit user
-        // choice is applied only to this preview surface, never globally.
         view.appearance = previewAppearance.nsAppearance
     }
 
@@ -72,7 +57,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         focusPreviewIfNeeded()
     }
 
-    // MARK: - QLPreviewingController
 
     func preparePreviewOfFile(
         at url: URL,
@@ -88,11 +72,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 return
             }
 
-            // Finder owns the main thread that presents this controller. File
-            // coordination and decoding must not occupy it, especially for the
-            // multi-megabyte prefix path. The load runs detached (off the main
-            // actor), and cancellation is forwarded to it: a superseded or
-            // dismissed preview stops paying for bytes nobody will present.
             let load = Task.detached(priority: .userInitiated) { () -> LoadResult in
                 if Task.isCancelled { return LoadResult.failure }
                 let byteCount =
@@ -123,10 +102,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                     return
                 }
 
-                // Quick Look may reuse this controller for another file after
-                // the user changes the setting in Downright. Re-resolve the
-                // explicit override for every preview instead of pinning the
-                // appearance from the first file shown in this process.
                 self.view.appearance = self.previewAppearance.nsAppearance
                 self.resetPreview()
                 switch loadResult {
@@ -146,7 +121,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         previewTask = task
     }
 
-    // MARK: - Rendering
 
     @MainActor
     private func present(_ text: String, url: URL) {
@@ -161,8 +135,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         container.textView.documentURL = url
         container.textView.mode = .read
         container.textView.update(document: document, dirty: .wholesale)
-        // Selectable and copyable — most Quick Look previews are dead surfaces,
-        // and this one isn't (§10).
         container.textView.isSelectable = true
 
         let gutter = makeDensityGutter(for: document, styleSheet: container.textView.styleSheet)
@@ -191,9 +163,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         installOpenInAppBar(for: url, note: "Showing part of this large file")
     }
 
-    /// Keep the rendered prefix bounded in both Foundation's UTF-16 coordinate
-    /// space and its UTF-8 storage size.  Walking character boundaries avoids
-    /// returning a string with a split surrogate when a limit lands mid-scalar.
     static func boundedPrefix(_ text: String, utf16Limit: Int, byteLimit: Int) -> String {
         guard utf16Limit > 0, byteLimit > 0 else { return "" }
         var utf16Count = 0
@@ -213,8 +182,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         return String(text[..<end])
     }
 
-    /// Plain text is the floor, not a failure: a preview that renders nothing
-    /// is worse than a preview that renders the source (§10).
     @MainActor
     private func fallBackToPlainText() {
         guard fallbackTextView == nil else { return }
@@ -259,9 +226,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         window.makeFirstResponder(textView)
     }
 
-    /// Quick Look has its own bundle and defaults domain. Resolve the palette
-    /// from the shared setting, falling back to the bundled System theme so a
-    /// dark macOS desktop can never inherit the app's old Paper Light default.
     @MainActor
     private func makeStyleSheet() -> StyleSheet {
         let appearance = view.effectiveAppearance
@@ -286,10 +250,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         fallbackTextView?.enclosingScrollView?.backgroundColor = sheet.background
     }
 
-    /// Quick Look reuses one controller for multiple files.  Release every
-    /// prior surface and its backing render graph before installing the next
-    /// document; replacing the text storage alone leaves old views, timers,
-    /// constraints, and layout fragments reachable.
     @MainActor
     private func resetPreview() {
         memoryTimer?.invalidate()
@@ -382,9 +342,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     ) -> DensityGutterView {
         let gutter = DensityGutterView(styleSheet: styleSheet)
         gutter.delegate = self
-        // Finder's compact Quick Look panel leaves no usable side margin for a
-        // 320pt card. Opt into the rail's compact, translucent overlay fallback
-        // so hover still communicates the target section instead of vanishing.
         gutter.allowsPreviewContentOverlap = true
         gutter.bands = DensityGutterView.bands(for: document, changes: [], searchHits: [])
 
@@ -488,7 +445,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
     private static var urlKey: UInt8 = 0
 
-    // MARK: - Memory discipline (§10, non-negotiable)
 
     private func startMemoryWatch() {
         memoryTimer?.invalidate()
@@ -513,10 +469,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         }
     }
 
-    /// Bytes in use across malloc zones.  `malloc_zone_statistics` is what §10
-    /// specifies; it is cheap enough to poll and, unlike `task_info`, reports
-    /// what this process actually allocated rather than what the kernel has
-    /// mapped for it.
     static func residentBytes() -> Int {
         var zoneCount: UInt32 = 0
         var zones: UnsafeMutablePointer<vm_address_t>?
@@ -596,8 +548,6 @@ extension PreviewViewController: DensityGutterDelegate {
     }
 
     private static func sourceOffset(at fraction: CGFloat, length: Int) -> Int {
-        // Fractions are built from UTF-16 offsets. Rounding recovers an exact
-        // heading offset when the division and multiplication lose precision.
         Int((min(1, max(0, fraction)) * CGFloat(length)).rounded())
     }
 }

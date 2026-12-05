@@ -1,8 +1,6 @@
 import Foundation
 import MarkdownRender
 
-/// A reader profile changes presentation only. It never changes document text,
-/// the selected theme, or the document's saved state.
 enum ReaderProfileID: String, Codable, CaseIterable, Sendable {
     case documentation
     case longForm = "long-form"

@@ -1,28 +1,10 @@
 import Foundation
 import SwiftMath
 
-/// Translates the LaTeX people write for KaTeX, MathJax, Typora and Obsidian
-/// into the subset SwiftMath 1.7.3 parses.
-///
-/// Only the string handed to SwiftMath changes; the document's bytes never
-/// do. Each rule either spells a construct the way SwiftMath knows it
-/// (`\dfrac`, `align*`, `\not=`) or drops presentation SwiftMath cannot draw
-/// while keeping every symbol of the formula (`\big` sizes, `\boxed` frames,
-/// `\label`). A construct with no faithful spelling is left alone, so the
-/// formula still falls back to its source text instead of rendering wrongly.
 enum SwiftMathDialect {
 
-    /// Adds the symbols SwiftMath lacks, with their TeX classes so relations
-    /// and operators get TeX spacing.
-    ///
-    /// SwiftMath's symbol table is an unsynchronized static dictionary, so
-    /// this must finish before any parse reads it. `MathRenderer` is the only
-    /// door into SwiftMath and evaluates this first; `static let` makes the
-    /// registration run exactly once.
     static let registerSymbols: Void = {
         func add(_ name: String, _ value: Character, _ type: MTMathAtomType) {
-            // Never override a definition SwiftMath already has: an upstream
-            // update that adds the symbol should win.
             guard MTMathAtomFactory.atom(forLatexSymbol: name) == nil,
                   let atom = MTMathAtomFactory.atom(forCharacter: value) else { return }
             atom.type = type
@@ -56,7 +38,6 @@ enum SwiftMathDialect {
             ("checkmark", "\u{2713}"), ("Box", "\u{25A1}"), ("blacksquare", "\u{25A0}"), ("lozenge", "\u{25CA}"),
             ("bigstar", "\u{2605}"), ("surd", "\u{221A}"),
             ("clubsuit", "\u{2663}"), ("diamondsuit", "\u{2662}"), ("heartsuit", "\u{2661}"), ("spadesuit", "\u{2660}"),
-            // Italic Greek variants, as unicode-math spells them.
             ("varkappa", "\u{1D718}"), ("digamma", "\u{03DD}"),
             ("varGamma", "\u{1D6E4}"), ("varDelta", "\u{1D6E5}"), ("varTheta", "\u{1D6E9}"),
             ("varLambda", "\u{1D6EC}"), ("varXi", "\u{1D6EF}"), ("varPi", "\u{1D6F1}"), ("varSigma", "\u{1D6F4}"),
@@ -69,40 +50,28 @@ enum SwiftMathDialect {
         ] where MTMathAtomFactory.atom(forLatexSymbol: name) == nil {
             MTMathAtomFactory.add(latexSymbol: name, value: MTMathAtomFactory.operatorWithName(value, limits: false))
         }
-        // Deliberate override: SwiftMath's `\square` is its editing
-        // placeholder, which it paints blue. In a document it is the
-        // end-of-proof box.
         if let square = MTMathAtomFactory.atom(forCharacter: "\u{25A1}") {
             square.type = .ordinary
             MTMathAtomFactory.add(latexSymbol: "square", value: square)
         }
     }()
 
-    /// The SwiftMath spelling of `latex`.
-    /// `display` is the formula's own style. A style switch has to be undone
-    /// explicitly afterwards, because SwiftMath flattens `{…}` into the
-    /// surrounding list and a `\displaystyle` inside braces would leak.
     static func source(from latex: String, display: Bool) -> String {
         var rewriter = Rewriter(latex, display: display)
         return rewriter.run()
     }
 
-    /// Commands SwiftMath knows under another name. Approximations are
-    /// marked: they keep the formula's content and lose only a style.
     private static let renamedCommands: [String: String] = [
         "boldsymbol": "bm", "pmb": "bm",
-        "mathscr": "mathcal", // approximation: no script alphabet
+        "mathscr": "mathcal",
         "mbox": "text", "hbox": "text", "textnormal": "text", "textup": "text",
         "emph": "textit",
         "lvert": "vert", "rvert": "vert", "lVert": "Vert", "rVert": "Vert",
-        "overrightarrow": "vec", // approximation: a fixed-size arrow accent
+        "overrightarrow": "vec",
     ]
 
-    /// Commands with nothing to draw: equation numbering and table rules.
     private static let droppedCommands: Set<String> = ["nonumber", "notag", "hline"]
 
-    /// Manual delimiter sizes. SwiftMath cannot size a delimiter by hand, so
-    /// the delimiter is kept at its natural size.
     private static let sizingCommands: Set<String> = {
         var names: Set<String> = ["middle"]
         for size in ["big", "Big", "bigg", "Bigg"] {
@@ -111,14 +80,11 @@ enum SwiftMathDialect {
         return names
     }()
 
-    /// `\frac`-like commands that force a style: the plain command and
-    /// whether the forced style is display (`\dfrac`) or text (`\tfrac`).
     private static let styledFractions: [String: (command: String, display: Bool)] = [
         "dfrac": ("frac", true), "cfrac": ("frac", true), "tfrac": ("frac", false),
         "dbinom": ("binom", true), "tbinom": ("binom", false),
     ]
 
-    /// `\not` followed by a token, spelled as the negated symbol.
     private static let negations: [String: String] = [
         "=": "neq", "<": "nless", ">": "ngtr",
         "in": "notin", "ni": "notni", "exists": "nexists",
@@ -129,22 +95,17 @@ enum SwiftMathDialect {
         "rightarrow": "nrightarrow", "to": "nrightarrow", "Rightarrow": "nRightarrow",
     ]
 
-    /// Environments SwiftMath lacks, mapped to the closest one it has. An
-    /// empty name unwraps the environment: `equation` is a display formula
-    /// with a number, and Downright does not number formulas.
     private static let environments: [String: String] = [
         "equation": "", "equation*": "",
         "align": "aligned", "align*": "aligned", "flalign": "aligned", "flalign*": "aligned",
         "alignat": "aligned", "alignat*": "aligned", "alignedat": "aligned",
         "gather*": "gather", "gathered": "gather", "multline": "gather", "multline*": "gather",
         "eqnarray*": "eqnarray",
-        "smallmatrix": "matrix", // approximation: full-size cells
-        "array": "matrix", // approximation: centred columns, no rules
+        "smallmatrix": "matrix",
+        "array": "matrix",
         "dcases": "cases",
     ]
 
-    /// Environments whose `\begin` takes a mandatory argument SwiftMath does
-    /// not: a column count or a column specification.
     private static let environmentsWithArgument: Set<String> = ["alignat", "alignat*", "alignedat", "array"]
 
     private struct Rewriter {
@@ -170,7 +131,6 @@ enum SwiftMathDialect {
                     let name = readControlSequence()
                     rewrite(command: name)
                 case "%":
-                    // A TeX comment runs to the end of the line.
                     while index < chars.count, !chars[index].isNewline { index += 1 }
                 case "~":
                     output += "\\ "
@@ -199,7 +159,7 @@ enum SwiftMathDialect {
             }
             switch name {
             case ":":
-                output += "\\>" // medium space
+                output += "\\>"
             case "\\":
                 output += "\\\\"
                 skipRowSpacing()
@@ -210,13 +170,8 @@ enum SwiftMathDialect {
                 let start = index
                 if let content = readArgument() {
                     if name == "mathop", !content.isEmpty, content.allSatisfy(\.isLetter) {
-                        // A named operator (`\mathop{lim}`) is exactly what
-                        // `\operatorname` builds, and scripts attach to it.
                         output += "\\operatorname{" + content + "}"
                     } else {
-                        // Otherwise only the presentation is dropped: the
-                        // content stays visible, though a following script
-                        // attaches to its last atom rather than the whole.
                         output += "{" + source(from: content) + "}"
                     }
                 } else {
@@ -234,8 +189,6 @@ enum SwiftMathDialect {
                     output += "\\operatorname"
                 }
             case "tag":
-                // Downright does not number formulas, but a written tag is
-                // content readers refer to, so it stays visible at the end.
                 let starred = consume("*")
                 let start = index
                 if let content = readArgument() {
@@ -254,7 +207,6 @@ enum SwiftMathDialect {
             }
         }
 
-        /// `\big(` → `(`; `\big.` draws nothing; `\big<` is an angle bracket.
         private mutating func rewriteSizedDelimiter() {
             skipSpaces()
             guard index < chars.count else { return }
@@ -279,9 +231,6 @@ enum SwiftMathDialect {
                 output += body
                 return
             }
-            // TeX sets the numerator and denominator one style smaller by
-            // itself; only the fraction's own style needs forcing, and the
-            // formula's style is restored after it.
             let forced = fraction.display ? "\\displaystyle " : "\\textstyle "
             let restore = display ? "\\displaystyle " : "\\textstyle "
             output += forced + body + restore
@@ -335,8 +284,6 @@ enum SwiftMathDialect {
             if !mapped.isEmpty { output += "\\\(command){\(mapped)}" }
         }
 
-        /// `\\[4pt]` adds row spacing SwiftMath cannot express; without this
-        /// the bracket would render as text.
         private mutating func skipRowSpacing() {
             let start = index
             skipSpaces()
@@ -355,10 +302,6 @@ enum SwiftMathDialect {
             guard isLength, consume("]") else { index = start; return }
         }
 
-        /// Reads the control sequence after a backslash: a run of ASCII
-        /// letters (`\alpha`) or exactly one other character (`\\`, `\{`,
-        /// `\,`), so an escaped backslash is never mistaken for the start of
-        /// a command.
         private mutating func readControlSequence() -> String {
             index += 1
             guard index < chars.count else { return "" }
@@ -371,8 +314,6 @@ enum SwiftMathDialect {
             return String(chars[start..<index])
         }
 
-        /// Reads one macro argument: a brace group's contents, a control
-        /// sequence, or a single character.
         private mutating func readArgument() -> String? {
             skipSpaces()
             guard index < chars.count else { return nil }
@@ -408,7 +349,6 @@ enum SwiftMathDialect {
                 switch chars[cursor] {
                 case "\\": cursor += 1
                 case "%":
-                    // A comment's braces are not structure.
                     while cursor + 1 < chars.count, !chars[cursor + 1].isNewline { cursor += 1 }
                 case "{": depth += 1
                 case "}":
@@ -421,8 +361,6 @@ enum SwiftMathDialect {
             return nil
         }
 
-        /// Appends `\name`, separated from a following letter so `\not=b`
-        /// becomes `\neq b`, not the unknown command `\neqb`.
         private mutating func appendControlWord(_ name: String) {
             output += "\\" + name
             if index < chars.count, chars[index].isLetter { output += " " }

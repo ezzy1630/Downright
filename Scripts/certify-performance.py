@@ -97,8 +97,6 @@ def main(argv=None):
             if any(rows[case][1] != count for rows in after):
                 raise ValueError(f"{name}: sample count changed")
             candidate = max(rows[case][0] for rows in after)
-            # Each printed number was rounded to 0.001 ms. Require 25% even
-            # at the least favorable pair of underlying unrounded values.
             passed = candidate + 0.0005 <= (base - 0.0005) * 0.75
             results.append(dict(metric=name, baseline_p95_ms=base,
                                 candidate_p95_ms=candidate,

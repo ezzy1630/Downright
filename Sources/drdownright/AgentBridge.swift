@@ -13,7 +13,6 @@ import Foundation
 /// watcher, or a running app.  The impure parts (watching, launching) live in the
 /// `down` executable.
 public enum AgentBridge {
-    // MARK: - Hook payloads
 
     /// The tool names worth reacting to.  A hook that fires on `Read` or `Bash`
     /// would wake the app for work that never touched a byte on disk.
@@ -67,7 +66,6 @@ public enum AgentBridge {
         }
     }
 
-    // MARK: - Hook installation
 
     /// Where a generated hook is written.
     public enum HookScope: String, CaseIterable, Sendable {
@@ -104,16 +102,10 @@ public enum AgentBridge {
         return "\(quoted) notify"
     }
 
-    /// Command strings earlier builds wrote for this executable: the bare
-    /// path and a double-quoted variant.  Recognizing them lets an upgrade
-    /// find its own previous hook instead of appending a duplicate next to it,
-    /// and lets an uninstall remove it instead of leaving debris.
     private static func legacyHookCommands(executable: String) -> [String] {
         [executable + " notify", "\"\(executable)\" notify"]
     }
 
-    /// Every command string that counts as this app's hook for the executable:
-    /// the canonical quoted form plus the pre-quoting legacy forms.
     private static func ownedHookCommands(executable: String) -> Set<String> {
         var commands = Set(legacyHookCommands(executable: executable))
         commands.insert(hookCommand(executable: executable))
@@ -138,10 +130,6 @@ public enum AgentBridge {
         let commands = ownedHookCommands(executable: executable)
         let entries = (settings["hooks"] as? [String: Any])?["PostToolUse"] as? [[String: Any]] ?? []
         return entries.contains { entry in
-            // Our hook is identified by its matcher *and* its command.  A
-            // foreign entry that happens to run `down notify` under another
-            // matcher must not count as installed — matching on the command
-            // alone would block a needed install and let uninstall delete it.
             entry["matcher"] as? String == toolMatcher
                 && (entry["hooks"] as? [[String: Any]] ?? [])
                     .compactMap { $0["command"] as? String }
@@ -171,17 +159,12 @@ public enum AgentBridge {
             (entry["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String }
         }
 
-        // Canonical already present: nothing to do, even if a legacy entry
-        // somehow sits beside it (that combination means hands edited the
-        // file, and hands win).
         if postToolUse.contains(where: { entry in
             entry["matcher"] as? String == toolMatcher && commands(in: entry).contains(canonical)
         }) {
             return (settings, false)
         }
 
-        // A legacy entry of ours: migrate it to the canonical form where it
-        // stands instead of appending a second hook that fires twice.
         var migrated = false
         postToolUse = postToolUse.map { entry in
             guard entry["matcher"] as? String == toolMatcher,
@@ -226,9 +209,6 @@ public enum AgentBridge {
         var changed = false
         var remaining: [[String: Any]] = []
         for var entry in postToolUse {
-            // Only entries under our matcher are ours to edit.  A foreign entry
-            // with the same command string is the user's own hook and must
-            // survive an uninstall untouched.
             guard entry["matcher"] as? String == toolMatcher else {
                 remaining.append(entry)
                 continue

@@ -4,12 +4,6 @@ import MarkdownCore
 import Testing
 @testable import MarkdownRender
 
-/// The body font family setting (issue #61): a chosen installed family sets
-/// prose and headings, code keeps its own face, and anything unusable falls
-/// back to the preset.
-///
-/// Georgia (every face) and Papyrus (no bold, no italic) ship with macOS, so
-/// the fixtures are real installed families rather than stand-ins.
 @Suite("Body font family")
 struct BodyFontFamilyTests {
     private let aqua = NSAppearance(named: .aqua)!
@@ -30,15 +24,11 @@ struct BodyFontFamilyTests {
     }
 
     @Test func defaultCodeFaceIsSFMonoEvenWhenItIsNotANamedFamily() {
-        // DESIGN.md: code is SF Mono.  Where SF Mono is not installed by name,
-        // macOS still provides it as the system monospaced face; the chain must
-        // reach that before any other installed monospace font.
         let name = sheet(family: nil).monoFont().fontName
         let system = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular).fontName
         #expect(name == "SFMono-Regular" || name == system, "resolved \(name)")
     }
 
-    // MARK: Persistence
 
     @Test func typographyWrittenBeforeTheFieldDecodesToThePreset() throws {
         var legacy = TypographyConfig.default
@@ -77,7 +67,6 @@ struct BodyFontFamilyTests {
         #expect(typography.customBodyFamily == "Georgia")
     }
 
-    // MARK: Resolution
 
     @Test func noChoiceKeepsTodaysPresetFonts() {
         for preset in TypographyConfig.BodyPreset.allCases {
@@ -160,9 +149,6 @@ struct BodyFontFamilyTests {
     }
 
     @Test func slantedItalicSurvivesTableResizing() throws {
-        // Table headers and scaled cells resize each font run.  `withSize`
-        // returned the slanted Papyrus italic upright, and the header pass
-        // did not recognize it as italic at all.
         try requireInstalled("Papyrus")
         let italic = sheet(family: "Papyrus").emphasisFont(bold: false, italic: true)
         #expect(StyleSheet.isItalic(italic))
@@ -179,7 +165,6 @@ struct BodyFontFamilyTests {
         #expect(StyleToken.of(sheet(family: nil)) == StyleToken.of(sheet(family: "")))
     }
 
-    // MARK: Rendering
 
     @Test func aRenderSetsProseAndHeadingsInTheChosenFamily() throws {
         try requireInstalled("Georgia")

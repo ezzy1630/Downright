@@ -3,9 +3,6 @@ import MarkdownCore
 import MarkdownRender
 import XCTest
 
-/// WindowServer coverage for the empty-to-loaded transition that offscreen
-/// package tests cannot establish. These windows belong to the test runner;
-/// no diagnostic switches or alternate views are installed in Downright.app.
 @MainActor
 final class TextKitLifecycleAcceptanceTests: XCTestCase {
     func testNativeTextSystemConstructedWithContentRenders() throws {
@@ -127,9 +124,6 @@ final class TextKitLifecycleAcceptanceTests: XCTestCase {
             XCTAssertFalse(content.hasEditingTransaction, "Loading left an active native editing transaction")
             if declarePrimary { content.primaryTextLayoutManager = textView.textLayoutManager }
             content.performEditingTransaction {}
-            // Stock AppKit does not invoke the asynchronous completion for
-            // this no-op transaction. Use its documented synchronous path;
-            // the real WindowServer prose assertion below remains the result.
             content.synchronizeTextLayoutManagers(nil)
             XCTAssertFalse(content.hasEditingTransaction)
         }

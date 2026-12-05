@@ -2,18 +2,6 @@ import Foundation
 import CryptoKit
 import Darwin
 
-// MARK: - Document IO (§3.1)
-//
-// "An agent-written file that passes through this app is unchanged, character
-// for character, including its odd spacing and its trailing newline."
-//
-// The way that is achieved: `read` normalises line endings **only when the file
-// uses one ending consistently**, and records exactly what it did in
-// `ByteFidelity`.  A file with mixed endings is handed back verbatim with
-// `.lf` recorded, so `write` does no conversion at all and the stray `\r`s
-// survive as literal characters.  There is deliberately no `.mixed` case to
-// get wrong: the invariant is that `write(read(x)) == x` for every input,
-// including the ones nobody thought of.
 
 public enum DocumentIOError: Error, LocalizedError {
     case undecodable(URL)
@@ -96,14 +84,11 @@ public enum DocumentIO {
             let trimmed = adjustTruncation(body, encoding: encoding)
             if let text = String(data: trimmed, encoding: encoding.stringEncoding) { return text }
         } else {
-            // A torn multi-byte UTF-8 tail: trim up to three bytes before
-            // the never-failing Latin-1 fallback hides the problem.
             for drop in 0...3 where drop == 0 || data.count > drop {
                 if let text = String(data: data.dropLast(drop), encoding: .utf8) { return text }
             }
             return String(data: body, encoding: .isoLatin1)
         }
-        // Corrupt beyond either repair path.
         return String(data: body, encoding: .isoLatin1)
     }
 
@@ -142,8 +127,6 @@ public enum DocumentIO {
         )
     }
 
-    /// Deterministic seam for the two-swap conflict rollback. Kept internal so
-    /// production callers cannot insert work inside the atomic protocol.
     static func replaceExistingAtomicallyForTesting(
         with data: Data,
         at url: URL,
@@ -167,11 +150,6 @@ public enum DocumentIO {
     ) throws {
         let directory = url.deletingLastPathComponent()
         let temporary = directory.appendingPathComponent(".downright-save-\(UUID().uuidString)")
-        // Once the first swap succeeds, this path owns the displaced
-        // generation. Keep it until that generation has been read and the
-        // two-swap reconciliation has completed; a read failure must leave a
-        // recoverable URL rather than silently deleting the only external
-        // bytes.
         var mayRemoveTemporary = false
         defer {
             if mayRemoveTemporary { try? FileManager.default.removeItem(at: temporary) }
@@ -183,12 +161,6 @@ public enum DocumentIO {
             try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: temporary.path)
         }
 
-        // The swap publishes a name, not durability: without flushing the
-        // payload first, a crash or power loss immediately after the swap can
-        // leave the document path holding a truncated or empty generation.
-        // (The directory entry itself is deliberately not synced — losing it
-        // after a crash only rolls the path back to the previous generation,
-        // which is the safe direction.)
         try syncTemporaryToStableStorage(temporary)
 
         guard renamex_np(temporary.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
@@ -205,8 +177,6 @@ public enum DocumentIO {
         }
         guard displaced == expected else {
             afterDisplacedRead?()
-            // Swap, rather than replace, so a writer that landed after our
-            // first swap is retained at `temporary` instead of being erased.
             guard renamex_np(temporary.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw posixRenameError(path: url.path)
             }
@@ -214,19 +184,11 @@ public enum DocumentIO {
             do {
                 postSwapTemporary = try Data(contentsOf: temporary)
             } catch {
-                // The public path now contains the external generation and
-                // the temporary path contains our attempted payload. Keep
-                // the latter too so no generation is silently lost. The
-                // recoverable external generation is the public path here.
                 throw DocumentIOError.displacedGenerationUnreadable(
                     url, recoveryURL: url, underlying: error
                 )
             }
             if postSwapTemporary != data {
-                // Another writer replaced our payload between the two swaps.
-                // Put that newest external generation back at the public path;
-                // both external generations travel in the error so the caller
-                // can persist history before releasing the temporary file.
                 guard renamex_np(temporary.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
                     throw posixRenameError(path: url.path)
                 }
@@ -238,8 +200,6 @@ public enum DocumentIO {
             mayRemoveTemporary = true
             throw DocumentIOError.targetChanged(url, displaced: [displaced])
         }
-        // The inspected generation matched. The displaced file has now been
-        // read safely and no longer needs a recovery URL.
         mayRemoveTemporary = true
     }
 
@@ -251,11 +211,6 @@ public enum DocumentIO {
         )
     }
 
-    /// Flushes a just-written file's contents to stable storage before its
-    /// name is published.  `F_FULLFSYNC` waits for the drive itself to
-    /// acknowledge, which plain `fsync(2)` does not guarantee on macOS;
-    /// filesystems that do not support it fall back to `fsync`, and only a
-    /// failure of both surfaces as a save error.
     private static func syncTemporaryToStableStorage(_ url: URL) throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -292,7 +247,6 @@ public enum DocumentIO {
         return out
     }
 
-    // MARK: Decoding
 
     static func decode(_ data: Data, from url: URL) throws -> (text: String, fidelity: ByteFidelity) {
         let bom = detectBOM(data)
@@ -303,17 +257,10 @@ public enum DocumentIO {
         if let bom {
             encoding = bom.encoding
         } else if let guessed = sniffBOMlessUTF16or32(body) {
-            // A NUL-padded UTF-16/32 stream also happens to be *valid* UTF-8
-            // (a NUL is a legal scalar), so it is checked before UTF-8.  The
-            // heuristic only fires on a clearly NUL-structured body — a real
-            // UTF-8 or Latin-1 markdown file has no reason to be half NULs —
-            // so ordinary text still takes the UTF-8 path below.
             encoding = guessed
         } else if String(data: body, encoding: .utf8) != nil {
             encoding = .utf8
         } else {
-            // Latin-1 never fails, which is precisely why it is the fallback
-            // and never a guess we make ahead of UTF-8.
             encoding = .latin1
         }
 
@@ -321,10 +268,6 @@ public enum DocumentIO {
         if let decoded = String(data: body, encoding: encoding.stringEncoding) {
             raw = decoded
         } else if encoding.codeUnitWidth > 1 {
-            // A file truncated mid-code-unit (odd byte count for UTF-16, a
-            // byte count not divisible by four for UTF-32) is read up to the
-            // last whole code unit rather than rejected outright.  Only trim
-            // when the strict-stride decode above actually failed.
             let trimmed = adjustTruncation(body, encoding: encoding)
             guard let recovered = String(data: trimmed, encoding: encoding.stringEncoding) else {
                 throw DocumentIOError.undecodable(url)
@@ -353,9 +296,6 @@ public enum DocumentIO {
         )
     }
 
-    /// Drops the trailing bytes that made a multi-byte decode fail: for UTF-16
-    /// a single torn stride byte, for UTF-32 anything up to a code-unit
-    /// boundary.
     private static func adjustTruncation(
         _ body: Data, encoding: TextEncodingKind
     ) -> Data {
@@ -366,10 +306,6 @@ public enum DocumentIO {
         return Data(body.dropLast(excess))
     }
 
-    /// Heuristic for a BOM-less UTF-16/32 file.  Any 8-bit file with enough
-    /// NUL bytes to look like a packed UTF-16/32 code-unit stream is almost
-    /// certainly not Latin-1 (which has no reason to be half NULs), and UTF-8
-    /// has already failed.
     private static func sniffBOMlessUTF16or32(_ body: Data) -> TextEncodingKind? {
         guard body.count >= 4 else { return nil }
         let bytes = [UInt8](body.prefix(min(body.count, 256)))
@@ -382,9 +318,6 @@ public enum DocumentIO {
         let oddRatio = Double(odd) / Double(total)
         if evenRatio >= 0.3, evenRatio > oddRatio * 2 { return .utf16BE }
         if oddRatio >= 0.3, oddRatio > evenRatio * 2 { return .utf16LE }
-        // A UTF-32 stream is densely NUL at both parities for ASCII content.
-        // The first non-NUL byte's position in its 4-byte word tells the
-        // byte order (LE: `XX 00 00 00`, BE: `00 00 00 XX`).
         if evenRatio >= 0.45, oddRatio >= 0.45,
            let firstNonZero = bytes.firstIndex(where: { $0 != 0 }) {
             return firstNonZero % 4 == 3 ? .utf32BE : .utf32LE
@@ -394,8 +327,6 @@ public enum DocumentIO {
 
     static func encode(_ text: String, fidelity: ByteFidelity) throws -> Data {
         var body = text
-        // The text buffer owns whether a final newline exists. Fidelity owns
-        // how that newline is encoded, never whether a user's edit survives.
         switch fidelity.lineEnding {
         case .lf: break
         case .crlf: body = body.replacingOccurrences(of: "\n", with: "\r\n")
@@ -411,7 +342,6 @@ public enum DocumentIO {
         return data
     }
 
-    // MARK: Byte-level facts
 
     private struct BOM {
         var encoding: TextEncodingKind
@@ -420,8 +350,6 @@ public enum DocumentIO {
 
     private static func detectBOM(_ data: Data) -> BOM? {
         let bytes = [UInt8](data.prefix(4))
-        // 4-byte BOMs first: a UTF-32LE BOM starts `FF FE`, which a 2-byte
-        // check would misread as UTF-16LE, and UTF-32BE is `00 00 FE FF`.
         if bytes.count >= 4, bytes[0] == 0xFF, bytes[1] == 0xFE, bytes[2] == 0x00, bytes[3] == 0x00 {
             return BOM(encoding: .utf32LE, length: 4)
         }
@@ -451,9 +379,6 @@ public enum DocumentIO {
         }
     }
 
-    /// `.crlf` or `.cr` only when *every* line break in the file agrees.  A
-    /// mixed file reports `.lf`, which makes `write` a no-op on line endings
-    /// and keeps the round trip byte-identical.
     static func dominantLineEnding(_ text: String) -> LineEnding {
         var sawLF = false, sawCRLF = false, sawCR = false
         var previousWasCR = false

@@ -4,13 +4,8 @@ import Testing
 
 @testable import drdownright
 
-/// The agent bridge is the one part of the CLI that runs inside somebody else's
-/// tool, on somebody else's file, during somebody else's edit.  These tests hold
-/// the two properties that follow from that: it never mangles a settings file it
-/// did not write, and it never reports a target it should not open.
 @Suite("Agent bridge")
 struct AgentBridgeTests {
-    // MARK: - Hook payloads
 
     @Test("A PostToolUse payload yields the edited file")
     func extractsFilePath() {
@@ -41,8 +36,6 @@ struct AgentBridgeTests {
         #expect(AgentBridge.hookPayloadPaths(payload) == ["/tmp/a.md"])
     }
 
-    /// A hook that throws blocks the agent's turn, so every malformed input has
-    /// to degrade to "nothing to do" rather than to an error.
     @Test("Malformed payloads yield nothing rather than failing", arguments: [
         "", "not json at all", "[]", "null", "{}", #"{"tool_input":null}"#,
         #"{"tool_input":{"file_path":""}}"#, #"{"tool_input":{"file_path":123}}"#,
@@ -51,7 +44,6 @@ struct AgentBridgeTests {
         #expect(AgentBridge.hookPayloadPaths(Data(raw.utf8)).isEmpty)
     }
 
-    // MARK: - Target filtering
 
     @Test("Only existing Markdown files become open targets")
     func filtersToExistingMarkdown() {
@@ -78,7 +70,6 @@ struct AgentBridgeTests {
         #expect(targets == ["/w/notes.md"])
     }
 
-    // MARK: - Settings merge
 
     @Test("Installing into an empty settings file creates the hook")
     func installsIntoEmptySettings() {
@@ -90,8 +81,6 @@ struct AgentBridgeTests {
         #expect(postToolUse?.first?["matcher"] as? String == AgentBridge.toolMatcher)
     }
 
-    /// The file belongs to the user, not to us.  Unrelated keys and unrelated
-    /// hooks have to survive an install untouched.
     @Test("Installing preserves unrelated settings and unrelated hooks")
     func installPreservesForeignContent() {
         let existing: [String: Any] = [
@@ -116,7 +105,6 @@ struct AgentBridgeTests {
         #expect(!AgentBridge.isHookInstalled(in: [:], executable: "down"))
         let installed = AgentBridge.installingHook(into: [:], executable: "down").settings
         #expect(AgentBridge.isHookInstalled(in: installed, executable: "down"))
-        // A hook installed from a different location is a different hook.
         #expect(!AgentBridge.isHookInstalled(in: installed, executable: "/opt/homebrew/bin/down"))
         let removed = AgentBridge.removingHook(from: installed, executable: "down").settings
         #expect(!AgentBridge.isHookInstalled(in: removed, executable: "down"))
@@ -132,8 +120,6 @@ struct AgentBridgeTests {
         #expect((hooks?["PostToolUse"] as? [[String: Any]])?.count == 1)
     }
 
-    /// Two installs from different locations are two different commands, so the
-    /// idempotence check keys on the command rather than on the matcher.
     @Test("A different executable path installs as a separate hook")
     func differentExecutableIsDistinct() {
         let first = AgentBridge.installingHook(into: [:], executable: "/usr/local/bin/down")
@@ -143,9 +129,6 @@ struct AgentBridgeTests {
         #expect((hooks?["PostToolUse"] as? [[String: Any]])?.count == 2)
     }
 
-    /// Our hook is identified by its matcher *and* its command.  A foreign
-    /// entry that runs `down notify` under another matcher is the user's own
-    /// hook, so it must not count as installed and must not block our install.
     @Test("A foreign entry with our command under another matcher is not ours")
     func foreignMatcherWithSameCommandDoesNotBlockInstall() {
         let foreign: [String: Any] = [
@@ -186,8 +169,6 @@ struct AgentBridgeTests {
         #expect(postToolUse?.first?["matcher"] as? String == "Bash")
     }
 
-    /// Uninstalling should leave no trace — an empty `PostToolUse` array or an
-    /// empty `hooks` object is debris the user would have to clean up by hand.
     @Test("Uninstalling the only hook prunes the empty containers")
     func uninstallPrunesEmptyContainers() {
         let installed = AgentBridge.installingHook(into: ["permissions": ["allow": []]], executable: "down")
@@ -206,8 +187,6 @@ struct AgentBridgeTests {
         #expect(!AgentBridge.removingHook(from: foreign, executable: "down").changed)
     }
 
-    /// This file is usually in version control, so an unstable key order would
-    /// turn every install into a noisy diff.
     @Test("Encoding is deterministic and newline-terminated")
     func encodingIsStable() throws {
         let settings = AgentBridge.installingHook(into: [:], executable: "down").settings
@@ -225,16 +204,11 @@ struct AgentBridgeTests {
         let object = try JSONSerialization.jsonObject(with: Data(snippet.utf8)) as? [String: Any]
         let postToolUse = (object?["hooks"] as? [String: Any])?["PostToolUse"] as? [[String: Any]]
         let command = (postToolUse?.first?["hooks"] as? [[String: Any]])?.first?["command"] as? String
-        // The executable is POSIX single-quoted so no character in an unusual
-        // install path can open a shell expansion context.
         #expect(command == "'/usr/local/bin/down' notify")
     }
 
     @Test("Hook commands cannot smuggle shell expansion through the path")
     func hookCommandQuotesHostilePaths() {
-        // Inside POSIX single quotes nothing expands: `$`, backticks, double
-        // quotes, and backslashes are all literal.  The only character that
-        // needs care is the single quote itself, escaped the standard way.
         let hostile = "/opt/My Tools/\"$(touch /tmp/pwned)\"/down"
         let command = AgentBridge.hookCommand(executable: hostile)
         #expect(command.hasPrefix("'/opt/My Tools/"))
@@ -246,10 +220,6 @@ struct AgentBridgeTests {
         #expect(AgentBridge.hookCommand(executable: tricky) == "'/opt/o'\\''brien/down' notify")
     }
 
-    /// Hooks written by earlier builds used unquoted or double-quoted paths.
-    /// An upgrade must recognize them as ours — reporting state accurately,
-    /// migrating them to the canonical quoted form instead of appending a
-    /// duplicate that would fire twice per event, and removing them cleanly.
     @Test("A legacy-format hook is recognized, migrated in place, and removable")
     func legacyHookIsRecognizedAndMigrated() {
         let executable = "/usr/local/bin/down"
@@ -260,10 +230,8 @@ struct AgentBridgeTests {
                     "hooks": [["type": "command", "command": legacyCommand]],
                 ]]],
             ]
-            // State reporting counts the legacy hook as installed.
             #expect(AgentBridge.isHookInstalled(in: seeded, executable: executable))
 
-            // Installing migrates it in place rather than appending a twin.
             let (migrated, changed) = AgentBridge.installingHook(into: seeded, executable: executable)
             #expect(changed)
             let postToolUse = (migrated["hooks"] as? [String: Any])?["PostToolUse"] as? [[String: Any]]
@@ -271,7 +239,6 @@ struct AgentBridgeTests {
             #expect((postToolUse?.first?["hooks"] as? [[String: Any]])?.first?["command"] as? String
                 == "'/usr/local/bin/down' notify")
 
-            // A second install is a no-op, and an uninstall removes it.
             #expect(AgentBridge.installingHook(into: migrated, executable: executable).changed == false)
             let (removed, removedChanged) = AgentBridge.removingHook(from: migrated, executable: executable)
             #expect(removedChanged)
@@ -290,8 +257,6 @@ struct AgentBridgeTests {
     }
 }
 
-/// The watcher's planning step decides what FSEvents is pointed at, which is the
-/// part that goes wrong silently — a watch on the wrong path simply never fires.
 @Suite("Agent watcher planning")
 struct AgentWatcherPlanTests {
     private func makeTemporaryDirectory() throws -> URL {
@@ -303,9 +268,6 @@ struct AgentWatcherPlanTests {
         return URL(fileURLWithPath: String(cString: physicalPath), isDirectory: true)
     }
 
-    /// Agents write atomically — temp file, then rename over the target — which
-    /// unlinks the inode any file-level watch was holding.  A file root must
-    /// therefore resolve to its parent directory.
     @Test("A file root is watched through its parent directory")
     func fileRootWatchesParent() throws {
         let directory = try makeTemporaryDirectory()
@@ -328,8 +290,6 @@ struct AgentWatcherPlanTests {
         #expect(plan.allowedFiles.isEmpty)
     }
 
-    /// Agents create files as well as rewrite them, so a target that does not
-    /// exist yet still has to be watched.
     @Test("A file that does not exist yet is still watchable")
     func missingFileStillPlans() throws {
         let directory = try makeTemporaryDirectory()
@@ -353,8 +313,6 @@ struct AgentWatcherPlanTests {
         #expect(plan.allowedFiles.count == 2)
     }
 
-    /// Mixing a directory root with a file root must not let the file
-    /// allow-list suppress everything the directory asked for.
     @Test("A directory root subsumes a file root's allow-list")
     func directoryRootSubsumesFileRoot() throws {
         let directory = try makeTemporaryDirectory()
@@ -417,8 +375,6 @@ struct AgentWatcherPlanTests {
         #expect(try Data(contentsOf: reportedURL) == Data("# Report\n".utf8))
     }
 
-    /// A folder of agent output churns constantly with lockfiles, build
-    /// artefacts and `.DS_Store`; only Markdown should wake the app.
     @Test("Only Markdown paths are accepted")
     func rejectsNonMarkdown() {
         let plan = AgentWatcher.WatchPlan(directories: ["/w"], recursivePrefixes: ["/w/"], allowedFiles: [])
@@ -436,10 +392,6 @@ struct AgentWatcherPlanTests {
         #expect(!AgentWatcher.accepts("/w/other.md", plan: plan))
     }
 
-    /// The signature is the guard against a feedback loop: opening a document
-    /// updates the file's metadata, macOS reports that as a fresh event on the
-    /// same path, and a watcher that trusted the event would open it again —
-    /// forever.  Metadata must not move the signature.
     @Test("Opening a file does not change its signature")
     func metadataTouchLeavesSignatureAlone() throws {
         let directory = try makeTemporaryDirectory()
@@ -448,8 +400,6 @@ struct AgentWatcherPlanTests {
         try Data("# hi".utf8).write(to: file)
 
         let before = try #require(AgentWatcher.Signature(path: file.path))
-        // Reading the document and restamping its metadata is what launching the
-        // app does; both move atime/ctime and neither is a content change.
         _ = try Data(contentsOf: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         let after = try #require(AgentWatcher.Signature(path: file.path))
@@ -477,8 +427,6 @@ struct AgentWatcherPlanTests {
     }
 }
 
-/// Parsing lives in the library so the agent surface can be exercised without
-/// spawning a process, watching a folder, or launching the app.
 @Suite("Agent command parsing")
 struct AgentCommandParsingTests {
     @Test("notify defaults to background and opening")
@@ -578,8 +526,6 @@ struct AgentCommandParsingTests {
         #expect(usage.contains("hook"))
     }
 
-    /// `down README.md` must keep meaning "open this file", so the new
-    /// subcommand names must not shadow a real path.
     @Test("A file argument still parses as open")
     func fileArgumentStillOpens() throws {
         guard case .open(_, let paths) = try MarkdownCLI.parse(["README.md"]) else {

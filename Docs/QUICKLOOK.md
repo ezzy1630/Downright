@@ -169,7 +169,6 @@ For reference, each extension plist contains an `NSExtension` dictionary like
 this:
 
 ```xml
-<!-- DownrightQL -->
 <key>NSExtension</key>
 <dict>
     <key>NSExtensionAttributes</key>
@@ -189,7 +188,6 @@ this:
 ```
 
 ```xml
-<!-- DownrightThumb -->
 <key>NSExtension</key>
 <dict>
     <key>NSExtensionAttributes</key>

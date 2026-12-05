@@ -1,12 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// Materialises the semantic content of a Markdown table cell.
-///
-/// Table fragments replace TextKit's glyph drawing, so reading directly from
-/// `NSTextStorage` also reads the Markdown delimiters that the normal display
-/// map hides.  Keep that projection local and pure: decoration attributes stay
-/// intact, only the inline marker characters are removed.
 enum TableCellPresentation {
     static func attributedContent(
         for cell: TableCell,
@@ -33,11 +27,6 @@ enum TableCellPresentation {
         for marker in markers where marker.upperBound <= content.length {
             content.deleteCharacters(in: marker)
         }
-        // A cell with no inlines has no span to bound its content, so the
-        // parser falls back to the cell's whole source range — which for an
-        // empty cell reaches over the row's `|`.  Left in, README's empty
-        // header row rendered as a line of pipes, and every "is this header
-        // empty?" question upstream answered no.
         if cell.inlines.isEmpty {
             let husk = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|"))
             while content.length > 0,
@@ -67,7 +56,6 @@ enum TableCellPresentation {
     }
 }
 
-/// Column geometry for one table, computed once and shared by its rows.
 struct TableLayout {
     var columnX: [CGFloat]
     var columnWidths: [CGFloat]
@@ -76,40 +64,17 @@ struct TableLayout {
     var totalWidth: CGFloat
     var isStacked: Bool
     var stackedLabelWidth: CGFloat
-    /// Cell font size as a fraction of the body font.  Below 1 only when the
-    /// columns would not otherwise fit: cells set at the header's own label
-    /// size still read as a table, and one row per cell does not.
     var bodyFontScale: CGFloat = 1
 
-    /// Floor for `bodyFontScale`.  `applyHeaderTreatment` already sets header
-    /// labels at 0.85 of body, so a cell may follow the labels down to about
-    /// that size and no further: past it the table stops being read and starts
-    /// being decoded.
     static let minimumCellScale: CGFloat = 0.8
 
-    /// §11.3: numeric columns are right-aligned automatically.  A column
-    /// counts as numeric when most of its non-empty body cells parse as a
-    /// number — "most", not "all", because agent tables routinely carry an
-    /// `n/a` in an otherwise numeric column.
-    ///
-    /// Width is spent in a fixed order, because the columns *are* the table:
-    /// the whole measure at body size, then the same columns with the cells
-    /// shrunk toward label size, then — and only for a table whose header can
-    /// actually label the fields — one field per line.
     static func make(data: TableData, storage: NSAttributedString, width: CGFloat, style: StyleSheet) -> TableLayout {
         let columns = max(1, data.columnCount)
-        // Cell text is projected out of the storage once and reused by every
-        // pass below.  The ladder can measure the same cells at a second font
-        // size and the row heights need them again; re-projecting per pass is
-        // what would put a wide table on the keystroke path (§12).
         let cellText: [[String]] = data.rows.map { row in
             row.cells.prefix(columns).map { TableCellPresentation.plainText(for: $0, in: storage) }
         }
 
         let gaps = RenderMetrics.tableColumnGap * CGFloat(columns - 1)
-        // Tables are drawn inside the existing text container. A table may
-        // wrap aggressively, but it must never claim a wider layout fragment:
-        // doing so invites a second scroll surface inside TextKit.
         let available = max(1, width - gaps)
         let floor = min(28, available / CGFloat(columns))
 
@@ -117,14 +82,7 @@ struct TableLayout {
         var demand = columnDemand(rows: data.rows, cellText: cellText, columns: columns,
                                   style: style, scale: scale)
         var widths = demand.minimums.map { max(floor, $0) }
-        // Label or prose is a property of the cell, not of the size it is being
-        // tried at, so every rung of the ladder re-measures against the verdicts
-        // taken here at body size.
         let prose = demand.prose
-        // Fields can only be stacked under labels that exist.  README's
-        // four-column keyboard table has a completely empty header row, so
-        // stacking it produced four unlabelled lines per binding: the data,
-        // minus the table that made it legible.
         let labels = stackedLabels(
             header: data.rows.firstIndex(where: \.isHeader).map { cellText[$0] },
             columns: columns
@@ -133,16 +91,7 @@ struct TableLayout {
 
         if widths.reduce(0, +) > available {
             let body = style.bodyFont().pointSize
-            // Glyph widths scale with point size, so the shortfall predicts the
-            // gentlest size worth trying.  The floor is tried after it rather
-            // than instead of it because the prediction is optimistic: a column
-            // pinned at `floor` does not shrink with the type and neither do the
-            // gaps, so the predicted size can still miss the measure by a point.
-            // Two extra passes at worst, and only for a table that would
-            // otherwise have been stacked.
             let wanted = available / max(1, widths.reduce(0, +))
-            // Half-point steps: a size taken straight from the ratio would
-            // creep on every window drag and re-render the table for nothing.
             let estimate = (body * wanted * 2).rounded(.down) / 2
             let smallest = (body * minimumCellScale).rounded()
             var sizes = [max(estimate, smallest), smallest].filter { $0 < body }
@@ -151,10 +100,6 @@ struct TableLayout {
                 let tighter = columnDemand(rows: data.rows, cellText: cellText, columns: columns,
                                            style: style, scale: size / body, prose: prose)
                 let tighterWidths = tighter.minimums.map { max(floor, $0) }
-                // Smaller type earns its place by saving the columns.  Failing
-                // that it is still taken when there is nothing to stack under:
-                // the columns are staying either way, and smaller cells clip
-                // less of the text inside them.
                 guard tighterWidths.reduce(0, +) <= available || (!canStack && size == sizes.last) else {
                     continue
                 }
@@ -169,20 +114,10 @@ struct TableLayout {
         var isStacked = minimumTotal > available && canStack
         let degraded = scale < 1 || minimumTotal > available
         if isStacked {
-            // Never squeeze a word below its readable width. On a narrow
-            // measure, transpose rows into labeled fields instead of turning
-            // `Source` into `Sourc/e` or introducing a nested scroll view.
             widths = [CGFloat](repeating: available / CGFloat(columns), count: columns)
         } else if minimumTotal > available {
-            // Nothing to stack under, so the columns stay and the cells take
-            // the loss: wrapped tighter than their longest token, and clipped
-            // with an ellipsis past three lines.  A clipped cell still says
-            // which column and which row it belongs to, which is exactly what
-            // an unlabelled stack throws away.
             widths = squeezed(widths, into: available, floor: floor)
         } else if demand.natural.reduce(0, +) > 0 {
-            // Give remaining space only to columns that can use it. This keeps
-            // a compact label column intact beside a long prose column.
             var remaining = available - minimumTotal
             var unmet = demand.natural.indices.map { max(0, demand.natural[$0] - widths[$0]) }
             while remaining > 0.5 {
@@ -196,18 +131,10 @@ struct TableLayout {
                     remaining -= addition
                 }
             }
-            // Content-sized columns keep their natural grouping. Spare width
-            // belongs to the trailing table margin, not to an arbitrary cell.
         } else {
             widths = [CGFloat](repeating: available / CGFloat(columns), count: columns)
         }
 
-        // A rung of the ladder is chosen on width alone, and a layout that fits
-        // the measure can still ellipsise a cell past the three-line cap — which
-        // a stack would have shown in full.  A column's shape is worth less than
-        // the words in it, so a degraded layout that clips gives way to the stack
-        // whenever there are labels to stack under.  Checked only when the table
-        // was degraded, so a table that simply fits pays nothing for it.
         if degraded, !isStacked, canStack,
            !fitsWithoutClipping(rows: data.rows, cellText: cellText, widths: widths,
                                 style: style, scale: scale) {
@@ -273,21 +200,12 @@ struct TableLayout {
                            bodyFontScale: scale)
     }
 
-    /// What each column asks for at one cell font size: the width its widest
-    /// cell wants, the width below which that cell stops being readable, and the
-    /// label-or-prose verdict per cell so a re-measure does not take it again.
     struct ColumnDemand {
         var natural: [CGFloat]
         var minimums: [CGFloat]
         var prose: [[Bool]]
     }
 
-    /// Where a cell stops being a label and becomes prose.  A label keeps its
-    /// whole width so it never wraps; prose may wrap, but never below its
-    /// longest word.  Counted in average characters because the same point value
-    /// buys a different number of words at every body size — 25 average
-    /// characters is 180.1pt at the default 16pt body, which is the width this
-    /// rule was calibrated at.
     private static let proseCharacters: CGFloat = 25
 
     private static func bodyFont(style: StyleSheet, scale: CGFloat) -> NSFont {
@@ -296,19 +214,6 @@ struct TableLayout {
         return body.withSize(body.pointSize * scale)
     }
 
-    /// The face and tracking a header cell is actually *drawn* at, so the pass
-    /// that measures a column and the pass that draws it agree.  Measuring
-    /// headers at the full emphasis font claimed about 15% more width than the
-    /// glyphs occupy, which sent header-dominated tables down the degradation
-    /// ladder — and, on a narrow measure, into stacking — for width nobody used.
-    /// Tracking is part of that width: 0.06 em is about a point per character at
-    /// a 16pt body — two average characters across a sixteen-letter label — and a
-    /// column measured without it wraps its own header.
-    ///
-    /// The label follows the cell scale so a rung of the ladder shrinks the
-    /// labels with the fields they label.  Left at body size the header
-    /// minimums would be the one demand the ladder cannot reduce, so a table
-    /// whose headers are its widest cells would stack however small the cells go.
     static func headerLabel(style: StyleSheet, scale: CGFloat) -> (font: NSFont, kern: CGFloat) {
         let body = style.bodyFont().pointSize
         return (style.emphasisFont(bold: true, italic: false).withSize(body * 0.85 * scale),
@@ -320,12 +225,6 @@ struct TableLayout {
         return [.font: label.font, .kern: label.kern]
     }
 
-    /// `prose` is the verdict taken by the body-size pass; passing it back in is
-    /// what keeps the ladder monotonic.  Deciding per trial size instead let a
-    /// cell that had just dropped under the threshold stop counting its longest
-    /// token and start counting its whole width, so the same four columns
-    /// measured 541pt at body size, 598pt at 0.94 of it, and 522pt at 0.81 — and
-    /// the ladder skipped the gentle rung that would have saved the columns.
     static func columnDemand(
         rows: [TableRow],
         cellText: [[String]],
@@ -337,8 +236,6 @@ struct TableLayout {
         let measurementSafety: CGFloat = 2
         var natural = [CGFloat](repeating: 0, count: columns)
         var minimums = [CGFloat](repeating: 0, count: columns)
-        // Verdicts are shaped like `cellText`, and the ladder hands back the ones
-        // the body-size pass took, so both passes index them the same way.
         var verdicts = prose ?? cellText.map { [Bool](repeating: false, count: $0.count) }
         let decide = prose == nil
         let proseWidth = style.averageCharacterWidth * proseCharacters
@@ -347,8 +244,6 @@ struct TableLayout {
         for (rowIndex, row) in rows.enumerated() where rowIndex < cellText.count {
             let attributes = row.isHeader ? headerAttributes : cellAttributes
             for (index, text) in cellText[rowIndex].enumerated() where index < columns {
-                // Core Text's fractional advance is not a safe clipping width.
-                // Column separation is accounted for separately below.
                 let measured = ceil(
                     NSAttributedString(string: text, attributes: attributes).size().width
                 ) + measurementSafety
@@ -359,8 +254,6 @@ struct TableLayout {
                     minimums[index] = max(minimums[index], measured)
                     continue
                 }
-                // Only prose pays for the token scan: a table of labels is the
-                // common case and it is on the keystroke path (§12).
                 let longestToken = text
                     .split(whereSeparator: \.isWhitespace)
                     .map {
@@ -374,18 +267,6 @@ struct TableLayout {
         return ColumnDemand(natural: natural, minimums: minimums, prose: verdicts)
     }
 
-    /// Shrinks columns to a width they did not ask for, in proportion to what
-    /// each asked for, so a keystroke column stays narrow beside a prose one.
-    /// Columns that would fall under the floor are pinned there and the rest
-    /// cover their share, which is why this iterates.
-    /// True when every cell fits inside the three-line cap at these widths, so
-    /// keeping the columns costs no text.
-    ///
-    /// Measured against an unbounded height on purpose: the row-height pass caps
-    /// its measurement at three lines, which cannot tell a cell that fills them
-    /// from one that wanted five.
-    /// Internal rather than private so the invariant it enforces is measurable
-    /// from a test; nothing outside this file calls it.
     static func fitsWithoutClipping(
         rows: [TableRow],
         cellText: [[String]],
@@ -428,9 +309,6 @@ struct TableLayout {
         return result
     }
 
-    /// Header text per column, `nil` where there is no header row or the author
-    /// left that cell empty.  Both the height pass and the drawing read this: a
-    /// field with no label gets the whole measure instead of an invented one.
     static func stackedLabels(header: [String]?, columns: Int) -> [String?] {
         (0..<max(1, columns)).map { index in
             guard let header, index < header.count else { return nil }
@@ -439,9 +317,6 @@ struct TableLayout {
         }
     }
 
-    /// Where one stacked field's value starts and how wide it is.  An
-    /// unlabelled field has nothing to put in the label lane, so it takes the
-    /// lane rather than leaving a blank column and wrapping the value early.
     static func stackedField(
         hasLabel: Bool,
         labelWidth: CGFloat,
@@ -504,17 +379,10 @@ struct TableLayout {
     }
 }
 
-/// One table row (§11.3): **no gridlines**.  A horizontal rule under the
-/// header, zebra on hover, numeric columns right-aligned.  The pipe syntax
-/// stays in the storage untouched, so ⌘C still copies a markdown table and the
-/// table editor (§6.3) has something to rewrite.
 final class TableRowFragment: DownrightFragment {
     private let data: TableData
     private let rowIndex: Int
 
-    /// `nil` when the payload carries no table geometry, so the provider can
-    /// fall back to a plain fragment.  A factory rather than a failable
-    /// initialiser because the base class's is not failable.
     static func make(
         textElement: NSTextElement,
         range: NSTextRange?,
@@ -528,8 +396,6 @@ final class TableRowFragment: DownrightFragment {
     override init(textElement: NSTextElement, range: NSTextRange?, payload: FragmentPayload, context: FragmentContext) {
         let data = payload.tableData ?? TableData(rows: [], alignments: [], delimiterRange: NSRange(location: 0, length: 0))
         self.data = data
-        // Resolved against the element's own range so a row keeps its identity
-        // when the table moves.
         let elementStart: Int
         if let elementRange = textElement.elementRange, let manager = textElement.textContentManager {
             elementStart = manager.offset(from: manager.documentRange.location, to: elementRange.location)
@@ -555,12 +421,6 @@ final class TableRowFragment: DownrightFragment {
 
     private func layout() -> TableLayout? {
         guard let context, let style = styleSheet, let storage = context.storage else { return nil }
-        // A table is a full-bleed block, so `contentWidth` — the reading measure
-        // plus the trailing bleed lane — is already the table's to use, exactly
-        // as a code block uses it, and the container's line fragment padding is
-        // zero.  Holding a column gap back off the trailing edge bought nothing
-        // (no column starts there) and cost the README's four-column keyboard
-        // table the point of width it needed to keep its columns.
         let width = contentWidth
         let key = TableLayoutKey(
             location: payload.sourceRange.location,
@@ -580,9 +440,6 @@ final class TableRowFragment: DownrightFragment {
         let frame = CGRect(x: point.x, y: point.y, width: max(contentWidth, layout.totalWidth), height: rowHeight)
 
         if row.isHeader {
-            // A quiet header wash groups labels with their columns without
-            // boxing every cell. It also gives tables the same shallow surface
-            // hierarchy as code and failed-object blocks.
             cg.fillRect(frame, color: style.surface.withAlphaComponent(0.62))
         } else if context?.hoveredTableRow == row.range {
             let hoverAlpha: CGFloat = style.theme.appearance == .light ? 0.038 : 0.055
@@ -601,10 +458,6 @@ final class TableRowFragment: DownrightFragment {
             } else {
                 source = NSAttributedString()
             }
-            // Header cells keep their author's casing.  Upper-casing turned
-            // `pH` into `PH` and `macOS` into `MACOS`, and rebuilding the string
-            // from the attributes at index 0 flattened every inline span in the
-            // cell.  Kern + secondary + semibold already separate the row.
             let text = NSMutableAttributedString(attributedString: source)
             guard text.length > 0 else { continue }
             let paragraph = NSMutableParagraphStyle()
@@ -623,19 +476,12 @@ final class TableRowFragment: DownrightFragment {
                                   y: frame.minY + RenderMetrics.tableRowPadding,
                                   width: layout.columnWidths[index],
                                   height: frame.height - RenderMetrics.tableRowPadding)
-            // The row reserved at most three lines (§11.3).  Anything longer
-            // ends in an ellipsis, so a clipped cell reads as "there is more"
-            // rather than as a sentence that stops mid-word.
             let visible = text.clipped(
-                // Match the actual draw rect. Subtracting both top and bottom
-                // padding here while drawing into a one-padding rect made every
-                // one-line cell look too tall and ellipsised its final glyph.
                 toHeight: cellRect.height,
                 width: layout.columnWidths[index])
             cg.drawText(visible, in: cellRect, flipped: true)
         }
 
-        // One rule under the header. An open bottom keeps the table out of box territory.
         if row.isHeader {
             cg.fillRect(CGRect(x: frame.minX, y: frame.maxY - RenderMetrics.tableRuleWidth,
                                width: frame.width, height: RenderMetrics.tableRuleWidth),
@@ -643,12 +489,6 @@ final class TableRowFragment: DownrightFragment {
         }
     }
 
-    /// Label treatment for a header cell: smaller, tracked, secondary, and
-    /// semibold — applied *per font run* so an inline `code` or emphasis span
-    /// inside the header survives instead of being overwritten wholesale.  Size
-    /// and tracking come from `TableLayout.headerLabel`, which is also what the
-    /// column-measuring pass measures with, so a header cannot be drawn wider
-    /// than the column it was given.
     private static func applyHeaderTreatment(
         to text: NSMutableAttributedString,
         style: StyleSheet,
@@ -672,9 +512,6 @@ final class TableRowFragment: DownrightFragment {
         }
     }
 
-    /// Brings a body cell down to the size its column was measured at — per
-    /// font run, so an inline `code` or emphasis span inside the cell keeps its
-    /// family and traits instead of being flattened to the body face.
     private static func applyCellScale(
         _ scale: CGFloat,
         to text: NSMutableAttributedString,
@@ -723,9 +560,6 @@ final class TableRowFragment: DownrightFragment {
                 style: style
             )
 
-            // Same rule as the wide layout: the author's casing is the label.
-            // A missing one is left out rather than filled in with `Column 3`,
-            // which named nothing and stole the width the value needed.
             if let label {
                 let labelParagraph = NSMutableParagraphStyle()
                 labelParagraph.lineBreakMode = .byTruncatingTail
@@ -748,8 +582,6 @@ final class TableRowFragment: DownrightFragment {
                 paragraph.lineBreakMode = .byWordWrapping
                 value.addAttribute(.paragraphStyle, value: paragraph,
                                    range: NSRange(location: 0, length: value.length))
-                // Stacked cells cap at four lines; anything longer ends in an
-                // ellipsis rather than being cut mid-word.
                 let visible = value.clipped(
                     toHeight: cellHeight - style.baselineGrid, width: valueWidth)
                 cg.drawText(

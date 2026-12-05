@@ -610,11 +610,6 @@ public enum MarkdownCLI {
 
     private static let linkSchemeAllowlist: Set<String> = ["http", "https", "mailto"]
 
-    /// Browsers strip tab, line feed, and carriage return from anywhere inside
-    /// a URL before parsing it, so `java\tscript:` reaches the browser as a
-    /// live `javascript:` scheme no matter how it was analyzed.  Normalizing
-    /// before analysis *and* emission means the safety check sees exactly what
-    /// the browser will act on, and the emitted HTML carries the same text.
     private static func removingURLLineBreaks(_ value: String) -> String {
         value.replacingOccurrences(of: "\t", with: "")
             .replacingOccurrences(of: "\n", with: "")
@@ -628,9 +623,6 @@ public enum MarkdownCLI {
         guard let colon = trimmed.firstIndex(of: ":") else { return true }
         let prefix = String(trimmed[..<colon])
         if prefix.rangeOfCharacter(from: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-.")).inverted) != nil {
-            // A character a URL scheme cannot contain means this parses as a
-            // relative path (browsers never treat it as a scheme), so it is
-            // inert by construction — no fuzzy substring block needed.
             return true
         }
         return linkSchemeAllowlist.contains(prefix)

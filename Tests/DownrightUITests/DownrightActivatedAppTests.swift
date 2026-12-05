@@ -3,8 +3,6 @@ import XCTest
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Acceptance coverage for the surface that SwiftPM's AppKit test runner
-/// cannot provide: an actual Downright.app with a running display cycle.
 final class DownrightActivatedAppTests: XCTestCase {
     private var app: XCUIApplication!
     private var root: URL!
@@ -19,8 +17,6 @@ final class DownrightActivatedAppTests: XCTestCase {
             .appendingPathComponent("downright-activated-app-\(UUID().uuidString)", isDirectory: true)
         let support = root.appendingPathComponent("support", isDirectory: true)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        // Keep first-run registration UI out of this acceptance case. The app
-        // still launches normally; only its state is isolated to this fixture.
         let preferences = #"{"hasAnsweredSetup":true,"restoreSession":false,"defaultMode":"live"}"#
         try Data(preferences.utf8).write(
             to: support.appendingPathComponent("preferences.json"),
@@ -32,9 +28,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         try Data(("# Activated app fixture\n\n## First section\n\n" + body + "\n\n## Later section\n\nThe end.\n").utf8)
             .write(to: fixture, options: .atomic)
 
-        // Resolve the host from the test bundle instead of Launch Services. A
-        // developer may have another Downright.app open; URL-based UI testing
-        // must still exercise this exact build product.
         let testBundle = Bundle(for: DownrightActivatedAppTests.self).bundleURL
         let runner = testBundle
             .deletingLastPathComponent()
@@ -50,14 +43,8 @@ final class DownrightActivatedAppTests: XCTestCase {
         isProductionUpdaterSmoke = hostInfo["CFBundleIdentifier"] as? String == "com.ezzy.downright"
             && hostInfo["SUFeedURL"] as? String != nil
         app = XCUIApplication(url: host)
-        // A prior menu-bar session can leave AppKit with no restorable window.
-        // Ignore that user-state input so this test always exercises the exact
-        // fixture launch and does not depend on whichever Downright ran before it.
         app.launchArguments = [fixture.path, "-ApplePersistenceIgnoreState", "YES"]
         if isProductionUpdaterSmoke {
-            // The release smoke intentionally drives the manual menu check;
-            // automatic checks must not race that interaction on a fresh CI
-            // machine and make the result nondeterministic.
             app.launchArguments += [
                 "-SUEnableAutomaticChecks", "NO",
                 "-SUAutomaticallyUpdate", "NO",
@@ -85,8 +72,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         try png.write(to: root.appendingPathComponent("badge.png"))
         let gif = NSMutableData()
         let destination = try XCTUnwrap(CGImageDestinationCreateWithData(gif, UTType.gif.identifier as CFString, 2, nil))
-        // Pause must remain observable while XCTest snapshots the control;
-        // ImageIO otherwise writes this short fixture as a one-shot animation.
         CGImageDestinationSetProperties(destination, [
             kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]
         ] as CFDictionary)
@@ -220,12 +205,8 @@ final class DownrightActivatedAppTests: XCTestCase {
         let editor = window.textViews["Document editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         add(XCTAttachment(screenshot: window.screenshot()))
-        // The fixture is one body-text line. Aim inside its first word after
-        // the 44pt reveal slack and 36pt top inset, using native pointer input.
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: 60, dy: 49)).click()
-        // macOS windows expose their caption as title, independently of label.
-        // Resolve that title afresh after each document changes the caption.
         let opened = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "sibling.md")).firstMatch
         XCTAssertTrue(opened.waitForExistence(timeout: 10),
                       "A real link click must open the sibling in this window without a system error: \(app.windows.debugDescription)")
@@ -297,8 +278,6 @@ final class DownrightActivatedAppTests: XCTestCase {
     }
 
     private func writeCLIReviewFixture(to url: URL) throws {
-        // Put the target at EOF, far below the initial viewport. The blank
-        // lines keep it scrollable even with Document reflow enabled.
         let body = (1...49).map { "CLI paragraph \($0).\n\n" }.joined()
         try Data((body + "\n# CLI destination on line 100").utf8).write(to: url)
     }
@@ -317,7 +296,6 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     private func assertCLIReview(in window: XCUIElement) throws {
         XCTAssertTrue(window.textViews["Document editor"].waitForExistence(timeout: 10))
-        // Review is a floating child window and appears separately in the AX tree.
         let reviewStatus = app.staticTexts.matching(NSPredicate(
             format: "label == %@ OR value == %@", "No open reviews", "No open reviews"
         )).firstMatch
@@ -355,8 +333,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         let target = root.appendingPathComponent("my notes.md")
         let paragraphs = (1...100).map { "Paragraph \($0) keeps the destination tall." }.joined(separator: "\n\n")
         try Data(("# Sibling\n\n" + paragraphs + "\n\n## Target\n\nDestination.\n\n" + paragraphs).utf8).write(to: target)
-        // Keep the original scrollable too, so both returns expose a native
-        // scroll position rather than relying on a missing/hidden scroller.
         let originalBody = (1...40).map { "Original paragraph \($0)." }.joined(separator: "\n\n")
         try Data(("[Open encoded heading](my%20notes.md#target)\n\n" + originalBody).utf8).write(to: fixture)
         app.launch()
@@ -369,9 +345,6 @@ final class DownrightActivatedAppTests: XCTestCase {
             .withOffset(CGVector(dx: 60, dy: 49)).click()
         let destination = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", target.lastPathComponent)).firstMatch
         XCTAssertTrue(destination.waitForExistence(timeout: 10), app.windows.debugDescription)
-        // TextKit estimates the unvisited document height, so normalized
-        // scrollbar percentages cannot identify a source heading reliably.
-        // Check the actual heading near the top of the rendered viewport.
         assertVisibleHeading("Target", in: destination.scrollViews.firstMatch)
         let targetPosition = try waitForScrollPosition(in: destination) { $0 > 0.01 }
         assertVisibleProse(in: destination.scrollViews.firstMatch, window: destination)
@@ -501,7 +474,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         let folder = root.appendingPathComponent("New documents", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let destination = folder.appendingPathComponent("Test.md")
-        app.launchArguments.removeFirst() // Start with the welcome window, without an open file.
+        app.launchArguments.removeFirst()
         app.launch()
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
@@ -554,9 +527,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         editor.typeText(edited)
         XCTAssertEqual(editor.value as? String, edited)
 
-        // Exercise the actual command and NSSavePanel, including its enabled
-        // Save action. A disabled panel must fail this test rather than being
-        // bypassed through the exporter or a direct write.
         app.typeKey("e", modifierFlags: [.command, .control])
         let savePanel = app.dialogs["save-panel"]
         let save = savePanel.buttons["OKButton"]
@@ -577,9 +547,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(html.contains("href=\"sibling.html#details\""))
         XCTAssertEqual(editor.value as? String, edited, "export changed the source buffer")
 
-        // Occlusion autosave may legitimately persist the edit while the panel
-        // is open. Both generations remain Markdown; export must never write
-        // HTML or its rewritten sibling link back to the source document.
         let sourceBytes = try Data(contentsOf: fixture)
         XCTAssertTrue(sourceBytes == original || sourceBytes == Data(edited.utf8),
                       "export rewrote the source file beyond the user's edit")
@@ -626,10 +593,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(survivingValue?.contains("!") == true)
     }
 
-    /// Release-only smoke coverage for the path that previously crashed:
-    /// launch a production-configured app built as an older version, invoke
-    /// the real menu command, let Sparkle drive the custom panel through its
-    /// result transition, then dismiss without installing anything.
     func testProductionUpdaterCheckDoesNotCrash() throws {
         guard isProductionUpdaterSmoke else {
             throw XCTSkip("production updater smoke requires the production host bundle")
@@ -652,10 +615,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(updatesWindow.waitForExistence(timeout: 30), "the updater panel never appeared")
         add(XCTAttachment(screenshot: updatesWindow.screenshot()))
 
-        // The public feed should offer an update because this smoke bundle is
-        // deliberately built with a lower version. Accept a no-update result
-        // too: it still exercises the same footer rebuild and proves the app
-        // survives a healthy, already-current channel.
         guard let dismissButton = waitForButton(
             in: updatesWindow,
             titles: ["Later", "OK", "Cancel", "Cancel Download"],
@@ -679,8 +638,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         let dismiss = app.buttons["Dismiss GitHub star suggestion"].firstMatch
         editor.click()
-        // Cross a sampling deadline with real keyboard input. The notification
-        // must wait for idle rather than appearing during an editing gesture.
         for _ in 0..<8 {
             app.typeText("x")
             RunLoop.current.run(until: Date().addingTimeInterval(0.75))
@@ -690,8 +647,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(dismiss.waitForExistence(timeout: 20))
         XCTAssertEqual(editor.frame, editorFrame, "the suggestion reflowed the document")
         retainStarSuggestionScreenshot("GitHub suggestion — Paper Light")
-        // App-level typing does not click/refocus the editor, so this exercises
-        // the responder preserved across the notification's actual arrival.
         app.typeText("focus-stays-here")
         XCTAssertTrue((editor.value as? String)?.contains("focus-stays-here") == true)
         XCTAssertEqual(try Data(contentsOf: fixture), original)
@@ -713,8 +668,6 @@ final class DownrightActivatedAppTests: XCTestCase {
     }
 
     func testStarSuggestionFitsNarrowWindowAndEscapeInDarkAppearance() throws {
-        // Leave time to resize before eligibility, while keeping the first
-        // observation and the next five-second tick inside the 20-second wait.
         try seedStarSuggestion(theme: "Warm Dark", foregroundSeconds: 590)
         app.launch()
         app.activate()
@@ -763,8 +716,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         preferences["appearancePreferenceVersion"] = 1
         preferences["followsSystemAppearance"] = false
         preferences["themeName"] = theme
-        // The fixture's real successful open supplies the fifth open. No
-        // runtime switch bypasses production eligibility or input-idle rules.
         let usage: [String: Any] = [
             "documentOpens": 4, "foregroundSeconds": foregroundSeconds, "hasBeenOffered": false,
         ]
@@ -792,9 +743,6 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     private func assertVisibleHeading(_ heading: String, in pane: XCUIElement,
                                       file: StaticString = #filePath, line: UInt = #line) {
-        // Read the actual line under a native pointer at the navigation's
-        // 36pt top inset. A source value or estimated scrollbar fraction
-        // cannot establish which heading occupies this screen position.
         let pasteboard = NSPasteboard.general
         var savedItems: [NSPasteboardItem] = []
         for original in pasteboard.pasteboardItems ?? [] {
@@ -835,9 +783,6 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     private func assertVisibleProse(in pane: XCUIElement, window: XCUIElement,
                                     file: StaticString = #filePath, line: UInt = #line) {
-        // WindowServer pixels are the acceptance surface. A nonempty source
-        // accessibility value or cacheDisplay PNG also passes for a blank pane.
-        // Exclude the margin controls, toolbar, scrollbar and bottom chrome.
         var lastScreenshot: XCUIScreenshot?
         var edgeCount = 0
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -874,8 +819,6 @@ final class DownrightActivatedAppTests: XCTestCase {
                     if contrast > 40 { edgeCount += 1 }
                 }
             }
-            // Several visible lines yield thousands of edges. An empty pane,
-            // insertion caret or a single gutter badge cannot satisfy this.
             return edgeCount > 150
         }, object: nil)
         let result: XCTWaiter.Result = XCTWaiter.wait(for: [expected], timeout: 10)
@@ -897,8 +840,6 @@ final class DownrightActivatedAppTests: XCTestCase {
     private func waitForScrollPosition(
         in window: XCUIElement, matching predicate: @escaping (Double) -> Bool
     ) throws -> Double {
-        // The document map is a sibling of the scroll view. Querying within
-        // the scroll view observes AppKit's actual vertical viewport control.
         let scroller = window.scrollViews.firstMatch.scrollBars.firstMatch
         var position: Double?
         var lastValue = "No vertical scroller"

@@ -4,19 +4,12 @@ import Testing
 
 @Suite struct SourcePositionTests {
 
-    /// swift-markdown's column is documented as a byte offset; the render layer
-    /// hands ranges straight to `NSTextStorage`, so this is pinned down rather
-    /// than assumed.
     @Test func columnsAreUTF8BytesConvertedToUTF16() {
         let text = "héllo *wörld*\n日本語 text\n"
         let map = SourceMap(text)
-        // "héllo " is 6 characters but 7 UTF-8 bytes; cmark reports column 8
-        // for the `*` that follows it, which is UTF-16 offset 6.
         #expect(map.offset(line: 1, column: 8) == 6)
         #expect(map.offset(line: 1, column: 1) == 0)
-        // Line 2 starts after "héllo *wörld*\n" = 14 UTF-16 units.
         #expect(map.offset(line: 2, column: 1) == 14)
-        // "日本語" is 9 UTF-8 bytes, 3 UTF-16 units.
         #expect(map.offset(line: 2, column: 10) == 17)
     }
 
@@ -55,8 +48,6 @@ import Testing
         for (index, line) in lines.enumerated() {
             var expected = [lineStart]
             var utf16 = lineStart
-            // A byte column inside a scalar rounds up to its end, matching
-            // cmark's boundary conversion while never bisecting a surrogate.
             for scalar in line.unicodeScalars {
                 utf16 += scalar.utf16.count
                 expected.append(contentsOf: repeatElement(utf16, count: scalar.utf8.count))
@@ -72,9 +63,6 @@ import Testing
 
 @Suite struct ParserTests {
 
-    /// Every block's range must be in bounds and its content range inside it.
-    /// This is the invariant the decorator relies on for every fragment it
-    /// builds, so it is checked over the whole corpus.
     @Test func rangesAreWellFormedAcrossTheCorpus() {
         for entry in Corpus.all {
             let doc = MarkdownParser.parse(entry.text)
@@ -97,8 +85,6 @@ import Testing
                         #expect(inline.contentRange.upperBound <= inline.range.upperBound, "\(entry.name)")
                     }
                 }
-                // The decorator walks siblings in order and assumes it never
-                // has to back up or resolve an overlap.
                 for (a, b) in zip(block.inlines, block.inlines.dropFirst()) {
                     #expect(a.range.upperBound <= b.range.location, "\(entry.name): overlapping inline spans")
                 }
@@ -111,7 +97,6 @@ import Testing
 
     @Test func substringRoundTripsThroughBlockRanges() {
         let doc = MarkdownParser.parse(Corpus.kitchenSink)
-        // Each block's range must actually name its own source text.
         let heading = doc.root.children.first { $0.headingLevel == 1 }
         #expect(heading != nil)
         #expect(doc.substring(heading!.range) == "# Release Plan")
@@ -119,8 +104,6 @@ import Testing
         #expect(doc.substring(heading!.contentRange) == "Release Plan")
     }
 
-    /// §6.1a: the gutter renders the leading marker, so `markerRange` must be
-    /// exactly the marker plus its trailing space.
     @Test func markerRangesCoverTheLeadingBlockMarker() {
         let text = "## Heading\n\n> quoted\n\n- bullet\n\n1. numbered\n\n- [ ] task\n"
         let doc = MarkdownParser.parse(text)
@@ -180,10 +163,6 @@ import Testing
         #expect(block.trailingMarkerRange.map(doc.substring) == "  ```")
     }
 
-    /// CommonMark: a closing fence "may be followed only by spaces or tabs,
-    /// which are ignored".  The recovery used to reject a closer carrying
-    /// trailing whitespace, swallow it into the content, and render it inside
-    /// the block (and copy it, and feed it to math/Mermaid sources).
     @Test func closingFenceMayCarryTrailingWhitespace() {
         let doc = MarkdownParser.parse("```swift\nlet x = 1\n``` \n")
         let block = doc.root.children.first!
@@ -196,10 +175,6 @@ import Testing
         #expect(doc.substring(block.trailingMarkerRange!) == "``` ")
     }
 
-    /// CommonMark: "The closing code fence must be at least as long as the
-    /// opening fence."  Inside an unclosed four-backtick block a three-backtick
-    /// line is *content*; the recovery used to treat it as the closer and hide
-    /// it as chrome.
     @Test func shortFenceLineInsideLongerUnclosedFenceIsContent() {
         let doc = MarkdownParser.parse("````\ncode\n```\nmore\n")
         let block = doc.root.children.first!
@@ -221,9 +196,6 @@ import Testing
         #expect(!isFenced)
     }
 
-    /// A fence nested inside a blockquote has `> ` prefixes on every line; the
-    /// raw line starts with `>`, so plain whitespace trimming would miss the
-    /// fence entirely and drop its marker ranges.
     @Test func quotedFencedCodeKeepsItsMarkers() {
         let doc = MarkdownParser.parse("> ```swift\n> let x = 1\n> ```\n")
         let quote = doc.root.children.first!
@@ -234,10 +206,6 @@ import Testing
         }
         #expect(language == "swift")
         #expect(isFenced)
-        // The opening marker is the fence's own characters (the block's range
-        // starts at the backtick); the closing marker runs from the line start,
-        // so it keeps the `> ` prefix — same convention as a list-nested
-        // fence keeping its indent.
         #expect(doc.substring(block.markerRange!) == "```swift\n")
         #expect(doc.substring(block.trailingMarkerRange!) == "> ```")
         #expect(doc.substring(content) == "> let x = 1\n")
@@ -264,8 +232,6 @@ import Testing
             #expect(task.markRange.length == 1)
             #expect(["x", " "].contains(doc.substring(task.markRange).lowercased()))
         }
-        // A task's label ends at its own line terminator: the parent never
-        // swallows its nested children's text (§8.5).
         #expect(doc.tasks.map(\.text) == ["alpha", "beta", "nested"])
         #expect(doc.tasks.allSatisfy { $0.headingIndex == 0 })
         #expect(doc.tasks[2].indentLevel == 1)
@@ -277,7 +243,6 @@ import Testing
         #expect(doc.headings.map(\.level) == [1, 2, 3, 2])
         #expect(doc.headings.map(\.parentIndex) == [nil, 0, 1, 0])
         #expect(doc.headings[0].childIndices == [1, 3])
-        // B's section covers B, C and their bodies but stops at D.
         #expect(doc.substring(doc.headings[1].sectionRange) == "## B\n\nmore\n\n### C\n\ndeep\n\n")
         #expect(doc.headings.map(\.slug) == ["a", "b", "c", "d"])
     }
@@ -307,10 +272,6 @@ import Testing
         #expect(referenced)
     }
 
-    /// Regression: a line inside an outer fence that starts with a shorter
-    /// fence run plus an info string (`\`\`\`ruby` inside `\`\`\`\`) is content,
-    /// not a closer.  The source scanner used to close on it and then read a
-    /// footnote-looking line *inside* the fence as a real definition.
     @Test func fencedExampleCodeWithInfoStringsHidesFootnoteLookingLines() {
         let doc = MarkdownParser.parse(
             "````markdown\n```ruby\n[^inner]: not a definition\n```\n````\n"
@@ -319,15 +280,9 @@ import Testing
         #expect(doc.root.children.count == 1, "the whole construct is one code block")
     }
 
-    /// Regression: when a footnote definition's body parses as a bare URL,
-    /// cmark consumes the definition line and gives the indented continuation
-    /// to a code block.  The synthesized footnote block used to cover both
-    /// lines and overlap that sibling — top-level children never overlap.
     @Test func synthesizedFootnoteBlockDoesNotOverlapItsSibling() {
         let doc = MarkdownParser.parse("[^a]: first\n    continued\n")
-        // The definition itself is still recognized…
         #expect(doc.footnotes["a"] != nil)
-        // …and no two top-level blocks claim the same bytes.
         let children = doc.root.children
         for (index, block) in children.enumerated() {
             if index + 1 < children.count {
@@ -368,7 +323,6 @@ import Testing
     }
 
     @Test func smartPunctuationIsNeverApplied() {
-        // §3.1 and §6.4: the bytes are the truth and quotes stay straight.
         let text = "He said \"hello\" -- really.\n"
         let doc = MarkdownParser.parse(text)
         #expect(doc.text == text)

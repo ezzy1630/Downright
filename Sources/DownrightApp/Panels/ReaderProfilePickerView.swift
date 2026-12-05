@@ -7,8 +7,6 @@ protocol ReaderProfilePickerDelegate: AnyObject {
     func readerProfilePicker(_ picker: ReaderProfilePickerView, didSelect profile: ReaderProfile)
 }
 
-/// A transient, keyboard-first profile picker. Profiles own reader metrics;
-/// themes and colors stay in ThemeStore.
 @MainActor
 final class ReaderProfilePickerView: NSView, PanelSurface {
     weak var delegate: ReaderProfilePickerDelegate?
@@ -19,8 +17,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
 
     var preferredWidth: CGFloat { PanelMetrics.listWidth }
     private(set) var selectedProfile: ReaderProfile
-    /// The profile that was active when the picker opened.  Every control here
-    /// previews live into the document, so there has to be a way back (§11.4).
     private var initialProfile: ReaderProfile?
     var profiles: [ReaderProfile] { builtIns + customProfiles }
     var customProfiles: [ReaderProfile] {
@@ -64,8 +60,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
     func selectProfile(id: String) {
         guard let profile = profiles.first(where: { $0.id == id }) else { return }
         selectedProfile = profile
-        // The first selection is the host telling the picker what was already
-        // active; that is the state Revert returns to.
         if initialProfile == nil { initialProfile = profile }
         reloadProfileList()
         updateRevertState()
@@ -122,8 +116,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         addControl(label: "Chrome density", titles: ReaderChromeDensity.allCases.map(\.title))
         addControl(label: "Motion", titles: ReaderMotionPreference.allCases.map(\.title))
 
-        // Every control above writes straight into the live style sheet, so the
-        // panel owes the reader both a way back and a way out.
         revertButton.bezelStyle = .rounded
         revertButton.controlSize = .small
         revertButton.target = self
@@ -168,8 +160,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
             deleteButton.trailingAnchor.constraint(equalTo: nameField.trailingAnchor),
             deleteButton.centerYAnchor.constraint(equalTo: saveButton.centerYAnchor),
         ])
-        // No key equivalent here: this button used to claim ⌘⇧S and take Save
-        // As… away from the document for as long as the panel was open (§7.2).
     }
 
     private func addControl(label: String, titles: [String]) {
@@ -240,7 +230,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         updatePreview()
     }
 
-    // MARK: - Revert and dismiss
 
     @objc private func revert(_ sender: Any?) {
         guard let initialProfile else { return }

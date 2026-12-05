@@ -3,61 +3,28 @@ import CoreText
 import MarkdownCore
 import MarkdownRender
 
-// Chrome shared by every summonable surface (§11.4).
-//
-// "No permanent sidebars, panels, or status bar.  Everything summonable,
-// nothing resident."  Nothing in this directory may assume it is on screen: a
-// panel reports the width a host should animate it to, holds no document state
-// of its own, and draws from the `StyleSheet` it is handed rather than caching
-// colours — which is also what makes a theme change a property assignment
-// instead of a rebuild.
 
 enum PanelMetrics {
-    // MARK: Widths
-    //
-    // Three tiers, not a number per panel.  A panel picks the shape its rows
-    // need — a name, a name plus a detail line, or a working surface — and the
-    // set of panel widths in the app stays three wide instead of eight.
 
-    /// One line per row: outline, siblings, workspace, reader profiles.
     static let listWidth: CGFloat = 300
-    /// A title plus a detail line, and usually a row action: tasks, lens,
-    /// health, render targets, assets, reviews, search results, front matter.
     static let detailWidth: CGFloat = 336
-    /// A working surface that is not a trailing panel: table editor, palette.
     static let wideWidth: CGFloat = 520
 
-    // MARK: Row heights
-    //
-    // The same three tiers, for the same reason.
 
-    /// A single line of text.
     static let listRowHeight: CGFloat = 30
-    /// A title over a detail line.
     static let detailRowHeight: CGFloat = 46
-    /// A title, a detail line, and a third line or an action row.
     static let wideRowHeight: CGFloat = 60
-    /// Group headers sit under their own rule: they carry one small caption.
     static let groupRowHeight: CGFloat = 22
 
-    /// Thin enough to replace a scrollbar rather than become a sidebar (§8.6).
     static let gutterWidth: CGFloat = 14
     static let barHeight: CGFloat = 32
     static let reviewBarHeight: CGFloat = 30
     static let inset: CGFloat = 10
     static let headerTopPadding: CGFloat = 8
-    /// One radius family for detached glass and the surfaces nested inside it.
-    /// Controls derive their capsule radius from their height; they do not
-    /// invent a second shape vocabulary in each panel.
     static let cornerRadius: CGFloat = 6
-    /// Detached glass needs enough curvature to read as a soft body at panel
-    /// scale; 14pt made the same material look like a clipped card.
     static let surfaceRadius: CGFloat = 20
-    /// Detached inspectors float inside the document rather than sharing the
-    /// tighter radius used by compact toolbar plates.
     static let floatingSurfaceRadius: CGFloat = 26
     static let floatingMargin: CGFloat = 22
-    /// Space reserved by the transparent child window for the body's shadow.
     static let floatingShadowMargin: CGFloat = 40
     static let nestedSurfaceRadius: CGFloat = 10
     static let chromePillRadius: CGFloat = 16
@@ -65,18 +32,12 @@ enum PanelMetrics {
     static let toolbarControlSide: CGFloat = 34
     static let hairline: CGFloat = 1
 
-    /// The shape a row's own surface takes — selection, hover, a completion
-    /// wash.  One rect, so a row cannot be hovered in one shape and selected in
-    /// another (§11.4).
     static func rowSurface(in bounds: NSRect) -> NSRect {
         bounds.insetBy(dx: 3, dy: 1)
     }
 
     static let rowSurfaceRadius: CGFloat = 10
 
-    /// A cubic superellipse approximation for masks that must match a
-    /// `.continuous` layer corner. `CGPath(roundedRect:)` is circular and
-    /// leaves a visible mismatch between the glass edge and its reveal mask.
     static func continuousRoundedPath(rect: CGRect, radius: CGFloat) -> CGPath {
         let r = min(max(0, radius), min(rect.width, rect.height) / 2)
         guard r > 0 else { return CGPath(rect: rect, transform: nil) }
@@ -112,49 +73,34 @@ enum PanelMetrics {
     }
 
     static func capsuleRadius(forHeight height: CGFloat) -> CGFloat {
-        // A capsule's radius is half its height, including for tiny controls.
-        // A fixed 4pt floor turns a 4pt-high shape into a rounded rectangle.
         max(0, height / 2)
     }
 
-    /// Small controls use the same inset capsule as the ring's hover plate
-    /// and the segmented switcher. Keep this policy out of individual views.
     static func controlRadius(forHeight height: CGFloat) -> CGFloat {
         min(nestedSurfaceRadius, capsuleRadius(forHeight: height))
     }
 }
 
-/// A count in transient chrome is context, not another action.  Give it a
-/// quiet, fixed shape so it cannot be confused with the neighbouring buttons.
 private final class PanelStatusBadge: NSTextField {
     override var intrinsicContentSize: NSSize {
         let size = super.intrinsicContentSize
         return NSSize(width: size.width + 12, height: 20)
     }
 
-    /// A pill, not a rounded rect: at this height a fixed radius reads as a
-    /// box that never decided what it was, where a capsule reads as settled.
     override func layout() {
         super.layout()
         layer?.cornerRadius = bounds.height / 2
     }
 }
 
-/// A transient side surface.  `preferredWidth` exists so a host can animate the
-/// panel in from zero without knowing what is inside it (§11.4).
 @MainActor
 protocol PanelSurface: NSView {
     var preferredWidth: CGFloat { get }
 }
 
-/// A panel whose natural height is not its `fittingSize` — a scrolling list
-/// or a prompt whose text wraps at the panel's width. The floating inspector
-/// fits to this height and lets the panel scroll past its cap.
 @MainActor
 protocol FloatingContentMeasuring: NSView {
     var fittedContentHeight: CGFloat { get }
-    /// A pending decision may cover more of the document than a browsing
-    /// panel; the usual cap keeps the document readable beside a list.
     var prefersFullFloatingHeight: Bool { get }
 }
 
@@ -162,13 +108,7 @@ extension FloatingContentMeasuring {
     var prefersFullFloatingHeight: Bool { false }
 }
 
-// MARK: - Type
 
-/// Panels are chrome, not the document, so their labels use the system face at
-/// system sizes — a 16pt New York body font in a 264pt sidebar reads as a
-/// mistake.  Only genuinely document-derived text (code snippets, tidy
-/// before/after) borrows the theme's faces.  Colour always comes from the
-/// `StyleSheet`.
 enum PanelFont {
     private static var adjustment: CGFloat { Preferences.shared.values.textSizeAdjustment }
     private static func size(_ base: CGFloat) -> CGFloat { max(11, min(22, base + adjustment)) }
@@ -188,19 +128,8 @@ enum PanelFont {
     static var floatingTitle: NSFont { .systemFont(ofSize: size(13), weight: .regular) }
 }
 
-// MARK: - Motion
 
 enum PanelAnimation {
-    /// Every animated transition in this directory goes through here, so there
-    /// is exactly one place Reduce Motion is honoured (§11.4).
-    ///
-    /// The default is `Motion.standard`: this used to carry its own 0.18s,
-    /// which is a fourth duration pretending to be one of the three.  Pass
-    /// `Motion.quick` for pointer feedback that must not be noticed.
-    ///
-    /// `reduceMotion` should come from `styleSheet.reduceMotion`, not from
-    /// `NSWorkspace` — a Reader Profile can force it on and only the style
-    /// sheet knows that (§11.4).
     static func run(
         reduceMotion: Bool,
         duration: TimeInterval = Motion.standard,
@@ -212,7 +141,6 @@ enum PanelAnimation {
     }
 }
 
-// MARK: - Time
 
 enum RelativeTime {
     private static let abbreviatedFormatter: RelativeDateTimeFormatter = {
@@ -235,13 +163,11 @@ enum RelativeTime {
         return f
     }()
 
-    /// "2m", "3h" — for a list where the column is a few characters wide.
     static func short(_ date: Date, now: Date = Date()) -> String {
         if now.timeIntervalSince(date) < 60 { return "now" }
         return abbreviatedFormatter.localizedString(for: date, relativeTo: now)
     }
 
-    /// "3 minutes ago", "yesterday".
     static func long(_ date: Date, now: Date = Date()) -> String {
         namedFormatter.localizedString(for: date, relativeTo: now)
     }
@@ -251,33 +177,17 @@ enum RelativeTime {
     }
 }
 
-// MARK: - Backgrounds
 
-/// Panel background: native vibrancy, or a flat themed fill where Reduce
-/// Transparency or Increase Contrast is on (§11.4). The fill is drawn rather
-/// than set on a layer so a dynamic
-/// `NSColor` re-resolves when the effective appearance changes.
 final class PanelBackdrop: NSView {
     var styleSheet: StyleSheet { didSet { applyStyle() } }
-    /// Optional opaque replacement used when Reduce Transparency is on. It
-    /// keeps an accessibility-safe panel visually distinct from the page.
     var opaqueSurfaceColor: NSColor? { didSet { applyStyle() } }
-    /// When true, draws the theme's `surface` colour instead of the material —
-    /// for panels that must read as a distinct card against the page rather
-    /// than chrome that dissolves into it (§11.4).
     var usesSurfaceFill = false { didSet { applyStyle() } }
-    /// When true, the material blends with the window's own content so the
-    /// document ghosts through the chrome — the glassy read the inspector and
-    /// other docked panels want (§11.4).  When false the material samples the
-    /// desktop instead, which is what a transient popover wants.
     var blendsWithinWindow = false {
         didSet {
             effect.blendingMode = blendsWithinWindow ? .withinWindow : .behindWindow
             applyStyle()
         }
     }
-    /// Darkens or lightens the material so a panel stays
-    /// legible over whatever is behind it.  0 is the raw material.
     var veilAlpha: CGFloat = 0 {
         didSet {
             veilLayer.opacity = Float(min(max(veilAlpha, 0), 1))
@@ -285,14 +195,7 @@ final class PanelBackdrop: NSView {
         }
     }
 
-    /// `NSGlassEffectView` is deliberately not used as a detached background.
-    /// AppKit only guarantees z-order for its `contentView`; using it behind
-    /// arbitrary sibling controls made whole panel rows disappear on macOS 26.
-    /// This view's contract is background-only, so vibrancy is the safe native
-    /// material until panel content is hosted inside glass content views.
     private let effect = NSVisualEffectView()
-    /// Drawn between the material and the content: a themed wash that keeps
-    /// text readable without flattening vibrancy into an opaque slab.
     private let veilLayer = CALayer()
 
     init(
@@ -329,9 +232,6 @@ final class PanelBackdrop: NSView {
         styleSheet.reduceTransparency || styleSheet.increaseContrast
     }
 
-    /// This is topology state, not frame state. Resolving it during layout
-    /// made every row walk to the surface on every resize and changed hidden
-    /// state in the middle of AppKit's layout pass.
     private var isInsideDetachedGlass = false
 
     private func applyStyle() {
@@ -346,17 +246,11 @@ final class PanelBackdrop: NSView {
             effect.frame = bounds
             addSubview(effect, positioned: .below, relativeTo: nil)
         }
-        // The veil only exists to calm vibrancy; over an opaque fill there is
-        // nothing to ghost, so it should only muddy the colour.
         veilLayer.isHidden = hidden
         veilLayer.backgroundColor = styleSheet.background.cgColor
         needsDisplay = true
     }
 
-    /// The floating surface owns the material and its content z-order. A child
-    /// panel backdrop must stand down whenever it is inside that surface;
-    /// keeping this decision here prevents every panel type from growing a
-    /// one-off hosting flag just to avoid a second material.
     private func resolveDetachedGlassVisibility() {
         var ancestor = superview
         var resolved = false
@@ -396,9 +290,6 @@ final class PanelBackdrop: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // The owning FloatingPanelSurface / ChromeGlass is the material.
-        // Painting this nested backdrop as well creates the opaque rectangle
-        // users perceive as a second panel behind Liquid Glass.
         guard !isInsideDetachedGlass, prefersOpaque || usesSurfaceFill else { return }
         (opaqueSurfaceColor ?? (usesSurfaceFill ? styleSheet.surface : styleSheet.background)).setFill()
         dirtyRect.fill()
@@ -410,24 +301,12 @@ final class PanelBackdrop: NSView {
     }
 }
 
-// MARK: - Lists
 
-/// Table view that reports `⏎` on the selected row.  AppKit hands you
-/// double-click for free but not Return, and a panel you can reach with the
-/// keyboard but not act on with it is not keyboard-navigable (§11.4).
 final class PanelTableView: NSTableView {
     var onActivate: (() -> Void)?
-    /// Gives the owner the original event before key normalization or the
-    /// responder chain can turn a panel command into an app command.
     var onKeyEvent: ((NSEvent) -> Bool)?
-    /// Lets a panel claim a row press before NSTableView starts selection
-    /// tracking. This is used by inline action rows whose child labels would
-    /// otherwise swallow the click.
     var onRowMouseDown: ((Int) -> Bool)?
-    /// Handed the normalised key name; return true to swallow the event.
     var onKeyDown: ((String) -> Bool)?
-    /// Handed the clicked row (or -1 for the background); return the menu to
-    /// show, or nil to fall back to the view's own.
     var onMenu: ((Int) -> NSMenu?)?
 
     override func keyDown(with event: NSEvent) {
@@ -475,10 +354,6 @@ enum PanelList {
         return scroll
     }
 
-    /// The one row-background every panel list uses.  `PanelSelectionRowView`
-    /// exists precisely so a list does not look like a system table dropped on
-    /// a themed panel; supplying it from here is what makes that true of every
-    /// panel rather than one of them (§11.4).
     static func selectionRow(
         in tableView: NSTableView,
         owner: Any?,
@@ -500,10 +375,6 @@ enum PanelList {
         table.headerView = nil
         table.backgroundColor = .clear
         table.style = .plain
-        // Group rows are the panel's own `PanelGroupRowView` captions, not
-        // the system's: a floated group row draws a material slab and a
-        // separator hairline that read as artefacts on the themed glass, and
-        // these lists are short enough that a sticky header never earns it.
         table.floatsGroupRows = false
         table.gridStyleMask = []
         table.intercellSpacing = NSSize(width: 0, height: 0)
@@ -519,12 +390,6 @@ enum PanelList {
 
 }
 
-/// Group header used by the task panel, the sibling sidebar, the tidy sheet and
-/// the search results panel — the four places where rows belong to a parent.
-///
-/// A container rather than a bare `NSTextField`: a table sets its cell views'
-/// frames directly, so a cell view must keep its autoresizing translation on
-/// and inset its own contents.
 final class PanelGroupRowView: NSView {
     private let label = NSTextField(labelWithString: "")
     private var leading: NSLayoutConstraint!
@@ -559,10 +424,7 @@ final class PanelGroupRowView: NSView {
     }
 }
 
-// MARK: - Buttons
 
-/// Closure-backed button target.  Panels wire up a lot of one-line buttons and
-/// a selector per button would be noise; the panel keeps these alive.
 final class ButtonAction: NSObject {
     private let handler: () -> Void
 
@@ -572,9 +434,6 @@ final class ButtonAction: NSObject {
 }
 
 enum PanelButton {
-    /// One size and weight for every chrome glyph.  Unconfigured symbols draw
-    /// at text weight and go wispy on the themed surfaces; a medium 13pt glyph
-    /// holds its own next to the medium-weight labels it sits beside.
     private static let symbolConfiguration = NSImage.SymbolConfiguration(
         pointSize: 13,
         weight: .medium
@@ -626,8 +485,6 @@ enum PanelButton {
         (button as? PanelSymbolButton)?.immediatePressHandler = handler
     }
 
-    /// On/off pill for the find bar's regex, case, whole-word and in-selection
-    /// switches.
     static func toggle(_ title: String, label: String, action: ButtonAction) -> NSButton {
         let button = NSButton(title: title, target: action, action: #selector(ButtonAction.fire(_:)))
         button.setButtonType(.pushOnPushOff)
@@ -643,19 +500,7 @@ enum PanelButton {
     }
 }
 
-/// Keep the glyph visually small while giving keyboard and pointer users a
-/// comfortable target. Callers with an explicit compact layout can still
-/// constrain the button; normal panel chrome uses this intrinsic size.
-///
-/// Borderless glyphs on a themed surface get no feedback from AppKit — no
-/// bezel, no rollover — so the button answers the pointer itself: a wash in
-/// its own tint colour, deepening on the press.  Tint-derived rather than a
-/// fixed grey, so an accented button glows in its accent and a faint one
-/// stays quiet (§11.4: hover states need clear feedback).
 private final class PanelSymbolButton: NSButton {
-    /// Set by owners that carry a theme, for the same reason every other
-    /// animated control here takes one: only the style sheet knows that a
-    /// Reader Profile has forced Reduce Motion on (§11.4).
     var styleSheet: StyleSheet = .current
     var firesOnMouseDown = false
     var immediatePressHandler: (() -> Void)?
@@ -670,20 +515,9 @@ private final class PanelSymbolButton: NSButton {
     private var isHovered = false
     private var hoverTracking: NSTrackingArea?
 
-    /// The wash is pointer feedback, and the motion system reserves springs
-    /// for exactly that: it used to flip between two opacities on the frame
-    /// the pointer crossed the edge, which on a row of adjacent glyphs reads
-    /// as a strobe rather than as the pointer being followed.
-    ///
-    /// A spring also earns its keep on the *reversal*.  Sweeping the pointer
-    /// back and forth across two neighbouring buttons interrupts each wash
-    /// mid-rise; velocity is state here, so each one turns around from the
-    /// speed it had instead of restarting from a standstill.
     private var wash = Motion.SpringScalar(value: 0, perceptualDuration: Motion.hover)
     private var washDriver: Motion.SpringDriver?
 
-    /// A disabled button (a walk chevron with nothing to walk) washes to
-    /// nothing — hovering a no-op must not promise an action.
     private var washTarget: CGFloat {
         guard isHovered, isEnabled else { return 0 }
         let boost = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -748,18 +582,12 @@ private final class PanelSymbolButton: NSButton {
         layer?.add(animation, forKey: "panel-button-press")
     }
 
-    /// Press and enablement are the cell's state, not this view's, and the
-    /// cell can change them without any setter here being called.  Rather than
-    /// guess which mutations are observable, notice on the way to the screen
-    /// that the wash is aimed at the wrong place: a redraw is exactly what
-    /// those changes do cause, and this is the last moment before one.
     override func viewWillDraw() {
         super.viewWillDraw()
         if wash.target != washTarget { retargetWash() }
     }
 
     private func retargetWash() {
-        // No theme motion, or nowhere for a display link to tick: arrive.
         guard !styleSheet.reduceMotion, let window,
               window.isVisible, window.screen != nil else {
             washDriver?.park()
@@ -779,10 +607,6 @@ private final class PanelSymbolButton: NSButton {
         let driver = Motion.SpringDriver(
             view: self,
             advance: { [weak self] dt in self?.wash.advance(dt: dt) ?? false },
-            // The wash is drawn, not layered, so the frame's state reaches the
-            // screen as an invalidation. A 28pt square for a tenth of a second
-            // is cheaper than the layer juggling needed to keep a sublayer
-            // underneath the glyph.
             apply: { [weak self] in self?.needsDisplay = true }
         )
         washDriver = driver
@@ -810,14 +634,7 @@ private final class PanelSymbolButton: NSButton {
     }
 }
 
-// MARK: - Non-modal bars (§8.1)
 
-/// The shape both §8.1 bars take: a message, a few actions, and a dismiss.
-///
-/// **Never a sheet, never a dialog.**  A file changing on disk while you read
-/// is not an error and must not steal the keyboard or block the document — the
-/// bar has to be ignorable, so it takes no first responder, has no default
-/// button that swallows `⏎`, and disappears the moment it is dismissed.
 class MessageBarView: NSView {
     var styleSheet: StyleSheet { didSet { applyStyle() } }
 
@@ -829,16 +646,12 @@ class MessageBarView: NSView {
         }
     }
 
-    /// Width that actually fits this bar's message and its actions.  A bar
-    /// pinned by a constant width truncates the one sentence it exists to say.
     var fittedWidth: CGFloat {
         let labelWidth = ceil(label.attributedStringValue.size().width)
         let actionsWidth = ceil(actionStack.fittingSize.width)
         return PanelMetrics.inset + stripeWidth + labelWidth + 12 + actionsWidth + 8 + 28 + PanelMetrics.inset
     }
 
-    /// The bar's one strong colour, drawn as a leading stripe so the two bars
-    /// are distinguishable at a glance without either shouting.
     var stripeColor: NSColor { didSet { needsDisplay = true } }
 
     var onDismiss: (() -> Void)?
@@ -901,8 +714,6 @@ class MessageBarView: NSView {
         NSSize(width: NSView.noIntrinsicMetric, height: PanelMetrics.barHeight)
     }
 
-    /// Bars sit above the document, so they must not become first responder on
-    /// a click that was meant for the text underneath.
     override var acceptsFirstResponder: Bool { false }
 
     @discardableResult
@@ -939,9 +750,6 @@ class MessageBarView: NSView {
         invalidateIntrinsicContentSize()
     }
 
-    /// Adjusts the gap after one action so the stack reads as groups — a walk
-    /// pair, then the finishing actions — rather than one undifferentiated run
-    /// of evenly spaced glyphs.
     func setActionSpacing(_ spacing: CGFloat, after button: NSButton) {
         actionStack.setCustomSpacing(spacing, after: button)
         invalidateIntrinsicContentSize()
@@ -953,8 +761,6 @@ class MessageBarView: NSView {
         statusLabel.layer?.backgroundColor = styleSheet.text
             .withAlphaComponent(styleSheet.increaseContrast ? 0.11 : 0.06)
             .cgColor
-        // Dismiss is the weakest action on the bar; untinted it drew at full
-        // strength and was the brightest pixel on the strip.
         closeButton?.contentTintColor = styleSheet.textFaint
         needsDisplay = true
     }
@@ -968,9 +774,6 @@ class MessageBarView: NSView {
         stripeColor.setFill()
         NSRect(x: 0, y: 0, width: stripeWidth, height: bounds.height).fill()
 
-        // A hairline rather than a border: the bar is part of the document
-        // surface, not a card floating over it (§11.3).  It sits above the
-        // document, so the rule goes on the bottom edge.
         styleSheet.rule.setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: PanelMetrics.hairline).fill()
     }
@@ -981,13 +784,7 @@ class MessageBarView: NSView {
     }
 }
 
-// MARK: - Themed segmented control
 
-/// A quiet, animated two-or-more-way filter.  The default `NSSegmentedControl`
-/// ships a clunky two-piece border that reads as a template control against the
-/// panel's themed backdrop; this one draws its own track with a sliding thumb
-/// so selection feels sprung rather than swapped, and scrubbing across the
-/// control picks up neighbours as the pointer moves (§11.4).
 @MainActor
 final class PanelSegmentedControl: NSView {
     private let items: [String]
@@ -1000,8 +797,6 @@ final class PanelSegmentedControl: NSView {
     private static let labelPadding: CGFloat = 20
     private static var labelFont: NSFont { PanelFont.system(11.5, weight: .semibold) }
 
-    /// The track's radius follows its height, so the same control reads as one
-    /// shape whether a header gives it 22pt or 26pt.
     private static func trackRadius(forHeight height: CGFloat) -> CGFloat {
         max(5, min(8, PanelMetrics.capsuleRadius(forHeight: height) - 5))
     }
@@ -1014,20 +809,13 @@ final class PanelSegmentedControl: NSView {
     private var hoveredIndex: Int?
     private var isScrubbing = false
     private var thumbIdleColor: NSColor = .clear
-    /// Segments a caller has switched off — a section with nothing in it is
-    /// still listed, so the set of sections does not change shape under you.
     private var disabledIndices: Set<Int> = []
-    /// Natural width per segment, measured from the label rather than assumed,
-    /// so a seven-item control does not truncate every tab to fit a constant.
     private let naturalWidths: [CGFloat]
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: naturalWidths.reduce(0, +), height: Self.controlHeight)
     }
 
-    /// Segment widths for the current bounds: natural widths, scaled together
-    /// when the control is stretched or squeezed so the thumb, the labels, and
-    /// hit-testing all agree.
     private var laidOutWidths: [CGFloat] {
         let natural = naturalWidths.reduce(0, +)
         guard natural > 0, bounds.width > 0 else { return naturalWidths }
@@ -1091,7 +879,6 @@ final class PanelSegmentedControl: NSView {
         applySelectionColors()
     }
 
-    // MARK: - Layout & drawing
 
     override func layout() {
         super.layout()
@@ -1102,10 +889,6 @@ final class PanelSegmentedControl: NSView {
         backgroundLayer.cornerRadius = Self.trackRadius(forHeight: bounds.height)
         thumbLayer.frame = thumbFrame()
         thumbLayer.cornerRadius = Self.trackRadius(forHeight: bounds.height) - 2
-        // A `CATextLayer` draws its first line from the *top* of its bounds, so
-        // a layer sized to the control sits the label high inside the track —
-        // which is what made every filter in the app look a point or two off
-        // its thumb.  Give the layer exactly one line and centre that.
         let lineHeight = ceil(Self.labelFont.ascender - Self.labelFont.descender)
         var x: CGFloat = 0
         for (index, textLayer) in textLayers.enumerated() {
@@ -1182,10 +965,6 @@ final class PanelSegmentedControl: NSView {
         needsDisplay = true
     }
 
-    /// The thumb recesses while the pointer holds it — the one physical read in
-    /// the control — and springs back past full size on release, so switching
-    /// segments lands rather than just sliding.  Scrubbing keeps it held down
-    /// while the thumb travels under the pointer.
     private func setThumbPressed(_ pressed: Bool) {
         let contrast = styleSheet.increaseContrast
         let pressedColor = styleSheet.text.panelAlpha(
@@ -1240,7 +1019,6 @@ final class PanelSegmentedControl: NSView {
         }
     }
 
-    // MARK: - Interaction
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1319,11 +1097,7 @@ final class PanelSegmentedControl: NSView {
 
     override func accessibilityPerformDecrement() -> Bool { step(-1) }
 
-    // MARK: - Keyboard
 
-    /// A filter you can see but not reach with the keyboard is not a control —
-    /// but a filter that wears a focus ring the moment it is clicked is not one
-    /// either, so the ring follows Full Keyboard Access like AppKit's own.
     override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() {
@@ -1357,12 +1131,7 @@ final class PanelSegmentedControl: NSView {
     }
 }
 
-// MARK: - Progress bar
 
-/// A thin, animated completion bar used by the task panel header.  Two quiet
-/// shapes — a faint track and an accent fill — make completed-fraction readable
-/// at a glance without a ring or a number, and the fill glides rather than
-/// jumps when the count changes (§8.5).
 @MainActor
 final class PanelProgressBar: NSView {
     var styleSheet: StyleSheet { didSet { applyStyle() } }
@@ -1405,15 +1174,9 @@ final class PanelProgressBar: NSView {
     }
 
     private func placeFill(animated: Bool) {
-        // A fill narrower than its own corner radius draws as a smear, so the
-        // bar keeps a minimum stub as soon as anything is done and shows
-        // nothing at all at zero.  The stub is a full round cap, not a square
-        // sliver, which is why it is the bar's height rather than half of it.
         let width = bounds.width * fraction
         let minimum = fraction > 0 ? bounds.height : 0
         let target = NSRect(x: 0, y: 0, width: max(minimum, width), height: bounds.height)
-        // A 0-wide layer with a capsule corner radius still rasterises its two
-        // semicircles as an hourglass sliver — nothing done must draw nothing.
         fillLayer.isHidden = target.width == 0
         guard animated, !styleSheet.reduceMotion, window != nil else {
             CATransaction.begin()
@@ -1422,7 +1185,6 @@ final class PanelProgressBar: NSView {
             CATransaction.commit()
             return
         }
-        // Implicit animation of bounds/position gives a single smooth glide.
         CATransaction.begin()
         CATransaction.setAnimationDuration(Motion.deliberate)
         CATransaction.setAnimationTimingFunction(Motion.timing(.structural))
@@ -1432,9 +1194,6 @@ final class PanelProgressBar: NSView {
 
     private func applyStyle() {
         let contrast = styleSheet.increaseContrast
-        // The unfinished part of a plan is information too.  At 0.08 the track
-        // vanished, so the bar read as a line that stopped in mid-air rather
-        // than as a fraction of a whole.
         trackLayer.backgroundColor = styleSheet.text
             .panelAlpha(0.13, increaseContrast: contrast).cgColor
         fillLayer.backgroundColor = styleSheet.accent.cgColor
@@ -1447,49 +1206,24 @@ final class PanelProgressBar: NSView {
     }
 }
 
-// MARK: - Checkbox
 
-/// The one checkbox in the app.
-///
-/// It is drawn, not templated, and it is drawn from the *document's* geometry:
-/// `ListOrnamentFragment` paints the same task inside the page, so every
-/// measurement here is that box's measurement expressed as a fraction of the
-/// side.  A panel checkbox is therefore the document checkbox at a smaller
-/// size, never a second checkbox that happens to look similar (§8.5).
-///
-/// A stock `.switch` button cannot pop its fill or stroke its check, and that
-/// half-second is the whole reason ticking a task feels like completing one.
-/// `.mixed` draws a dash, for a group that is partly done.
 @MainActor
 final class PanelCheckbox: NSView {
     enum CheckState: Equatable { case off, on, mixed }
 
-    /// The document's 20pt box, as ratios.  Changing the size changes nothing
-    /// about the drawing except its scale, which is what keeps the two
-    /// checkboxes one control.
     enum Geometry {
-        /// Panel type is 12.5pt against the document's 16pt, so the panel box
-        /// is the document box at the same optical weight, not the same points.
         static let panelSide: CGFloat = 16
-        /// The pointer target around the drawn box.  A 16pt square is a
-        /// precision task at the end of a mouse; the document gives the same
-        /// control 28pt and the panel row is only 30pt tall, so the box claims
-        /// the air either side of itself instead of growing.
         static let hitInset: CGFloat = 6
 
         static let cornerRatio = RenderMetrics.taskBoxCornerRatio
         static let openStrokeRatio = RenderMetrics.taskBoxStrokeRatio
         static let checkStrokeRatio = RenderMetrics.taskTickStrokeRatio
 
-        /// The document's tick, scaled — see `RenderMetrics.taskTick`.
         static let tick = RenderMetrics.taskTick
-        /// The dash for `.mixed`, on the same unit grid.
         static let dashInset: CGFloat = 0.28
     }
 
     var onToggle: (() -> Void)?
-    /// Lets the owning row compress with the checkbox so the press reads as
-    /// one physical surface rather than a stamp on top of a still row.
     var onPressChange: ((Bool) -> Void)?
 
     private var styleSheet: StyleSheet = .current
@@ -1524,41 +1258,22 @@ final class PanelCheckbox: NSView {
         setAccessibilityValue("Unchecked")
     }
 
-    // MARK: - Pointer target
 
-    /// The rect the pointer may press, which is larger than the box it draws.
     var hitBounds: NSRect {
         bounds.insetBy(dx: -Geometry.hitInset, dy: -Geometry.hitInset)
     }
 
-    /// A view whose frame is the drawn box can still claim the slack around it:
-    /// the superview hands every subview the point and lets each decide.  The
-    /// gap to the label is wider than the inset, so nothing is stolen from it.
-    /// `hitTest` reports the point in the *superview's* space (AppKit feeds
-    /// the chain unconverted), and the box sits at an inset inside the row —
-    /// testing it against `hitBounds` without the conversion would leave the
-    /// actual drawn box unclickable and hand the whole row to selection.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let superview else { return nil }
         return hitBounds.contains(convert(point, from: superview)) ? self : nil
     }
 
-    // MARK: - Keyboard
 
-    /// Tab reaches the checkbox and Space ticks it.  Without this the row's
-    /// "one toggle path for pointer, keyboard, and VoiceOver" was two paths.
-    ///
-    /// Gated on Full Keyboard Access for the same reason every AppKit control
-    /// is: a view that accepts first responder becomes it on the click that
-    /// presses it, and then wears a focus ring nobody asked for.  Ticking a
-    /// task must not look like focusing a text field (§11.4).
     override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: -2.5, dy: -2.5) }
 
     override func drawFocusRingMask() {
-        // The ring traces the box's own shape one step out, so focus reads as
-        // "this checkbox" rather than as a rectangle near it.
         let rect = bounds.insetBy(dx: -2.5, dy: -2.5)
         let radius = side * cornerRatio + 2.5
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
@@ -1604,8 +1319,6 @@ final class PanelCheckbox: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let side = min(bounds.width, bounds.height)
-        // Half the open stroke, so a 1.4pt border sits fully inside the box
-        // instead of straddling its edge and reading a hair too large.
         let inset = side * Geometry.openStrokeRatio / 2
         let rect = bounds.insetBy(dx: inset, dy: inset)
         let radius = side * cornerRatio
@@ -1642,8 +1355,6 @@ final class PanelCheckbox: NSView {
         return path.cgPath
     }
 
-    /// The renderer's tick, scaled.  Layer geometry is y-up, and the unit
-    /// points are already measured from the bottom, so no flip is needed here.
     private static func tickPath(side: CGFloat) -> CGPath {
         let path = NSBezierPath()
         for (index, point) in Geometry.tick.enumerated() {
@@ -1653,11 +1364,7 @@ final class PanelCheckbox: NSView {
         return path.cgPath
     }
 
-    // MARK: - Visual state
 
-    /// The box's outline: the document ornament's own ring colour at rest, warmed
-    /// toward the accent while the pointer is on an open box so the row answers
-    /// the hover somewhere other than its lift.
     private var ringColor: NSColor {
         guard !(isHovering && !isFilled) else {
             let contrast = styleSheet.increaseContrast
@@ -1668,22 +1375,10 @@ final class PanelCheckbox: NSView {
 
     private func applyVisual(animated: Bool) {
         let side = min(bounds.width, bounds.height)
-        // §8.5: this is the document's checkbox at panel scale, so its paint
-        // comes from the same place its geometry does.  It used to draw a solid
-        // accent slab with a knocked-out tick; when the document's ornament was
-        // restyled to a tinted field, a ring and an accent tick, the two states
-        // of one control stopped looking like each other.
         let targetBorder = ringColor
-        // Hover on an open box warms the border and lays down the faintest
-        // wash.  A filled box carries its own field, so hover shows there as the
-        // lift both states share (see `updateTransform`).
         let targetFillAlpha: Float = isFilled ? 1 : (isHovering ? 0.09 : 0)
         let checkEnd: CGFloat = state == .on ? 1 : 0
 
-        // Set outside a transaction, each of these would collect Core
-        // Animation's default quarter-second implicit fade — a duration the
-        // motion system does not have.  The tick's colours never animate; only
-        // its stroke and the fill beneath it do, explicitly, below.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dashLayer.strokeColor = styleSheet.taskTickColor.cgColor
@@ -1706,8 +1401,6 @@ final class PanelCheckbox: NSView {
             return
         }
 
-        // The dash follows the fill it sits on rather than appearing on top of
-        // a box that is still growing.
         let dashFade = CABasicAnimation(keyPath: "opacity")
         dashFade.fromValue = dashLayer.presentation()?.opacity ?? dashLayer.opacity
         dashFade.toValue = state == .mixed ? 1 : 0
@@ -1726,10 +1419,6 @@ final class PanelCheckbox: NSView {
         borderLayer.add(border, forKey: "border")
 
         if isFilled {
-            // The fill lands with one short overshoot and the tick draws over
-            // it, so the whole confirmation is over inside `standard` — long
-            // enough to see, short enough that ticking six tasks in a row does
-            // not queue up six animations.
             let pop = Motion.pop(
                 from: 0.7,
                 overshoot: 1.07,
@@ -1759,7 +1448,6 @@ final class PanelCheckbox: NSView {
             checkLayer.strokeEnd = checkEnd
             checkLayer.opacity = Float(checkEnd)
         } else {
-            // The tick withdraws the way it arrived, then the fill lets go.
             let retract = CABasicAnimation(keyPath: "strokeEnd")
             retract.fromValue = checkLayer.presentation()?.strokeEnd ?? 1
             retract.toValue = 0
@@ -1780,7 +1468,6 @@ final class PanelCheckbox: NSView {
         }
     }
 
-    // MARK: - Interaction
 
     override func mouseDown(with event: NSEvent) {
         isPressed = true
@@ -1806,8 +1493,6 @@ final class PanelCheckbox: NSView {
         }
     }
 
-    /// One toggle path for pointer, keyboard, and VoiceOver so the feedback —
-    /// haptic, ripple, and the drawn check — is identical however it was fired.
     func performToggle() {
         state = state == .on ? .off : .on
         applyVisual(animated: true)
@@ -1819,9 +1504,6 @@ final class PanelCheckbox: NSView {
         onToggle?()
     }
 
-    /// A soft ring that expands from the box and fades, so a completed task is
-    /// answered in place — the same pulse the document renderer draws around a
-    /// checkbox the moment it is ticked (§7.1).
     private func pulseRipple() {
         guard window != nil, !styleSheet.reduceMotion else {
             rippleLayer.opacity = 0
@@ -1847,10 +1529,6 @@ final class PanelCheckbox: NSView {
         rippleLayer.opacity = 0
     }
 
-    /// Hover lifts the box, a press pushes it back past its resting size.  The
-    /// press is shallow — the box is 16pt, so anything deeper reads as the
-    /// checkbox jumping rather than yielding — and both live on one transform
-    /// so a press during hover cannot fight the lift.
     private func updateTransform(animated: Bool) {
         let scale: CGFloat = isPressed ? 0.9 : (isHovering ? 1.06 : 1)
         let target = CATransform3DMakeScale(scale, scale, 1)
@@ -1873,8 +1551,6 @@ final class PanelCheckbox: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        // Hover must light the box over the whole area that presses it, or the
-        // pointer sits on a live target that looks dead.
         addTrackingArea(NSTrackingArea(
             rect: hitBounds,
             options: [.activeInKeyWindow, .mouseEnteredAndExited],
@@ -1907,25 +1583,15 @@ final class PanelCheckbox: NSView {
     }
 }
 
-// MARK: - Row selection
 
-/// Row selection drawn in the panel's own language instead of the system
-/// accent.  AppKit's default highlight is cobalt; against a warm themed panel
-/// it reads as "the system made this", which is exactly what the panels refuse
-/// to feel.  A short, rounded, faint fill replaces it (§11.4).
 final class PanelSelectionRowView: NSTableRowView {
     var styleSheet: StyleSheet = .current {
         didSet { needsDisplay = true }
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
-        // Transparent: the panel backdrop shows through the table.
     }
 
-    /// Near full strength, because the token is already a *selection* colour —
-    /// the same warm sand the document selects text with.  At the 0.18 this
-    /// used to draw, the selected row differed from its neighbours by three
-    /// levels per channel: a selection nobody could see.
     override func drawSelection(in dirtyRect: NSRect) {
         let contrast = styleSheet.increaseContrast
         styleSheet.selection.panelAlpha(contrast ? 1 : 0.85, increaseContrast: false).setFill()
@@ -1937,12 +1603,7 @@ final class PanelSelectionRowView: NSTableRowView {
     }
 }
 
-// MARK: - Empty state
 
-/// A two-line empty state with a tinted symbol disc, used wherever a panel has
-/// nothing to list.  An empty list is a *state* of the document — "every image
-/// resolves", "no headings yet" — and saying so is the difference between a
-/// finished panel and a blank rectangle (§11.4).
 @MainActor
 final class PanelEmptyStateView: NSView {
     private let discLayer = CALayer()
@@ -1976,9 +1637,6 @@ final class PanelEmptyStateView: NSView {
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtitleLabel)
 
-        // A long title (an echoed query, say) truncates instead of spilling
-        // past the panel's edge: centre a hugged label that is *allowed* to be
-        // narrower than its text, and AppKit's truncation does the rest.
         titleLabel.maximumNumberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -2015,9 +1673,6 @@ final class PanelEmptyStateView: NSView {
 
     func configure(symbol: String, title: String, subtitle: String, styleSheet: StyleSheet) {
         let contrast = styleSheet.increaseContrast
-        // A neutral well, not an accent wash: an empty state is the *absence*
-        // of content, and the theme's loudest colour made it read as an alert
-        // — and as a muddy smudge where the glass behind it is dark.
         discLayer.backgroundColor = styleSheet.textFaint
             .panelAlpha(0.12, increaseContrast: contrast).cgColor
         discLayer.opacity = 1
@@ -2036,10 +1691,6 @@ final class PanelEmptyStateView: NSView {
         setAccessibilityLabel(subtitle.isEmpty ? title : "\(title): \(subtitle)")
     }
 
-    /// Centre the state over `list` and hide it.  Every panel installs it the
-    /// same way, so "nothing to show" lands in the same place in each one.
-    /// `verticalBias` < 1 lifts the state toward the optical centre — under a
-    /// heavy header the geometric centre reads as low.
     func install(in panel: NSView, over list: NSView, verticalBias: CGFloat = 1.0) {
         translatesAutoresizingMaskIntoConstraints = false
         isHidden = true
@@ -2062,15 +1713,8 @@ final class PanelEmptyStateView: NSView {
     }
 }
 
-// MARK: - Source positions
 
-/// Turns a UTF-16 source offset into a line number.
-///
-/// "Source range 1234–1250" is a fact about a byte buffer; a reader locates a
-/// finding by line.  Built once per reload and reused for every row, so a long
-/// list does not rescan the document per row.
 struct SourceLineIndex {
-    /// Offset of the first character of each line, line 1 first.
     private let starts: [Int]
 
     init(text: String) {
@@ -2084,7 +1728,6 @@ struct SourceLineIndex {
         self.starts = starts
     }
 
-    /// 1-based line containing `offset`.
     func line(at offset: Int) -> Int {
         guard offset > 0 else { return 1 }
         var low = 0
@@ -2096,7 +1739,6 @@ struct SourceLineIndex {
         return low + 1
     }
 
-    /// "Line 42" or "Lines 42–44" — what a reader can act on.
     func caption(for range: NSRange) -> String {
         let first = line(at: range.location)
         let last = line(at: max(range.location, range.upperBound - 1))
@@ -2104,31 +1746,21 @@ struct SourceLineIndex {
     }
 }
 
-// MARK: - Names
 
 extension Command {
-    /// A command title reads as an invocation — "Find in Sibling Files…".  A
-    /// panel header names the surface that opened, so it drops the ellipsis and
-    /// otherwise stays byte-identical to the menu item that summoned it (§7.2).
     var panelTitle: String {
         title.hasSuffix("…") ? String(title.dropLast()) : title
     }
 }
 
-// MARK: - Small helpers
 
 extension Array {
-    /// Bounds-checked subscript.  Panels index into parallel arrays a lot and a
-    /// crash is a worse answer than "no such segment".
     func element(at index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
     }
 }
 
 extension NSView {
-    /// The inspector this panel was installed into, if it is in one.  Lets a
-    /// panel's own Done button perform the same close as the host header's
-    /// xmark without the panel having to know its controller.
     var enclosingInspectorHost: InspectorHostView? {
         var candidate = superview
         while let view = candidate {
@@ -2138,18 +1770,12 @@ extension NSView {
         return nil
     }
 
-    /// Installs a panel's backdrop as its bottom-most subview, sized to follow
-    /// the panel.  Autoresizing rather than constraints: the backdrop predates
-    /// every other subview and must never participate in their layout pass.
     func installBackdrop(_ backdrop: PanelBackdrop) {
         backdrop.autoresizingMask = [.width, .height]
         backdrop.frame = bounds
         addSubview(backdrop)
     }
 
-    /// Swaps `area` for a fresh one covering the current bounds.  `bounds` moves
-    /// on every resize and a stale area keeps reporting the old rect, so every
-    /// hovering view rebuilds one the same way — once, here.
     func refreshTrackingArea(
         _ area: inout NSTrackingArea?,
         options: NSTrackingArea.Options

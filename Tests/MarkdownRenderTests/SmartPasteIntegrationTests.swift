@@ -225,8 +225,6 @@ struct SmartPasteIntegrationTests {
         <script>window.evil = true</script></div><!--EndFragment--></body></html>
         """
         pasteboard.setString(html, forType: .html)
-        // Safari advertises several rich aliases and a flattened public.text
-        // fallback. Explicit Markdown conversion consumes public.html.
         pasteboard.setString("Heading Intro bold and link. first nested code second Name Count Ada 1", forType: .string)
         pasteboard.setData(Data([0x00, 0x01]), forType: .rtf)
         pasteboard.setData(Data([0x02, 0x03]), forType: .appleWebArchive)
@@ -310,8 +308,6 @@ struct SmartPasteIntegrationTests {
         let bold = (source as NSString).range(of: "bold")
         let displayedBold = view.currentDisplayMap.textKitRange(forSource: bold)
 
-        // Use NSTextView's public selection path, as a mouse drag does. This
-        // catches source/display mapping bugs that `performSourceEdit` cannot.
         view.setSelectedRange(displayedBold)
         #expect(view.sourceSelectedRange == bold)
         view.deleteBackward(nil)

@@ -87,8 +87,6 @@ public enum SafeHTMLParser {
         parse(text as NSString, range: range)
     }
 
-    // The Markdown parser already holds NSString source. Avoid bridging and
-    // allocating a paragraph substring merely to rule out HTML on every edit.
     static func parse(_ source: NSString, range: NSRange? = nil) -> SafeHTMLDocument? {
         let bounds = range ?? NSRange(location: 0, length: source.length)
         guard bounds.location >= 0, bounds.length > 0, bounds.upperBound <= source.length else { return nil }
@@ -135,18 +133,11 @@ public enum SafeHTMLParser {
             }
             if cursor < bounds.upperBound, !source.substring(with: NSRange(location: cursor, length: bounds.upperBound - cursor))
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-                // Text is fine; only a non-tag `<` is malformed.
                 if source.substring(with: NSRange(location: cursor, length: bounds.upperBound - cursor)).contains("<") {
                     rejected = true
                 }
             }
             if !stack.isEmpty {
-                // swift-markdown may split a README-style details element at
-                // blank Markdown lines: the opening block ends with a
-                // complete `<details>` tree but its closing tag is emitted in
-                // a later HTML block. Keep that known, inert container
-                // source-addressed across the boundary. Any other open stack
-                // remains malformed and therefore literal.
                 if stack.count == 1, stack[0].name == "details",
                    hasClosingDetails(after: bounds.upperBound) {
                     let open = stack.removeLast()
@@ -228,10 +219,6 @@ public enum SafeHTMLParser {
 
         private mutating func close(_ tag: Tag) {
             guard let open = stack.popLast(), open.name == tag.name else {
-                // The matching opening tag can live in the preceding
-                // HTMLBlock when Markdown contains a blank line inside
-                // `<details>`. This fragment is safe only for that inert
-                // container; unknown/unbalanced tags stay literal.
                 if stack.isEmpty, tag.name == "details",
                    hasOpeningDetails(before: bounds.location) {
                     annotations.append(SafeHTMLAnnotation(
@@ -268,16 +255,6 @@ public enum SafeHTMLParser {
             return nil
         }
 
-        /// True when the genuine closing fragment appears after `location`.
-        ///
-        /// swift-markdown splits a README-style `<details>` element at blank
-        /// lines, so the partner tag lives in a *later HTML block*. A bare
-        /// substring search over the whole source would let any mention of
-        /// the text satisfy that check — `` `<details>` `` inside a code span,
-        /// or prose naming the element — and hide a stray literal
-        /// `</details>` that was never part of a real element. Genuine
-        /// partners are written as their own HTML block, so require that
-        /// shape: at most three spaces of indent on the line, then the tag.
         private func hasClosingDetails(after location: Int) -> Bool {
             guard location < source.length else { return false }
             var search = NSRange(location: location, length: source.length - location)
@@ -299,10 +276,6 @@ public enum SafeHTMLParser {
             return false
         }
 
-        /// True when a real `<details …>` opening tag appears before
-        /// `location`, written as an HTML block. See `hasClosingDetails` for
-        /// why the search is anchored to the block shape rather than run over
-        /// raw source.
         private func hasOpeningDetails(before location: Int) -> Bool {
             guard location > 0 else { return false }
             var search = NSRange(location: 0, length: location)
@@ -313,7 +286,6 @@ public enum SafeHTMLParser {
                     range: search
                 )
                 guard match.location != NSNotFound else { return false }
-                // The partner must live entirely before this block.
                 guard match.upperBound < location else {
                     search.length = match.location
                     continue
@@ -329,11 +301,6 @@ public enum SafeHTMLParser {
             return false
         }
 
-        /// Whether `location` starts an HTML block line: beginning of source
-        /// or right after a newline, with no more than three leading spaces
-        /// (CommonMark's HTML-block indentation allowance). Tabs fail
-        /// deliberately: real emitters indent blocks with spaces, while code
-        /// fences routinely indent deeper than three.
         private func isHTMLBlockLineStart(_ location: Int) -> Bool {
             var index = location
             var spaces = 0
@@ -360,10 +327,6 @@ public enum SafeHTMLParser {
 
     private static let allowedNames: Set<String> = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "a", "img", "br", "details", "summary", "table", "thead", "tbody", "tr", "th", "td"]
 
-    /// Presentational attributes README HTML commonly carries.  A native
-    /// reader has no use for them, so they are dropped instead of rejecting
-    /// the whole block.  Anything else unknown, and every `on…` handler, still
-    /// rejects it.
     private static let ignoredAttributes: Set<String> = [
         "width", "height", "align", "valign", "border", "hspace", "vspace",
         "class", "id", "style", "dir", "lang", "target", "rel",
@@ -400,8 +363,6 @@ public enum SafeHTMLParser {
                 value = String(raw[valueStart..<index])
                 index = raw.index(after: index)
             } else {
-                // HTML allows unquoted values (`width=128`); they end at
-                // whitespace and may not contain quotes, `=`, `<`, `>` or `` ` ``.
                 let valueStart = index
                 while index < raw.endIndex, !raw[index].isWhitespace { index = raw.index(after: index) }
                 value = String(raw[valueStart..<index])
@@ -463,8 +424,6 @@ public enum SafeHTMLParser {
         }
     }
 
-    /// `https:` only: plain `http:` images would be blocked by App Transport
-    /// Security anyway, and a cleartext fetch leaks the URL on the wire.
     private static func remoteImageSource(_ source: String) -> Bool {
         let value = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.lowercased().hasPrefix("https://"),

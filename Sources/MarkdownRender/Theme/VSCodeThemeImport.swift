@@ -1,18 +1,9 @@
 import AppKit
 import Foundation
 
-/// VS Code / Shiki theme import (§11.2).
-///
-/// Worth the effort for one specific reason: `beautiful-mermaid-swift` speaks
-/// Shiki, so importing a VS Code theme is what makes code blocks and mermaid
-/// diagrams share a single palette — the consistency §11.2 calls out as rare
-/// and immediately noticeable.
 enum VSCodeThemeImporter {
 
     static func theme(from data: Data, fallbackName: String) throws -> Theme {
-        // Published themes are JSONC far more often than JSON: comments and
-        // trailing commas both appear in shipped extensions.  Refusing them
-        // would make the feature useless on exactly the files people have.
         let decoder = JSONDecoder()
         guard let raw = try? decoder.decode(VSCodeThemeFile.self, from: JSONCSanitizer.strip(data)) else {
             throw ThemeStoreError.notAVSCodeTheme
@@ -38,10 +29,7 @@ enum VSCodeThemeImporter {
         )
     }
 
-    // MARK: - Code theme
 
-    /// TextMate scopes to ask for, per token, most specific first.  The first
-    /// query that any of the theme's selectors answers wins.
     private static let scopeQueries: [(SyntaxToken, [String])] = [
         (.keyword, ["keyword.control", "keyword", "storage.type", "storage.modifier", "storage"]),
         (.string, ["string.quoted", "string"]),
@@ -93,7 +81,6 @@ enum VSCodeThemeImporter {
         )
     }
 
-    // MARK: - Palette
 
     private static func palette(
         colors: [String: String], text: RGBA, background: RGBA, code: CodeTheme
@@ -127,10 +114,6 @@ enum VSCodeThemeImporter {
                 ?? background.blended(with: text, 0.18)).hexString),
             selection: ThemeColor((value("editor.selectionBackground")
                 ?? accent.blended(with: background, 0.70)).hexString),
-            // A code block is a tint plus a left rule, never a bordered card
-            // (§11.3), so the editor background is *derived* from the page
-            // background rather than copied — copying it would make code blocks
-            // invisible on a theme whose editor and page are the same colour.
             codeBackground: ThemeColor(background.blended(with: text, 0.05).hexString),
             inlineCodeBackground: ThemeColor(background.blended(with: text, 0.08).hexString),
             codeRule: ThemeColor(background.blended(with: text, 0.20).hexString),
@@ -151,17 +134,12 @@ enum VSCodeThemeImporter {
         )
     }
 
-    // MARK: - Scope matching
 
     struct ScopeEntry {
         var selector: String
         var color: RGBA
     }
 
-    /// TextMate selector semantics, reduced to what a colour lookup needs: a
-    /// selector describes a scope when either is a dotted prefix of the other.
-    /// A selector that *generalises* the query (`comment` for
-    /// `comment.line`) beats one that narrows it, and an exact match beats both.
     static func foreground(for scope: String, in entries: [ScopeEntry]) -> RGBA? {
         var best: (score: Int, color: RGBA)?
         for entry in entries {
@@ -180,7 +158,6 @@ enum VSCodeThemeImporter {
     }
 }
 
-// MARK: - File shape
 
 private struct VSCodeThemeFile: Decodable {
     var name: String?
@@ -197,8 +174,6 @@ private struct VSCodeThemeFile: Decodable {
             var fontStyle: String?
         }
 
-        /// `scope` is a single selector, a comma-separated list of them, or an
-        /// array of either.  All three appear in shipped themes.
         struct Scope: Decodable {
             var selectors: [String]
 
@@ -220,8 +195,6 @@ private struct VSCodeThemeFile: Decodable {
 
     var isDark: Bool { (type ?? "dark").lowercased().contains("light") == false }
 
-    /// A `tokenColors` entry with no scope carries the editor's default
-    /// foreground; some themes set it there and nowhere else.
     var defaultForeground: RGBA? {
         for entry in tokenColors ?? [] where entry.scope?.selectors.isEmpty ?? true {
             if let color = RGBA(entry.settings?.foreground) { return color }
@@ -249,8 +222,6 @@ private struct VSCodeThemeFile: Decodable {
     }
 }
 
-/// Decodes `{"key": "#value"}` while tolerating non-string and null entries,
-/// which real themes contain.
 private struct LenientStringMap: Decodable {
     var values: [String: String] = [:]
 
@@ -271,11 +242,7 @@ private struct LenientStringMap: Decodable {
     }
 }
 
-// MARK: - Colour arithmetic
 
-/// Straight sRGB components, so the importer can derive the colours a VS Code
-/// theme does not define without going through `NSColor` (and therefore without
-/// needing an appearance to resolve against).
 struct RGBA {
     var r: CGFloat
     var g: CGFloat
@@ -285,7 +252,6 @@ struct RGBA {
     init?(hex: String) {
         var text = hex.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("#") { text.removeFirst() }
-        // `#rgb` and `#rgba` shorthands expand by doubling each nibble.
         if text.count == 3 || text.count == 4 {
             text = text.map { "\($0)\($0)" }.joined()
         }
@@ -302,7 +268,6 @@ struct RGBA {
         self.init(hex: hex)
     }
 
-    /// `t` of the way from `self` to `other`.
     func blended(with other: RGBA, _ t: CGFloat) -> RGBA {
         var copy = self
         copy.r += (other.r - r) * t
@@ -321,33 +286,28 @@ struct RGBA {
     }
 }
 
-// MARK: - JSONC
 
-/// Strips `//` and `/* */` comments and trailing commas, leaving byte offsets
-/// intact by overwriting with spaces.  Shipped VS Code themes are JSONC often
-/// enough that a strict parser is not usable on them.
 enum JSONCSanitizer {
     static func strip(_ data: Data) -> Data {
         var bytes = [UInt8](data)
         let n = bytes.count
 
-        // Pass 1: Replace all comments outside of strings with spaces.
         var i = 0
         var inString = false
         while i < n {
             let c = bytes[i]
             if inString {
-                if c == 0x5C { i += 2; continue }          // backslash escape
+                if c == 0x5C { i += 2; continue }
                 if c == 0x22 { inString = false }
                 i += 1
                 continue
             }
             if c == 0x22 { inString = true; i += 1; continue }
-            if c == 0x2F, i + 1 < n, bytes[i + 1] == 0x2F { // //
+            if c == 0x2F, i + 1 < n, bytes[i + 1] == 0x2F {
                 while i < n, bytes[i] != 0x0A, bytes[i] != 0x0D { bytes[i] = 0x20; i += 1 }
                 continue
             }
-            if c == 0x2F, i + 1 < n, bytes[i + 1] == 0x2A { // /*
+            if c == 0x2F, i + 1 < n, bytes[i + 1] == 0x2A {
                 bytes[i] = 0x20
                 bytes[i + 1] = 0x20
                 i += 2
@@ -366,7 +326,6 @@ enum JSONCSanitizer {
             i += 1
         }
 
-        // Pass 2: Replace trailing commas with spaces.
         i = 0
         inString = false
         while i < n {
@@ -378,7 +337,7 @@ enum JSONCSanitizer {
                 continue
             }
             if c == 0x22 { inString = true; i += 1; continue }
-            if c == 0x2C {                                  // trailing comma
+            if c == 0x2C {
                 var j = i + 1
                 while j < n, bytes[j] == 0x20 || bytes[j] == 0x09 || bytes[j] == 0x0A || bytes[j] == 0x0D { j += 1 }
                 if j < n, bytes[j] == 0x7D || bytes[j] == 0x5D { bytes[i] = 0x20 }

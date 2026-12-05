@@ -117,9 +117,6 @@ struct NativePolishRenderTests {
             let source = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 700, height: 400), storage: storage, styleSheet: sheet)
             source.update(document: MarkdownParser.parse(text), dirty: .wholesale)
             let pane = MarkdownContainerView(storage: storage, styleSheet: sheet, sharingPresentationOf: source)
-            // A newly attached empty-sized scroller has no visible elements.
-            // Measure actual viewport preparation, rather than constructor
-            // cache side effects, with all bounds and positivity checks intact.
             pane.frame = NSRect(x: 0, y: 0, width: 700, height: 400)
             pane.layoutSubtreeIfNeeded()
             pane.textView.prepareForDisplay()
@@ -127,8 +124,6 @@ struct NativePolishRenderTests {
             attachedElementCounts.append(pane.textView.cachedLayoutElementCountForTesting)
             #expect(storage.string == text)
         }
-        // Attachment may warm a viewport, but doubling document length must
-        // not grow that work. Avoid assuming AppKit's viewport overscan size.
         #expect(attachedElementCounts.allSatisfy { $0 > 0 })
         #expect(attachedElementCounts[0] == attachedElementCounts[1])
     }

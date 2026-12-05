@@ -155,9 +155,6 @@ private struct HealthPass {
                 }
             }
         }
-        // Both sets are disjoint, so a binary-search index (rather than a
-        // linear `contains`) keeps prose/reference passes sub-linear per
-        // finding on large documents.
         self.ignored = IntervalIndex(ignored)
         self.inlineCode = IntervalIndex(inlineCode)
     }
@@ -176,7 +173,6 @@ private struct HealthPass {
         }
     }
 
-    // MARK: Structure
 
     private func structure(_ out: inout [DocumentHealthDiagnostic]) {
         detectMalformedFrontMatter(&out)
@@ -246,11 +242,6 @@ private struct HealthPass {
             }
     }
 
-    /// A line that looks like a front-matter delimiter but is not the exact
-    /// `---` opener — a stray character in front of it (`t---`), or an opener
-    /// that never closes — leaves the YAML fields to render as ordinary prose.
-    /// Report it explicitly instead of letting the leak style itself as body
-    /// content (§5.1).
     private func detectMalformedFrontMatter(_ out: inout [DocumentHealthDiagnostic]) {
         guard document.frontMatter == nil else { return }
         let text = document.text as NSString
@@ -258,8 +249,6 @@ private struct HealthPass {
         let firstLine = text.lineRange(for: NSRange(location: 0, length: 0))
         let first = text.substring(with: firstLine).trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // `t---`, `-x--`, … a stray character in front of an opener.  `----`
-        // and longer dash runs are thematic breaks and are left alone.
         if first.count >= 4, first.hasPrefix("---") == false, first.dropFirst().hasPrefix("---") {
             out.append(diagnostic(
                 id: "frontmatter.malformed-delimiter", severity: .warning, category: .structure,
@@ -272,15 +261,13 @@ private struct HealthPass {
             return
         }
 
-        // `---` opener that never closes, when the lines between look like a
-        // field list rather than a plain thematic break.
         if first == "---" {
             var sawField = false
             var cursor = firstLine.upperBound
             while cursor < text.length {
                 let line = text.lineRange(for: NSRange(location: cursor, length: 0))
                 let trimmed = text.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed == "---" { return }  // closed: valid front matter
+                if trimmed == "---" { return }
                 if !trimmed.isEmpty && trimmed.contains(":") { sawField = true }
                 cursor = line.upperBound
             }
@@ -295,7 +282,6 @@ private struct HealthPass {
         }
     }
 
-    // MARK: References
 
     private func references(_ out: inout [DocumentHealthDiagnostic]) {
         let definitions = referenceDefinitions()
@@ -352,7 +338,6 @@ private struct HealthPass {
         return result
     }
 
-    // MARK: Links and media
 
     private func linksAndImages(_ out: inout [DocumentHealthDiagnostic]) {
         document.root.walk { block in
@@ -396,7 +381,6 @@ private struct HealthPass {
         if let colon = destination.firstIndex(of: ":") {
             let scheme = String(destination[..<colon]).lowercased()
             if scheme.isEmpty || destination[ destination.index(after: colon)...].hasPrefix("//") {
-                // `://` and empty schemes are malformed below.
             } else if ["http", "https"].contains(scheme) {
                 out.append(diagnostic(
                     id: "url.malformed", severity: .error, category: .links, range: range,
@@ -430,14 +414,10 @@ private struct HealthPass {
         ))
     }
 
-    // MARK: Syntax
 
     private func syntax(_ out: inout [DocumentHealthDiagnostic]) {
         var open: (char: Character, run: Int, range: NSRange)?
         for line in lines() {
-            // Front matter is metadata, not a fence.  Code ranges are not
-            // skipped here: an unclosed fence is itself the code range and
-            // must remain observable to this source-level check.
             if let frontMatter = document.frontMatter, frontMatter.range.intersection(line.range) == line.range {
                 continue
             }
@@ -473,7 +453,6 @@ private struct HealthPass {
         }
     }
 
-    // MARK: Prose
 
     private func prose(_ out: inout [DocumentHealthDiagnostic]) {
         document.root.walk { block in
@@ -505,7 +484,6 @@ private struct HealthPass {
         }
     }
 
-    // MARK: Source helpers
 
     private struct Line { let range: NSRange; let text: String }
 
@@ -544,8 +522,6 @@ private struct HealthPass {
 
     private func sentenceRanges(in range: NSRange) -> [NSRange] {
         let value = source.substring(with: range) as NSString
-        // A static pattern here is effectively constant, but a crash on a
-        // future edit would take the whole health pass down with it.
         guard let regex = try? NSRegularExpression(pattern: #"[^.!?]+(?:[.!?]+|$)"#) else { return [] }
         return regex.matches(in: value as String, range: NSRange(location: 0, length: value.length)).map {
             NSRange(location: range.location + $0.range.location, length: $0.range.length)
@@ -555,7 +531,6 @@ private struct HealthPass {
     private struct Match {
         let range: NSRange
         let captures: [NSRange]
-        /// Capture indexes follow NSRegularExpression's 1-based convention.
         func capture(_ index: Int) -> NSRange {
             guard index > 0, index <= captures.count else { return NSRange(location: NSNotFound, length: 0) }
             return captures[index - 1]
@@ -588,15 +563,6 @@ private struct HealthPass {
     }
 }
 
-/// A binary-search index over a set of disjoint non-empty ranges.
-///
-/// The health pass used to answer every "am I inside a code span / ignored
-/// block?" query with a linear scan, which on a document with many code spans
-/// and blocks turned a prose/reference pass into roughly O(fragments × ranges)
-/// work — quadratic-ish on large documents.  Both queries the pass makes —
-/// "does some stored range fully contain this range" and "does some stored
-/// range contain this offset" — collapse to one floor lookup because stored
-/// ranges are disjoint.
 private struct IntervalIndex {
     let ranges: [NSRange]
 
@@ -606,7 +572,6 @@ private struct IntervalIndex {
             .sorted { $0.location < $1.location }
     }
 
-    /// The stored range with the greatest start ≤ `offset`.
     private func floor(_ offset: Int) -> NSRange? {
         var low = 0, high = ranges.count
         while low < high {
@@ -622,9 +587,6 @@ private struct IntervalIndex {
         return floor.location <= offset && offset < floor.upperBound
     }
 
-    /// True when a stored range fully covers `query` (start and end inside one
-    /// range, which is the only way a disjoint set can contain a query that
-    /// does not itself span a gap).
     func contains(range query: NSRange) -> Bool {
         guard query.length > 0, let floor = floor(query.location) else { return false }
         return floor.upperBound >= query.upperBound

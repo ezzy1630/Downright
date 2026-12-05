@@ -22,10 +22,6 @@ import Testing
     #expect(Data(storage.string.utf8) == Data(text.utf8))
 }
 
-/// P1-6/7 + P2-18 regression: a nested list item must keep its own deeper
-/// indent.  The root cause was `applyBase` spreading a parent item's paragraph
-/// style across its whole subtree; NSTextStorage's paragraph fixup then
-/// flattened the child's indent back to the parent's.
 @Test @MainActor func nestedTaskKeepsItsIndent() throws {
     let text = """
     - [ ] top task
@@ -60,8 +56,6 @@ import Testing
     #expect(abs(sibling! - top!) < 0.5, "sibling task should match the top level")
 }
 
-/// P1-6/7: every task line, whatever its depth, owns its paragraph style and
-/// the parent's style never leaks onto the child's paragraph.
 @Test @MainActor func paragraphStyleNeverLeaksAcrossChildren() throws {
     let text = """
     - [ ] parent
@@ -79,16 +73,11 @@ import Testing
     var childStyle = NSRange(location: 0, length: 0)
     let childHead = (storage.attribute(.paragraphStyle, at: childRange.location,
                                        effectiveRange: &childStyle) as? NSParagraphStyle)?.headIndent
-    // The child's style must not extend back over the parent's paragraph.
     let parentOffset = (text as NSString).range(of: "parent").location
     #expect(childHead != nil)
     #expect(childStyle.location > parentOffset, "child paragraph style leaked back onto the parent line")
 }
 
-/// P0-3/4 guard: a fenced code block is a leaf block — every paragraph inside
-/// it, fences included, must keep the code paragraph style (indent + inset),
-/// so the chrome band starts at the code's own indent and never at the
-/// document edge.
 @Test @MainActor func codeBlockKeepsItsParagraphStyleAcrossFences() throws {
     let text = """
     ```swift
@@ -119,9 +108,6 @@ import Testing
     #expect(abs(fh - bh) < 0.5 && abs(lh - bh) < 0.5, "fences and body must share one indent")
 }
 
-/// P1-6/7: the task checkbox must sit fully inside the reserved marker column
-/// — box plus gap plus ≥ 4pt clearance — so it can never be clipped at the
-/// fragment origin, at any nesting depth.
 @Test @MainActor func taskMarkerColumnReservesCheckboxGeometry() throws {
     let text = """
     - [ ] top
@@ -142,11 +128,6 @@ import Testing
     #expect(top >= RenderMetrics.taskMarkerColumn, "task marker column is too narrow for the checkbox")
 }
 
-/// P0 regression (StyleKey + ProgramKey): a bullet and a task at the same
-/// depth with identical label text share a hash/cache key.  The task must keep
-/// the full checkbox column and the bullet the narrow bullet column — never
-/// whichever one decorated first.  A tasks-only probe could not catch a
-/// mixed-document collision, so this interleaves a bullet before a task.
 @Test @MainActor func bulletAndTaskAtSameDepthKeepSeparateColumns() throws {
     let text = """
     - alpha
@@ -174,9 +155,6 @@ import Testing
     #expect(bullet < task, "both rows share one marker column")
 }
 
-/// P2-21/23: malformed front matter (a stray `t---` opener) must be reported
-/// as a diagnostic rather than silently styling the leak as body prose; valid
-/// front matter must not be flagged.
 @Test @MainActor func malformedFrontMatterIsReported() throws {
     let malformed = "t---\ntitle: Sample\n---\n\nBody"
     let good = "---\ntitle: Sample\n---\n\nBody"
@@ -189,8 +167,6 @@ import Testing
     #expect(!ok.contains { $0.id.hasPrefix("frontmatter.") })
 }
 
-/// P0-2: block math renders through the shared renderer with 8pt of padding
-/// on every edge, so a tall formula can never clip through its line box.
 @Test @MainActor func blockMathGetsPadding() throws {
     let sheet = StyleSheet(theme: .fallback, appearance: NSAppearance(named: .aqua) ?? .currentDrawing())
     guard let unpadded = MathRenderer.image(latex: "\\frac{a}{b}", display: true,
@@ -215,9 +191,6 @@ import Testing
     #expect(image != nil, "common operator wrappers should not fall back to raw LaTeX")
 }
 
-/// P0-5 regression: a task label must end at its own line terminator, never
-/// swallowing nested children's text.  The list item's `contentRange` is the
-/// source of truth — the derived task list reads it directly.
 @Test @MainActor func taskLabelExcludesChildren() throws {
     let text = """
     - [ ] Notarise and publish

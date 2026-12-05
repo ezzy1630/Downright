@@ -83,9 +83,6 @@ public final class MarkdownContainerView: NSView {
         storage: NSTextStorage, styleSheet: StyleSheet,
         sharingPresentationOf source: MarkdownTextView? = nil
     ) {
-        // Let AppKit establish the scroll surface against an empty buffer.
-        // Attaching a nonempty shared buffer makes its origin calculation
-        // resolve the entire document before it has viewport geometry.
         let initialStorage = source == nil ? storage : NSTextStorage()
         textView = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: styleSheet.measureWidth, height: 100),
                                     storage: initialStorage, styleSheet: styleSheet, sharingPresentationOf: source)
@@ -98,22 +95,11 @@ public final class MarkdownContainerView: NSView {
 
         scrollView.documentView = textView
         if let source { textView.attachSharedStorage(storage, presentationOf: source) }
-        // The contents map is the document's persistent scroll affordance, and
-        // an overlay thumb (invisible until the user scrolls) gives position
-        // feedback without a second, unrelated right-hand sidebar.  Overlay
-        // scrollers reserve no layout space, so the measure constraint below
-        // keeps the column out from under the thumb (§7).
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.scrollerStyle = .overlay
-        // The text column's width is `layout()`'s decision; leaving the
-        // automatic adjustment on silently discards the centring inset, and
-        // the document view's autoresizing mask would stretch it to the clip
-        // view and throw away the measure cap (§11.1).
         scrollView.automaticallyAdjustsContentInsets = false
         textView.autoresizingMask = []
-        // The container supplies the opaque page; its background ornaments
-        // remain below native text and fragment backgrounds.
         scrollView.drawsBackground = false
         textView.drawsBackground = false
         scrollView.backgroundColor = styleSheet.background
@@ -127,8 +113,6 @@ public final class MarkdownContainerView: NSView {
             if let rect { overlay.setNeedsDisplay(overlay.convert(rect, from: view)) }
             else { overlay.needsDisplay = true }
         }
-        // The rail floats over the scroll view rather than inside it, so it
-        // never scrolls horizontally away from the text it annotates.
         addSubview(gutter)
         addSubview(footnoteMargin, positioned: .above, relativeTo: scrollView)
         scrollView.contentView.postsBoundsChangedNotifications = true
@@ -160,7 +144,6 @@ public final class MarkdownContainerView: NSView {
     /// offscreen capture of this view has a defined background.
     public override func draw(_ dirtyRect: NSRect) {
         textView.styleSheet.background.setFill()
-        // `bounds`-clipped, for the reason spelled out in `GutterRailView`.
         dirtyRect.intersection(bounds).fill()
     }
 
@@ -201,9 +184,6 @@ public final class MarkdownContainerView: NSView {
             }
             return $0.fittingSize.width > 0 ? $0.fittingSize.width : 14
         } ?? 0
-        // A compact pane needs the marker rail and fixed code bleed before
-        // it can afford the document map. Keep Focus Mode's visibility owned
-        // by the controller; only remove the map's geometric reservation.
         let minimumContentWidth = RenderMetrics.minimumProseWidth + RenderMetrics.codeBleed
             + gutterWidth + RenderMetrics.revealSlack
             + NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)
@@ -225,26 +205,9 @@ public final class MarkdownContainerView: NSView {
                                   width: contentWidth,
                                   height: max(0, bounds.height - topLaneHeight))
 
-        // The text column is centred in the measure (§11.1). The document map
-        // stays on the window wall: moving it beside the reading measure makes
-        // it look detached and puts its hover card over the prose.
-        // The inset is measured to where the *text* starts, not to where the
-        // text view starts: the view carries `revealSlack` of its own lead-in
-        // so a caret-anchored reveal can shift a line left (§6.1c).
-        // Keep the same measure across Document and Source. Widening source to
-        // 90ch recenters the column and slides the left gutter rail, which
-        // reads as the leading chrome teleporting on every mode switch.
         let preferredMeasure = textView.styleSheet.theme.typography.measureCharacters == TypographyConfig.fullWidthMeasure
             ? CGFloat.greatestFiniteMagnitude : textView.styleSheet.measureWidth
-        // Keep the column out from under the overlay thumb when the measure is
-        // capped by a narrow window; a wide window's centring margin already
-        // clears it (§7).
         let overlayThumbWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)
-        // The container is the reading measure plus a trailing bleed lane that
-        // fenced blocks, diagrams, tables, and display math may use while prose
-        // is held back off it (§11.1).  The lane extends into the right margin,
-        // which a centred column leaves empty anyway; the marker rail sits in
-        // the left one, which is why the lane is trailing-only.
         let bleed = RenderMetrics.codeBleed
         let available = max(
             RenderMetrics.minimumProseWidth + bleed,
@@ -253,20 +216,6 @@ public final class MarkdownContainerView: NSView {
         let column = min(preferredMeasure + bleed, available)
         let measure = column - bleed
         textView.applyResponsiveMeasure(column)
-        // Centre the column in the *whole* surface, not just in the scroll
-        // view: the leading lane (document map) would otherwise push the text
-        // off centre by half its own width, which reads as the column being
-        // pressed against the map wall while the trailing margin stays empty.
-        //
-        // Centred on the reading measure plus *half* the bleed lane.  Centring on
-        // the bare measure left every fenced block, table and diagram growing
-        // into the right margin alone, so a page with any of them read visibly
-        // right-heavy; centring on the whole container instead pushed the prose —
-        // which is most of the page — half a lane left of centre.  Splitting the
-        // lane balances the two: prose sits a touch left of dead centre, full
-        // bleed blocks overhang it evenly on both sides.
-        // Centre prose independently. Margin notes consume otherwise-empty
-        // space to its right; they must never shift the reading measure left.
         let opticalLeft = max(0, (bounds.width - measure) / 2 - leadingWidth)
         let textLeft = max(gutterWidth + RenderMetrics.revealSlack, opticalLeft)
         let columnOrigin = textLeft - RenderMetrics.revealSlack
@@ -297,20 +246,13 @@ public final class MarkdownContainerView: NSView {
                               width: gutterWidth, height: scrollView.frame.height)
 
         if let densityMap {
-            // Sticky full-height map on the selected wall. The mark stack is
-            // centred in the window, not the scrolled document — so the map
-            // never rides with the text and never shrinks under the breadcrumb.
             densityMap.frame = NSRect(
                 x: hasLeadingDensityMap ? 0 : bounds.width - trailingWidth,
                 y: 0,
                 width: hasLeadingDensityMap ? leadingWidth : trailingWidth,
                 height: bounds.height
             )
-            // AppKit allows sublayers to draw outside a zero-width view.
-            // Clip only the compact map so no stray ticks remain over text.
             densityMap.clipsToBounds = densityMap.frame.width == 0
-            // Keep the stick above the scroll view / marker rail so its hit
-            // lane stays responsive.
             addSubview(densityMap, positioned: .above, relativeTo: nil)
             densityMap.containerGeometryDidChange()
         }
@@ -333,9 +275,6 @@ public final class MarkdownContainerView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        // §11.2: the palette is derived from `NSColor` system colours, so a
-        // light/dark or Increase Contrast change is a stylesheet rebuild, not
-        // a theme reload.
         textView.styleSheet = StyleSheet(theme: textView.styleSheet.theme,
                                          appearance: effectiveAppearance)
         scrollView.backgroundColor = textView.styleSheet.background
@@ -345,8 +284,6 @@ public final class MarkdownContainerView: NSView {
 
 }
 
-/// Viewport-sized ornaments, independent of TextKit's rendering surfaces.
-/// It never owns input, source storage, or a document-sized backing surface.
 private final class MarkdownDecorationOverlay: NSView {
     enum Phase { case background, foreground }
     private weak var textView: MarkdownTextView?

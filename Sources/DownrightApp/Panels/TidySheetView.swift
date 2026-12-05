@@ -8,13 +8,6 @@ protocol TidySheetDelegate: AnyObject {
     func tidySheetDidCancel(_ sheet: TidySheetView)
 }
 
-/// Tidy Document's accept/reject sheet (§9.1).
-///
-/// "Shows a rendered diff before applying, with per-change accept/reject."
-/// Grouping by `TidyRule` is what makes that practical: you almost always want
-/// all of one rule and none of another — every renumbered list, but none of the
-/// guessed fence languages — and a flat list of forty checkboxes would make
-/// that a chore instead of two clicks.
 final class TidySheetView: NSView {
     weak var delegate: TidySheetDelegate?
 
@@ -25,7 +18,6 @@ final class TidySheetView: NSView {
         }
     }
 
-    /// Each edit with the before/after text to show.
     var proposals: [(edit: TextEdit, before: String, after: String)] = [] {
         didSet {
             accepted = Set(proposals.map(\.edit.id))
@@ -33,7 +25,6 @@ final class TidySheetView: NSView {
         }
     }
 
-    // MARK: - Views
 
     private let backdrop: PanelBackdrop
     private let titleLabel = NSTextField(labelWithString: Command.tidyDocument.panelTitle)
@@ -46,13 +37,11 @@ final class TidySheetView: NSView {
 
     private enum Row {
         case group(TidyRule?)
-        /// Index into `proposals`.
         case proposal(Int)
     }
 
     private var rows: [Row] = []
     private var accepted: Set<UUID> = []
-    /// Proposals whose diff the reader has asked to see in full.
     private var expanded: Set<UUID> = []
     private var heightCache: [Int: CGFloat] = [:]
     private var cachedWidth: CGFloat = 0
@@ -61,10 +50,7 @@ final class TidySheetView: NSView {
     private let checkboxInset: CGFloat = 14
     private let textInset: CGFloat = 38
 
-    // MARK: - Init
 
-    /// Hosts build panels before they have a theme in hand and assign
-    /// `styleSheet` immediately afterwards.
     convenience init() { self.init(styleSheet: .current) }
 
     init(styleSheet: StyleSheet) {
@@ -156,7 +142,6 @@ final class TidySheetView: NSView {
         ])
     }
 
-    // MARK: - Reload
 
     func reload() {
         rebuildRows()
@@ -194,8 +179,6 @@ final class TidySheetView: NSView {
         table.reloadData()
     }
 
-    /// Rules keep `TidyRule.allCases` order so the sheet reads the same way
-    /// every time, with unruled edits last.
     private func rebuildRows() {
         rows.removeAll(keepingCapacity: true)
         var byRule: [TidyRule?: [Int]] = [:]
@@ -269,10 +252,7 @@ final class TidySheetView: NSView {
         applyStyle()
     }
 
-    // MARK: - Diff text
 
-    /// Whitespace-only edits are half of what Tidy does, and "" → "" tells the
-    /// reader nothing, so those get described rather than shown.
     static func displayText(_ text: String) -> String {
         if text.isEmpty { return "(nothing)" }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -280,8 +260,6 @@ final class TidySheetView: NSView {
             if newlines > 0 { return "(\(newlines) blank line\(newlines == 1 ? "" : "s"))" }
             return "(\(text.count) space\(text.count == 1 ? "" : "s"))"
         }
-        // Trailing whitespace is invisible and is exactly what one rule trims,
-        // so make it visible where it occurs.
         return text.split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> String in
                 let trimmed = line.replacingOccurrences(of: "[ \t]+$", with: "", options: .regularExpression)
@@ -301,7 +279,6 @@ final class TidySheetView: NSView {
     }
 }
 
-// MARK: - Table
 
 extension TidySheetView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -375,13 +352,10 @@ extension TidySheetView: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-// MARK: - Group row
 
 private final class TidyGroupRowView: NSView {
     var onToggle: ((Bool) -> Void)?
 
-    /// The same drawn checkbox the task panel uses, in its mixed state when a
-    /// rule is partly accepted — one checkbox style in the app, not two.
     private let checkbox = PanelCheckbox()
     private let titleLabel = NSTextField(labelWithString: "")
 
@@ -424,7 +398,6 @@ private final class TidyGroupRowView: NSView {
     }
 }
 
-// MARK: - Proposal row
 
 private final class TidyProposalRowView: NSView {
     var onToggle: (() -> Void)?
@@ -441,8 +414,6 @@ private final class TidyProposalRowView: NSView {
 
     private static let summaryHeight: CGFloat = 18
     private static let verticalPadding: CGFloat = 8
-    /// About six lines of 11pt mono.  The old 48pt cap hid most of a
-    /// multi-line change behind nothing at all.
     private static let collapsedDiffHeight: CGFloat = 96
     private static let expandedDiffHeight: CGFloat = 320
     private static let textInset: CGFloat = 38
@@ -525,7 +496,6 @@ private final class TidyProposalRowView: NSView {
         checkbox.onToggle = { [weak self] in self?.onToggle?() }
         checkbox.setAccessibilityLabel(summary)
 
-        // The affordance only appears where there is something hidden.
         let width = max(200, bounds.width - Self.textInset - 16)
         let limit = Self.cap(isExpanded: false)
         let isTruncated = [before, after].contains {
@@ -562,8 +532,6 @@ private final class TidyProposalRowView: NSView {
                 with: NSSize(width: width, height: 4000),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]
             ).height))
-            // The diff attributes carry `.byTruncatingTail`, so a line that
-            // runs past the box ends in an ellipsis rather than a cut glyph.
             text.draw(
                 with: NSRect(x: Self.textInset, y: y, width: width, height: height),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]

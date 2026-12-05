@@ -5,7 +5,6 @@ import Testing
 
 @Suite("Bounded fragment image caches")
 struct BoundedImageCacheTests {
-    /// Writes a tiny real PNG and returns its URL, or records a failure.
     private func makeTestImage() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("downright-image-cache-\(UUID().uuidString).png")
@@ -23,8 +22,6 @@ struct BoundedImageCacheTests {
         return url
     }
 
-    /// Main-actor-collected results for the async loader tests.  The
-    /// completions are `@Sendable`, so the collector has to be Sendable too.
     private final class AsyncResults: @unchecked Sendable {
         var values: [NSImage?] = []
     }
@@ -45,8 +42,6 @@ struct BoundedImageCacheTests {
         }
         #expect(cache.countForTesting == 2)
 
-        // Refresh one entry, then force an eviction.  The least-recently-used
-        // value must leave first.
         _ = cache.image(for: "one", keyCost: 1) {
             builds += 1
             return makeImage()
@@ -56,12 +51,9 @@ struct BoundedImageCacheTests {
             return makeImage()
         }
         #expect(cache.countForTesting == 2)
-        // "two" was evicted; rebuilding it increments the create counter.
         _ = cache.image(for: "two", keyCost: 1) { builds += 1; return makeImage() }
         #expect(builds == 4)
 
-        // Nil renders are never retained — they are cheap to reproduce and
-        // must not pin failures in the cache while the document scrolls.
         let beforeNil = cache.countForTesting
         _ = cache.image(for: "missing", keyCost: 1) {
             builds += 1
@@ -77,7 +69,6 @@ struct BoundedImageCacheTests {
         defer { try? FileManager.default.removeItem(at: url) }
 
         let cache = ImageRenderCache()
-        // The draw path's lookup must be a pure miss — no decode, no I/O.
         #expect(cache.cachedImage(for: url, maxPixelDimension: 16) == nil)
 
         let loaded = await withCheckedContinuation { continuation in
@@ -86,7 +77,6 @@ struct BoundedImageCacheTests {
             }
         }
         #expect(loaded != nil)
-        // The decode is now cached under the same identity the draw path uses.
         #expect(cache.cachedImage(for: url, maxPixelDimension: 16) != nil)
     }
 
@@ -106,8 +96,6 @@ struct BoundedImageCacheTests {
                     gate.leave()
                 }
             }
-            // Enter before scheduling so a fast decode can never leave the
-            // group under zero.
             request()
             request()
             gate.notify(queue: .main) {

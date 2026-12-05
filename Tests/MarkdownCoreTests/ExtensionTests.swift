@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import MarkdownCore
 
-// §4.1: each extension is a small, independently testable AST transform.
 
 @Suite struct FrontMatterTests {
 
@@ -32,15 +31,12 @@ import Testing
         #expect(doc.frontMatter?["x"] == "y")
     }
 
-    /// The reason front matter is stripped before cmark runs: left in place it
-    /// parses as a thematic break plus a setext H2.
     @Test func bodyAfterFrontMatterParsesWithCorrectRanges() {
         let text = "---\ntitle: X\n---\n\n# Heading\n\nBody.\n"
         let doc = MarkdownParser.parse(text)
         #expect(doc.headings.count == 1)
         #expect(doc.headings[0].level == 1)
         #expect(doc.substring(doc.headings[0].range) == "# Heading")
-        // No thematic break should have been produced by the fences.
         var breaks = 0
         doc.root.walk { if case .thematicBreak = $0.content { breaks += 1 } }
         #expect(breaks == 0)
@@ -112,8 +108,6 @@ import Testing
         #expect(inlineMath("Two $a$ and $b$ here\n") == ["a", "b"])
     }
 
-    /// The cases §4.1 names explicitly.  A false positive turns prose into a
-    /// broken glyph, so these matter more than the positives.
     @Test func rejectsShellAndCurrency() {
         #expect(inlineMath("Run `echo $PATH` now\n").isEmpty)
         #expect(inlineMath("Run echo $PATH now\n").isEmpty)
@@ -281,8 +275,6 @@ import Testing
                 }
             }
         }
-        // markers and content must cover the written padding, not the trimmed
-        // target: `[[` is a 2-char marker, the body `  A  ` is content.
         let (leading, content, trailing) = span!
         #expect(leading == NSRange(location: 0, length: 2))
         #expect(content == NSRange(location: 2, length: 5))
@@ -310,7 +302,6 @@ import Testing
         #expect(doc.pathTokens.count == 1)
         #expect(doc.pathTokens[0].token.rawPath == "src/auth/session.ts")
         #expect(doc.pathTokens[0].token.line == 42)
-        // The whole token is underlined and opened, `:42` included.
         #expect(doc.substring(doc.pathTokens[0].range) == "src/auth/session.ts:42")
     }
 
@@ -328,8 +319,6 @@ import Testing
         #expect(doc.pathTokens[0].token.rawPath == "docs/plans")
     }
 
-    /// §8.4 is a trust instrument: underlining `and/or` would train the user to
-    /// ignore the signal, so prose needs a real path shape.
     @Test func rejectsProseThatMerelyContainsASlash() {
         #expect(paths("Use and/or as needed.\n").isEmpty)
         #expect(paths("A read/write lock here.\n").isEmpty)
@@ -348,31 +337,20 @@ import Testing
     }
 
     @Test func neverTouchesTheFilesystem() {
-        // A path that certainly does not exist still produces a token; the app
-        // resolves, not the parser.
         #expect(paths("See imaginary/nowhere/at/all.ts here.\n") == ["imaginary/nowhere/at/all.ts"])
     }
 
-    /// Regression: a non-ASCII character such as an emoji in a code span used
-    /// to force-unwrap `UnicodeScalar` on a UTF-16 surrogate half and trap on
-    /// the per-keystroke reparse.  It must be skipped, not crash.
     @Test func emojiInCodeSpanDoesNotCrash() {
         #expect(paths("Run `config.🚀` next.\n").isEmpty)
-        // A real extension after the emoji still resolves.
         #expect(paths("Edit `src/cache.🚀.ts`.\n") == ["src/cache.🚀.ts"])
     }
 
-    /// Regression: a one-character path before a `:digits` suffix (`3:16`,
-    /// `9:30`) used to reach `isURL` with a one-unit range, whose `://` scan
-    /// built `start..<(start - 1)` and fatally trapped the per-keystroke
-    /// parse.  Ordinary prose times and ratios must simply not be tokens.
     @Test func singleCharacterClockAndRatioTokensDoNotCrash() {
         #expect(paths("John 3:16 says so.\n").isEmpty)
         #expect(paths("Meet at 9:30 sharp.\n").isEmpty)
         #expect(paths("A ratio of 1:2 here.\n").isEmpty)
         #expect(paths("Run `a:1` for it.\n").isEmpty)
         #expect(paths("Verse 2:5 and chapter 3:16 agree.\n").isEmpty)
-        // A real path keeps its suffix behaviour after the fix.
         let doc = MarkdownParser.parse("Edit src/auth/session.ts:42 next.\n")
         #expect(doc.pathTokens.first?.token.line == 42)
     }

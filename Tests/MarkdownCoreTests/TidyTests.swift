@@ -8,15 +8,12 @@ import Testing
         TidyDocument.plan(MarkdownParser.parse(text), rules: rules).applied(to: text)
     }
 
-    // MARK: Individual rules
 
     @Test func collapsesSkippedHeadingLevels() {
         let out = tidied("# Title\n\n## Two\n\n#### Four\n\n##### Five\n", rules: [.headingLevels])
         #expect(out == "# Title\n\n## Two\n\n### Four\n\n#### Five\n")
     }
 
-    /// H1 is the document's title.  Re-levelling it changes what the document
-    /// *is*, so it is never touched even when a jump would justify it.
     @Test func neverChangesH1() {
         #expect(tidied("### Deep\n\n# Title\n", rules: [.headingLevels]) == "### Deep\n\n# Title\n")
         #expect(tidied("# A\n\n# B\n", rules: [.headingLevels]) == "# A\n\n# B\n")
@@ -58,7 +55,6 @@ import Testing
 
     @Test func renumbersOrderedLists() {
         #expect(tidied("1. a\n1. b\n1. c\n", rules: [.orderedListNumbers]) == "1. a\n2. b\n3. c\n")
-        // A list that deliberately starts at 3 keeps its start.
         #expect(tidied("3. a\n7. b\n", rules: [.orderedListNumbers]) == "3. a\n4. b\n")
     }
 
@@ -68,7 +64,6 @@ import Testing
     }
 
     @Test func trimsTrailingWhitespaceButKeepsHardBreaks() {
-        // Exactly two spaces is a deliberate hard line break (§6.4).
         #expect(tidied("line one  \nline two\n", rules: [.trailingWhitespace]) == "line one  \nline two\n")
         #expect(tidied("line one   \nline two\t\n", rules: [.trailingWhitespace]) == "line one\nline two\n")
         #expect(tidied("   \nx\n", rules: [.trailingWhitespace]) == "\nx\n")
@@ -79,9 +74,6 @@ import Testing
         #expect(tidied(text, rules: [.trailingWhitespace]) == text)
     }
 
-    /// §9.1 regression: trailing-whitespace and blank-lines overlap on
-    /// whitespace-only blank runs.  Previously one edit won silently, so the
-    /// collapse was dropped and the run kept every whitespace line.
     @Test func whitespaceOnlyBlankRunsCollapseWithoutOverlap() {
         let source = "a\n   \n\t \nb\n"
         let edits = TidyDocument.plan(
@@ -105,10 +97,7 @@ import Testing
         #expect(tidied("   \nx\n", rules: [.trailingWhitespace, .blankLines]) == "\nx\n")
     }
 
-    // MARK: Invariants
 
-    /// A rule that normalises to a form it would then re-normalise produces a
-    /// document that never stops changing.  Idempotence is the guard.
     @Test func planIsIdempotentAcrossTheCorpus() {
         for entry in Corpus.all {
             let once = tidied(entry.text)
@@ -155,7 +144,6 @@ import Testing
         #expect(edits.allSatisfy { $0.rule == .blankLines })
     }
 
-    /// The whole point of §9.1: the document is still the same document.
     @Test func tidyPreservesContent() {
         let out = tidied(Corpus.kitchenSink)
         let doc = MarkdownParser.parse(out)

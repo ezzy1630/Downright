@@ -107,7 +107,6 @@ struct NativePolishRegressionTests {
         split.frame = NSRect(x: 0, y: 0, width: isVertical ? 1_000 : 400, height: isVertical ? 400 : 1_000)
         split.addArrangedSubview(NSView())
         split.addArrangedSubview(NSView())
-        // Detached split views may defer initial pane layout until display.
         split.adjustSubviews()
         split.setPosition(900, ofDividerAt: 0)
         func expectReadablePanes() {
@@ -148,8 +147,6 @@ struct NativePolishRegressionTests {
         try #require(await !saved.wait(timeout: .seconds(1.2)), "Autosave fired before the first idle deadline")
         saved = TestSignal()
         try #require(document.replace(NSRange(location: 0, length: 5), with: "second", actionName: "Edit"))
-        // This window crosses the superseded deadline and ends before the
-        // latest one. Any save here breaks the debounce contract.
         try #require(await !saved.wait(timeout: .seconds(1.1)), "A superseded autosave deadline saved the document")
         #expect(try String(contentsOf: url, encoding: .utf8) == "before\n")
         saved = TestSignal()
@@ -206,8 +203,6 @@ struct NativePolishRegressionTests {
         controller.toggleSplitView()
         #expect(controller.openInPlace(first) === controller)
         #expect(controller.openInPlace(target, fragment: "target") === controller)
-        // Pane attachment queues a responsive-width resize. Let it finish:
-        // an immediate offset assertion misses its stale camera restoration.
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }

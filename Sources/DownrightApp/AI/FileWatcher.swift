@@ -1,26 +1,11 @@
 import Foundation
 import CryptoKit
 
-/// Watches a single file for external rewrites (§8.1).
-///
-/// The implementation gotcha the spec calls out is the whole reason this class
-/// exists in this shape: **every agent CLI writes atomically** — write a temp
-/// file, then `rename()` it over the target.  The original inode is unlinked,
-/// so a vnode watch on the file silently stops firing and the app quietly stops
-/// noticing changes.  So we watch the *parent directory* with FSEvents and
-/// match on filename, and we re-stat the file after every event rather than
-/// trusting any handle we held before it.
-///
-/// A slow mtime poll runs alongside as a safety net.  FSEvents is reliable on
-/// local volumes but degrades on network and virtualised filesystems, and
-/// people keep agent output in Dropbox folders whether or not we sync (§2).
 final class FileWatcher {
     struct Snapshot: Equatable {
         var modified: Date
         var size: Int
         var inode: UInt64
-        /// A content signature closes the gap where an editor rewrites a file
-        /// in place without changing its size or filesystem timestamp.
         var contentDigest: Data?
 
         static let missing = Snapshot(
@@ -38,23 +23,15 @@ final class FileWatcher {
     }
 
     enum Event {
-        /// The file's bytes changed on disk.
         case changed
-        /// The file went away — deleted, and not found again under a new name.
         case removed
-        /// It came back after having been removed.
         case restored
-        /// The file was renamed or moved within its directory.  The watcher has
-        /// already re-attached; the URL is where it lives now.
         case renamed(to: URL)
     }
 
     private(set) var url: URL
     private let watchesDirectory: Bool
     private let handler: (Event) -> Void
-    /// Extensions a directory watch reports.  A folder of agent output churns
-    /// constantly — lockfiles, build artefacts, `.DS_Store` — and matching on
-    /// the path prefix alone woke a full sibling rescan for every one of them.
     private let interestingExtensions: Set<String>
     private let queue = DispatchQueue(label: "com.ezzy.downright.filewatcher", qos: .utility)
     private let queueKey = DispatchSpecificKey<Void>()
@@ -64,64 +41,24 @@ final class FileWatcher {
     private var pollTimer: DispatchSourceTimer?
     private var lastSnapshot: Snapshot
     private var coalesceWorkItem: DispatchWorkItem?
-    /// A filesystem event is a strong signal that content should be checked
-    /// immediately. Keep that request when a polling tick happens to
-    /// coalesce with the event.
     private var forceContentDigestOnNextCheck = false
-    /// Writes we made ourselves must not come back to us as external changes.
-    ///
-    /// Suppression is a *state*, not a clock: it opens with
-    /// `suppressOwnWrite()` and closes at `acknowledgeOwnWrite(contents:)` or
-    /// `cancelOwnWriteSuppression()`, however long the write takes — on a
-    /// network volume an atomic save can easily outlive any fixed window, and
-    /// a window that expires early delivers our own bytes back as a phantom
-    /// external change. Two bounded clocks remain, neither load-bearing:
-    /// a watchdog that fails open if an acknowledgement is somehow lost, and
-    /// a short post-acknowledge grace that keeps late FSEvents from the same
-    /// write from being reconciled as externals before the state pass sees
-    /// them.
     private var ownWriteInFlight = false
     private var ownWriteWatchdogDeadline = Date.distantPast
     private var settleGraceUntil = Date.distantPast
-    /// The last snapshot observed while an own-write suppression window was
-    /// open.  This is deliberately separate from `lastSnapshot`: advancing the
-    /// baseline before deciding whether a snapshot is ours is the race that
-    /// used to swallow an external atomic replacement.
     private var suppressedSnapshots: [Snapshot] = []
     private var suppressionBaseline: Snapshot?
     private var expectedOwnSnapshot: Snapshot?
     private var ownWriteGeneration: UInt64 = 0
-    /// A tentative removal waits out one bounded re-probe before being
-    /// delivered. External atomic saves pass through a window where the path
-    /// does not exist (unlink, then rename into place); our own writes filter
-    /// that transient through suppression state, and an external writer gets
-    /// this probe instead of a phantom "the file is gone".
     private var pendingRemovalProbe: DispatchWorkItem?
-    /// Shorter than the document layer's quiet period, longer than any local
-    /// unlink→rename gap, so a genuine deletion is reported promptly.
     private var removalProbeInterval: TimeInterval = 0.35
-    /// Metadata is the cheap path for ordinary polls. Every few polls we
-    /// still hash unchanged metadata so an in-place rewrite that preserves
-    /// inode, size, and timestamps is detected even on filesystems whose
-    /// event stream is unavailable. FSEvents and test probes force a hash.
     private var pollProbeCount: UInt64 = 0
     private let contentDigestPollStride: UInt64 = 4
-    /// Bumped on every `stop()` so in-flight coalesced work becomes a no-op.
     private var generation: UInt64 = 0
 
-    /// Weak box so FSEvents callbacks never touch a deallocated watcher after
-    /// `stop()` — the stream may still deliver one last burst on its queue.
     private final class StreamContext {
         weak var watcher: FileWatcher?
     }
 
-    /// Agents write a file two to five times in a few seconds — a plan, then a
-    /// section, then a fix to that section.  120 ms was short enough that each
-    /// of those arrived as its own event, and the reader watched the document
-    /// rebuild five times.  300 ms holds a burst together without making a
-    /// single deliberate write feel late.  The document layer adds a second,
-    /// trailing quiet period on top of this; see
-    /// `MarkdownDocument.handleExternalWrite`.
     private let coalesceInterval: TimeInterval = 0.30
     private let pollInterval: TimeInterval = 1.5
 
@@ -143,7 +80,6 @@ final class FileWatcher {
 
     deinit { stop() }
 
-    // MARK: - Lifecycle
 
     private func start() {
         startStream()
@@ -173,7 +109,6 @@ final class FileWatcher {
         forceContentDigestOnNextCheck = false
     }
 
-    /// Point the watcher at a different file (Save As, or following a rename).
     func retarget(to newURL: URL) {
         let resolved = newURL.resolvingSymlinksInPath()
         onQueue {
@@ -186,13 +121,6 @@ final class FileWatcher {
         }
     }
 
-    /// Call immediately before writing the file ourselves.  Our own write would
-    /// otherwise arrive back as an external change and re-mark the whole
-    /// document — the toggle-a-checkbox case (§8.5) makes this obvious fast.
-    ///
-    /// Suppression stays open until the matching acknowledgement (or cancel),
-    /// regardless of how long the write takes; `interval` only sizes the
-    /// lost-acknowledgement watchdog.
     func suppressOwnWrite(for interval: TimeInterval = 0.6) {
         onQueue {
             ownWriteGeneration &+= 1
@@ -201,25 +129,13 @@ final class FileWatcher {
             suppressedSnapshots.removeAll(keepingCapacity: true)
             ownWriteInFlight = true
             settleGraceUntil = .distantPast
-            // A save that never acknowledged must not mute the watcher
-            // forever: fail open after a generous multiple of the caller's
-            // expectation, floored well above any honest slow volume.
             ownWriteWatchdogDeadline = Date().addingTimeInterval(max(5.0, interval * 4))
         }
     }
 
-    /// Call after writing so the baseline can reconcile the replacement.  When
-    /// supplied, `contents` are the exact bytes Downright intended to write;
-    /// retaining them is what distinguishes a racing external replacement from
-    /// a successful own save even if no filesystem event arrived yet.
     func acknowledgeOwnWrite(contents: Data? = nil) {
         onQueue {
             let actual = FileWatcher.snapshot(of: url)
-            // Passing the bytes written by the document layer lets us tell an
-            // external replacement that won the race before this callback from
-            // the bytes Downright intended to write.  Keep the no-argument API
-            // for existing callers; its snapshot remains the best available
-            // fallback when the caller cannot provide the payload.
             expectedOwnSnapshot = contents.map {
                 actual.withContentDigest(FileWatcher.contentDigest(for: $0))
             } ?? actual
@@ -227,18 +143,13 @@ final class FileWatcher {
             if actual == expectedOwnSnapshot {
                 lastSnapshot = actual
             } else if actual != lastSnapshot {
-                // The file on disk is not the payload we just wrote.  Retain it
-                // as an external observation for the reconciliation pass.
                 recordSuppressedSnapshot(actual)
             }
-            // The write has landed; the very next observation reconciles.
             ownWriteInFlight = false
             settleGraceUntil = Date().addingTimeInterval(0.25)
         }
     }
 
-    /// A guarded save failed before committing our payload. End suppression
-    /// immediately so the restored external generation is observed normally.
     func cancelOwnWriteSuppression() {
         onQueue {
             expectedOwnSnapshot = nil
@@ -255,7 +166,6 @@ final class FileWatcher {
         return queue.sync(execute: body)
     }
 
-    // MARK: - FSEvents
 
     private func startStream() {
         let directory = (watchesDirectory ? url : url.deletingLastPathComponent()).path
@@ -281,9 +191,6 @@ final class FileWatcher {
             guard let info else { return }
             let box = Unmanaged<StreamContext>.fromOpaque(info).takeUnretainedValue()
             guard let watcher = box.watcher else { return }
-            // Without `kFSEventStreamCreateFlagUseCFTypes`, `eventPaths` is a
-            // C array of UTF-8 path pointers. Bridging the raw pointer itself
-            // as an NSArray is undefined behaviour and crashes in objc_msgSend.
             let pointers = eventPaths.assumingMemoryBound(to: UnsafePointer<CChar>?.self)
             var paths: [String] = []
             paths.reserveCapacity(count)
@@ -324,8 +231,6 @@ final class FileWatcher {
             return
         }
 
-        // Match on filename, not on identity: after an atomic write the path
-        // is the same file to the user and a different inode to the kernel.
         let target = url.standardizedFileURL.path
         let matches = paths.contains { path in
             URL(fileURLWithPath: path).standardizedFileURL.path == target
@@ -335,12 +240,6 @@ final class FileWatcher {
         scheduleCheck(forceContentDigest: true)
     }
 
-    /// Whether a path under a watched directory is worth waking the owner for.
-    ///
-    /// Markdown files always are.  So is anything with no extension: a new
-    /// `docs/` folder, or a `README` written without one.  Everything else —
-    /// `.swift`, `.png`, `.tmp`, `.lock` — is noise to a sibling list, and
-    /// `.DS_Store` and `.git` churn hardest of all.
     private func isInteresting(_ path: String) -> Bool {
         if path == url.path { return true }
         let name = (path as NSString).lastPathComponent
@@ -350,16 +249,6 @@ final class FileWatcher {
         return ext.isEmpty || interestingExtensions.contains(ext)
     }
 
-    /// Delivers a coalesced `.changed` for directory watches.
-    ///
-    /// Contract: a directory watch reports *any* interesting churn under the
-    /// root — it has no single file to attribute events to. While own-write
-    /// suppression is open (the owner writing sidecars or review notes into
-    /// the watched folder), deliveries are skipped so the app's own writes
-    /// cannot wake an idempotent rescan; the next genuine change re-triggers
-    /// one. Any future owner that treats these events as content-to-reload
-    /// inherits this filter automatically and must not rely on receiving
-    /// events for its own writes.
     private func scheduleDirectoryChange() {
         guard !isSuppressingOwnWrites() else { return }
         coalesceWorkItem?.cancel()
@@ -372,7 +261,6 @@ final class FileWatcher {
         queue.asyncAfter(deadline: .now() + coalesceInterval, execute: item)
     }
 
-    // MARK: - Polling safety net
 
     private func startPolling() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -382,7 +270,6 @@ final class FileWatcher {
         pollTimer = timer
     }
 
-    // MARK: - Change detection
 
     private func scheduleCheck(forceContentDigest: Bool = false) {
         if forceContentDigest {
@@ -404,50 +291,32 @@ final class FileWatcher {
         queue.asyncAfter(deadline: .now() + coalesceInterval, execute: item)
     }
 
-    /// Synchronous filesystem probe used by deterministic integration tests.
-    /// Production notifications still arrive through FSEvents and the polling
-    /// safety net; this hook only avoids making race tests depend on scheduler
-    /// timing.
     func checkNowForTesting() {
         onQueue { check(forceContentDigest: true) }
     }
 
-    /// A production-shaped metadata-only probe used by deterministic tests to
-    /// exercise the bounded same-metadata fallback without waiting 1.5s per
-    /// poll. Unlike `checkNowForTesting`, this does not force a content read.
     func pollNowForTesting() {
         onQueue { check(forceContentDigest: false) }
     }
 
-    /// Forces the lost-acknowledgement watchdog to fire on the next check, so
-    /// the fail-open path is deterministic instead of waiting out its floor.
     func tripSuppressionWatchdogForTesting() {
         onQueue { ownWriteWatchdogDeadline = .distantPast }
     }
 
-    /// Runs the tentative-removal resolution synchronously, so race tests can
-    /// pin both outcomes of the removal grace without waiting out its interval.
     func resolveRemovalProbeForTesting() {
         onQueue { resolveTentativeRemoval() }
     }
 
-    /// Drives directory-watch event matching directly, without depending on
-    /// FSEvents delivery timing.
     func deliverDirectoryEventForTesting(paths: [String]) {
         onQueue { handleStreamEvents(paths: paths) }
     }
 
-    /// Whether own-write suppression is currently absorbing observations.
-    /// In-flight covers the whole save transaction; the settle grace only
-    /// keeps late events from the just-landed write from racing the state
-    /// reconciliation. Correctness never depends on the grace expiring.
     private func isSuppressingOwnWrites(now: Date = Date()) -> Bool {
         ownWriteInFlight || now < settleGraceUntil
     }
 
     private func check(forceContentDigest: Bool = false) {
         pollProbeCount &+= 1
-        // Lost acknowledgement: fail open rather than stay deaf forever.
         if ownWriteInFlight, Date() >= ownWriteWatchdogDeadline {
             ownWriteInFlight = false
             forceContentDigestOnNextCheck = true
@@ -469,8 +338,6 @@ final class FileWatcher {
         if isSuppressingOwnWrites() {
             guard now != lastSnapshot else { return }
             if let expectedOwnSnapshot, now == expectedOwnSnapshot {
-                // Consume our own replacement, but do not discard an external
-                // snapshot observed earlier in the same generation.
                 lastSnapshot = now
             } else {
                 recordSuppressedSnapshot(now)
@@ -488,8 +355,6 @@ final class FileWatcher {
         let previous = lastSnapshot
 
         if now.size < 0, previous.size >= 0 {
-            // Rename following stays immediate — the old inode is findable
-            // right now, and deferring it would stall Save As / rename UX.
             if previous.inode != 0,
                let relocated = FileWatcher.locate(previous, in: url.deletingLastPathComponent()) {
                 retarget(to: relocated)
@@ -507,10 +372,6 @@ final class FileWatcher {
         deliver(event(for: now, previous: previous))
     }
 
-    /// One bounded re-probe before committing a removal. When the probe runs,
-    /// the same snapshot-and-classify logic decides: the file came back (an
-    /// external atomic replacement) and is reported as the change it became,
-    /// or it is still gone and `.removed` is delivered.
     private func scheduleRemovalReprobe() {
         guard pendingRemovalProbe == nil else { return }
         let gen = generation
@@ -531,10 +392,6 @@ final class FileWatcher {
         deliver(event(for: now, previous: previous))
     }
 
-    /// Reconciles observations made while an own-write window was open.  The
-    /// final snapshot is always committed, including when an external change
-    /// preceded our own bytes; this prevents a later poll from re-reporting the
-    /// suppressed own write.  Only the external snapshot is delivered.
     private func reconcileSuppressedChange(final: Snapshot) {
         let previous = suppressionBaseline ?? lastSnapshot
         let expected = expectedOwnSnapshot
@@ -544,9 +401,6 @@ final class FileWatcher {
         if final != previous, final != expected {
             candidates.append(final)
         }
-        // Atomic replacement can expose a brief missing path between unlink
-        // and rename.  Once the expected own bytes are present, that transient
-        // is part of our save rather than an external removal event.
         if final == expected, !candidates.isEmpty,
            candidates.allSatisfy({ $0.size < 0 }) {
             candidates.removeAll(keepingCapacity: true)
@@ -588,7 +442,6 @@ final class FileWatcher {
     }
 
     private func event(for now: Snapshot, previous: Snapshot) -> Event {
-
         // An atomic save deletes the original file before renaming the new one
         // in; if we act on the deletion we would close the document or report
         // it gone.  Check if a file with the same inode/size exists in the
@@ -620,18 +473,6 @@ final class FileWatcher {
         return event
     }
 
-    /// Finds the file that used to be at the watched path, shallowly, in one
-    /// directory.
-    ///
-    /// Matched on the *whole* snapshot — inode, size, modification time, and
-    /// content digest — not on the inode alone: a rename changes none of these,
-    /// while an inode number freed by a genuine deletion can be handed straight
-    /// back to an unrelated new file.
-    ///
-    /// Only ever runs when the watched file has just disappeared, so the cost
-    /// is paid once per removal rather than once per event.  Capped because
-    /// "agent output folder" and "ten thousand files" are not mutually
-    /// exclusive.
     private static func locate(_ wanted: Snapshot, in directory: URL) -> URL? {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
             return nil
@@ -643,8 +484,6 @@ final class FileWatcher {
                   metadata.size == wanted.size,
                   metadata.inode == wanted.inode
             else { continue }
-            // Only hash a candidate whose inode/metadata could actually be the
-            // relocated file; a busy sibling directory should stay cheap.
             if wanted.contentDigest == nil || snapshot(of: candidate) == wanted {
                 return candidate
             }
@@ -665,9 +504,6 @@ final class FileWatcher {
             return before.withContentDigest(contentDigest(for: data))
         }
 
-        // A file that is being rewritten continuously is still represented by
-        // its latest metadata.  The next FSEvents/poll pass will retry the
-        // content signature once the writer settles.
         return metadata(of: url) ?? .missing
     }
 

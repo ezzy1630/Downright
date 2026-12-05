@@ -1,12 +1,4 @@
 #!/bin/bash
-# Build the Xcode app bundle, embed the filesystem Spotlight importer, and run
-# the activated-app acceptance suite against that exact bundle.
-#
-# SwiftPM proves the parser and renderer in isolation. This lane proves the
-# user-visible boundary: a signed app launches, opens a real file, completes a
-# TextKit display cycle, exposes the mode controls to accessibility, and keeps
-# source editing live. It intentionally uses a separate derived-data path so a
-# stale installed app cannot satisfy the test.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,9 +39,6 @@ fi
 if [ -z "$SPOTLIGHT_CONFIGURATION" ]; then
     SPOTLIGHT_CONFIGURATION="$(printf '%s' "$CONFIGURATION" | tr '[:upper:]' '[:lower:]')"
 fi
-# Development overrides isolate the host for editor acceptance; CLI discovery
-# and system-extension registration intentionally retain their production IDs.
-# The production acceptance lane below always exercises the canonical identity.
 HOST_BUNDLE_IDENTIFIER="${DOWNRIGHT_HOST_BUNDLE_IDENTIFIER:-com.ezzy.downright.acceptance}"
 
 case "$APP_ACCEPTANCE_PRODUCTION" in
@@ -96,9 +85,6 @@ APP="$ROOT/$APP_ACCEPTANCE_SCRATCH/Build/Products/$CONFIGURATION/Downright.app"
     exit 1
 }
 
-# The acceptance identity must never inherit the production Sparkle channel.
-# Xcode expands the release plist before this script embeds and re-seals the
-# final bundle, so remove every updater input from that exact development app.
 if [ "$APP_ACCEPTANCE_PRODUCTION" = "0" ]; then
     APP_INFO="$APP/Contents/Info.plist"
     for key in SUAutomaticallyUpdate SUEnableAutomaticChecks SUFeedURL SUPublicEDKey SURequireSignedFeed SUScheduledCheckInterval SUVerifyUpdateBeforeExtraction; do
@@ -107,26 +93,17 @@ if [ "$APP_ACCEPTANCE_PRODUCTION" = "0" ]; then
 fi
 
 echo "==> Embedding the CLI and flattening Xcode resource bundles"
-# The CLI has to cover every architecture of the host it is embedded in. This
-# lane builds a universal host in the production configuration, and a host-only
-# CLI inside it is precisely the defect that shipped to Intel Macs — the bundle
-# verifier now rejects it, so build the slices the host actually has.
 CLI_HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || true)"
 [ -n "$CLI_HOST_ARCHS" ] || {
     echo "check-app: cannot read host architectures from $APP/Contents/MacOS/Downright" >&2
     exit 1
 }
-# The same configuration the rest of this lane uses, so a Debug acceptance run
-# does not end up with a release CLI beside a debug Spotlight importer.
-# shellcheck disable=SC2086  # CLI_HOST_ARCHS is a deliberate word list.
+IFS=' ' read -r -a CLI_HOST_ARCH_LIST <<< "$CLI_HOST_ARCHS"
 "$ROOT/Scripts/build-universal-product.sh" \
     down down "$SPOTLIGHT_CONFIGURATION" "$SPOTLIGHT_SCRATCH" \
-    "$APP/Contents/MacOS/down" $CLI_HOST_ARCHS
+    "$APP/Contents/MacOS/down" ${CLI_HOST_ARCH_LIST[@]+"${CLI_HOST_ARCH_LIST[@]}"}
 chmod +x "$APP/Contents/MacOS/down"
 
-# Xcode places SwiftPM resources at bundle/Contents/Resources, while the
-# runtime resolvers and the shared bundle verifier use the flat layout. Lift
-# every nested resource bundle before re-signing the modified app.
 while IFS= read -r bundle; do
     deep="$bundle/Contents/Resources"
     [ -d "$deep" ] || continue
@@ -140,9 +117,6 @@ APP="$APP" \
     SPOTLIGHT_CONFIGURATION="$SPOTLIGHT_CONFIGURATION" \
     "$ROOT/Scripts/bundle-spotlight.sh"
 
-# Flattening invalidated the Xcode extension seals, and build-for-testing signed
-# the host before the importer and CLI existed. Re-seal children first and the
-# host last; no nested code is changed after this point.
 for appex in "$APP"/Contents/PlugIns/*.appex; do
     [ -e "$appex" ] || continue
     codesign --force --sign - --entitlements "$ROOT/Config/QuickLook.entitlements" "$appex"

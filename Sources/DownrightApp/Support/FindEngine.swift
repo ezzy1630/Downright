@@ -1,19 +1,11 @@
 import Foundation
 import MarkdownCore
 
-/// Find and replace (§9.4).
-///
-/// Search runs over the **source** text, always.  That is what makes a match
-/// inside a hidden marker, a collapsed section, or an elided structural-zoom
-/// range findable at all — the view's job is then to reveal whatever contains
-/// the hit, which it can only do if the engine reports hits it currently isn't
-/// showing.  A search over the rendered text would silently lose them.
 struct FindQuery: Equatable, Sendable {
     var text: String = ""
     var isRegex: Bool = false
     var caseSensitive: Bool = false
     var wholeWord: Bool = false
-    /// Restricts the search, for "in selection" mode.
     var scope: NSRange?
 
     var isEmpty: Bool { text.isEmpty }
@@ -30,9 +22,6 @@ struct FindQuery: Equatable, Sendable {
 }
 
 enum FindEngine {
-    /// All matches, ascending.  Returns empty rather than throwing on a
-    /// half-typed regex — the user is still typing and an error dialog per
-    /// keystroke would be intolerable.
     static func matches(in text: String, query: FindQuery) -> [NSRange] {
         search(in: text, query: query)?.results.map(\.range) ?? []
     }
@@ -57,22 +46,16 @@ enum FindEngine {
         )
     }
 
-    /// Whether a partially typed regex is currently valid, for the field's
-    /// error affordance.
     static func isValid(_ query: FindQuery) -> Bool {
         guard let pattern = query.pattern else { return true }
         return (try? NSRegularExpression(pattern: pattern, options: query.options)) != nil
     }
 
-    /// Expands `$1`-style references when the query is a regex; otherwise the
-    /// template is literal, which is what a non-regex user expects of a `$`.
     static func replacement(for match: NSRange, in text: String, query: FindQuery, template: String) -> String {
         guard query.isRegex,
               let search = search(in: text, query: query),
               let result = search.results.first(where: { $0.range == match })
         else { return template }
-        // Preserve the original search scope: narrowing it to the matched text
-        // changes lookarounds, anchors, and captures that depend on surrounding text.
         return search.regex.replacementString(for: result, in: text, offset: 0, template: template)
     }
 
@@ -90,8 +73,6 @@ enum FindEngine {
     }
 }
 
-/// Tracks the current match across edits so `⌘G` means "the next one after
-/// where I am", not "the next one after the last one I happened to visit".
 final class FindSession {
     private(set) var query = FindQuery()
     private(set) var matches: [NSRange] = []
@@ -122,11 +103,6 @@ final class FindSession {
         currentIndex = matches.firstIndex { $0.location >= caret } ?? (matches.isEmpty ? nil : 0)
     }
 
-    /// Uses the captures from the search that selected this hit, without running
-    /// the regex again. Edits may precede the debounced find refresh, so check
-    /// the exact UTF-16 snapshot before trusting any cached source range. A
-    /// changed snapshot re-derives the hit from the editor's current caret;
-    /// a cached match position may no longer identify the same occurrence.
     func replacementEdit(in text: String, template: String, caret: Int) -> TextEdit? {
         if searchResult?.text.utf16.elementsEqual(text.utf16) != true {
             update(query: query, in: text, caret: caret)
@@ -159,11 +135,7 @@ final class FindSession {
     }
 }
 
-// MARK: - Cross-file search (§9.4, ⌘⇧F)
 
-/// Searches sibling files and returns enough context to render each hit.
-/// Still no index and no vault (§2): it reads the same shallow file list the
-/// sidebar already has, on demand.
 enum SiblingSearch {
     static let maximumFileBytes = 4 * 1_024 * 1_024
     static let maximumTotalBytes = 32 * 1_024 * 1_024
@@ -171,9 +143,7 @@ enum SiblingSearch {
         var id: String { "\(url.path):\(range.location)" }
         var url: URL
         var displayName: String
-        /// Range within that file's text.
         var range: NSRange
-        /// The containing paragraph or heading line, for rendered context.
         var contextRange: NSRange
         var contextText: String
         var headingTitle: String?
@@ -224,7 +194,6 @@ enum SiblingSearch {
         guard let block = document.root.block(at: range.location) else {
             return document.range(ofLine: document.line(at: range.location))
         }
-        // A whole code block or table as context is too much; a line is enough.
         switch block.content {
         case .paragraph, .heading:
             return block.range

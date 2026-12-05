@@ -111,7 +111,6 @@ enum WorkspaceSearch {
             links.compactMap { link in link.targetFile.map { "\(source)->\($0)" } }
         })
         var result: [String: [WorkspaceSearchMention]] = [:]
-        // Stem → files inverted index so mentions stay O(files · hits), not O(files²).
         var stemToTargets: [String: [WorkspaceIndexEntry]] = [:]
         for target in snapshot.entries {
             let stem = URL(fileURLWithPath: target.relativePath).deletingPathExtension().lastPathComponent
@@ -138,10 +137,6 @@ enum WorkspaceSearch {
 
     private static func resolvedText(for entry: WorkspaceIndexEntry) -> String? {
         if !entry.text.isEmpty { return entry.text }
-        // The index bounds every accepted file, but a file can grow after the
-        // scan. A whole-file read here bypasses that bound. Read one byte past
-        // the indexed size and reject stale oversized entries; the watcher
-        // will publish a fresh snapshot.
         guard entry.byteCount >= 0,
               entry.byteCount < Int64(Int.max),
               let handle = try? FileHandle(forReadingFrom: entry.url)
@@ -184,8 +179,6 @@ enum WorkspaceSearch {
     }
 }
 
-/// Async search coordinator.  A new query cancels the old one and only the
-/// latest revision may call `onUpdate`.
 @MainActor
 final class WorkspaceSearchSession {
     var onUpdate: (([WorkspaceSearchResult]) -> Void)?

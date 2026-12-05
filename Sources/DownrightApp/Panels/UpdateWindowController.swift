@@ -9,13 +9,6 @@ private enum UpdateWindowLayout {
     static let minimumHeight: CGFloat = 320
 }
 
-/// The one nonmodal update surface.  Documents stay usable while it is open;
-/// it never activates the app over another application, and closing it is
-/// always safe (any pending Sparkle choice resolves to "later").
-///
-/// The panel is a pure projection of the coordinator's state machine: it
-/// rebuilds its content when the *kind* of state changes and patches only the
-/// progress numbers while a download advances.
 @MainActor
 final class UpdateWindowController: NSWindowController, NSWindowDelegate {
     private weak var coordinator: UpdateCoordinator?
@@ -36,9 +29,6 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate {
         )
         window.title = "Updates"
         window.titlebarAppearsTransparent = true
-        // The panel has its own branded header. Leaving the native title visible
-        // puts a second "Updates" label directly above it in the full-content
-        // titlebar and makes the icon/title stack look collided.
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 480, height: UpdateWindowLayout.minimumHeight)
@@ -48,9 +38,6 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate {
         self.init(window: window)
         panelView = view
         self.coordinator = coordinator
-        // Closing the window must resolve whatever Sparkle capability is
-        // pending — otherwise the updater waits on a reply nobody can give and
-        // `canCheckForUpdates` stays false until the app restarts.
         window.delegate = self
         stateObserver = NotificationCenter.default.addObserver(
             forName: UpdateCoordinator.stateDidChange, object: coordinator, queue: .main
@@ -67,13 +54,11 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate {
         coordinator?.userDidDismissPanel()
     }
 
-    /// Esc closes the update window, like every other summonable surface.
     override func cancelOperation(_ sender: Any?) {
         window?.performClose(sender)
     }
 }
 
-// MARK: - Root view
 
 @MainActor
 final class UpdatePanelView: NSView {
@@ -123,8 +108,6 @@ final class UpdatePanelView: NSView {
         refresh()
     }
 
-    /// Pass the view's own appearance once it is in a window: the panel pins
-    /// itself to the theme, so `NSApp`'s answer is only right before that lands.
     private static func makeSheet(appearance: NSAppearance? = nil) -> StyleSheet {
         StyleSheet(theme: ThemeStore.shared.current, appearance: appearance ?? NSApp.effectiveAppearance)
     }
@@ -137,9 +120,6 @@ final class UpdatePanelView: NSView {
         layer?.backgroundColor = sheet.background.cgColor
         header.apply(sheet: sheet)
         footer.apply(sheet: sheet)
-        // Content views capture their colors when they are created. Rebuild
-        // them after the panel enters a window or the system appearance
-        // changes, otherwise a dark panel can retain light-theme body text.
         if window != nil { refresh() }
     }
 
@@ -149,7 +129,6 @@ final class UpdatePanelView: NSView {
         header.update(coordinator: coordinator)
 
         let content = UpdatePanelContent(coordinator: coordinator)
-        // Progress keeps the same subview and only patches numbers.
         if content.kind == lastKind, case .downloading = content.kind,
            let existing = contentContainer.subviews.first as? UpdateProgressView {
             existing.update(received: content.received, expected: content.expected)
@@ -187,7 +166,6 @@ final class UpdatePanelView: NSView {
     }
 }
 
-// MARK: - Header
 
 @MainActor
 private final class UpdatePanelHeader: NSView {
@@ -267,7 +245,6 @@ private final class UpdatePanelHeader: NSView {
     }
 }
 
-// MARK: - Footer
 
 @MainActor
 final class UpdatePanelFooter: NSView {
@@ -382,9 +359,6 @@ final class UpdatePanelFooter: NSView {
         }
     }
 
-    /// An arranged subview belongs to exactly one stack. Asking another stack
-    /// to remove it is an AppKit programming error and raises an exception;
-    /// rebuild each column from its own arranged-subview list instead.
     private func removeButtons(from stack: NSStackView) {
         for view in stack.arrangedSubviews {
             stack.removeArrangedSubview(view)
@@ -393,7 +367,6 @@ final class UpdatePanelFooter: NSView {
     }
 }
 
-// MARK: - Content
 
 @MainActor
 private final class UpdatePanelContent {
@@ -413,8 +386,6 @@ private final class UpdatePanelContent {
         case .available:
             kind = .available; received = 0; expected = nil
         case .idle where coordinator.downloadedUpdate != nil:
-            // A background download that finished while the machine stayed
-            // idle: the panel presents the ready-to-relaunch surface.
             kind = .ready; received = 0; expected = nil
         case .downloading(let received, let expected):
             kind = .downloading; self.received = received; self.expected = expected
@@ -433,7 +404,7 @@ private final class UpdatePanelContent {
         case .failed:
             kind = .failed; received = 0; expected = nil
         case .idle:
-            kind = .checking; received = 0; expected = nil  // unreachable; panel not shown when idle
+            kind = .checking; received = 0; expected = nil
         }
     }
 
@@ -491,7 +462,6 @@ private final class UpdatePanelContent {
     }
 }
 
-// MARK: - Notes view (release notes through the real renderer)
 
 @MainActor
 final class UpdateNotesView: NSView {
@@ -603,8 +573,6 @@ final class UpdateNotesView: NSView {
         return "Download size: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
     }
 
-    /// Release notes embedded as Markdown in the appcast description — the
-    /// pipeline's normal path — rendered through Downright's own renderer.
     static func markdownTextView(for markdown: String, sheet: StyleSheet) -> MarkdownTextView {
         let storage = NSTextStorage(string: markdown)
         let textView = MarkdownTextView(frame: .zero, storage: storage, styleSheet: sheet)
@@ -613,8 +581,6 @@ final class UpdateNotesView: NSView {
         textView.isSelectable = true
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 4, height: 8)
-        // The panel's scroll view owns the width; wrap to it rather than the
-        // document measure cap (which can exceed a small panel).
         textView.textContainer?.widthTracksTextView = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -623,25 +589,14 @@ final class UpdateNotesView: NSView {
         return textView
     }
 
-    /// Linked release notes arrive as arbitrary HTML from the update
-    /// channel's host. `NSAttributedString`'s html document type runs the
-    /// WebKit content engine over it — remote subresource fetches included —
-    /// which is out of proportion for a small panel and outside the network
-    /// surface the app documents. Reduce the page to readable text instead;
-    /// Downright's own pipeline embeds Markdown in the appcast, so this path
-    /// only ever serves third-party-shaped notes.
     static func releaseNotesTextView(for data: Data, sheet: StyleSheet) -> NSTextView {
         let sample = String(data: data.prefix(1_024), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if sample.hasPrefix("<") {
             return markdownTextView(for: Self.textFromHTML(data), sheet: sheet)
         }
-        // Not HTML — treat as plain text (or Markdown that Sparkle fetched raw).
         return markdownTextView(for: String(data: data, encoding: .utf8) ?? "", sheet: sheet)
     }
 
-    /// Reduces an HTML page to plain text without a web engine. Block-level
-    /// boundaries become line breaks, script/style content is dropped whole,
-    /// and the handful of entities a release page actually uses are decoded.
     static func textFromHTML(_ data: Data) -> String {
         var text = String(data: data, encoding: .utf8) ?? ""
         for (pattern, replacement) in [
@@ -667,7 +622,6 @@ final class UpdateNotesView: NSView {
         if let numeric = try? NSRegularExpression(
             pattern: "&#(x?)([0-9a-fA-F]+);", options: [.caseInsensitive]
         ) {
-            // Replace right to left so earlier ranges stay valid.
             for match in numeric.matches(
                 in: text, range: NSRange(location: 0, length: (text as NSString).length)
             ).reversed() {
@@ -690,7 +644,6 @@ final class UpdateNotesView: NSView {
     }
 }
 
-// MARK: - Progress
 
 @MainActor
 private final class UpdateProgressView: NSView {
@@ -771,7 +724,6 @@ private final class UpdateProgressView: NSView {
     }
 }
 
-// MARK: - Status message
 
 @MainActor
 private final class UpdateStatusMessageView: NSView {
@@ -888,7 +840,6 @@ private final class UpdateStatusMessageView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 }
 
-// MARK: - Failure
 
 @MainActor
 private final class UpdateFailureView: NSView {
@@ -1039,9 +990,6 @@ private final class UpdateFailureView: NSView {
         stack.addArrangedSubview(diagnosticsActions)
         stack.addArrangedSubview(detailPanel)
 
-        // Keep the body on one horizontal grid when the disclosure opens. A
-        // hidden NSView has no fitting width, so relying on stack alignment
-        // alone lets AppKit shrink the whole stack to the diagnostic label.
         for view in [hero, diagnosticsActions, detailPanel] {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
@@ -1074,7 +1022,6 @@ private final class UpdateFailureView: NSView {
     }
 }
 
-// MARK: - Shared bits
 
 extension UpdatePanelContent {
     static func diagnostics(coordinator: UpdateCoordinator, failure: UpdateFailure) -> String {
@@ -1232,8 +1179,6 @@ private enum UpdatePanelDateFormatter {
     }
 }
 
-/// Tiny retained target so buttons and controls don't need a view-controller
-/// back-pointer.
 @MainActor
 private final class ActionTarget: NSObject {
     private let block: () -> Void

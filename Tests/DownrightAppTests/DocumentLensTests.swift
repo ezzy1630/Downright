@@ -72,7 +72,6 @@ struct DocumentLensViewTests {
         #expect(view.numberOfRows(in: NSTableView()) == 2)
         let row = view.tableView(NSTableView(), viewFor: nil, row: 1)
         #expect(row?.accessibilityLabel()?.contains("Task") == true)
-        // The callback contract is exercised through the view's test hook.
         view.selectItemForTesting(at: 1)
         #expect(delegate.range == document.tasks.first?.contentRange)
     }

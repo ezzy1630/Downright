@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Install the latest signed Downright release from GitHub.
-#
-# This is the remote installer used by https://downright.cc/install and by the
-# npm launcher. It deliberately downloads the stable DMG and its published
-# checksum, then verifies the mounted app before replacing an existing copy.
 set -euo pipefail
 
 RELEASE_BASE_URL="${DOWNRIGHT_RELEASE_BASE_URL:-https://github.com/ezzy1630/Downright/releases/latest/download}"
@@ -17,9 +12,6 @@ CHECKSUM_PATH="$WORK_DIR/Downright.dmg.sha256"
 STAGED_APP="$WORK_DIR/Downright.app"
 BACKUP_APP="$WORK_DIR/previous.app"
 DEVICE=""
-# Set once the staged app is verified in place. Until then the backup is
-# the only copy of the user's installed Downright, so every exit path must
-# preserve or restore it rather than delete it.
 INSTALL_FINALIZED=0
 
 log() {
@@ -39,9 +31,6 @@ cleanup() {
         hdiutil detach "$DEVICE" -force >/dev/null 2>&1 || true
     fi
     if [ "${INSTALL_FINALIZED:-0}" != "1" ] && [ -e "$BACKUP_APP" ]; then
-        # The staged app never took over. Put the previous installation
-        # back; if that is impossible, keep it on disk and say where it is
-        # instead of deleting it with the work directory.
         if move_into_app_parent "$BACKUP_APP" "$APP_DEST" 2>/dev/null; then
             printf 'The previous Downright.app was restored.\n' >&2
         else
@@ -111,8 +100,6 @@ if [ -e "$APP_DEST" ]; then
 fi
 
 if ! move_into_app_parent "$STAGED_APP" "$APP_DEST"; then
-    # cleanup() restores the backup on the way out; if even that fails it
-    # preserves the backup and prints its location.
     fail "could not install the application in $APP_DEST"
 fi
 

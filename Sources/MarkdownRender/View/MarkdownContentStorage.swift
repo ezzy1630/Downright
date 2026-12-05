@@ -11,8 +11,6 @@ private final class MarkdownTextParagraph: NSTextParagraph {
         elementRange: NSTextRange,
         separatorRange: NSTextRange?
     ) {
-        // TextKit expects content and separator to partition the element;
-        // including the terminator in both gives it overlapping locations.
         guard let contentRange = NSTextRange(
             location: elementRange.location,
             end: separatorRange?.location ?? elementRange.endLocation
@@ -28,15 +26,6 @@ private final class MarkdownTextParagraph: NSTextParagraph {
     override var paragraphSeparatorRange: NSTextRange? { separatorRange }
 }
 
-/// TextKit 2 content storage that can present one Markdown block as one layout
-/// element while keeping the source range byte-for-byte intact.
-///
-/// A normal `NSTextContentStorage` creates one paragraph element per physical
-/// newline. Markdown prose often uses those newlines only as source wrapping;
-/// grouping the ranges here lets TextKit wrap the prose against the document
-/// measure instead. Every replacement published to this storage is
-/// source-length preserving, so the element and source coordinate spaces stay
-/// aligned during editing.
 final class MarkdownContentStorage: DRTextContentStorage {
     private var sourceRanges: [NSRange] = []
     private var elementCache: [Int: NSTextParagraph] = [:]
@@ -62,19 +51,8 @@ final class MarkdownContentStorage: DRTextContentStorage {
             reflowRanges: reflowRanges,
             length: length
         )
-        // Only take over layout when the ranges describe the whole document.
-        // A partial set is worse than none: TextKit resumes enumeration from
-        // the location this storage returns, so ranges that cover nothing (a
-        // paragraph index built before the text landed) or leave a gap (a
-        // reflow group straddling a paragraph boundary) make it ask for the
-        // same location forever and the app stops responding.
         usesCustomLayout = Self.tiles(ranges, length: length)
         if let invalidatedRanges, previouslyUsedCustomLayout, usesCustomLayout {
-            // A keystroke changes one element and shifts the ranges after it.
-            // Preserve the exact prefix whose source ranges and presentation
-            // are unchanged. Throwing every cached element away made TextKit
-            // replace resolved layout above the viewport with estimates on
-            // every key, which is the root of the full-window shutter.
             elementCache = elementCache.filter { index, _ in
                 guard index < previousRanges.count, index < ranges.count,
                       previousRanges[index] == ranges[index] else { return false }
@@ -88,9 +66,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         sourceRanges = usesCustomLayout ? ranges : []
     }
 
-    /// External objects can change their rendering without a source edit.
-    /// Replace only their immutable paragraph elements; keep the surrounding
-    /// identities so layout above the viewport does not fall back to estimates.
     func invalidateElements(in sourceRange: NSRange) {
         guard sourceRange.length > 0 else { return }
         var index = firstIndex(endingAfter: sourceRange.location)
@@ -100,7 +75,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         }
     }
 
-    /// True when `ranges` partition `[0, length)` with no gap and no overlap.
     private static func tiles(_ ranges: [NSRange], length: Int) -> Bool {
         guard length > 0, !ranges.isEmpty else { return false }
         var cursor = 0
@@ -121,8 +95,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         from textLocation: NSTextLocation?,
         options: NSTextContentManager.EnumerationOptions = []
     ) -> NSEnumerator? {
-        // A source edit can temporarily move the storage beyond the ranges
-        // proved by configure. Native paragraphs cover that transition.
         guard usesCustomLayout,
               let storage = textStorage,
               sourceRanges.last?.upperBound == storage.length
@@ -143,14 +115,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         }
     }
 
-    /// First element that extends past `offset`, or `count` when none does.
-    ///
-    /// `configure` guarantees `sourceRanges` tiles `[0, length)` in ascending
-    /// order, so `upperBound > offset` is monotone and a binary search is
-    /// exact.  These were linear scans, and TextKit reaches this method once
-    /// per `ensureLayout` and again per `enumerateTextSegments` — so resolving
-    /// a single row's rectangle cost O(elements), and the gutter rail resolving
-    /// a screenful of rows cost O(elements²).
     private func firstIndex(endingAfter offset: Int) -> Int {
         var low = 0
         var high = sourceRanges.count
@@ -161,8 +125,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         return low
     }
 
-    /// Last element that begins before `offset`, or the final element when none
-    /// does — matching the reverse enumeration's "start from the end" fallback.
     private func lastIndex(startingBefore offset: Int) -> Int {
         guard offset > 0 else { return -1 }
         var low = 0
@@ -187,8 +149,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
             toSourceOffset: sourceRange.location,
             in: storage
         )
-        // Usually the element's style is its own first character's; an inline
-        // image taller than the line still needs that style relaxed.
         let ownStyle = anchored.length > 0
             ? anchored.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle : nil
         let style = paragraphStyle(for: sourceRange, in: storage)
@@ -228,17 +188,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         return paragraph
     }
 
-    /// The block's fixed line height, unless an inline image in the paragraph
-    /// is taller than it: then the paragraph's lines are as tall as the
-    /// picture.  Only inline images carry `drInlineImageHeight`, so text and
-    /// inline math keep the baseline grid exactly as before.
-    ///
-    /// The minimum is raised rather than the maximum lifted: TextKit sizes a
-    /// line from an attachment only when visible text follows it, and an
-    /// image in an HTML paragraph is followed by hidden `</a></p>`, which the
-    /// layout map turns into zero-width word joiners.  A picture taller than
-    /// the line sits on the descender (`InlineImageDisplay`), so a line one
-    /// point taller than the picture holds all of it.
     static func fittingInlineImages(_ style: NSParagraphStyle, in string: NSAttributedString) -> NSParagraphStyle {
         guard string.length > 0 else { return style }
         var tallest: CGFloat = 0
@@ -253,17 +202,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         return relaxed
     }
 
-    /// TextKit takes a paragraph's indent, spacing and line height from its
-    /// **first character**.  A display substitution can put a synthetic
-    /// character there — the space that joins a hard-wrapped line carries no
-    /// attributes of its own — and a callout's body starts exactly on the
-    /// marker line's terminator, so the whole grouped element then laid out
-    /// with no head indent and off the baseline grid: body text sitting on the
-    /// callout's own rule.
-    ///
-    /// Only the leading unstyled run is touched, and only the two attributes
-    /// that drive geometry, so a substitution that deliberately styles itself
-    /// keeps its own appearance.
     private static func anchoringLeadingStyle(
         _ display: NSAttributedString,
         toSourceOffset offset: Int,
@@ -286,24 +224,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         return styled
     }
 
-    /// The one paragraph style a grouped element should lay out with, or `nil`
-    /// when the element is an ordinary paragraph and the storage already says it.
-    ///
-    /// A grouped element is *one* paragraph spanning several source lines, and
-    /// TextKit takes indent, leading and spacing from a single place — so two
-    /// things have to be corrected, both of which showed up as the element
-    /// laying out in some *other* block's geometry:
-    ///
-    ///   * **Indent comes from the element's first content, not its first
-    ///     character.** A nested item's group opens on the container
-    ///     indentation, and those columns belong to the range of the *parent*
-    ///     item, so the style found there is the parent's — the child then sat
-    ///     at its parent's indent instead of one level in. A callout body opens
-    ///     on the terminator of its `> [!KIND]` line, with the same effect.
-    ///
-    ///   * **Trailing air comes from the last line.** The space after a
-    ///     paragraph lives on the physical line that closes it, which is not the
-    ///     line TextKit reads, so a reflowed paragraph lost the gap after it.
     private func paragraphStyle(for sourceRange: NSRange, in storage: NSTextStorage) -> NSParagraphStyle? {
         guard sourceRange.length > 0, sourceRange.upperBound <= storage.length else { return nil }
         let text = storage.string as NSString
@@ -324,12 +244,8 @@ final class MarkdownContentStorage: DRTextContentStorage {
         return unified.copy() as? NSParagraphStyle ?? base
     }
 
-    /// First offset in the element that is not covered by a display
-    /// substitution — the first character that contributes glyphs of its own.
     private func firstContentOffset(in sourceRange: NSRange) -> Int {
         var offset = sourceRange.location
-        // Ascending and non-overlapping, so one pass resolves a run of adjacent
-        // substitutions (a container indent followed by a marker).
         for substitution in displayMap.substitutions(in: sourceRange)
         where substitution.sourceRange.location <= offset && substitution.sourceRange.upperBound > offset {
             offset = substitution.sourceRange.upperBound
@@ -374,10 +290,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         reflowRanges: [NSRange],
         length: Int
     ) -> [NSRange] {
-        // `disjoint`, not `normalized`: two reflow groups that merely touch are
-        // two paragraphs, and fusing them makes them one element — so a nested
-        // item whose group starts exactly where its parent's ends was wrapped
-        // into the parent's paragraph and laid out at the parent's indent.
         let groups = RangeSet.disjoint(reflowRanges).filter {
             $0.location >= 0 && $0.upperBound <= length
         }
@@ -410,9 +322,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
         let first = paragraphIndex.index(containing: lower)
         let last = paragraphIndex.index(containing: max(lower, upper - 1))
         for index in first...last {
-            // Clip rather than skip.  A reflow group can begin or end inside a
-            // physical paragraph; dropping that paragraph would leave a hole in
-            // the element ranges, and TextKit needs them to tile the document.
             let clipped = NSIntersectionRange(paragraphIndex.range(at: index), bounds)
             guard clipped.length > 0 else { continue }
             result.append(clipped)
@@ -420,8 +329,6 @@ final class MarkdownContentStorage: DRTextContentStorage {
     }
 }
 
-/// Materializes only the next requested paragraph. AppKit can stop enumeration
-/// after one visible element without allocating an array for the document.
 private final class LayoutElementEnumerator: NSEnumerator {
     private let nextElement: () -> NSTextElement?
 

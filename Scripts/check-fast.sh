@@ -1,5 +1,4 @@
 #!/bin/bash
-# Cheap deterministic checks; this never replaces the source or native gates.
 set -euo pipefail
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="${CHECK_ROOT:-$SCRIPT_ROOT}"

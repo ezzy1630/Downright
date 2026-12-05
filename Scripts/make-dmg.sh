@@ -1,25 +1,4 @@
 #!/bin/bash
-# Package a built Downright.app into a drag-install DMG.
-#
-# Usage:
-#   Scripts/make-dmg.sh [path/to/Downright.app]
-#
-# With no argument the script looks for the app produced by the most recent
-# build pipeline:
-#   * $APP env var, if set
-#   * .build-xcode/Build/Products/Release/Downright.app   (bundle-xcode-app.sh)
-#   * .build-main/bundle/Downright.app                    (bundle-app.sh)
-#
-# Env:
-#   OUT_DIR   where the DMG lands (default: $ROOT/dist)
-#   VOLNAME   volume name override (default: "Install Downright")
-#   DMG_LAYOUT set to 0 to skip the optional Finder window arrangement
-#
-# Produces OUT_DIR/Downright-<MARKETING_VERSION>.dmg containing the app and an
-# /Applications symlink, so double-click → drag to Applications.  Run this on
-# the signed+notarized app (see RELEASE.md); the DMG is a container, so the
-# ticket inside the app is what Gatekeeper checks, but notarizing the DMG
-# itself too is cheap and covers users who run straight from the image.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,10 +36,6 @@ trap 'rm -rf "$STAGING"; rm -f "$RW_DMG"' EXIT
 cp -R "$APP" "$STAGING/"
 ln -s /Applications "$STAGING/Applications"
 
-# Finder uses this hidden folder for the install note. Keep the source as SVG
-# so the hand-drawn artwork stays reviewable, then rasterise it at the exact
-# logical Finder window size. Finder maps a larger bitmap to the wrong canvas
-# instead of treating it as a Retina asset, which crops the instructions.
 if [ -n "$DMG_BACKGROUND" ]; then
     command -v sips >/dev/null 2>&1 || {
         echo "sips is required to rasterise the DMG background" >&2
@@ -81,16 +56,10 @@ if [ -n "$DMG_BACKGROUND" ]; then
         echo "DMG background must be 720x450, got ${WIDTH:-unknown}x${HEIGHT:-unknown}" >&2
         exit 1
     }
-    # Finder can be configured to show dotfiles. The artwork is implementation
-    # detail, not a third item in the install window, so keep the folder hidden
-    # even for those users.
     chflags hidden "$STAGING/.background" 2>/dev/null || true
 fi
 
 mkdir -p "$OUT_DIR"
-# Build a writable image first so Finder can persist its icon-view metadata.
-# Compress only after the layout has been written; applying AppleScript to a
-# final UDZO image can appear to succeed while silently losing the .DS_Store.
 hdiutil create \
     -volname "$VOLNAME" \
     -srcfolder "$STAGING" \
@@ -98,15 +67,10 @@ hdiutil create \
     -format UDRW \
     "$RW_DMG" >/dev/null
 
-# Best-effort Finder polish. The image remains valid when Finder is not
-# available (for example on a headless CI runner), but local release builds
-# get a predictable window, icon scale, and drag-to-Applications layout.
 if [ "$DMG_LAYOUT" = "1" ] && [ -f "$STAGING/.background/dmg-background.png" ] && command -v osascript >/dev/null 2>&1; then
     MOUNT_OUTPUT="$(hdiutil attach -nobrowse -noautoopen "$RW_DMG" 2>/dev/null || true)"
     MOUNT_POINT="$(printf '%s\n' "$MOUNT_OUTPUT" | sed -n 's#.*\(/Volumes/.*\)$#\1#p' | head -n 1)"
     if [ -n "$MOUNT_POINT" ]; then
-        # hdiutil's source-folder copy does not reliably carry UF_HIDDEN into
-        # the mounted filesystem. Apply it here, where Finder reads it.
         chflags hidden "$MOUNT_POINT/.background" 2>/dev/null || true
         if ! osascript - "$MOUNT_POINT" <<'APPLESCRIPT'
 on run argv
@@ -142,7 +106,6 @@ APPLESCRIPT
     fi
 fi
 
-# UDZO (zlib) is the safe default: readable by every macOS since 10.6.
 hdiutil convert "$RW_DMG" \
     -format UDZO \
     -ov \

@@ -1,18 +1,6 @@
 import Foundation
 import NaturalLanguage
 
-// MARK: - Structural zoom (§5.2)
-//
-// "The document changes resolution in place."  Levels 1–3 keep headings down to
-// a depth; level 4 — the one that matters for agent output — keeps every
-// heading, the first sentence of each section, and every concrete artifact
-// (code block, table, math, task list): "every claim's headline plus all the
-// concrete artifacts, and none of the connective padding."
-//
-// Ranges are whole lines.  Eliding a partial line would leave the renderer to
-// stitch a fragment back together mid-paragraph, and §5.2 wants headings to
-// hold their vertical position through the transition, which whole lines make
-// trivial.
 
 public enum StructuralZoom {
     /// Semantic navigation summary for a section. Markdown markers are removed,
@@ -160,13 +148,8 @@ public enum StructuralZoom {
         return ZoomPlan(visibleRanges: visible, elidedRanges: complement(visible, limit: map.length))
     }
 
-    /// Level 4's additions: the first sentence of each section, and every code
-    /// block, table, math block, mermaid diagram and task list in full.
     private static func skeletonExtras(_ doc: ParsedDocument, map: SourceMap) -> [NSRange] {
         var keep: [NSRange] = []
-        // Bridged and built once, then reused for every section below: this
-        // loop runs once per heading, and a 500-heading document paid both
-        // costs 500 times over.
         let text = doc.text as NSString
         let tokenizer = NLTokenizer(unit: .sentence)
 
@@ -188,8 +171,6 @@ public enum StructuralZoom {
             }
         }
 
-        // One sentence per section, taken from the section's own prose so a
-        // code block immediately under a heading is never mistaken for one.
         for (index, heading) in doc.headings.enumerated() {
             let end = index + 1 < doc.headings.count ? doc.headings[index + 1].range.location : doc.length
             let start = heading.range.upperBound
@@ -200,7 +181,6 @@ public enum StructuralZoom {
             }
         }
 
-        // A document that opens without a heading still deserves its lede.
         if let first = doc.headings.first, first.range.location > 0 {
             let lede = NSRange(location: 0, length: first.range.location)
             if let sentence = Metrics.firstSentenceRange(in: doc, within: lede, text: text, tokenizer: tokenizer) {
@@ -222,7 +202,6 @@ public enum StructuralZoom {
         }
     }
 
-    /// Expands a range to whole lines, terminators included.
     private static func lines(of range: NSRange, in map: SourceMap) -> NSRange {
         let first = map.line(containing: range.location)
         let last = map.line(containing: max(range.location, range.upperBound - 1))
@@ -231,7 +210,6 @@ public enum StructuralZoom {
         return NSRange(location: start, length: max(0, end - start))
     }
 
-    /// Ascending, non-overlapping, clamped — the contract `ZoomPlan` states.
     private static func normalise(_ ranges: [NSRange], limit: Int) -> [NSRange] {
         let sorted = ranges
             .filter { $0.length > 0 && $0.location < limit }

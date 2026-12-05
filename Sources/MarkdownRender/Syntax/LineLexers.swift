@@ -1,9 +1,6 @@
 import Foundation
 
-// Two languages whose structure is the line, not the token.
 
-/// ```` ```diff ```` fences get real diff colouring (§11.3) rather than being
-/// lexed as arithmetic.
 struct DiffLexer {
     private let units: [Unit]
     private let count: Int
@@ -20,8 +17,6 @@ struct DiffLexer {
         return lexer.run()
     }
 
-    /// Header prefixes, longest first: `---`/`+++` are file headers and must be
-    /// tested before the `-`/`+` line markers they start with.
     private static let headers: [[UInt8]] = [
         "---", "+++", "@@", "diff ", "index ", "new file", "deleted file",
         "old mode", "new mode", "similarity index", "rename from", "rename to",
@@ -60,11 +55,6 @@ struct DiffLexer {
     }
 }
 
-/// Markdown inside markdown.  Agents emit ```` ```markdown ```` constantly, so
-/// this is not a novelty language for this app.
-///
-/// Block structure is line-oriented; inline structure is a single forward pass
-/// that colours delimiters and link destinations and leaves prose alone.
 struct MarkdownLexer {
     private let units: [Unit]
     private let count: Int
@@ -107,8 +97,6 @@ struct MarkdownLexer {
         return builder.finish()
     }
 
-    /// A run of three or more backticks or tildes with nothing but the info
-    /// string after it.
     private func fenceRun(_ line: Range<Int>) -> (marker: Unit, length: Int)? {
         var j = line.lowerBound
         while j < line.upperBound, isBlankUnit(units[j]) { j += 1 }
@@ -153,7 +141,6 @@ struct MarkdownLexer {
         scanInline(j..<line.upperBound)
     }
 
-    /// `---`, `***`, `___` — three or more of one character and nothing else.
     private func isThematicBreak(_ line: Range<Int>) -> Bool {
         guard let first = line.first.map({ units[$0] }) else { return false }
         guard first == .of("-") || first == .of("*") || first == .of("_") else { return false }
@@ -166,7 +153,6 @@ struct MarkdownLexer {
         return seen >= 3
     }
 
-    /// End index of a `-`/`*`/`+`/`1.` marker plus its trailing space, or nil.
     private func listMarker(_ line: Range<Int>) -> Int? {
         var j = line.lowerBound
         let first = units[j]
@@ -236,8 +222,6 @@ struct MarkdownLexer {
         return j
     }
 
-    /// `[label](destination)` and `![alt](src)`.  The label stays prose; the
-    /// destination is what the reader actually needs to pick out.
     private mutating func scanLink(from start: Int, limit: Int) -> Int {
         var j = start
         if units[j] == .of("!") { j += 1 }

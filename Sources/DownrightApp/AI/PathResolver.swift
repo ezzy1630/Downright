@@ -2,17 +2,6 @@ import AppKit
 import Foundation
 import MarkdownCore
 
-/// Live path resolution (§8.4).
-///
-/// Agent docs are dense with file references, and the interesting case is not
-/// the convenience of clicking one — it is the *other* case.  A completion
-/// summary that claims to have touched `src/auth/session.ts` gets a dotted red
-/// underline when that file isn't there.  That makes the document a trust
-/// instrument rather than a convenience, which is why the miss is styled at
-/// least as deliberately as the hit.
-///
-/// Requires being unsandboxed (§3.4): resolution walks up to the git root and
-/// stats arbitrary paths with no file-picker ritual.
 final class PathResolver {
     struct Resolution {
         var url: URL?
@@ -21,9 +10,7 @@ final class PathResolver {
         var line: Int?
     }
 
-    /// Directory of the document being read.
     private let documentDirectory: URL
-    /// Nearest enclosing git root, if any — the second search base.
     private let gitRoot: URL?
     private var cache: [String: Resolution] = [:]
     private let lock = NSLock()
@@ -37,8 +24,6 @@ final class PathResolver {
         self.gitRoot = PathResolver.findGitRoot(from: directory)
     }
 
-    /// Invalidate after an external write — a file the agent just created
-    /// should stop being underlined in red without reopening the document.
     func invalidate() {
         lock.withLock {
             cache.removeAll()
@@ -46,9 +31,6 @@ final class PathResolver {
         }
     }
 
-    /// Returns only an answer already in memory. Decoration uses this API so a
-    /// cache miss can remain visually neutral while background warming stats
-    /// the filesystem; explicit user actions may still call `resolve`.
     func cachedResolution(for token: PathToken) -> Resolution? {
         lock.withLock {
             guard let hit = cache[token.rawPath] else { return nil }
@@ -61,8 +43,6 @@ final class PathResolver {
         }
     }
 
-    /// Resolves unique path tokens off the main thread, then returns to the
-    /// main queue so the document can repaint from the warmed cache.
     func warm(_ tokens: [PathToken], completion: @escaping () -> Void) {
         guard !tokens.isEmpty else {
             completion()
@@ -119,8 +99,6 @@ final class PathResolver {
             candidates.append(documentDirectory.appendingPathComponent(raw))
             if let gitRoot {
                 candidates.append(gitRoot.appendingPathComponent(raw))
-                // Agents habitually write paths relative to the repo root even
-                // in a doc that lives in `docs/`, so also try the parent.
                 candidates.append(gitRoot.appendingPathComponent("src").appendingPathComponent(raw))
             }
             candidates.append(documentDirectory.deletingLastPathComponent().appendingPathComponent(raw))
@@ -150,9 +128,7 @@ final class PathResolver {
     }
 }
 
-// MARK: - Opening in an editor
 
-/// The editors §8.4 names, plus `$EDITOR` as the escape hatch.
 enum ExternalEditor: String, CaseIterable, Codable {
     case vscode, cursor, zed, xcode, sublime, bbedit, nova, systemDefault, envEditor
 
@@ -188,17 +164,6 @@ enum ExternalEditor: String, CaseIterable, Codable {
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
     }
 
-    /// Editors that can be handed a line number via their URL scheme.
-    ///
-    /// The path has to be percent-encoded before it goes into the string.  A
-    /// literal `#` or `?` in a directory name is a fragment or query delimiter
-    /// to the URL parser, so the path silently truncates there and the editor
-    /// opens the wrong file — or none.  A literal `%` or space can fail the
-    /// parse outright, and `open(_:line:)` then falls back to
-    /// `NSWorkspace.open(file)`, which loses the line number.  Assigning
-    /// `URLComponents.path` encodes exactly the characters a path may not
-    /// contain and leaves `/` and `:` alone, so the trailing `:42` the editors
-    /// parse survives.
     func url(for file: URL, line: Int?) -> URL? {
         let scheme: String
         switch self {
@@ -215,9 +180,6 @@ enum ExternalEditor: String, CaseIterable, Codable {
     }
 
     func open(_ file: URL, line: Int?) {
-        // Every editor path below means "edit this file", never "run it":
-        // an application bundle or Terminal script linked from a document is
-        // revealed in Finder instead of handed to any opener.
         guard !DocumentTypes.executesWhenOpened(file) else {
             NSWorkspace.shared.selectFile(
                 file.path,
@@ -274,18 +236,9 @@ enum ExternalEditor: String, CaseIterable, Codable {
     }
 
     private func openInTerminalEditor(_ file: URL, line: Int?) {
-        // `$EDITOR` lands in the middle of a `do script` line, so it is a shell
-        // vector the moment it contains a metacharacter.  Only a bare path
-        // token of letters, digits, `/`, `.`, `-`, `_`, and `+` is accepted;
-        // anything else — spaces, `;`, `$(`, quotes, `~`, `$` — falls back to
-        // `vi`.  Quoting a richer value here would only defer the injection
-        // question to the shell, so we refuse instead.
         let editor = ProcessInfo.processInfo.environment["EDITOR"].flatMap(sanitizedEditor) ?? "vi"
         let lineArg = line.map { "+\($0) " } ?? ""
         let command = "\(editor) \(lineArg)\(shellQuoted(file.path))"
-        // Inside the AppleScript string literal, backslash is an escape
-        // character too: a raw `\` in the path would swallow the next
-        // character (or break the literal). Escape backslashes, quotes, and newlines.
         let appleScriptString = command
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -301,9 +254,6 @@ enum ExternalEditor: String, CaseIterable, Codable {
         NSAppleScript(source: script)?.executeAndReturnError(&error)
     }
 
-    /// The characters a trusted `$EDITOR` token may contain.  A path like
-    /// `/usr/bin/vi` or a bare `code` passes; `"/Applications/… with spaces"`,
-    /// `sh -c '…'`, and every other shell construct is rejected.
     private static let editorPathCharacters = CharacterSet(
         charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._+-"
     )
@@ -319,8 +269,6 @@ enum ExternalEditor: String, CaseIterable, Codable {
         "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// First installed editor, preferring the ones people actually run agents
-    /// next to.
     static var bestAvailable: ExternalEditor {
         for candidate in [ExternalEditor.cursor, .vscode, .zed, .sublime, .nova, .bbedit, .xcode]
         where candidate.isInstalled {

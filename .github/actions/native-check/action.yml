@@ -27,7 +27,7 @@ runs:
         echo "id=$ID" >> "$GITHUB_OUTPUT"
     - name: Restore native build intermediates
       id: cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           .build-ci-native/Build/Intermediates.noindex
@@ -78,7 +78,7 @@ runs:
         python3 Scripts/check-plantuml-worker.py "$COPY/Contents/MacOS/down"
     - name: Save validated native intermediates
       if: success() && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         key: ${{ steps.cache.outputs.cache-primary-key }}
         path: |
@@ -91,7 +91,7 @@ runs:
           !.build-ci-native-spm-*/**/index
     - name: Retain native evidence
       if: always()
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ${{ inputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: |

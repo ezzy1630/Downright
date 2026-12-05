@@ -97,7 +97,6 @@ public enum Motion {
     /// swells and settles through the same physics as everything else).
     public static let jumpPunchKick: CGFloat = 480
 
-    // MARK: - Springs
 
     /// The three springs, mirroring the three durations.  `perceptualDuration`
     /// is the time the motion takes to stop registering, so a rail that used to
@@ -131,29 +130,11 @@ public enum Motion {
         public let angularFrequency: CGFloat
         public let dampingRatio: CGFloat
         private var targetValue: CGFloat
-        /// Travel-scaled settle band: ~0.8% of the retargeted distance, so a
-        /// sub-unit spring (glow, breathe, colour) never teleports across its
-        /// final fraction.  Recomputed when the target moves.
-        ///
-        /// Capped absolutely by `maximumSettleBand`, because a purely relative
-        /// band scales the *snap* with the trip.  A rail mark travelling 12 pt
-        /// stops 0.1 pt short at 1.4 pt/s — nobody can see that.  A morph
-        /// vessel travelling 800 pt stopped 7 pt short while still carrying
-        /// 90 pt/s, which is a visible clunk on the one frame the reader is
-        /// watching most closely: the landing.  The cap costs a short tail of
-        /// sub-pixel ticking and buys a landing that arrives instead of
-        /// stopping.
         private var settleBand: CGFloat
 
-        /// Half a point — one device pixel at 2x, and about 0.06 pt of travel
-        /// per frame at the velocity this band implies. Below perception in
-        /// both position and speed.
         static let maximumSettleBand: CGFloat = 0.5
-        /// The floor, for springs whose whole range is a fraction of a unit.
         static let minimumSettleBand: CGFloat = 0.0006
 
-        /// The ~95% settle constant for a critically damped spring:
-        /// (1 + ωt) e^(−ωt) = 0.05 ⇒ ωt ≈ 4.74.
         static let windup: CGFloat = 4.744
 
         public init(
@@ -229,11 +210,8 @@ public enum Motion {
             let x: CGFloat
             let v: CGFloat
             if zeta >= 1 - 0.000_001 {
-                // Critically damped:  x(t) = e^(−ωt) (A + Bt).
                 let s = sqrt(max(0, zeta * zeta - 1)) * omega
                 if s > 0.000_001 {
-                    // Overdamped (unreachable: dampingRatio ≥ 0.3): the two
-                    // real roots, kept exact for completeness.
                     let lambdaPlus = -damped + s
                     let lambdaMinus = -damped - s
                     let c1 = (v0 + (damped + s) * x0) / (2 * s)
@@ -247,7 +225,6 @@ public enum Motion {
                     v = exponent * (b - omega * (a + b * dt))
                 }
             } else {
-                // Underdamped:  e^(−ζωt) (A cos ωd t + B sin ωd t).
                 let omegaD = omega * sqrt(max(0, 1 - zeta * zeta))
                 let a = x0
                 let b = omegaD > 0.000_001 ? (v0 + damped * x0) / omegaD : 0
@@ -270,7 +247,6 @@ public enum Motion {
         public var target: CGFloat { targetValue }
     }
 
-    // MARK: - Composed springs
 
     /// Two scalar springs as one point.
     public struct SpringPoint {
@@ -428,15 +404,6 @@ public enum Motion {
         }
     }
 
-    /// OK Lab — the colour space colours move in.
-    ///
-    /// Four springs: `L`/`a`/`b` (the perception-aligned axes) plus alpha,
-    /// the same per-channel velocity semantics a raw sRGB spring had — but the
-    /// linear distance between two colours in OKLab is approximately the
-    /// perceptual distance.  Two failures of sRGB-space springing disappear:
-    /// midpoints no longer darken (gamma-encoded sRGB midpoints do), and a
-    /// transition between two equally-light hues no longer passes through a
-    /// desaturated dead zone where the channel means collide.
     struct SpringLab {
         var L: SpringScalar
         var a: SpringScalar
@@ -515,10 +482,7 @@ public enum Motion {
         }
     }
 
-    // MARK: OKLab
 
-    /// The sRGB ↔ OKLab conversions that give `SpringColor` its per-channel
-    /// linearity in the space the eye actually measures.
     enum OKLab {
         @inline(__always) private static func linear(_ c: CGFloat) -> CGFloat {
             c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
@@ -532,13 +496,11 @@ public enum Motion {
             x < 0 ? -pow(-x, 1 / 3) : pow(x, 1 / 3)
         }
 
-        /// sRGB (gamma-encoded, in the space `NSColor.sRGB` speaks) to OKLab.
         static func oklab(of color: NSColor) -> (L: CGFloat, a: CGFloat, b: CGFloat) {
             guard let srgb = color.usingColorSpace(.sRGB) else { return (0.5, 0, 0) }
             let r = linear(srgb.redComponent)
             let g = linear(srgb.greenComponent)
             let b = linear(srgb.blueComponent)
-            // The OKLab 3x3, applied to linear sRGB.
             let l = 0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b
             let m = 0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b
             let s = 0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b
@@ -550,7 +512,6 @@ public enum Motion {
             )
         }
 
-        /// OKLab back to sRGB, gamma-encoded, clamped into the displayable cube.
         static func sRGB(L: CGFloat, a: CGFloat, b: CGFloat, alpha: CGFloat) -> NSColor {
             let l_ = L + 0.396_337_777_4 * a + 0.215_803_757_3 * b
             let m_ = L - 0.105_561_345_8 * a - 0.063_854_172_8 * b
@@ -568,21 +529,11 @@ public enum Motion {
         }
     }
 
-    // MARK: - Driver
 
-    /// The driver's elapsed-time accounting, split out from `SpringDriver`.
-    ///
-    /// Separate because the rule it holds is a *policy* with a bug history, not
-    /// an implementation detail, and because a display link cannot be driven
-    /// from a test: arming a clock that is already running must leave it
-    /// strictly alone.  `start` says whether it did anything; `tick` is the only
-    /// thing that ever moves the mark.
     struct FrameClock {
         private var lastTick: CFTimeInterval = 0
         private(set) var isRunning = false
 
-        /// Begins timing from `now`.  Returns whether this call started it —
-        /// `false` means it was already running and the clock was untouched.
         @discardableResult
         mutating func start(now: CFTimeInterval) -> Bool {
             guard !isRunning else { return false }
@@ -596,7 +547,6 @@ public enum Motion {
             lastTick = 0
         }
 
-        /// Seconds since the previous tick, advancing the mark to `now`.
         mutating func tick(now: CFTimeInterval) -> CGFloat {
             let dt = max(0, now - lastTick)
             lastTick = now
@@ -685,36 +635,15 @@ public enum Motion {
         }
     }
 
-    /// A view whose springs step on one per-view driver.
-    ///
-    /// The base class that owns the driver lifecycle, so "park on window
-    /// teardown, park in `deinit`" is written once instead of in every surface
-    /// that springs.  Subclasses drive the two hooks: `springTick(dt:)`
-    /// integrates and says whether to keep ticking, and `springApply()` draws
-    /// the frame — it runs on the settle frame too, so the parked state is
-    /// always drawn.
     open class SpringSurfaceView: NSView {
         private var springDriver: Motion.SpringDriver?
 
         public var springsAreRunning: Bool { springDriver?.isRunning ?? false }
 
-        /// The per-frame integration hook. Return `true` to keep ticking,
-        /// `false` to park at the end of this frame.
         open func springTick(dt: CGFloat) -> Bool { false }
 
-        /// The per-frame draw of that integration.
         open func springApply() {}
 
-        /// Put every spring on its target *now* and draw that, abandoning the
-        /// journey.  Overridden by surfaces that own springs; the base does
-        /// nothing because a surface with no springs has nothing to settle.
-        ///
-        /// This is the live-resize contract.  A resize loop retargets geometry
-        /// on every one of AppKit's frames, so a spring chasing it is always
-        /// behind and the surface wobbles like jelly hanging off the window
-        /// edge — the one place in the app where lag reads as broken rather
-        /// than alive, because the reader is dragging the thing themselves and
-        /// expects it welded to the cursor.
         open func springsSettleImmediately() {}
 
         /// Start (or keep) the driver. Cheap; the link parks itself.
@@ -730,10 +659,6 @@ public enum Motion {
             let driver = springDriver ?? makeSpringDriver()
             let armed = driver.arm()
             if !armed {
-                // A detached panel can be asked to dismiss after its view has
-                // already left the window. There is no display link left to
-                // emit the settle callback, so land synchronously or the
-                // owner will retain an unopenable surface forever.
                 springsSettleImmediately()
             }
             return armed
@@ -755,8 +680,6 @@ public enum Motion {
 
         open override func viewDidEndLiveResize() {
             super.viewDidEndLiveResize()
-            // The drag is over and the geometry is final: land on it rather
-            // than spring toward a target the reader has already chosen.
             springsSettleImmediately()
         }
 
@@ -775,7 +698,6 @@ public enum Motion {
         }
     }
 
-    // MARK: - Curves
 
     /// Three curves, because there are three lengths of movement here.
     ///
@@ -826,14 +748,6 @@ public enum Motion {
         }
     }
 
-    // Curve *evaluation* — a Newton solve for the bezier's parameter and its
-    // slope — used to exist here for exactly one caller: recovering the
-    // velocity an interrupted scroll animation had, by differentiating the
-    // curve it was riding. The scroll is a spring now and carries its velocity
-    // as state, so there is nothing left to reconstruct and the solver went
-    // with the thing that needed it.
-
-    // MARK: - Scroll
 
     /// A programmatic scroll's trip, scaled by distance.
     ///
@@ -866,8 +780,6 @@ public enum Motion {
         travelAxis: CGVector? = nil,
         cornerRadius: CGFloat? = nil
     ) -> CAAnimation {
-        // The shape of the travel axis governs the scale; a nil axis is a
-        // uniform press/flash.
         let peakAlong = overshoot
         let peakCross = travelAxis == nil ? overshoot : 1 - (overshoot - 1) * 0.45
         let timingFunctions = [Motion.timing(.decelerate), Motion.timing(.easeOut)]
@@ -908,10 +820,6 @@ public enum Motion {
         cornerRadius: CGFloat,
         duration: TimeInterval
     ) -> CAAnimation {
-        // The radius rides the scale's envelope as a keyframe so it swells
-        // with the overshoot and settles back with it — a plain from/to
-        // animation would ramp up and then hard-cut on removal, which is the
-        // "snap back" a liquid body must never do.
         let radius = CAKeyframeAnimation(keyPath: "cornerRadius")
         radius.values = [cornerRadius, cornerRadius * 1.15, cornerRadius]
         radius.keyTimes = scale.keyTimes
@@ -925,7 +833,6 @@ public enum Motion {
         return group
     }
 
-    // MARK: - Driver
 
     /// Run an `NSAnimationContext` group — the bezier carriage. Springs cannot
     /// travel on this (see the file header): spring surfaces go through their
@@ -945,7 +852,6 @@ public enum Motion {
         }, completionHandler: completion)
     }
 
-    // MARK: - Morph
 
     /// Everything a morphing surface anchors to: where is it, how are its
     /// corners, what does it hold.  Anchors live in *window* space — the one

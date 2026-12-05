@@ -1,8 +1,6 @@
 import AppKit
 import JavaScriptCore
 
-/// Runs only in the CLI worker. The host gives this process a wall-clock
-/// deadline; untrusted diagram preprocessing never runs in the editor process.
 public enum PlantUMLRuntime {
     public static let maximumSourceBytes = 32_768
     public static let maximumSVGBytes = 1_048_576
@@ -40,8 +38,6 @@ public enum PlantUMLRuntime {
             Bundle(url: root.appendingPathComponent("Downright_PlantUMLRuntime.bundle"))?
                 .url(forResource: "runtime", withExtension: "js", subdirectory: "PlantUML")
         }
-        // Bundle.module traps when a copied CLI has no resource bundle. A
-        // missing runtime is an ordinary worker failure, not a fatal error.
         guard let url = (adjacent + bundled).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
             throw RenderError.unavailable
         }

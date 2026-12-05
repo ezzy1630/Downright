@@ -2,22 +2,9 @@ import Foundation
 
 public enum MoveDirection: Sendable { case up, down }
 
-// MARK: - Restructuring (§9.2)
-//
-// Promote/demote/move/convert/sort, plus the table operations §6.3 drives from
-// the pointer.  Everything returns `[TextEdit]` so §9.1's accept/reject sheet
-// and plain-text undo work uniformly (§3.1: "Undo is plain text undo").
-//
-// §14 calls out the trap in `moveSection` explicitly: "Moving a heading means
-// moving its subtree, fixing up sibling heading levels, and preserving the
-// exact blank-line structure around it."  The approach here is to make section
-// boundaries land on line starts and to let a section own the blank lines that
-// follow it, so a move is a pure cut-and-paste of whole lines with no
-// whitespace arithmetic at all.
 
 public enum Restructure {
 
-    // MARK: Headings
 
     public static func promoteHeading(_ doc: ParsedDocument, headingIndex: Int) -> [TextEdit] {
         relevel(doc, headingIndex: headingIndex, delta: -1)
@@ -65,10 +52,6 @@ public enum Restructure {
             )]
         }
 
-        // Anchor at the parser-owned block start. For a plain ATX line that
-        // sits just past the leading indent; for a heading inside a
-        // blockquote or list item it sits past the container marker, which
-        // must survive the conversion instead of being stripped away.
         let markerLocation = heading.range.location
         guard markerLocation >= firstLine.location,
               markerLocation <= firstLine.upperBound,
@@ -96,9 +79,6 @@ public enum Restructure {
         return edits.filter { $0.range.length > 0 }
     }
 
-    /// Moves the whole subtree: the heading and every heading beneath it shift
-    /// by `delta`, clamped to 1...6.  A no-op at the clamp rather than a
-    /// partial move, so the subtree's shape is never flattened.
     private static func relevel(_ doc: ParsedDocument, headingIndex: Int, delta: Int) -> [TextEdit] {
         guard doc.headings.indices.contains(headingIndex) else { return [] }
         guard delta != 0 else { return [] }
@@ -125,37 +105,15 @@ public enum Restructure {
     ) -> TextEdit? {
         let line = doc.range(ofLine: doc.line(at: heading.range.location))
 
-        // A setext heading's block spans its underline line; an ATX heading
-        // is always confined to its own source line. Only a genuine setext
-        // shape may consume a second line. (A heading nested in a blockquote
-        // or list item also fails the naive "line starts with N hashes"
-        // probe below, because the container marker sits in front — it must
-        // never fall into the two-line path.)
         let isSetext = heading.range.upperBound > line.upperBound
 
         if isSetext {
-            // Setext can express only H1/H2. The direct picker still promises
-            // H1...H6, so normalize this heading to ATX while preserving the
-            // container prefix before the block start, the title's exact
-            // source bytes, and the original line ending.  The *source*
-            // span, not `heading.title`: the parsed title is plain text, and
-            // rebuilding from it would strip the emphasis and code markers
-            // the line carries.
             let titleLineNumber = doc.line(at: line.location)
             guard titleLineNumber < doc.lineStarts.count else { return nil }
-            // A setext underline always sits on the immediately following
-            // source line. (The block range itself cannot be trusted for
-            // this: inside a list item cmark reports an end past the
-            // container's next sibling.) `lineStarts` is indexed by 0-based
-            // line, so the 1-based number of a line indexes the *following*
-            // line's start.
             let underlineStart = doc.lineStarts[titleLineNumber]
             let removalEnd = titleLineNumber + 1 < doc.lineStarts.count
                 ? doc.lineStarts[titleLineNumber + 1]
                 : doc.length
-            // Defensive shape check: only consume the second line when it
-            // really is an underline (`=` / `-` runs). Anything else must
-            // never be deleted by a level change.
             let underlineText = doc.substring(
                 NSRange(location: underlineStart, length: removalEnd - underlineStart)
             ).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -177,9 +135,6 @@ public enum Restructure {
             )
         }
 
-        // ATX: replace exactly the `#` run at the parser-owned block start.
-        // For a plain line that equals the old leading-indent position; for a
-        // nested heading the run sits behind the container marker.
         let nsSource = doc.substring(line) as NSString
         let columnInLine = heading.range.location - line.location
         guard columnInLine >= 0, columnInLine <= nsSource.length else { return nil }
@@ -192,7 +147,6 @@ public enum Restructure {
         )
     }
 
-    // MARK: Moving
 
     /// Moves `headingIndex`'s section so it starts where `targetIndex`'s does.
     /// `targetIndex == doc.headings.count` moves it to the end of the document.
@@ -220,12 +174,6 @@ public enum Restructure {
         let split = SectionSplit(section, in: text)
         let leadingSeparator = Self.blankSeparator(before: section.location, in: text)
 
-        // Cut.  A section that owns a trailing blank run takes it along and the
-        // separator before it survives to join its neighbours.  The last
-        // section owns nothing, so the run before it — and the final newline,
-        // if the file has none of its own — go too.  The separator is measured
-        // in its own bytes: a mixed-ending file keeps whatever terminators it
-        // actually had instead of being rebuilt as LF.
         var cut = section
         if split.trailingBlanks > 0 || section.upperBound < doc.length {
             cut = section
@@ -240,11 +188,8 @@ public enum Restructure {
             )
         }
 
-        // Paste.
         let insertion: String
         if destination >= doc.length {
-            // Appending: the separator has to go in front, since there is no
-            // following section to carry one.
             let separator = split.trailingBlanks > 0
                 ? split.trailingSeparator
                 : (leadingSeparator.isEmpty ? ending : leadingSeparator)
@@ -265,8 +210,6 @@ public enum Restructure {
         ]
     }
 
-    /// The line terminator that ends exactly at `offset` (`\r\n`, `\n`, or a
-    /// lone `\r`), or `nil` when no terminator ends there.
     private static func terminator(endingAt offset: Int, in text: NSString) -> String? {
         guard offset > 0 else { return nil }
         if offset >= 2,
@@ -278,15 +221,10 @@ public enum Restructure {
         return nil
     }
 
-    /// A section's content, its terminator and the blank run that trails it.
-    /// Terminators are recognised by width (`\r\n`, `\n`, `\r`), so a move
-    /// through a CRLF, classic-Mac, or mixed file keeps the bytes it found.
     private struct SectionSplit {
         var core: String
         var isTerminated: Bool
         var trailingBlanks: Int
-        /// The exact terminator bytes of the trailing blank run, in document
-        /// order — what a move must hand back when it re-establishes the gap.
         var trailingSeparator: String
 
         init(_ section: NSRange, in text: NSString) {
@@ -298,8 +236,6 @@ public enum Restructure {
                 stripped.append(terminator)
             }
             isTerminated = !stripped.isEmpty
-            // `stripped` is in reverse document order; the first element is
-            // the terminator that directly follows the content.
             if let own = stripped.last {
                 core = text.substring(with: NSRange(
                     location: section.location, length: end + own.utf16.count - section.location
@@ -311,17 +247,12 @@ public enum Restructure {
             trailingSeparator = stripped.dropLast(isTerminated ? 1 : 0).reversed().joined()
         }
 
-        /// The content with a line terminator, for pasting somewhere that is
-        /// not the end of the document.
         func terminatedCore(_ ending: String) -> String {
             if isTerminated { return core }
             return core.hasSuffix("\n") || core.hasSuffix("\r") ? core : core + ending
         }
     }
 
-    /// The blank-line separator immediately before `offset`, which is a line
-    /// start: the run of terminators there, less the previous line's own
-    /// terminator, as the exact bytes found in the document.
     private static func blankSeparator(before offset: Int, in text: NSString) -> String {
         var terminators: [String] = []
         var index = offset
@@ -329,8 +260,6 @@ public enum Restructure {
             terminators.append(terminator)
             index -= terminator.utf16.count
         }
-        // `terminators[0]` is the previous line's own terminator; the rest are
-        // the blank lines that make up the separator.
         return terminators.dropFirst().reversed().joined()
     }
 
@@ -366,13 +295,10 @@ public enum Restructure {
         )]
     }
 
-    /// The block a move should act on: the innermost list item if there is one,
-    /// otherwise the top-level block.  Moving the paragraph *inside* a list
-    /// item is never what the user means.
     private static func movableBlock(
         _ doc: ParsedDocument, containing offset: Int
     ) -> (parent: MDBlock, index: Int)? {
-        var chain: [(MDBlock, MDBlock)] = []  // (parent, child)
+        var chain: [(MDBlock, MDBlock)] = []
         func descend(_ block: MDBlock) {
             for child in block.children where child.range.touches(offset: offset) {
                 chain.append((block, child))
@@ -392,7 +318,6 @@ public enum Restructure {
         return (chosen.0, index)
     }
 
-    // MARK: Conversion
 
     /// Converts the lines touched by `range` between paragraph, bullet list,
     /// numbered list, task list and blockquote.  Operates line by line so a
@@ -432,7 +357,6 @@ public enum Restructure {
         return edits
     }
 
-    // MARK: Sorting
 
     public static func sortList(
         _ doc: ParsedDocument, containing offset: Int, order: ListSortOrder
@@ -473,8 +397,6 @@ public enum Restructure {
         var result = ""
         for (position, source) in order_.enumerated() {
             var body = bodies[source]
-            // A sorted ordered list with its original numbers scrambled would
-            // be worse than not sorting at all, so renumber as we go.
             if ordered { body = renumbered(body, to: start + position) }
             result += body
             if position < separators.count { result += separators[position] }
@@ -517,7 +439,6 @@ public enum Restructure {
         return found
     }
 
-    // MARK: Table of contents
 
     /// Markdown bullet list of anchor links, indented by heading depth.
     public static func tableOfContents(_ doc: ParsedDocument, maxLevel: Int) -> String {
@@ -536,7 +457,6 @@ public enum Restructure {
             .replacingOccurrences(of: "]", with: "\\]")
     }
 
-    // MARK: Tasks
 
     /// A one-character replacement, which keeps the edit trivial to undo and
     /// lets §7.1's "click any checkbox, the file is written immediately" stay
@@ -556,7 +476,6 @@ public enum Restructure {
         doc.line(at: task.markRange.location)
     }
 
-    // MARK: Tables (§6.3)
 
     public static func realignTable(_ doc: ParsedDocument, tableRange: NSRange) -> [TextEdit] {
         guard let (block, table) = table(doc, at: tableRange) else { return [] }
@@ -636,7 +555,6 @@ public enum Restructure {
         return result
     }
 
-    // MARK: Tasks
 
     /// Adds `- [ ] text` after the last task of the section `headingIndex`
     /// names — after that task's whole *block*, so an anchor with nested
@@ -655,9 +573,6 @@ public enum Restructure {
 
         if let anchor = doc.tasks.last(where: { $0.headingIndex == headingIndex }) {
             let block = taskBlock(doc, at: doc.line(at: anchor.markRange.location))
-            // A block that ran to EOF without a trailing newline has no line
-            // start after it, so the separator goes in front of the new task
-            // instead of behind it.
             let needsLeadingNewline = block.upperBound >= doc.length && !doc.text.hasSuffix("\n")
             return [TextEdit(
                 range: NSRange(location: block.upperBound, length: 0),
@@ -666,8 +581,6 @@ public enum Restructure {
             )]
         }
 
-        // No anchor: append at the end of the document, leaving exactly one
-        // blank line between the new list and whatever precedes it.
         let replacement: String
         if doc.length == 0 || doc.text.hasSuffix("\n\n") {
             replacement = "- [ ] \(trimmed)\n"
@@ -719,29 +632,20 @@ public enum Restructure {
             guard tasks.indices.contains(targetIndex), isSibling(targetIndex) else { return [] }
             insertion = doc.lineStarts[doc.line(at: tasks[targetIndex].markRange.location) - 1]
         } else {
-            // After the last sibling's block — unless the source already is
-            // that sibling, which is where the move would put it.
             guard let last = tasks.indices.filter(isSibling).last, last != taskIndex else { return [] }
             insertion = taskBlock(doc, at: doc.line(at: tasks[last].markRange.location)).upperBound
         }
 
         let block = taskBlock(doc, at: doc.line(at: source.markRange.location))
-        guard insertion != block.location else { return [] }  // already in position
+        guard insertion != block.location else { return [] }
 
         var cut = block
         var paste = doc.substring(block)
         if paste.hasSuffix("\n") {
-            // Landing at an EOF with no trailing newline (only possible when
-            // moving to the end): the separator goes in front and the block
-            // leaves its own terminator where it was.
             if insertion >= doc.length, !doc.text.hasSuffix("\n") {
                 paste = "\n" + String(paste.dropLast())
             }
         } else {
-            // The block ends the file without a newline: cut the separator
-            // before it too (when there is one) so no orphaned blank line is
-            // left behind, and restore the terminator on the pasted copy —
-            // its destination here is always a line start.
             if block.location > 0 {
                 cut = NSRange(location: block.location - 1, length: block.length + 1)
             }
@@ -758,12 +662,6 @@ public enum Restructure {
         ]
     }
 
-    /// The block a task owns for insertion and moving: its own line plus every
-    /// following line that is non-blank and indented deeper than it — the
-    /// children that ride along.  A blank line or a shallower line ends the
-    /// block.  The range ends on a line start (or at EOF), so it spans whole
-    /// lines, trailing newline included, and cuts and pastes without any
-    /// whitespace arithmetic.
     private static func taskBlock(_ doc: ParsedDocument, at line: Int) -> NSRange {
         let start = doc.lineStarts[line - 1]
         let indent = doc.substring(doc.range(ofLine: line)).leadingIndent.count
@@ -777,8 +675,6 @@ public enum Restructure {
         return NSRange(location: start, length: end - start)
     }
 
-    /// A task's parent for sibling tests: the nearest preceding task in
-    /// document order that sits shallower in the same section.
     private static func taskParent(of index: Int, in tasks: [TaskItem]) -> Int? {
         let task = tasks[index]
         var candidate = index - 1
@@ -794,11 +690,8 @@ public enum Restructure {
     }
 }
 
-// MARK: - Block markers
 
 enum BlockMarker {
-    /// Removes a leading block marker — `#`, `>`, `-`, `1.`, `- [ ]` — leaving
-    /// the line's content.  Used by conversion and by list continuation.
     static func strip(_ line: String) -> String {
         var rest = Substring(line)
         var changed = true
@@ -832,8 +725,6 @@ enum BlockMarker {
                 }
             }
             if changed { continue }
-            // A task marker only ever follows a bullet, which the branch above
-            // has already consumed by the time we get here.
             break
         }
         if rest.hasPrefix("[ ] ") || rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") {

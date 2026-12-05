@@ -176,9 +176,6 @@ struct NativeUIDriverTests {
     }
 
     @Test func taskPanelEditsLeaveExistingUnsavedEditsInMemory() async throws {
-        // Same policy as the checkbox: after "Discard" during a cancelled
-        // Quit, the refused text is still on screen and must not reach disk
-        // through the Task panel.
         let original = "- [ ] First task\n\nOriginal prose.\n"
         try await UIDriver.withDocument(original) { ui in
             defer { ui.controller.markdownDocument.discardUnsavedChanges() }
@@ -239,10 +236,6 @@ struct NativeUIDriverTests {
         }
     }
 
-    // Observed 2026-11-18: while the main display sleeps, wheel events reach
-    // the scroll view but the viewport never moves (identical before and after
-    // unrelated merges), and the test passes with the display awake. Skip
-    // visibly rather than fail the local gate; hosted runners keep it enabled.
     @Test(.enabled(if: CGDisplayIsAsleep(CGMainDisplayID()) == 0, "Requires an awake main display"))
     func scrollWheelMovesTheRenderedViewport() async throws {
         let source = "# Start\n\n" + (1...60).map { "Line \($0) in the document.\n\n" }.joined()

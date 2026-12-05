@@ -4,8 +4,6 @@ import ObjectiveC
 private var commandPaletteAssociationKey: UInt8 = 0
 private var quickOpenProvidersAssociationKey: UInt8 = 0
 
-/// Floating command palette presentation.  The palette asks this controller to
-/// run one `Command`; it never edits the document or dispatches actions itself.
 @MainActor
 extension DocumentWindowController: CommandPaletteViewDelegate {
     private var quickOpenProviders: [any QuickOpenProvider] {
@@ -29,8 +27,6 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
         }
     }
 
-    /// Show or focus the palette.  Add this method to the command switch and
-    /// keybinding table when the command is exposed as a first-class command.
     func showCommandPalette() {
         if let existing = commandPaletteWindow {
             existing.makeKeyAndOrderFront(nil)

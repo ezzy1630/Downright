@@ -1,20 +1,10 @@
 import Foundation
 
-// MARK: - Line-level source scan
-//
-// Two constructs never reach the AST: cmark consumes link reference
-// definitions outright, and — with no footnote extension registered — a
-// footnote definition is either eaten as a link reference definition or left
-// as an ordinary paragraph, depending on whether its body happens to parse as
-// a URL.  Both have to be recovered from the source, so both are found here in
-// one pass, with fence tracking so a definition inside a code block is ignored.
 
 struct SourceScanner {
     struct FootnoteDefinition {
         var identifier: String
-        /// `[^id]: ` including the trailing space.
         var markerRange: NSRange
-        /// The definition line plus any indented continuation lines.
         var range: NSRange
     }
 
@@ -24,10 +14,6 @@ struct SourceScanner {
     init(map: SourceMap) {
         let text = map.text
         var line = 0
-        /// The open fence's character and run length.  CommonMark: a closing
-        /// fence line is only fence characters and whitespace, and at least as
-        /// long as the opening run — an info string (`\`\`\`ruby`) inside a
-        /// longer fence is content, not a closer.
         var fence: (character: unichar, length: Int)?
         while line < map.lineCount {
             defer { line += 1 }
@@ -35,9 +21,6 @@ struct SourceScanner {
             let start = lineRange.location
             let end = lineRange.upperBound
 
-            // Measure the leading indent and land on the first non-whitespace
-            // offset in one pass over the UTF-16 buffer.  No line String is
-            // materialised unless a `[` definition candidate actually shows up.
             var trimmedStart = start
             var indentColumns = 0
             while trimmedStart < end {
@@ -119,17 +102,12 @@ struct SourceScanner {
         }
     }
 
-    /// The leading run of `character` on a trimmed line, or `nil` when there is
-    /// none.  ASCII units compare directly on the UTF-16 buffer.
     private func fenceRun(_ text: NSString, at offset: Int, length: Int, character: unichar) -> Int? {
         var run = 0
         while run < length, text.character(at: offset + run) == character { run += 1 }
         return run > 0 ? run : nil
     }
 
-    /// CommonMark's closing-fence test: the same character as the opening
-    /// fence, a run at least as long as (and no shorter than three), and
-    /// nothing after it but spaces or tabs.  An info string does not close.
     private func isClosingFenceLine(
         _ text: NSString, at offset: Int, length: Int, fence: (character: unichar, length: Int)
     ) -> Bool {
@@ -162,8 +140,6 @@ struct SourceScanner {
         return nil
     }
 
-    /// A footnote definition's continuation line: non-blank and indented at
-    /// least four columns (a leading tab counts as four, per CommonMark).
     private func isIndentedContinuation(_ map: SourceMap, line: Int) -> Bool {
         let range = map.contentRange(ofLine: line)
         let text = map.text
@@ -203,11 +179,6 @@ struct SourceScanner {
     }
 }
 
-// MARK: - Derived structures
-//
-// Outline, task list and footnote index, all computed in one walk so that
-// nothing downstream has to re-traverse the tree to answer "which heading am I
-// under" (§5.1 breadcrumb, §8.5 task grouping, §9.6 per-section read time).
 
 struct DerivedStructures {
     var headings: [HeadingNode] = []
@@ -267,13 +238,6 @@ struct DerivedStructures {
         return best >= 0 ? best : nil
     }
 
-    /// A task's label is its *own* source line, from just after the `[ ]`
-    /// marker to that line's terminator.  `PlainText.of` recurses into child
-    /// blocks when a list item carries no inline spans of its own, and a
-    /// list item's `contentRange` spans its whole subtree — both would make a
-    /// parent task read "Notarise and publish  Sparkle appcast  Ad-hoc signing
-    /// for local runs".  The line-scoped slice ends the label at its own line
-    /// terminator, so six source tasks stay six distinct labels.
     private static func taskLabel(for block: MDBlock, in text: NSString) -> String {
         let line = text.lineRange(for: NSRange(location: block.range.location, length: 0))
         let start = min(max(line.location, block.contentRange.location), line.upperBound)
@@ -282,8 +246,6 @@ struct DerivedStructures {
         return Self.plainInlineText(label)
     }
 
-    /// Strips the light markdown that commonly decorates a task label so the
-    /// panel reads like the document without the `**`/`` ` `` scaffolding.
     private static func plainInlineText(_ source: String) -> String {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf8.contains(0x2A) || trimmed.utf8.contains(0x5F) || trimmed.utf8.contains(0x60) else {
@@ -301,9 +263,6 @@ struct DerivedStructures {
         var slugs: [String: Int] = [:]
         guard !blocks.isEmpty else { return [] }
 
-        // A section runs until the next heading at the same level or above.
-        // Found for every heading in O(H) with a monotonic stack, instead of a
-        // per-heading forward scan over the rest of the list (O(H²)).
         var sectionEnds = [Int](repeating: map.length, count: blocks.count)
         var stack: [(level: Int, lineStart: Int)] = []
         for index in blocks.indices.reversed() {
@@ -316,8 +275,6 @@ struct DerivedStructures {
             ))
         }
 
-        // Each heading's own-prose word count (subsections excluded) is derived
-        // in one tree walk, not one walk per heading.
         var spans: [NSRange] = []
         spans.reserveCapacity(blocks.count)
         for (index, block) in blocks.enumerated() {
@@ -354,7 +311,6 @@ struct DerivedStructures {
             ))
         }
 
-        // Parent/child links, resolved once the levels are all known.
         var parentStack: [Int] = []
         for index in nodes.indices {
             while let top = parentStack.last, nodes[top].level >= nodes[index].level { parentStack.removeLast() }
@@ -368,11 +324,8 @@ struct DerivedStructures {
     }
 }
 
-// MARK: - Slugs
 
 enum Slug {
-    /// GitHub's anchor rules: lowercase, drop everything that isn't a letter,
-    /// number, space or hyphen, then spaces become hyphens.
     static func make(_ title: String) -> String {
         var out = ""
         for character in title.lowercased() {

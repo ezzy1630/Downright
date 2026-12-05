@@ -2,8 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Lets the document keep its normal hit testing while hosting transient
-/// controls above it. Only real descendants of the overlay consume clicks.
 private final class FloatingOverlayHostView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
@@ -17,9 +15,6 @@ typealias SiblingSearchRunner = @Sendable (
     @Sendable () -> Bool
 ) -> [SiblingSearch.Hit]
 
-/// A filesystem pass cannot be interrupted while Foundation is inside one
-/// read, but it can stop before parsing that file or opening the next one.
-/// The lock is the whole synchronization contract for this cross-queue flag.
 final class SiblingSearchCancellationToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -31,49 +26,31 @@ final class SiblingSearchCancellationToken: @unchecked Sendable {
     }
 }
 
-/// One window over one document.
-///
-/// The window owns the document, the text surface, and every transient panel.
-/// §11.4 is the layout rule: nothing is resident.  The outline, tasks, siblings,
-/// find, and the conflict bar are all summoned and dismissed; what stays on
-/// screen is the document, the density gutter, and a breadcrumbView.
 @MainActor
 final class DocumentWindowController: NSWindowController {
     let markdownDocument = MarkdownDocument()
-    // Sibling extensions implement delegate callbacks, so the presentation
-    // mode is intentionally internal rather than file-private.
     var mode: RenderMode = .live
 
     var onClose: (() -> Void)?
-    /// Successful in-place navigation only; restoring a failed hop is not usage.
     var onDocumentOpen: (() -> Void)?
     var focusOpenDocument: ((URL) -> DocumentWindowController?)?
 
-    // Text surface.  Internal rather than private because the command and
-    // support extensions live in sibling files, and `private` is file-scoped.
     var primaryContainer: MarkdownContainerView!
     var splitContainer: MarkdownContainerView?
     var splitViewContainer: ThemedSplitView?
 
-    // Persistent chrome
     let breadcrumbView = BreadcrumbView()
     let densityGutterView = DensityGutterView()
     var statusBarView: DocumentStatusBarView!
-    /// Activity cue for sustained work (parses and exports past a second).
     let activityIndicator = ActivityIndicatorView()
 
-    // Transient panels (§11.4)
     var taskPanel: TaskPanelView?
     var findBar: FindBarView?
     var conflictBar: ConflictBarView?
     var changeSummaryBar: ChangeSummaryBarView?
-    /// Held for layout tests and the transient toast's fixed corner inset.
     var changeSummaryTopConstraint: NSLayoutConstraint?
     private var changeSummaryDismissWorkItem: DispatchWorkItem?
     var searchResults: SearchResultsPanelView?
-    /// Sibling search is a presentation state, not a mode to keep in sync.
-    /// Deriving it from the visible inspector also lets an in-place document
-    /// hop rebind the retained search surface to the replacement scanner.
     var siblingSearchActive: Bool {
         searchResults != nil
             && searchInspector != nil
@@ -94,36 +71,17 @@ final class DocumentWindowController: NSWindowController {
     var searchInspector: SearchInspectorView?
     var historyInspector: HistoryInspectorView?
     var inspectorHost: InspectorHostView?
-    /// The floating Tasks surface (§8.5's floating clause): the one panel
-    /// that pours out of the toolbar edge and hangs over the document
-    /// instead of docking in the split.  Kept for as long as it is on screen;
-    /// torn down on dismissal.
     private(set) var floatingSurface: FloatingPanelSurface?
-    /// Transparent boundary that lets the native panel glass sample the
-    /// document while keeping the surface out of the document's glass group.
     private var floatingPanelWindow: FloatingPanelWindow?
     var isTaskPanelFloating: Bool {
         guard let surface = floatingSurface, !surface.isDismissing else { return false }
         return inspectorHost?.selectedSection == .tasks
     }
-    /// The surface's resting frame in screen space, remembered so a retarget
-    /// can still aim after the dismissal hands the glass off early.
     private var floatingSurfaceFrame = NSRect.zero
-    /// Toolbar-space origin captured before the surface begins moving.
-    /// Dismissal uses this same geometry, so an in-flight toolbar relayout can
-    /// never redirect the panel sideways.
     private var floatingControlAnchorFrame = NSRect.zero
-    /// The responder that was active before a floating surface opened. It is
-    /// restored before the original outside click is delivered, so a dismiss
-    /// never costs the document caret.
     private weak var floatingFocusRestoreView: NSView?
-    /// A spring settle is also emitted for content-driven refits. Only the
-    /// opening flight is allowed to move first responder into the panel.
     private var floatingPresentationNeedsFocus = false
-    /// Camera repairs finish when the panel's own spring reports its settled
-    /// state, not after a guessed wall-clock interval.
     private var floatingDismissViewportRepairs: [() -> Void] = []
-    /// Keeps the settled or travelling surface fitted during a live resize.
     private var floatingResizeToken: NSObjectProtocol?
     private var floatingActivationObserver: NSObjectProtocol?
     var frontMatterEditor: FrontMatterEditorView?
@@ -132,18 +90,11 @@ final class DocumentWindowController: NSWindowController {
     var tableEditorWindow: NSWindow?
     private var auxiliaryWindows: [NSWindowController] = []
 
-    // Layout containers
     private var rootView: NSView!
     var barStack: NSStackView!
     private var windowSplitController: NSSplitViewController!
-    /// A surface must never become an arbitrary child of the split view. On
-    /// macOS 26 that makes the glass compositor treat the panes as detached
-    /// siblings and the document can disappear behind the material. The
-    /// overlay is a separate lane above the split, still inside the window's
-    /// glass stage, so the split keeps ownership of its panes.
     private var floatingOverlayHost: FloatingOverlayHostView!
 
-    // State
     var scanner: SiblingScanner? {
         didSet {
             guard oldValue !== scanner else { return }
@@ -174,32 +125,17 @@ final class DocumentWindowController: NSWindowController {
     private var isPinned = false
     private var focusModeApplied = false
     private var discardChangesOnClose = false
-    /// Set the moment the user chooses Discard in the close/quit prompt and
-    /// never cleared afterwards.  Between that choice and the window actually
-    /// tearing down, occlusion changes and queued autosave work can still fire;
-    /// every implicit write path checks this so a refused buffer is never
-    /// committed behind the user's back.
     private var implicitSaveSuppressed = false
     private var focusDimmingViews: [FocusDimmingView] = []
     private var isSynchronizingPanes = false
     private var pendingInitialRestoreOffset: Int?
     private var deferredInitialRestoreOffset: Int?
-    /// AppKit expands the old native selection while the shared storage is
-    /// replaced during an open. That storage callback is a lifecycle side
-    /// effect, not a user selection; ignore it until the new document's saved
-    /// selection has been restored on the first laid-out frame.
     var isOpeningDocument = false
-    /// The clip position before the first-frame restore was scheduled. If a
-    /// user scrolls or edits before that async turn, their position owns the
-    /// camera and the saved-document restore must stand down.
     private var initialRestoreViewportY: CGFloat?
     private var initialRestoreGeneration: UInt = 0
     var isFocusModeEnabled: Bool { Preferences.shared.values.focusMode }
     var pendingConflict: MarkdownDocument.Conflict?
     weak var toolbarPresentationControl: ToolbarPresentationControl?
-    /// The two-finger Document↔Source swipe over the document surface.  Lazy
-    /// because it closes over the panes and the rail, neither of which exists
-    /// until the window is loaded.
     lazy var presentationSwipe = PresentationSwipeCoordinator(
         host: PresentationSwipeCoordinator.Host(
             panes: { [weak self] in self?.documentPanes ?? [] },
@@ -220,9 +156,6 @@ final class DocumentWindowController: NSWindowController {
             }
         )
     )
-    /// ⌘-scroll and ⌥-scroll over the document surface.  Both scales already
-    /// existed and neither was reachable with a mouse: pinch drove text size,
-    /// and structural detail hid behind ⌃⌥⌘1…5.
     lazy var scrollZoom = ScrollZoomCoordinator(
         host: ScrollZoomCoordinator.Host(
             stepTextSize: { [weak self] steps in
@@ -230,16 +163,11 @@ final class DocumentWindowController: NSWindowController {
             },
             stepDetail: { [weak self] steps in
                 guard let self, steps != 0 else { return }
-                // Routed through the commands rather than the zoom level, so
-                // the gesture, the chord and the View menu can never disagree
-                // about what the ends of the scale are.
                 let command: Command = steps > 0 ? .zoomIn : .zoomOut
                 for _ in 0..<abs(steps) { self.perform(command) }
             }
         )
     )
-    /// The ⇧ two-finger Back/Forward swipe over the document surface.  Lazy
-    /// for the same reason as the presentation swipe: it closes over the panes.
     lazy var historySwipe = HistorySwipeCoordinator(
         host: HistorySwipeCoordinator.Host(
             panes: { [weak self] in self?.documentPanes ?? [] },
@@ -259,38 +187,19 @@ final class DocumentWindowController: NSWindowController {
             }
         )
     )
-    /// Every gesture the document surface can hand a scroll event to, in the
-    /// order they get to claim it.  The zooms decide on one event and answer
-    /// at once; the two swipes need travel first, and the one that needs ⇧ has
-    /// to be asked before the one that needs nothing held at all.
     lazy var documentScrollGestures = ScrollGestureChain([
         scrollZoom, historySwipe, presentationSwipe,
     ])
     weak var toolbarDocumentIdentityView: ToolbarDocumentIdentityView?
-    /// The two panel buttons promoted out of the `···` overflow.  Weak, because
-    /// the toolbar item owns its view; the controller only needs them to keep
-    /// their lit state in step with the panels they open.
     weak var toolbarFindButton: ToolbarActionButton?
     var toolbarGlassBand: ToolbarGlassBand?
-    /// The `···` button. Sections that live behind it morph out of it.
     weak var toolbarOverflowButton: ToolbarMenuButton?
-    /// One update pill per window; created lazily by the toolbar and owned by
-    /// the toolbar item's view.  It observes the coordinator itself, so it
-    /// needs no wiring from the controller.  Internal (not private) because
-    /// the toolbar delegate lives in a separate file.
     var updateStatusPill: UpdateStatusPill?
 
-    /// Cached offset for the last breadcrumb rebuild, to avoid walking the
-    /// heading tree on every scroll frame when the current section hasn't changed.
     private var lastBreadcrumbHeadingIndex: Int = .min
 
-    /// Coalesces panel/metrics refresh so typing does not rebuild outline,
-    /// density bands, and diagnostics on every parse commit.
     private var derivedUIRefreshWorkItem: DispatchWorkItem?
     private var findRefreshWorkItem: DispatchWorkItem?
-    /// A closing find bar stays mounted until its material exit completes.
-    /// Keep this separate from `findBar` so commands can reopen immediately
-    /// without the old animation retiring the new bar.
     private var exitingFindBar: FindBarView?
     private var exitingSearchInspector: SearchInspectorView?
     private var findBarExitGeneration = 0
@@ -298,11 +207,8 @@ final class DocumentWindowController: NSWindowController {
     private var cachedSectionMetrics: [ReadingMetrics] = []
     private var cachedWordCount = 0
     private var autosaveWorkItem: DispatchWorkItem?
-    /// Prevents autosave, close, and task-toggle failures from stacking several
-    /// identical recovery sheets for the same unavailable backing path.
     var saveRecoveryAlert: NSAlert?
 
-    // MARK: - Construction
 
     private static func makeStyleSheet(theme: Theme, appearance: NSAppearance) -> StyleSheet {
         var configuredTheme = theme
@@ -354,14 +260,11 @@ final class DocumentWindowController: NSWindowController {
         observeTheme()
     }
 
-    // MARK: - Opening
 
     func open(_ url: URL, mode: RenderMode) throws {
         isOpeningDocument = true
         defer { isOpeningDocument = false }
         resetTransientChrome()
-        // The suppression belongs to the buffer the user declined to keep; a
-        // different document opened in this window starts with a clean slate.
         implicitSaveSuppressed = false
         setSplitView(false)
         try markdownDocument.open(url)
@@ -383,7 +286,6 @@ final class DocumentWindowController: NSWindowController {
         applyRenderConfiguration()
         primaryContainer.textView.zoomLevel = markdownDocument.state.zoomLevel
         primaryContainer.textView.foldedHeadingSlugs = markdownDocument.state.foldedHeadings
-        // The full initial tree is ready before the first decoration.
         primaryContainer.textView.update(
             document: markdownDocument.parsed,
             dirty: .wholesale,
@@ -428,10 +330,6 @@ final class DocumentWindowController: NSWindowController {
         }
     }
 
-    /// A pre-fix build could persist the synthetic full-range selection that
-    /// AppKit created while replacing a document's shared storage. Full-source
-    /// selections are transient commands, not a useful reopen position, so
-    /// migrate that stale state to a caret before the first frame is painted.
     private func clearStaleFullDocumentSelectionIfNeeded() {
         let length = markdownDocument.storage.length
         guard length > 0,
@@ -444,7 +342,6 @@ final class DocumentWindowController: NSWindowController {
         DocumentStateStore.shared.save(markdownDocument.state, for: documentURL)
     }
 
-    /// Clears find / conflict / change chrome that must not survive a document hop.
     func resetTransientChrome() {
         derivedUIRefreshWorkItem?.cancel()
         findRefreshWorkItem?.cancel()
@@ -470,8 +367,6 @@ final class DocumentWindowController: NSWindowController {
         guard let clip = primaryContainer?.scrollView.contentView else { return }
         if let expected = initialRestoreViewportY,
            abs(clip.bounds.origin.y - expected) > 0.5 {
-            // A real scroll/edit happened before the deferred first frame.
-            // Do not put the saved camera back under the user's hands.
             pendingInitialRestoreOffset = nil
             deferredInitialRestoreOffset = nil
             initialRestoreViewportY = nil
@@ -513,8 +408,6 @@ final class DocumentWindowController: NSWindowController {
         case .marked:
             presentUnreadChanges()
         case .previousVersionUnavailable(let reason):
-            // Still say the file moved on, even when the bytes to diff against
-            // are gone — silence would read as "nothing happened".
             showChangeSummary(reason == .corrupt
                 ? "Changed since you last read it — the previous version is damaged"
                 : "Changed since you last read it — the previous version is no longer available")
@@ -555,9 +448,6 @@ final class DocumentWindowController: NSWindowController {
         }
     }
 
-    /// `DOWNRIGHT_DEBUG_LAYOUT=1` dumps the view geometry once the window has
-    /// laid out.  A blank document area has exactly one cause — some view in
-    /// this chain has no height — and guessing which is slower than printing.
     func dumpLayoutIfRequested() {
         guard ProcessInfo.processInfo.environment["DOWNRIGHT_DEBUG_LAYOUT"] != nil else { return }
         NSApp.activate(ignoringOtherApps: true)
@@ -611,9 +501,6 @@ final class DocumentWindowController: NSWindowController {
             }
         }
 
-        // The inspector is the other place a "blank rectangle" can come from:
-        // its header lives above the panel, so a header laid out behind the
-        // toolbar or at zero height reads as dead space rather than as a bug.
         if let host = inspectorHost {
             var lines = [
                 "inspector    host=\(host.frame) safeArea=\(host.safeAreaInsets) "
@@ -630,9 +517,6 @@ final class DocumentWindowController: NSWindowController {
 
         guard let directory = ProcessInfo.processInfo.environment["DOWNRIGHT_DEBUG_CAPTURE"] else { return }
 
-        // The titlebar, traffic lights and toolbar are drawn by the window's
-        // frame view, not by our content view, so a capture of the content
-        // alone shows the document without any of the chrome around it.
         if let frameView = window?.contentView?.superview,
            frameView.bounds.width > 0, frameView.bounds.height > 0,
            let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) {
@@ -663,23 +547,15 @@ final class DocumentWindowController: NSWindowController {
         refreshDerivedUI()
     }
 
-    // MARK: - Interface
 
     private func buildInterface() {
         primaryContainer = MarkdownContainerView(storage: markdownDocument.storage)
         primaryContainer.textView.plantUMLRenderer = LocalPlantUMLRenderer()
         primaryContainer.textView.markdownDelegate = self
         wireKeyEventHandler(primaryContainer.textView)
-        // Style through the container so `scrollView.backgroundColor` follows
-        // the theme — styling the text view directly left the scroll surface on
-        // the fallback colour and showed a seam beside the document map (§8.6).
         primaryContainer.styleSheet = activeStyleSheet
         primaryContainer.topAccessory = breadcrumbView
-        // The current-section cue lives in a stable orientation lane. A
-        // reader must never trade the first line of prose for navigation.
         primaryContainer.topAccessoryOverlaysContent = false
-        // The document map is navigation, not a second scrollbar. Keep it in
-        // the leading lane where the outline it expands into belongs.
         primaryContainer.leadingAccessory = densityGutterView
         breadcrumbView.delegate = self
         breadcrumbView.onZoomChange = { [weak self] level in
@@ -707,23 +583,16 @@ final class DocumentWindowController: NSWindowController {
             view.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(view)
         }
-        // Keep transient bars (conflict, find) off the very top edge so a
-        // centred find bar does not feel nailed to the toolbar.
         barStack.edgeInsets = NSEdgeInsets(top: 14, left: 0, bottom: 0, right: 0)
 
         let documentController = NSViewController()
         documentController.view = rootView
 
-        // The document is the only split pane. Inspector sections are floating
-        // surfaces now; retaining a collapsed inspector item would leave a
-        // second presentation system and keep resize state alive for dead UI.
         let split = NSSplitViewController()
         let document = NSSplitViewItem(viewController: documentController)
         split.addSplitViewItem(document)
         windowSplitController = split
         window?.contentViewController = split
-        // Layer 3: the split and the floating lane share one window stage.
-        // The surface itself is never mounted on the split view.
         installFloatingOverlayHost()
         installFloatingSurfaceRetargeting()
 
@@ -750,11 +619,7 @@ final class DocumentWindowController: NSWindowController {
         buildToolbar()
     }
 
-    // MARK: Morph chip: Layer 3 container
 
-    /// Builds the window's two drawing lanes without putting glass on the split
-    /// view itself. The split controller remains a real child controller, so
-    /// AppKit still owns pane layout; the overlay is its sibling in this root.
     private func installFloatingOverlayHost() {
         guard let hostWindow = window, let split = windowSplitController else { return }
 
@@ -772,9 +637,6 @@ final class DocumentWindowController: NSWindowController {
         floatingOverlayHost = overlay
 
         if #available(macOS 26.0, *) {
-            // Document pixels and floating glass share one native container.
-            // The overlay remains inside its content host so AppKit composes
-            // NSGlassEffectView against the document below it.
             let glassStage = NSView()
             glassStage.addSubview(splitView)
             glassStage.addSubview(overlay)
@@ -815,7 +677,6 @@ final class DocumentWindowController: NSWindowController {
         hostWindow.contentViewController = holder
     }
 
-    /// Keep the real floating surface fitted while its window resizes.
     private func installFloatingSurfaceRetargeting() {
         guard window != nil else { return }
         floatingResizeToken = NotificationCenter.default.addObserver(
@@ -828,9 +689,6 @@ final class DocumentWindowController: NSWindowController {
     }
 
     private func buildToolbar() {
-        // Keep the document switch in the optical centre with explicit flexible
-        // spaces. AppKit then owns hit testing and the layout stays stable when
-        // a toolbar item is hidden or the window gets narrower.
         let toolbar = NSToolbar(identifier: "DownrightToolbar.v11")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -841,11 +699,6 @@ final class DocumentWindowController: NSWindowController {
         toolbar.isVisible = true
         window?.toolbar = toolbar
         window?.toolbarStyle = .unified
-        // The identity item *is* the title, so AppKit must not draw a second
-        // one behind it.  This used to be set from inside the item factory,
-        // which meant the window's title visibility depended on when the
-        // toolbar happened to build its views — and a toolbar rebuild after a
-        // full-screen transition could leave the two fighting.
         window?.titleVisibility = .hidden
     }
 
@@ -867,8 +720,6 @@ final class DocumentWindowController: NSWindowController {
             if Preferences.shared.values.resolvePathTokens {
                 self.pathResolver?.warm(parsed.pathTokens.map(\.token)) { [weak self] in
                     guard let self else { return }
-                    // Split panes share attributed storage. One bounded refresh
-                    // updates both without duplicating the attribute walk.
                     for pane in self.documentPanes {
                         pane.textView.invalidatePathExistenceCache()
                     }
@@ -898,16 +749,11 @@ final class DocumentWindowController: NSWindowController {
             for pane in self.documentPanes {
                 pane.textView.preserveViewportAcrossUndoRedo()
             }
-            // Undoing a tick or a drag reshapes the list the same way the
-            // forward edit did.
             self.refitFloatingSurfaceAfterContentChange()
         }
         markdownDocument.onSaveFailure = { [weak self] error in
             self?.presentSaveError(error)
         }
-        // The reading position belongs to whichever pane the reader is in, not
-        // always the primary one — in split view the anchor used to be captured
-        // from and restored to the other pane.
         markdownDocument.currentTopOffsetProvider = { [weak self] in
             self?.containerTextView.topVisibleOffset ?? 0
         }
@@ -917,9 +763,6 @@ final class DocumentWindowController: NSWindowController {
                 pane.textView.scroll(toOffset: offset, position: .top, animated: false)
             }
         }
-        // An external write replaces the whole buffer, which drops the
-        // selection; put it back on the same text rather than at the same
-        // offset, since the offsets have moved.
         markdownDocument.currentSelectionProvider = { [weak self] in
             self?.containerTextView.sourceSelectedRange ?? NSRange(location: 0, length: 0)
         }
@@ -985,8 +828,6 @@ final class DocumentWindowController: NSWindowController {
             pane.textView.invalidatePathExistenceCache()
         }
         guard enabled else {
-            // The delegate returns neutral/exists while disabled, so this
-            // bounded pass removes any missing-path underline without I/O.
             isClearingDisabledPathState = true
             clearDisabledPathState()
             return
@@ -1017,18 +858,10 @@ final class DocumentWindowController: NSWindowController {
         }
     }
 
-    /// The status bar is opt-in (DESIGN.md's "Avoid" list names a permanent
-    /// one), so its visibility follows the preference rather than the window's
-    /// existence.  Hidden it also gives back its height, because
-    /// `intrinsicContentSize` reports zero — the document simply extends to the
-    /// window edge instead of leaving a blank strip.
     func applyStatusBarPreference() {
         statusBarView.isVisible = Preferences.shared.values.showStatusBar
     }
 
-    /// A rename is an identity change, not content to reconcile: the bytes are
-    /// the same, the path is not.  Following it keeps history, path resolution
-    /// and the sibling list pointing at the file the reader is actually in.
     private func adoptRenamedFile(_ newURL: URL) {
         window?.title = newURL.lastPathComponent
         window?.subtitle = newURL.deletingLastPathComponent().lastPathComponent
@@ -1046,9 +879,6 @@ final class DocumentWindowController: NSWindowController {
         showChangeSummary("Renamed to \(newURL.lastPathComponent)")
     }
 
-    /// The scanner is otherwise built only in `open(_:mode:)`, so editing the
-    /// extra-folder list in Settings appeared to do nothing until the document
-    /// was reopened.
     private func rebuildSiblingScannerIfFoldersChanged() {
         let folders = Preferences.shared.values.siblingScanDirectories
         guard let url = markdownDocument.url, scanner?.extraDirectories != folders else { return }
@@ -1073,8 +903,6 @@ final class DocumentWindowController: NSWindowController {
         searchResults?.styleSheet = activeStyleSheet
         frontMatterEditor?.styleSheet = activeStyleSheet
         assetDoctorPanel?.styleSheet = activeStyleSheet
-        // The inspector header is chrome like any other panel's; it never
-        // followed the theme before because nothing assigned it one.
         inspectorHost?.styleSheet = activeStyleSheet
         (rootView as? DocumentRootView)?.backgroundColor = activeStyleSheet.background
         toolbarGlassBand?.styleSheet = activeStyleSheet
@@ -1089,7 +917,6 @@ final class DocumentWindowController: NSWindowController {
         }
     }
 
-    // MARK: - Modes (§3.2)
 
     func applyMode(_ newMode: RenderMode) {
         let newMode = newMode.normalizedForEditing
@@ -1106,7 +933,6 @@ final class DocumentWindowController: NSWindowController {
             }
             pane.textView.mode = newMode
         }
-        // Never persist a transient raw-source presentation.
         markdownDocument.state.mode = .live
         refreshSourceFocusToolbar()
         window?.toolbar?.validateVisibleItems()
@@ -1116,9 +942,6 @@ final class DocumentWindowController: NSWindowController {
         [primaryContainer, splitContainer].compactMap { $0 }
     }
 
-    /// Share document presentation state without making one pane's caret or
-    /// camera overwrite the other pane's. Split panes are two editors over one
-    /// buffer; selection and scroll are local interaction state.
     func synchronizePanes(
         from source: MarkdownTextView,
         selection: Bool = false,
@@ -1185,7 +1008,6 @@ final class DocumentWindowController: NSWindowController {
         markdownDocument.state.foldedHeadings = folded
     }
 
-    // MARK: - Derived UI
 
     func scheduleDerivedUIRefresh(immediate: Bool = false) {
         derivedUIRefreshWorkItem?.cancel()
@@ -1209,14 +1031,10 @@ final class DocumentWindowController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
     }
 
-    /// Find-as-you-type path.  Each keystroke currently re-runs a fresh
-    /// regular-expression match over the whole document synchronously on the
-    /// main thread; coalescing them into one run per idle tick makes typing in
-    /// the search field cheap instead of O(document) per character.
     func scheduleFindQuery(_ query: FindQuery) {
         stageSiblingSearch(for: query)
         guard !query.isEmpty else {
-            runFind(query)  // clearing the field must take effect immediately
+            runFind(query)
             return
         }
         findRefreshWorkItem?.cancel()
@@ -1228,15 +1046,8 @@ final class DocumentWindowController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
-    // MARK: - Autosave
 
-    /// Schedules a save after a brief idle period when the document is dirty
-    /// and autosave is enabled.  Repeated edits reset the timer, so a rapid
-    /// typing burst produces one save, not one per keystroke.
     private func scheduleAutosave() {
-        // Only fresh source edits (or the first dirty transition) schedule a
-        // save. A previous Discard decision covered the buffer as it
-        // existed then; new edits are new work and re-arm implicit saves.
         implicitSaveSuppressed = false
         guard Preferences.shared.values.autosaveEnabled,
               markdownDocument.url != nil else { return }
@@ -1270,8 +1081,6 @@ final class DocumentWindowController: NSWindowController {
         progressRing.progress = (done: completedTasks, total: parsed.tasks.count)
         refreshToolbarSelectionState()
 
-        // Path existence is stable across local edits; wipe only on external
-        // writes and document hops (see handleExternalEvent / open).
         refreshDensityBands(metrics: metrics)
         lastBreadcrumbHeadingIndex = .min
         refreshBreadcrumb()
@@ -1293,9 +1102,6 @@ final class DocumentWindowController: NSWindowController {
         return metrics
     }
 
-    /// Change marks go visited on departure or after a dwell, never on
-    /// arrival — see `jumpChange`.  Driven from the scroll path so "left the
-    /// viewport" is something the reader actually did.
     func noteVisibleChangeMarks() {
         let view = containerTextView
         let visible = view.enclosingScrollView?.documentVisibleRect ?? view.visibleRect
@@ -1317,9 +1123,6 @@ final class DocumentWindowController: NSWindowController {
         _ = metrics ?? sectionMetrics(for: parsed)
         let wordCount = cachedWordCount
         let readMinutes = max(1, (wordCount + 199) / 200)
-        // The gutter's hover summary is the *only* place these two live: the
-        // status bar used to repeat them permanently, which is what a calm
-        // document surface is meant not to do.
         densityGutterView.metricsSummary = "\(wordCount) words · \(readMinutes) min read"
         statusBarView.hasFileURL = markdownDocument.url != nil
         densityGutterView.bands = DensityGutterView.bands(
@@ -1361,8 +1164,6 @@ final class DocumentWindowController: NSWindowController {
         breadcrumbView.trail = trail
     }
 
-    /// Last heading beginning at or before `offset`, resolved in logarithmic
-    /// time. Scroll callbacks use this once and share the answer across chrome.
     func visibleHeadingIndex(at offset: Int) -> Int? {
         let headings = markdownDocument.parsed.headings
         var low = 0
@@ -1379,27 +1180,11 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func refreshChangeDecorations() {
-        // Change tracking still powers summaries, navigation, persistence, and
-        // accessibility.  The coloured document marks and density-rail dots
-        // are intentionally absent from the calm reading surface.
         primaryContainer.textView.changeMarks = []
         splitContainer?.textView.changeMarks = []
-        // Change tracking can be published from the external-write commit.
-        // Rebuilding every density/outline band in that same main-actor turn
-        // turns a tiny source insertion into a visible scroll hitch; the normal
-        // derived-UI debounce coalesces it with the incoming parse commit.
         scheduleDerivedUIRefresh()
     }
 
-    /// "I have read all of these" — the review queue's one explicit exit.
-    ///
-    /// Reachable from the Navigate menu, ⌘⇧R and the palette, not only from the
-    /// summary bar.  The bar is raised by a live external write and goes away
-    /// with it, so it can only ever answer for changes that arrived while the
-    /// window was in front of you; marks outlive the bar by design (they are
-    /// persisted across a close/reopen), and until this existed the reader who
-    /// came back to a rewritten file simply had no control that turned the
-    /// highlighting off.
     func markChangesReviewed() {
         guard !markdownDocument.changes.isEmpty else { return }
         let count = markdownDocument.changes.count
@@ -1411,14 +1196,11 @@ final class DocumentWindowController: NSWindowController {
         )
     }
 
-    // MARK: - External changes (§8.1)
 
     private func handleExternalEvent(_ event: MarkdownDocument.ExternalEvent) {
         switch event {
         case .applied(let hunks):
             refreshChangeDecorations()
-            // The external parse commits asynchronously. Invalidate now; the
-            // matching onReparse callback warms the new revision's tokens.
             pathResolver?.invalidate()
             scheduleFindRefresh()
             guard !hunks.isEmpty else { return }
@@ -1447,26 +1229,12 @@ final class DocumentWindowController: NSWindowController {
         refreshChangeDecorations()
     }
 
-    /// Shows the change summary.  With no message the bar describes the write
-    /// Where the floating change bar sits, measured from the top of the
-    /// document container.
-    ///
-    /// The bar is chrome the *window* floats over the document, while the
-    /// breadcrumb is chrome the *container* reserves a lane for.  Pinned to the
-    /// window's own top the two occupied the same band, and on any window below
-    /// roughly 1000pt the bar simply sat on top of the trail — 227pt of overlap
-    /// at 640pt wide.  Clearing the container's reserved lane is what keeps them
-    /// two pieces of chrome instead of one collision.
     private var changeSummaryTopInset: CGFloat { 14 }
 
-    /// The lane changes height when the breadcrumb is hidden — Focus mode — so
-    /// the bar's offset is a constant that gets refreshed, not one set once.
     func refreshChangeSummaryTopInset() {
         changeSummaryTopConstraint?.constant = changeSummaryTopInset
     }
 
-    /// itself from the tracker's marks; a message is for the events the marks
-    /// cannot name, such as a rename.
     func showChangeSummary(_ message: String? = nil) {
         changeSummaryDismissWorkItem?.cancel()
         if changeSummaryBar == nil {
@@ -1604,7 +1372,6 @@ final class DocumentWindowController: NSWindowController {
         CATransaction.commit()
     }
 
-    // MARK: - End of life
 
     deinit {
         if let floatingResizeToken {
@@ -1612,21 +1379,7 @@ final class DocumentWindowController: NSWindowController {
         }
     }
 
-    // MARK: - Panels
 
-    /// The Tasks panel morphs from the toolbar ring and hangs over the
-    /// document: travelling glass is aimed at a measured frame instead of a
-    /// docked pane. The height is content-driven with a ceiling — the
-    /// surface is measured once at the cap (60% of the window's content
-    /// height) at its full width, then fitted to the list's own document
-    /// height. Offscreen and Reduce Motion presentations use the deterministic
-    /// sliver path; visible windows use the ring-to-card vessel.
-    ///
-    /// Dismissal rule for the floating surface — one panel, one way out, all
-    /// listed here so the contract lives in one place: Esc, the header close
-    /// button, a second press of the ring, or a click on the document outside
-    /// the glass. Ordinary app switching is deliberately not a dismissal;
-    /// the surface remains available when the window becomes key again.
     private func presentFloatingSurface(_ surface: FloatingPanelSurface) {
         guard let window, let target = window.contentView else { return }
         let morphsFromControl = usesFloatingControlMorph
@@ -1644,9 +1397,6 @@ final class DocumentWindowController: NSWindowController {
             height: FloatingPanelSurface.Top.pourSliverHeight
         )
 
-        // Keep native glass in a transparent child boundary. This gives
-        // AppKit a real compositor surface to sample against the document;
-        // placing the effect inside the document glass group flattens it.
         let shadowMargin = PanelMetrics.floatingShadowMargin
         let childFrame = resting.insetBy(dx: -shadowMargin, dy: -shadowMargin)
         let child = FloatingPanelWindow(frame: childFrame)
@@ -1676,8 +1426,6 @@ final class DocumentWindowController: NSWindowController {
                   frame.origin.x.isFinite, frame.origin.y.isFinite,
                   frame.width.isFinite, frame.height.isFinite,
                   frame.width > 1, frame.height > 1 else { return }
-            // Never feed an invalid frame into either the child window or the
-            // surface's local shadow inset during activation or resize.
             child.setFrame(
                 frame.insetBy(dx: -shadowMargin, dy: -shadowMargin), display: true
             )
@@ -1764,8 +1512,6 @@ final class DocumentWindowController: NSWindowController {
         refreshToolbarSelectionState()
     }
 
-    /// The same surface retreats into the toolbar ring. Offscreen and Reduce
-    /// Motion dismissals use the deterministic sliver path.
     private func dismissFloatingSurface() {
         guard let surface = floatingSurface else {
             removeFloatingSurface()
@@ -1780,16 +1526,11 @@ final class DocumentWindowController: NSWindowController {
         surface.dismissToSliver(animated: !activeStyleSheet.reduceMotion)
     }
 
-    /// Floating panels own their material transition. Kept as a named policy
-    /// while docked inspector morphing remains available elsewhere.
     private var usesFloatingControlMorph: Bool {
         guard let window else { return false }
         return !activeStyleSheet.reduceMotion && window.isVisible && window.screen != nil
     }
 
-    /// The ring lends its substance to the outbound flight; as the card's
-    /// material becomes legible it takes that substance back — a fade, not
-    /// the instant pop a vessel teardown would leave behind.
     private func revealProgressRing() {
         guard !activeStyleSheet.reduceMotion else {
             progressRing.alphaValue = 1
@@ -1828,8 +1569,6 @@ final class DocumentWindowController: NSWindowController {
         viewportRepairs.forEach { $0() }
     }
 
-    /// The morph's resting place in window space — the surface's own frame,
-    /// or the frame it last rested at once the dismissal hands it off.
     private func floatingDestinationAnchor(in window: NSWindow) -> NSRect {
         if let surface = floatingSurface, let target = window.contentView {
             if surface.window != nil, surface.restingWindowFrameForMorph != .zero {
@@ -1853,12 +1592,6 @@ final class DocumentWindowController: NSWindowController {
         return window.convertFromScreen(floatingSurfaceFrame)
     }
 
-    /// The ring-sized source anchor, exactly where the toolbar ring sits.
-    /// `progressRing.convert(to: nil)` is already in window coordinates (it
-    /// includes the toolbar), so the anchor is the ring's own frame — using
-    /// the content view's top instead puts the flight's origin ~a toolbar
-    /// height too low, which is why the card appeared to fly in and out of
-    /// empty space below the toolbar rather than out of the ring itself.
     private func floatingSourceAnchor(in window: NSWindow) -> Motion.MorphAnchor {
         let destination = floatingDestinationAnchor(in: window)
         let side = TaskProgressRing.morphSide
@@ -1887,10 +1620,6 @@ final class DocumentWindowController: NSWindowController {
         )
     }
 
-    /// Re-fits a settled surface to its window: the cap lives on the window,
-    /// so a resize moves the ceiling and the body re-clamps (and the list
-    /// scrolls instead of overrunning it).  During a flight the retarget path
-    /// handles the re-aiming; this is the parked case.
     private func floatingHeightCap(in target: NSView, for surface: FloatingPanelSurface) -> CGFloat {
         let availableHeight = max(0, target.bounds.height - target.safeAreaInsets.top)
         let fraction = surface.prefersFullHeight ? 1 : FloatingPanelSurface.Top.windowHeightFraction
@@ -1903,9 +1632,6 @@ final class DocumentWindowController: NSWindowController {
         )
     }
 
-    /// One frame formula for presentation, content refits, and window resize.
-    /// `y` is derived from the target's flippedness once, so every path keeps
-    /// the top edge under the toolbar and the trailing edge flush.
     func floatingFrame(
         for surface: FloatingPanelSurface,
         in target: NSView,
@@ -1967,9 +1693,6 @@ final class DocumentWindowController: NSWindowController {
         surface.layoutSubtreeIfNeeded()
     }
 
-    /// Task edits reshape the list's rows; a floating surface re-fits itself
-    /// to the new content next turn, once the parse has repopulated the panel.
-    /// Internal: the panel delegate lives in a sibling file.
     func refitFloatingSurfaceAfterContentChange() {
         refitFloatingSurface()
     }
@@ -2000,8 +1723,6 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func toggleTaskPanel() {
-        // One floating inspector body owns Tasks, History, Document, and
-        // Search. A second press closes only when Tasks is the active section.
         if floatingSurface != nil, inspectorHost?.selectedSection == .tasks {
             closeTaskPanel()
             return
@@ -2016,19 +1737,12 @@ final class DocumentWindowController: NSWindowController {
             }
             taskPanel = panel
         }
-        // Build the final row model before the floating surface measures its
-        // target. Measuring while the empty model is still installed reserves
-        // the empty-state height and leaves dead space after the rows arrive.
         panel.update(tasks: markdownDocument.parsed.tasks, headings: markdownDocument.parsed.headings)
         panel.onClose = { [weak self] in self?.closeTaskPanel() }
         showInInspector(panel, section: .tasks)
         progressRing.isActive = true
     }
 
-    /// `⌘N` normally belongs to the application New Document command. While
-    /// Tasks is the active inspector, it is the panel's quick-add command.
-    /// Route this at the document controller because AppKit resolves menu
-    /// equivalents before the focused table receives key events.
     func handleNewDocumentCommand() -> Bool {
         guard floatingSurface != nil,
               inspectorHost?.selectedSection == .tasks,
@@ -2037,22 +1751,14 @@ final class DocumentWindowController: NSWindowController {
         return true
     }
 
-    /// Closes the panel from any of its doors — Esc, the header close button,
-    /// a second ring press, or a click outside the glass.
-    /// Internal, like `closeInspector`, for the closures and tests that reach
-    /// for it.
     func closeTaskPanel() {
         guard taskPanel != nil else { return }
-        // The ring settles first, so the glyph is already un-lit while the
-        // glass pours back up toward the toolbar edge.
         progressRing.isActive = false
         closeInspector()
         refreshToolbarSelectionState()
     }
 
 
-    /// `title` names the surface after the command that opened it; without one
-    /// the header keeps the section's generic name.
     func installTrailing(_ view: NSView, title: String? = nil) {
         showInInspector(view, section: .context)
         if let title { inspectorHost?.setTitle(title, for: .context) }
@@ -2065,10 +1771,6 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func showInInspector(_ view: NSView, section: InspectorSection) {
-        // A close can still be springing toward the toolbar when the command
-        // is invoked again. That surface will remove itself on arrival, so it
-        // cannot safely host the reopened panel; retire it and create a fresh
-        // surface whose lifecycle belongs to this presentation.
         if floatingSurface?.isDismissing == true {
             removeFloatingSurface()
         }
@@ -2076,10 +1778,6 @@ final class DocumentWindowController: NSWindowController {
         if let inspectorHost { host = inspectorHost }
         else {
             let created = InspectorHostView()
-            // The host is chrome like any panel and has to be born in the
-            // document's theme; it used to be styled only on the next theme
-            // change, so a window opened under a non-default theme drew its
-            // inspector header in the default one until something moved.
             created.styleSheet = activeStyleSheet
             created.onClose = { [weak self] in
                 self?.closeInspector()
@@ -2097,8 +1795,6 @@ final class DocumentWindowController: NSWindowController {
             surface.onClose = { [weak self] in self?.closeInspector() }
             presentFloatingSurface(surface)
         } else {
-            // Switching sections reuses the same glass body and header. The
-            // document never enters a split-view resize path.
             host.setContent(view, section: section)
             floatingSurface?.layoutSubtreeIfNeeded()
             refitFloatingSurface()
@@ -2117,11 +1813,6 @@ final class DocumentWindowController: NSWindowController {
         runFind(query, scrollToMatch: false)
     }
 
-    /// Closing is the arrival run backwards: the panel folds up toward the
-    /// toolbar control that opened it, and only then does the pane give its
-    /// width back to the document.  Collapsing first would make the panel
-    /// vanish and the text jump in the same frame, which is the snap this
-    /// replaces.
     func closeInspector(restoringFocus: Bool = true) {
         cancelSiblingSearch()
         guard floatingSurface != nil else {
@@ -2144,14 +1835,8 @@ final class DocumentWindowController: NSWindowController {
         refreshToolbarSelectionState()
     }
 
-    /// Keeps auxiliary windows (timeline, compare, lightbox) alive for as long
-    /// as this document window is.
     func retainTimeline(_ controller: NSWindowController) {
         auxiliaryWindows.append(controller)
-        // Selector form, so the observation can unregister itself.  The block
-        // form dropped the controller but left its own registration installed
-        // for the lifetime of the app — one more every time a timeline, compare,
-        // or lightbox window was opened and closed.
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(auxiliaryWindowWillClose(_:)),
@@ -2168,12 +1853,6 @@ final class DocumentWindowController: NSWindowController {
         auxiliaryWindows.removeAll { $0.window === window }
     }
 
-    /// The host fills the pane, top to bottom.  The inspector used to offer a
-    /// fit-to-content card mode for short panels: a required height constraint
-    /// on the card reached the window's constraint-driven sizing
-    /// (`_changeWindowFrameFromConstraintsIfNecessary`) and *resized the whole
-    /// window* to the card's height when the panel opened.  Docked columns
-    /// only — a panel never sizes the window.
     private func install(_ view: NSView, in pane: NSView) {
         for existing in pane.subviews { existing.removeFromSuperview() }
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -2187,12 +1866,7 @@ final class DocumentWindowController: NSWindowController {
     }
 
 
-    // MARK: - Find (§9.4)
-
     func showFindBar(replace: Bool, queryAfterFocus: FindQuery? = nil) {
-        // Reopening while the previous pill is travelling owns the same
-        // visual lane. Cancel the stale exit before installing the new bar;
-        // otherwise its completion could retire the freshly reopened view.
         if let exiting = exitingFindBar {
             findBarExitGeneration &+= 1
             retire(exiting)
@@ -2213,9 +1887,6 @@ final class DocumentWindowController: NSWindowController {
         let retainedSiblingResults = searchResults
         if searchInspector != nil {
             dismissFindBar()
-            // Reduce Motion finishes dismissal synchronously, before the
-            // ordinary Find bar below exists. Preserve the sibling session
-            // across that handoff just as the animated path does naturally.
             if searchResults == nil { searchResults = retainedSiblingResults }
         }
 
@@ -2230,8 +1901,6 @@ final class DocumentWindowController: NSWindowController {
             created.prepareForLiquidEntrance()
             created.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(created, positioned: .above, relativeTo: nil)
-            // Search floats above a stable document. Opening transient chrome
-            // must not move the page under the reader.
             let width = created.widthAnchor.constraint(equalToConstant: FindBarDensity.barWidth)
             width.priority = .defaultHigh
             NSLayoutConstraint.activate([
@@ -2256,23 +1925,12 @@ final class DocumentWindowController: NSWindowController {
         }
 
         bar.showsReplace = replace
-        // Keep ⌘F and ⌘E distinct: Find opens a clean search field, while Use
-        // Selection for Find explicitly supplies the selected query. AppKit
-        // can seed a newly focused field from the document selection, so the
-        // normal path must not inherit either selection or a stale query.
-        // Toggling Replace augments an existing search; clearing the query here
-        // left stale highlights and a stale match count beside an empty field.
-        // A newly summoned ordinary Find still starts clean.
         let requestedQuery = queryAfterFocus ?? existingQuery ?? FindQuery()
         bar.setQueryText(requestedQuery.text, notify: false)
         if !requestedQuery.isEmpty {
             runFind(requestedQuery)
         }
         bar.focusSearchField(selectAll: false)
-        // AppKit may seed the field once more as first responder activation
-        // settles. Reassert the command's query on the next settled layout
-        // turn;
-        // otherwise ⌘F becomes "find the selection" again in a live window.
         DispatchQueue.main.async { [weak self, weak bar] in
             guard let bar, bar.window != nil else { return }
             bar.window?.layoutIfNeeded()
@@ -2288,9 +1946,6 @@ final class DocumentWindowController: NSWindowController {
         let retainedSiblingResults = searchResults
         if searchInspector == nil, findBar != nil {
             dismissFindBar()
-            // The Reduce Motion path completes before the sibling inspector
-            // below is installed. Keep the retained panel alive so reopening
-            // can reattach it instead of silently starting a new session.
             if searchResults == nil { searchResults = retainedSiblingResults }
         }
 
@@ -2318,10 +1973,6 @@ final class DocumentWindowController: NSWindowController {
         exitingFindBar = leaving
         exitingSearchInspector = leavingInspector
 
-        // Clear the command-facing references now, but keep the actual view
-        // hierarchy, inspector shell, and match highlights alive until the
-        // last exit frame. This avoids the abrupt content teardown that used
-        // to expose the document underneath before the pill had left.
         findBar = nil
         searchInspector = nil
         leaving.prepareForLiquidExit()
@@ -2378,9 +2029,6 @@ final class DocumentWindowController: NSWindowController {
         generation: Int
     ) {
         guard generation == findBarExitGeneration, exitingFindBar === bar else { return }
-        // Removing the focused search field can make AppKit reveal the live
-        // editor selection. Capture at the last exit frame, not when dismissal
-        // starts, so any scrolling during the animation remains intentional.
         let panes = documentPanes
         let viewportRepairs = panes.map { $0.textView.makeViewportRepair() }
         let viewportXs = panes.map { $0.scrollView.contentView.bounds.origin.x }
@@ -2403,8 +2051,6 @@ final class DocumentWindowController: NSWindowController {
             if inspectorHost?.hasContent != true { closeInspector(restoringFocus: false) }
         }
         if exitingSearchInspector === inspector { exitingSearchInspector = nil }
-        // Keep ⌘G/Find Next's query in the session, but remove visible marks
-        // only after the pill and its inspector shell have fully left.
         if findBar == nil, searchInspector == nil {
             searchResults = nil
             for pane in documentPanes {
@@ -2434,12 +2080,6 @@ final class DocumentWindowController: NSWindowController {
         let destination = bar.convert(
             NSPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: nil
         )
-        // Avoid a 10-12x backdrop stretch. It looks viscous at first, then
-        // forces the glass compositor to catch up. The button still supplies
-        // the exact origin while the lens begins at a stable optical width.
-        // Native glass lags when stretched sixfold in one frame. Begin as a
-        // compact lens, still centred on the invoking button, then let the
-        // material travel and widen together.
         let scaleX = max(0.28, min(0.34, button.bounds.width / bar.bounds.width))
         let scaleY = max(0.78, min(0.94, button.bounds.height / bar.bounds.height))
         return CATransform3DConcat(
@@ -2452,8 +2092,6 @@ final class DocumentWindowController: NSWindowController {
         )
     }
 
-    /// Removes the transient overlay. Repeated close commands are harmless
-    /// because the state is cleared before the exit animation starts.
     private func retire(_ bar: FindBarView) {
         bar.removeFromSuperview()
         bar.alphaValue = 1
@@ -2476,8 +2114,6 @@ final class DocumentWindowController: NSWindowController {
             query: query, in: markdownDocument.text, caret: source.topVisibleOffset,
             preservingCurrentMatch: preservingCurrentMatch
         )
-        // A hit inside a folded or elided range forces that range visible; the
-        // text view owns that rule (§14's four-way interaction).
         for pane in documentPanes {
             if highlightAll { pane.textView.searchHits = findSession.matches }
             pane.textView.currentSearchHit = findSession.currentMatch
@@ -2493,10 +2129,6 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func advanceFind(forward: Bool) {
-        // With the bar closed, ⌘G still advances but first re-checks the query
-        // against the buffer so a stale match set cannot point at moved text.
-        // Only the current match is highlighted — a closed bar shows "here",
-        // not the full sweep it cleared on dismiss.
         if findBar == nil, !findSession.query.isEmpty {
             runFind(findSession.query, scrollToMatch: false, highlightAll: false, preservingCurrentMatch: true)
         }
@@ -2509,7 +2141,6 @@ final class DocumentWindowController: NSWindowController {
         synchronizePanes(from: source)
     }
 
-    // MARK: - Navigation
 
     func readingHistoryEntry(label: String) -> JumpHistory.Entry {
         markdownDocument.ensureParsedCurrent()
@@ -2541,10 +2172,6 @@ final class DocumentWindowController: NSWindowController {
         let needsInitialGeometry = pendingInitialRestoreOffset != nil || deferredInitialRestoreOffset != nil
         cancelInitialReadingRestore()
         guard needsInitialGeometry else { return }
-        // A link or history hop can arrive before the scheduled first display.
-        // Establish the new document's height before scrolling clamps against
-        // the old buffer's short frame. Large documents keep estimated height
-        // through resizeToFitContent's existing lazy-layout budget.
         window?.layoutIfNeeded()
         rootView.layoutSubtreeIfNeeded()
         for pane in documentPanes {
@@ -2557,12 +2184,6 @@ final class DocumentWindowController: NSWindowController {
         recordJump(to: offset, label: label)
         prepareForExplicitNavigation()
         let source = containerTextView
-        // `.visible`: a jump to a target that is already on screen (a task in the
-        // panel, a heading in the outline, a footnote below) must not move the
-        // page at all — centring it yanks everything the reader was looking at
-        // out from under them.  Off-screen targets get the minimal scroll that
-        // brings them in, not a reframe.  Back/Forward keep `.center`: those
-        // restore a *recorded* reading position, which is a deliberate reframe.
         source.scroll(toOffset: offset, position: .visible, animated: animated)
         synchronizePanes(from: source)
         refreshBreadcrumb()
@@ -2580,7 +2201,6 @@ final class DocumentWindowController: NSWindowController {
             destination = self
         }
         destination.restoreHistoryAnchor(entry, changesDocument: changesDocument)
-        // A tab switch leaves each tab's trail at its own current document.
         return destination === self
     }
 
@@ -2604,7 +2224,6 @@ final class DocumentWindowController: NSWindowController {
         _ = jumpHistory.goForward(accept: restoreHistoryEntry)
     }
 
-    // MARK: - Split view (§9.3)
 
     func setSplitView(_ enabled: Bool) {
         if (splitContainer != nil) != enabled { toggleSplitView() }
@@ -2612,10 +2231,6 @@ final class DocumentWindowController: NSWindowController {
 
     func toggleSplitView() {
         if let split = splitViewContainer {
-            // Preserve the pane the user was actually working in. Removing a
-            // focused split pane without handing its caret and camera back to
-            // the primary leaves the window with no text first responder, so
-            // the next native key command appears to do nothing.
             let active = containerTextView
             let activeTopOffset = active.topVisibleOffset
             let activeViewportY = active.enclosingScrollView?.contentView.bounds.origin.y
@@ -2641,9 +2256,6 @@ final class DocumentWindowController: NSWindowController {
             ])
             rootView.layoutSubtreeIfNeeded()
             primaryContainer.textView.resizeToFitContent()
-            // Reflowing from half-width back to full-width changes physical Y
-            // geometry. Restore by source anchor after that reflow, not only
-            // while both panes still had their split widths.
             primaryContainer.textView.scroll(
                 toOffset: activeTopOffset, position: .top, animated: false
             )
@@ -2658,9 +2270,6 @@ final class DocumentWindowController: NSWindowController {
             return
         }
 
-        // Two panes over the same buffer — the second primaryContainer shares the
-        // document's storage, so an edit in one appears in the other with no
-        // synchronisation code at all (§3.1 paying off).
         let source = containerTextView
         let sourceViewportOffset = source.topVisibleOffset
         let second = MarkdownContainerView(
@@ -2695,10 +2304,6 @@ final class DocumentWindowController: NSWindowController {
         ])
         rootView.layoutSubtreeIfNeeded()
         split.setPosition(max(1, split.bounds.width / 2), ofDividerAt: 0)
-        // A detached text view has no viewport geometry, so scrolling it before
-        // `addArrangedSubview` silently lands at the document start. Establish
-        // the final pane widths first, then restore the source-space reading
-        // position the user was at when they opened the split.
         split.layoutSubtreeIfNeeded()
         second.textView.resizeToFitContent()
         second.textView.scroll(toOffset: sourceViewportOffset, position: .top, animated: false)
@@ -2765,14 +2370,10 @@ final class DocumentWindowController: NSWindowController {
         return textView.convert(start.union(end).insetBy(dx: -8, dy: -4), to: container)
     }
 
-    // MARK: - Window lifecycle
 
     @discardableResult
     func confirmPendingChangesBeforeClose(markDiscardForWindowClose: Bool) -> Bool {
         discardChangesOnClose = false
-        // The prompt runs a modal loop during which main-queue work items still
-        // drain.  A pending autosave firing here would write the buffer before
-        // the user has even answered "Save changes?", so retire it up front.
         autosaveWorkItem?.cancel()
         guard markdownDocument.isDirty, markdownDocument.url != nil else { return true }
 
@@ -2864,7 +2465,6 @@ final class DocumentWindowController: NSWindowController {
     }
 }
 
-// MARK: - Window delegate
 
 extension DocumentWindowController: NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
@@ -2873,12 +2473,7 @@ extension DocumentWindowController: NSWindowDelegate {
         refreshToolbarSelectionState()
     }
 
-    /// Ordinary app switching is not dismissal. The surface keeps its state
-    /// while another document is active, and its responder is restored when
-    /// this window becomes key again.
     func windowDidResignKey(_ notification: Notification) {
-        // Intentionally empty. Explicit close, Esc, the ring, or an outside
-        // click owns dismissal; Cmd-Tab must not destroy work-in-progress.
     }
 
     func windowDidBecomeVisible(_ notification: Notification) {
@@ -2890,8 +2485,6 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
-        // A resize reflows both presentations, so a swipe in flight is holding
-        // stills that no longer describe the document. Ground it first.
         presentationSwipe.cancelInFlight()
         historySwipe.cancelInFlight()
         updateFocusDimmingViews()
@@ -2903,9 +2496,6 @@ extension DocumentWindowController: NSWindowDelegate {
         resettleDocumentSurface()
     }
 
-    /// Leaving full screen restores the chrome the transition owns, and — like
-    /// entering — resettles the document.  Without this the toolbar could come
-    /// back hidden after a focus-mode round trip inside full screen.
     func windowDidExitFullScreen(_ notification: Notification) {
         if !isFocusModeEnabled { window?.toolbar?.isVisible = true }
         resettleDocumentSurface()
@@ -2919,17 +2509,6 @@ extension DocumentWindowController: NSWindowDelegate {
         resettleDocumentSurface()
     }
 
-    /// Re-primes the document after a transition that changed the window's
-    /// size or surface out from under TextKit.
-    ///
-    /// TextKit 2 lays out lazily against a viewport it is told about.  A
-    /// full-screen transition or a de-miniaturise hands the view a new bounds
-    /// without a scroll gesture, so the viewport controller can be left
-    /// holding fragments for geometry that no longer exists — which is how a
-    /// window comes back from the Dock, or out of full screen, showing a blank
-    /// or half-drawn page while the breadcrumb still names the right heading.
-    /// A native scroll fixes it, which is precisely the tell that the layout
-    /// pass, not the offset, is what went stale.
     private func resettleDocumentSurface() {
         rootView.layoutSubtreeIfNeeded()
         for pane in documentPanes {
@@ -2947,19 +2526,12 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // The window is gone regardless of what torn down; deregistration must
-        // always run or AppDelegate.`windowControllers` keeps a dead controller
-        // that can never be removed (§ Adapts the session registry).
         defer { onClose?() }
         _ = documentWillClose()
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard window?.occlusionState.contains(.visible) == false else { return }
-        // Occlusion is an implicit save, so it belongs to the autosave feature:
-        // with the setting off (the default) a covered or miniaturized window
-        // must never write, because an agent may be editing the same file.  A
-        // discarded buffer is equally ineligible — the user just said no.
         guard Preferences.shared.values.autosaveEnabled,
               !implicitSaveSuppressed else { return }
         markdownDocument.saveIfNeeded()
@@ -2986,9 +2558,6 @@ private final class FocusDimmingView: NSView {
     }
 }
 
-/// Document chrome is laid out top-to-bottom.  Keeping the root flipped makes
-/// its frame coordinates agree with the flipped Markdown container and avoids
-/// inverted bar/document constraints.
 private final class DocumentRootView: NSView {
     var backgroundColor: NSColor {
         didSet { needsDisplay = true }

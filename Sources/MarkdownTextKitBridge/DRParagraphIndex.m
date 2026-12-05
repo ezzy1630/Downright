@@ -35,8 +35,6 @@ NSInteger DRParagraphStarts(CFStringRef text, NSInteger *starts, NSInteger capac
         }
         return count;
     }
-    // Chunked CF reads avoid both per-character Objective-C dispatch and a
-    // document-sized UTF-16 copy. Carry CR across the chunk boundary.
     const UniChar *contiguous = CFStringGetCharactersPtr(text);
     UniChar scratch[8192];
     BOOL pendingCR = NO;

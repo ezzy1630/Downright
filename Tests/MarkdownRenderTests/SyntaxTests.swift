@@ -2,11 +2,9 @@ import Foundation
 import Testing
 @testable import MarkdownRender
 
-/// One `text -> token` claim about a snippet.
 private struct TokenExpectation: Sendable {
     var text: String
     var token: SyntaxToken
-    /// Which occurrence of `text` in the snippet, when it appears more than once.
     var occurrence: Int = 0
 }
 
@@ -29,7 +27,6 @@ struct SyntaxTests {
         expectToken("-webkit-transform", is: .attribute, in: code, runs: runs, language: "css")
     }
 
-    // MARK: - Language registry
 
     @Test("Supported languages cover the spec list")
     func supportedLanguagesCoverTheSpecList() {
@@ -62,8 +59,6 @@ struct SyntaxTests {
         #expect(!highlighter.supports(language: "cobol"))
     }
 
-    /// Guessing a language colours the wrong words confidently, so an unknown
-    /// one produces nothing at all.
     @Test("Unknown and absent languages produce no runs")
     func unknownLanguagesProduceNoRuns() {
         #expect(highlighter.highlight("let x = 1", language: nil).isEmpty)
@@ -72,7 +67,6 @@ struct SyntaxTests {
         #expect(highlighter.highlight("", language: "swift").isEmpty)
     }
 
-    // MARK: - Per-language classification
 
     @Test("Realistic snippets classify correctly, per language")
     func languageSnippets() {
@@ -89,7 +83,6 @@ struct SyntaxTests {
         }
     }
 
-    // MARK: - The cases that separate a lexer from a pile of regexes
 
     @Test("A comment marker inside a string does not open a comment")
     func commentMarkersInsideStrings() {
@@ -128,7 +121,6 @@ struct SyntaxTests {
         expectToken("/* outer /* inner */ still outer */", is: .comment, in: swift, runs: runs, language: "swift")
         expectToken("let", is: .keyword, in: swift, runs: runs, language: "swift")
 
-        // C does not nest: the first `*/` closes it, and `int` is code again.
         let c = "/* outer /* inner */ int x;"
         runs = highlighter.highlight(c, language: "c")
         expectToken("/* outer /* inner */", is: .comment, in: c, runs: runs, language: "c")
@@ -220,10 +212,7 @@ struct SyntaxTests {
         }
     }
 
-    // MARK: - Invariants
 
-    /// Runs must be ascending, non-overlapping, non-empty, and inside the input:
-    /// the decoration engine applies them in order and neither sorts nor clamps.
     private func expectRunInvariants(
         _ runs: [SyntaxRun], in code: String, language: String,
         sourceLocation: SourceLocation = #_sourceLocation
@@ -280,7 +269,6 @@ struct SyntaxTests {
         return found
     }
 
-    // MARK: - Table
 
     private static let snippets: [LanguageSnippet] = [
         LanguageSnippet(language: "swift", code: """
@@ -296,7 +284,6 @@ struct SyntaxTests {
             .init(text: "struct", token: .keyword),
             .init(text: "Greeter", token: .type),
             .init(text: #""world // not a comment""#, token: .string),
-            // Occurrence 1: "greet" also appears inside "// A greeting.".
             .init(text: "greet", token: .function, occurrence: 1),
             .init(text: "Int", token: .type),
             .init(text: "42", token: .number),

@@ -30,11 +30,6 @@ struct SafeHTMLTests {
         #expect(documents.flatMap(\.annotations).contains { if case .image(source: "Docs/demo.png", alt: "Demo") = $0.kind { true } else { false } })
     }
 
-    /// The parser skips the per-block HTML search entirely when the source
-    /// holds no `<` at all, which is the common case and 6% of a full parse.
-    /// The shortcut is document-wide, so it must not depend on *where* the
-    /// angle bracket is: a `<` that only appears in an unrelated block still
-    /// has to leave every other block's annotations exactly as they were.
     @Test func theDocumentWideHTMLShortcutDoesNotChangeAnnotations() throws {
         let withoutAngleBrackets = """
         # Title
@@ -46,7 +41,6 @@ struct SafeHTMLTests {
         let plain = MarkdownParser.parse(withoutAngleBrackets)
         #expect(plain.root.children.allSatisfy { $0.safeHTML == nil })
 
-        // Same document, plus one unrelated block that does contain `<`.
         let withADistantAngleBracket = withoutAngleBrackets + """
 
 
@@ -57,8 +51,6 @@ struct SafeHTMLTests {
         try #require(annotated.count == 1)
         #expect(annotated[0].isSafe)
         #expect(annotated[0].annotations.contains { if case .strong = $0.kind { true } else { false } })
-        // The blocks shared with the first document are unchanged: turning the
-        // shortcut off must not start annotating text that has no tags in it.
         let shared = mixed.root.children.prefix(plain.root.children.count)
         #expect(shared.allSatisfy { $0.safeHTML == nil })
     }
@@ -88,9 +80,6 @@ struct SafeHTMLTests {
         }
     }
 
-    /// The cross-block accommodation must answer for *parsed tags*, not raw
-    /// substrings: a mention of the element inside a code span, or in prose,
-    /// must not license hiding a stray literal tag in another block.
     @Test func detailsMentionsInCodeSpansAndProseDoNotSatisfyTheCrossBlockCheck() throws {
         for opener in ["`<details>`", "the <details> element is a container"] {
             let source = """
@@ -120,8 +109,6 @@ struct SafeHTMLTests {
         }
     }
 
-    /// The genuine README shape — an opening block, a blank line, the body,
-    /// another blank line, the closing block — keeps its cross-block pairing.
     @Test func splitDetailsAcrossBlankLinesStillPairsUp() throws {
         let source = """
         <details open>

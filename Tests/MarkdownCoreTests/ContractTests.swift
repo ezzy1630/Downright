@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import MarkdownCore
 
-// Properties the render and app layers rely on but that no single feature test
-// would otherwise pin down.
 
 @Suite struct ContractTests {
     @Test func copiedInlineRangesRemainIndependent() {
@@ -68,7 +66,6 @@ import Testing
         let text = "Math $x^2$ and src/a.ts here.\n"
         let limited = MarkdownParser.parse(text, options: ParseOptions(extensionPassLimit: 4))
         #expect(limited.pathTokens.isEmpty)
-        // The block structure is still parsed; only the extension passes stop.
         #expect(limited.root.children.count == 1)
     }
 
@@ -100,12 +97,6 @@ import Testing
         if case .paragraph = block!.content {} else { Issue.record("expected the paragraph inside the item") }
     }
 
-    /// `block(at:)` binary searches its children, which is only sound while
-    /// siblings stay in source order and never overlap.  This walks a corpus
-    /// that historically broke markdown tooling and checks both the invariant
-    /// and the answer at *every* offset against a plain linear scan — including
-    /// the block boundaries, where `touches` is inclusive and two siblings both
-    /// answer, and the leftmost must win.
     @Test func blockLookupMatchesALinearScanAtEveryOffset() {
         func linear(_ block: MDBlock, _ offset: Int) -> MDBlock? {
             guard block.range.touches(offset: offset) else { return nil }
@@ -148,9 +139,6 @@ import Testing
         check(doc.root.children)
     }
 
-    /// §12: cold launch to first rendered pixel under 250ms for a 100KB file,
-    /// of which parsing is only a slice.  This is a regression guard, not a
-    /// benchmark — it catches accidental quadratic behaviour.
     @Test func parsesAHundredKilobytesQuickly() {
         let unit = Corpus.kitchenSink + "\n\n"
         var text = ""
@@ -160,9 +148,6 @@ import Testing
         let doc = MarkdownParser.parse(text)
         let elapsed = Date().timeIntervalSince(start)
         #expect(doc.length > 0)
-        // A coarse quadratic-behaviour probe, not the §12 benchmark: the
-        // release budget is enforced by drbench, so this ceiling only has to
-        // separate "linear-ish" from "accidentally quadratic" robustly.
         #expect(elapsed < 5.0, "100KB parse took \(elapsed)s")
     }
 

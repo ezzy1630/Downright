@@ -6,7 +6,6 @@ protocol SpeechCoordinatorDelegate: AnyObject {
     func speechCoordinatorDidFinish(_ coordinator: SpeechCoordinator)
 }
 
-/// Small native speech boundary. It owns one synthesizer and one active text.
 @MainActor
 final class SpeechCoordinator: NSObject {
     weak var delegate: SpeechCoordinatorDelegate?

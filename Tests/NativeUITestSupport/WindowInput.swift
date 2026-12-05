@@ -2,8 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 import NativeUITestBridge
 
-/// Native input for an invisible window in the test process.
-/// NSWindow dispatches events and tracks gestures in its own responder chain.
 @MainActor
 public final class WindowInput {
     public enum Key {
@@ -39,16 +37,10 @@ public final class WindowInput {
 
     public init(_ window: NSWindow) {
         self.window = window
-        // AppKit routes mouse-down and wheel only to ordered windows. Alpha
-        // and ignoresMouseEvents keep it invisible and out of desktop input.
-        // Ordering it back does not make it key or activate NSApplication.
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.acceptsMouseMovedEvents = true
         window.orderBack(nil)
-        // AppKit's inactive first-click gate otherwise swallows NSTextView
-        // input. This calls the local responder callback, skipping the
-        // WindowServer focus request made by makeKey / makeKeyAndOrderFront.
         window.becomeKey()
         window.layoutIfNeeded()
     }
@@ -95,20 +87,15 @@ public final class WindowInput {
         let down = try mouse(.leftMouseDown, at: start, count: clickCount, modifiers: modifiers)
         let up = try mouse(.leftMouseUp, at: end, count: clickCount, modifiers: modifiers)
         let drag = start == end ? nil : try mouse(.leftMouseDragged, at: end, count: clickCount, modifiers: modifiers)
-        // The real NSTextView tracking loop consumes drag/up while
-        // processing the initial down. Give those events to this window only.
         DRSendWindowMouseGesture(window, down, [drag, up].compactMap { $0 })
     }
 
-    /// Built-in menu commands normally resolve against the key window.
-    /// Supply the fixture's target explicitly to AppKit's action dispatcher.
     public func sendAction(_ action: Selector, to target: AnyObject?, from sender: Any? = nil) throws {
         guard let target, NSApp.sendAction(action, to: target, from: sender) else {
             throw Failure("Could not dispatch \(NSStringFromSelector(action)) in \(window.title)")
         }
     }
 
-    /// Scope the real copy/cut/paste actions to a named pasteboard.
     public func withPrivatePasteboard(_ run: (NSPasteboard) throws -> Void) throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -159,9 +146,6 @@ public final class WindowInput {
             scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .pixel, wheelCount: 1,
             wheel1: deltaY, wheel2: 0, wheel3: 0
         ) else { throw Failure("Could not construct a scroll event") }
-        // An unposted CGEvent has no window. NSEvent keeps its location in
-        // AppKit's flipped coordinate system; encode the receiver's local
-        // point there because NSWindow consumes it as locationInWindow.
         event.location = CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
         event.flags = []
         guard let wheel = NSEvent(cgEvent: event) else { throw Failure("Could not bridge the scroll event") }
@@ -178,8 +162,6 @@ public final class WindowInput {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             var observer: NSObjectProtocol?
             var timer: Timer?
-            // A notification posted off the main thread can already be queued
-            // when the observer is removed; resume exactly once.
             var finished = false
 
             @MainActor func check() {

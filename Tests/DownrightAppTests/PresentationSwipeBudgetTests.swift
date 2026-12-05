@@ -3,22 +3,9 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// The two-finger swipe must cost nothing while it is happening.
-///
-/// This is a budget rather than a curiosity because the obvious design fails
-/// it badly.  Dragging the Source presentation in under the fingers was built
-/// and measured first: Source has to be rendered before it can be dragged, and
-/// that rebuild is ~400 ms on a two-thousand-line document — a dead trackpad
-/// at the moment the gesture catches, plus the same again to undo an abandoned
-/// swipe.  The shipped gesture renders nothing at all; it translates one layer
-/// and switches on release.  These numbers are what keeps it that way.
 @Suite(.serialized)
 @MainActor
 struct PresentationSwipeBudgetTests {
-    /// Generous against the measured cost — engagement and abandonment are
-    /// hundredths of a millisecond in release, and a frame is 8 ms even at
-    /// 120 Hz with room to spare.  A budget this loose still fails instantly
-    /// if anything starts rendering inside the gesture again.
     private static let engagementBudget: Double = 8
     private static let trackingFrameBudget: Double = 1
 
@@ -78,8 +65,6 @@ struct PresentationSwipeBudgetTests {
         let swipe = controller.presentationSwipe
         _ = swipe.handle(try scroll(0, phase: .began, at: 0))
 
-        // Engagement: the frame the gesture is claimed on. This is where the
-        // rejected design spent half a second.
         let engage = elapsed { _ = swipe.handle(try! self.scroll(-20, phase: .changed, at: 0.008)) }
         #expect(swipe.isTracking)
 
@@ -90,7 +75,6 @@ struct PresentationSwipeBudgetTests {
             }
         }
 
-        // Released short and slow: the reader thought better of it.
         let abandon = elapsed { _ = swipe.handle(try! self.scroll(0, phase: .ended, at: 4)) }
         swipe.cancelInFlight()
 
@@ -100,8 +84,6 @@ struct PresentationSwipeBudgetTests {
                 "tracking cost \(tracking / Double(frames)) ms per frame")
         #expect(abandon < Self.engagementBudget,
                 "abandoning the swipe took \(abandon) ms — an abandoned swipe must undo nothing")
-        // The whole point: an abandoned swipe leaves the document exactly as
-        // it found it, having built nothing to throw away.
         #expect(controller.presentationSegment == 0)
     }
 }

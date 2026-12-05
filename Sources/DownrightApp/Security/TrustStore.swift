@@ -34,8 +34,6 @@ private final class JSONTrustStorePersistence: TrustStorePersistence {
     }
 }
 
-/// Persisted grants are canonical path values only.  The store is injected in
-/// tests and can be replaced by an app host without changing policy logic.
 final class TrustStore {
     static let shared = TrustStore(
         persistence: JSONTrustStorePersistence(url: AppPaths.supportDirectory.appendingPathComponent("trust.json"))
@@ -80,26 +78,18 @@ final class TrustStore {
         defer { lock.unlock() }
         guard !loadFailed else { return false }
         let previous = values
-        // External grants are keyed by their approved URL as well, so two
-        // different links at the same path never collapse into one grant.
         let existing = values.first {
             $0.scope == scope && $0.canonicalPath == canonical.path && $0.externalURL == externalURL
         }
         values.removeAll {
             $0.scope == scope && $0.canonicalPath == canonical.path && $0.externalURL == externalURL
         }
-        // A new grant extends the effects already allowed for this path rather
-        // than replacing them: granting editor-launch after a folder-read must
-        // not silently revoke the read the user consented to earlier.
         values.append(TrustGrant(
             scope: scope,
             canonicalPath: canonical.path,
             effects: effects.union(existing?.effects ?? []),
             externalURL: externalURL
         ))
-        // Keep mutation and persistence ordered. Unlocking before the save
-        // lets concurrent callers write snapshots in reverse order, leaving
-        // trust.json stale even though the in-memory grants are current.
         do {
             try persistence.save(values)
             return true
@@ -120,8 +110,6 @@ final class TrustStore {
             try persistence.save(values)
             return true
         } catch {
-            // Revocation is fail-closed for this process even when persistence
-            // fails; callers surface that the durable file needs attention.
             return false
         }
     }

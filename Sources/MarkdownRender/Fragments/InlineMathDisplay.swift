@@ -1,13 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// Builds inline math substitutions without changing the source text.
-///
-/// Inline math is part of a prose paragraph, so it cannot use the block
-/// fragment path.  The logical display map replaces the source span with one
-/// attachment character; the TextKit layout map expands that replacement back
-/// to the source span's length with zero-width joiners, keeping element ranges
-/// source-aligned while still drawing the formula inline.
 enum InlineMathDisplay {
 
     static func ranges(in document: ParsedDocument) -> [NSRange] {

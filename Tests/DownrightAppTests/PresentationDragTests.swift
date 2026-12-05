@@ -3,14 +3,6 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// The live Document↔Source drag, and the budget that decides whether the
-/// reader gets it.
-///
-/// The budget is the load-bearing part. Dragging the next presentation in
-/// requires rendering it first, and that rebuild scales with document length —
-/// so a swipe that always dragged would stall for a fifth of a second on a
-/// long file at the exact moment it caught. These tests pin the choice, not
-/// just the mechanism.
 @Suite(.serialized)
 @MainActor
 struct PresentationDragTests {
@@ -22,8 +14,6 @@ struct PresentationDragTests {
         return out
     }
 
-    /// A real controller over a document of a known length, since the budget's
-    /// whole input is how long the document is.
     private func controller(lines: Int, reduceMotion: Bool = false) throws -> DocumentWindowController {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("drag-\(lines)-\(UUID().uuidString)")
@@ -57,7 +47,6 @@ struct PresentationDragTests {
         }
     }
 
-    // MARK: - Budget
 
     @Test
     func budgetGrantsTheDragOnlyWhileTheSwitchFitsInsideAFewFrames() {
@@ -66,8 +55,6 @@ struct PresentationDragTests {
 
         #expect(PresentationSwitchBudget.allowsDrag(lines: 100))
         #expect(PresentationSwitchBudget.allowsDrag(lines: 1_000))
-        // Measured: past roughly twelve hundred lines of file, rendering
-        // Source stops fitting inside the engagement budget.
         #expect(!PresentationSwitchBudget.allowsDrag(lines: 2_000))
         #expect(!PresentationSwitchBudget.allowsDrag(lines: 9_000))
         #expect(PresentationSwitchBudget.estimatedCost(lines: 0)
@@ -80,16 +67,12 @@ struct PresentationDragTests {
         defer { PresentationSwitchBudget.resetCalibrationForTesting() }
         let before = PresentationSwitchBudget.millisecondsPerLine
 
-        // A machine four times slower than the seeded constant.
         for _ in 0..<12 {
             PresentationSwitchBudget.record(cost: 0.272 * 1_000, lines: 1_000)
         }
         #expect(PresentationSwitchBudget.millisecondsPerLine > before * 2)
-        // …and now refuses documents it would previously have accepted.
         #expect(!PresentationSwitchBudget.allowsDrag(lines: 1_000))
 
-        // Nonsense never moves the estimate: a short document's cost is mostly
-        // fixed overhead, so dividing it by the line count describes nothing.
         let calibrated = PresentationSwitchBudget.millisecondsPerLine
         PresentationSwitchBudget.record(cost: 9_999, lines: 10)
         PresentationSwitchBudget.record(cost: -5, lines: 5_000)
@@ -97,7 +80,6 @@ struct PresentationDragTests {
         #expect(PresentationSwitchBudget.millisecondsPerLine == calibrated)
     }
 
-    // MARK: - Choosing
 
     @Test
     func aShortDocumentGetsTheRealDragAndSwitchesBehindIt() throws {
@@ -108,9 +90,6 @@ struct PresentationDragTests {
 
         try swipeLeft(controller)
         #expect(controller.presentationSwipe.isTracking)
-        // The drag renders what it is pulling in, so by the time the fingers
-        // have moved the live surface is already Source — hidden behind a
-        // still of the page being left.
         #expect(controller.presentationSegment == 1)
         let scrollLayer = try #require(controller.primaryContainer.scrollView.layer)
         #expect(scrollLayer.transform.m41 != 0)
@@ -125,8 +104,6 @@ struct PresentationDragTests {
 
         try swipeLeft(controller)
         #expect(controller.presentationSwipe.isTracking)
-        // Nothing was rendered: the give promises less precisely so that it can
-        // always answer.
         #expect(controller.presentationSegment == 0)
     }
 
@@ -144,7 +121,6 @@ struct PresentationDragTests {
         #expect(controller.presentationSegment == 1)
     }
 
-    // MARK: - Finishing
 
     @Test
     func abandoningADragPutsTheModeBack() throws {
@@ -153,7 +129,6 @@ struct PresentationDragTests {
         let controller = try controller(lines: 120)
         defer { controller.close() }
 
-        // Far enough to engage, nowhere near far enough to commit.
         let swipe = controller.presentationSwipe
         _ = swipe.handle(try SyntheticScroll.event(phase: .began, at: 0))
         _ = swipe.handle(try SyntheticScroll.event(deltaX: -16, at: 0.008))

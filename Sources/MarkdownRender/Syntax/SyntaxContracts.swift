@@ -1,17 +1,5 @@
 import Foundation
 
-// The code-highlighting surface (§11.3).
-//
-// §12 names SwiftTreeSitter + Neon.  Taken literally that is one SPM grammar
-// package per language — twenty-plus large C targets — to colour code *blocks*
-// inside prose.  That is a bad trade for this app: the grammars dominate build
-// time and binary size, and the Quick Look extension (§10, <400ms, <60MB) has
-// to pay for them too.  So the shipped implementation is a hand-written
-// single-pass lexer.
-//
-// `SyntaxHighlighter` is the seam that keeps the decision reversible: a
-// tree-sitter backend conforms to this protocol and is swapped in at the one
-// place the decoration engine reads a highlighter from, with no other change.
 
 /// A highlight class.  Deliberately small — a themeable palette, not a grammar
 /// taxonomy — because `CodeTheme` has exactly these slots and VS Code / Shiki

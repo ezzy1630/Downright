@@ -8,8 +8,6 @@ private var workspaceSidebarKey: UInt8 = 0
 private var workspaceSearchKey: UInt8 = 0
 private var workspaceGraphKey: UInt8 = 0
 
-/// Optional folder workspace hooks.  The normal single-file path stays
-/// unchanged until the user summons this panel.
 @MainActor
 extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     private var workspaceIndex: WorkspaceIndex? {
@@ -85,8 +83,6 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
             panel.errorMessage = "Downright cannot read this folder. Check its permissions and try again."
             return
         }
-        // The first scan can take a moment on a large folder; the panel says so
-        // rather than showing an empty file list that reads as "no files".
         panel.isScanning = true
         index.start(rootURL: root)
     }

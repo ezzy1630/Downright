@@ -1,7 +1,5 @@
 import AppKit
 
-/// One owner across every document window. Usage stays in memory while reading;
-/// document opens, deactivation, termination, and retirement persist it locally.
 @MainActor
 final class StarPromptCoordinator {
     private var usage: StarPromptUsage
@@ -28,8 +26,6 @@ final class StarPromptCoordinator {
     func start() {
         guard timer == nil, !usage.hasBeenOffered else { return }
         readingClock = StarPromptReadingClock()
-        // Default run-loop mode deliberately defers the offer during menus,
-        // mouse tracking, live resize, and modal interactions.
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }
         }
@@ -55,7 +51,6 @@ final class StarPromptCoordinator {
         persist()
     }
 
-    /// The Help-menu action is already an answer; it must suppress a future ask.
     func retire() {
         usage.retire()
         persist()
@@ -106,8 +101,6 @@ final class StarPromptCoordinator {
         })
         self.notice = notice
         notice.show()
-        // Retire at presentation, including quitting or closing this window
-        // without pressing a button. A new version is never a new invitation.
         usage.retire()
         persist()
         stopObserving()

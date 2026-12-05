@@ -21,10 +21,6 @@ enum ReviewAnchorResolver {
         let selectedLength = (anchor.selectedText as NSString).length
         guard selectedLength > 0 else { return ReviewResolution(status: .orphan, range: nil) }
 
-        // The range is decoded from an adjacent, repository-controlled JSON
-        // file. Never return its length unless it agrees with the selected
-        // text, and avoid arithmetic on an attacker-supplied Int that could
-        // overflow before the ordinary bounds check runs.
         if anchor.range.length == selectedLength,
            matches(anchor, at: anchor.range.location, in: source, contextLength: contextLength) {
             return ReviewResolution(status: .exact, range: anchor.range)

@@ -5,10 +5,6 @@ import Testing
 
 @testable import MarkdownRender
 
-// The decoration engine's contract, tested where it is load-bearing:
-// §3.1 (characters are never touched), §6.1 (the source↔display map and the
-// marker rules), §6.1a (the gutter), §14's four-way interaction, and §12's
-// keystroke budget.
 
 private func styleSheet() -> StyleSheet {
     StyleSheet(theme: .fallback, appearance: NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing())
@@ -20,7 +16,6 @@ private func engine(_ mode: RenderMode) -> DecorationEngine {
     return engine
 }
 
-/// Deliberately full of the things agents actually emit.
 private let sampleMarkdown = """
 ---
 title: Sample document
@@ -65,7 +60,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
 
 """
 
-// MARK: - §3.1 Raw text is the only source of truth
 
 @Test func decorationNeverMutatesCharactersInAnyMode() {
     let document = MarkdownParser.parse(sampleMarkdown)
@@ -79,7 +73,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
         #expect(storage.string == sampleMarkdown, "wholesale decoration changed the text in \(mode)")
         #expect(Array(storage.string.utf8) == originalBytes, "byte round trip broken in \(mode)")
 
-        // The incremental path has to hold the same guarantee.
         let slice = NSRange(location: 0, length: min(120, storage.length))
         engine.decorate(storage, document: document, dirty: DirtySet(ranges: [slice], isWholesale: false))
         #expect(storage.string == sampleMarkdown, "incremental decoration changed the text in \(mode)")
@@ -252,7 +245,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
     #expect(storage.attribute(.drLink, at: linkOffset, effectiveRange: nil) as? String == "https://example.com")
 }
 
-// MARK: - §6.1 The source ⇄ display index map
 
 @Test func paragraphIndexHandlesEveryTerminator() {
     let text = "a\nb\r\nc\rd" as NSString
@@ -270,15 +262,12 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
         NSRange(location: 0, length: 2), NSRange(location: 6, length: 2),
     ])
 
-    // Source → TextKit collapses the hidden run onto its start.
     #expect(map.textKitOffset(forSource: 0) == 0)
     #expect(map.textKitOffset(forSource: 1) == 0)
     #expect(map.textKitOffset(forSource: 2) == 0)
     #expect(map.textKitOffset(forSource: 6) == 4)
     #expect(map.textKitOffset(forSource: 8) == 4)
 
-    // §6.1b: at the visible start of the span the caret is *inside* the
-    // emphasis, at its visible end it is outside.
     #expect(map.sourceOffset(forTextKit: 0) == 2)
     #expect(map.sourceOffset(forTextKit: 4) == 8)
     #expect(map.sourceOffset(forTextKit: 2) == 4)
@@ -290,9 +279,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
 }
 
 @Test func layoutPreservingHiddenMarkersStillSkipPastForTyping() {
-    // Grouped TextKit elements keep hidden markers as same-length joiners so
-    // element ranges stay source-aligned. Caret conversion must still resolve
-    // past those invisible runs, or click→type lands inside `**` / `# `.
     let text = "**bold** tail"
     let index = ParagraphIndex(text: text as NSString)
     let joiners: (NSRange) -> DisplaySubstitution = { range in
@@ -321,21 +307,15 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
 }
 
 @Test func aSelectionCoversExactlyTheSourceItLooksLike() {
-    // The end of a range resolves *backward* past a hidden run while a caret
-    // resolves forward.  Without that, selecting the visible word `bold`
-    // yields the source `bold**` and ⌘C pastes a stray marker pair (§3.1).
     let text = "**bold** tail"
     let index = ParagraphIndex(text: text as NSString)
     let map = DisplayMap(paragraphs: index, hidden: [
         NSRange(location: 0, length: 2), NSRange(location: 6, length: 2),
     ])
 
-    // Display "bold" is TextKit 0..<4.
     #expect(map.sourceRange(forTextKit: NSRange(location: 0, length: 4)) == NSRange(location: 2, length: 4))
-    // A caret keeps the forward rule and stays a caret.
     #expect(map.sourceRange(forTextKit: NSRange(location: 0, length: 0)) == NSRange(location: 2, length: 0))
     #expect(map.sourceRange(forTextKit: NSRange(location: 4, length: 0)) == NSRange(location: 8, length: 0))
-    // Selecting through to the end still reaches the end.
     #expect(map.sourceRange(forTextKit: NSRange(location: 0, length: 9))
             == NSRange(location: 2, length: 11))
 }
@@ -343,14 +323,13 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
 @Test func inlineObjectSubstitutionKeepsTheMapExact() {
     let text = "before $x^2$ after"
     let index = ParagraphIndex(text: text as NSString)
-    let math = NSRange(location: 7, length: 5)   // "$x^2$"
+    let math = NSRange(location: 7, length: 5)
     let map = DisplayMap(paragraphs: index, substitutions: [
         .replace(math, with: NSAttributedString(string: "\u{FFFC}")),
     ])
 
     #expect(map.textKitOffset(forSource: 7) == 7)
     #expect(map.textKitOffset(forSource: 12) == 8)
-    // Before the object, and after it — never inside.
     #expect(map.sourceOffset(forTextKit: 7) == 7)
     #expect(map.sourceOffset(forTextKit: 8) == 12)
     #expect(map.displayString(forParagraphAt: index.range(at: 0),
@@ -405,10 +384,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
     let map = DisplayMap(paragraphs: index, hidden: hidden)
     let sanitized = map.hiddenRanges
 
-    // 1. Exact right inverse for every TextKit offset inside a paragraph.
-    //    The paragraph's exclusive end is the same document position as the
-    //    next paragraph's start; TextKit spells it the second way, so it is
-    //    checked separately below rather than round-tripped here.
     let lastParagraph = index.starts.count - 1
     for paragraph in index.starts.indices {
         let start = index.starts[paragraph]
@@ -422,12 +397,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
         }
     }
 
-    // 1b. A paragraph break has two TextKit spellings — the previous
-    //     paragraph's exclusive end and the next one's start — and both must
-    //     name the same source position.  That position sits *after* a hidden
-    //     run when the next paragraph opens with one, which is §6.1a working
-    //     as intended: a caret at the visible start of `## Heading` is after
-    //     the marker, never on it.
     for paragraph in 0..<lastParagraph {
         let viaEnd = map.sourceOffset(forTextKit: map.textKitEnd(ofParagraphAt: paragraph))
         let viaNextStart = map.sourceOffset(forTextKit: index.starts[paragraph + 1])
@@ -436,7 +405,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
         #expect(viaEnd >= index.starts[paragraph + 1])
     }
 
-    // 2. Canonical source offsets are exactly those no hidden run covers.
     for source in 0...ns.length {
         let covered = RangeSet.covers(sanitized, source)
         #expect(map.isCanonical(source) == !covered,
@@ -446,7 +414,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
         }
     }
 
-    // 3. Monotone in both directions — selection order depends on it.
     var previous = -1
     for source in 0...ns.length {
         let textKit = map.textKitOffset(forSource: source)
@@ -454,7 +421,6 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
         previous = textKit
     }
 
-    // 4. Each paragraph's display string loses exactly what is hidden in it.
     let attributed = NSAttributedString(string: text)
     for paragraph in index.starts.indices {
         let range = index.range(at: paragraph)
@@ -468,13 +434,10 @@ Trailing paragraph mentioning `src/auth/session.ts:42` and $a^2$ inline.
 @Test func substitutionsNeverCrossAParagraphBoundary() {
     let text = "line one\nline two"
     let index = ParagraphIndex(text: text as NSString)
-    // A range spanning the newline is refused outright rather than silently
-    // desynchronising the element from its content.
     let map = DisplayMap(paragraphs: index, hidden: [NSRange(location: 5, length: 8)])
     #expect(map.isIdentity)
 }
 
-// MARK: - §6.1a/b Hidden ranges per mode and per caret
 
 private func displayText(_ source: String, hidden: [NSRange]) -> String {
     let index = ParagraphIndex(text: source as NSString)
@@ -492,16 +455,13 @@ private func displayText(_ source: String, hidden: [NSRange]) -> String {
     let text = "Some **bold** and *italic* text.\n"
     let document = MarkdownParser.parse(text)
 
-    // Read: every marker gone.
     let read = engine(.read).hiddenRanges(document: document, caret: nil, selections: [])
     #expect(displayText(text, hidden: read) == "Some bold and italic text.\n")
 
-    // Source: nothing hidden, markers are the point of the mode.
     let source = engine(.source).hiddenRanges(document: document, caret: nil, selections: [])
     #expect(source.isEmpty)
     #expect(displayText(text, hidden: source) == text)
 
-    // Live with no caret behaves like Read.
     let live = engine(.live).hiddenRanges(document: document, caret: nil, selections: [])
     #expect(displayText(text, hidden: live) == "Some bold and italic text.\n")
 }
@@ -520,7 +480,6 @@ private func displayText(_ source: String, hidden: [NSRange]) -> String {
     #expect(displayText(text, hidden: engine.hiddenRanges(document: document, caret: insideItalic, selections: []))
             == "Some bold and *italic* text.\n")
 
-    // A caret in plain text reveals nothing.
     let inPlain = ns.range(of: "Some").location + 1
     #expect(displayText(text, hidden: engine.hiddenRanges(document: document, caret: inPlain, selections: []))
             == "Some bold and italic text.\n")
@@ -547,8 +506,6 @@ private func displayText(_ source: String, hidden: [NSRange]) -> String {
 }
 
 @Test func revealedRangesAreExactlyWhatTheCaretAwareRunLeavesOut() {
-    // The view derives the caret-aware set by subtracting `revealedMarkerRanges`
-    // from the collapsed set, so the two must agree exactly (§12).
     let text = "Some **bold** and *italic* and `code` here.\n"
     let document = MarkdownParser.parse(text)
     let policy = RenderMode.live.policy
@@ -597,8 +554,6 @@ private func displayText(_ source: String, hidden: [NSRange]) -> String {
 }
 
 @Test func blockMarkersAreNeverRevealedInline() {
-    // §6.1a: `#` and `- [ ]` live in the gutter and stay there whatever the
-    // caret does, which is what keeps line height and origin stable.
     let text = "## Heading\n\n- [ ] task\n"
     let ns = text as NSString
     let document = MarkdownParser.parse(text)
@@ -748,7 +703,6 @@ private func displayText(_ source: String, hidden: [NSRange]) -> String {
     #expect(!hit.contains(NSPoint(x: 101, y: 40)))
 }
 
-// MARK: - §6.1a Gutter markers
 
 @Test func gutterMarkersComeFromBlockKinds() {
     let text = """
@@ -775,44 +729,26 @@ private func displayText(_ source: String, hidden: [NSRange]) -> String {
 
     #expect(texts == ["H1", "H2"])
 
-    // A list item draws a real bullet, ordinal, or checkbox in its hanging
-    // column, so repeating the source marker in the rail put the same mark on
-    // screen twice.  The rail carries only what the page does not show.
     #expect(!texts.contains("- [ ]"))
     #expect(!texts.contains("- [x]"))
     #expect(!texts.contains("-"))
 
-    // A callout's kind is already carried by its icon and its title.  Spelling
-    // it out did not fit the rail and was clipped mid-token — see
-    // `everyGutterMarkerFitsTheRail`.
     #expect(!texts.contains("> [!WARNING]"))
 
-    // Ascending by offset, so the rail can draw in one pass.
     #expect(markers.map(\.offset) == markers.map(\.offset).sorted())
     #expect(markers.first { $0.text == "H2" }?.level == 2)
     #expect(markers.first { $0.text == "H1" }?.level == 1)
 
-    // Every marker offset points at a real place in the document.
     let length = (text as NSString).length
     #expect(markers.allSatisfy { $0.offset >= 0 && $0.offset <= length })
 }
 
-/// An ordered item's number is drawn by `ListOrnamentFragment` in the hanging
-/// column, so the rail stays out of it rather than printing `1.` beside a `1.`
-/// the reader can already see.
 @Test func orderedListItemsDoNotDuplicateTheirNumberInTheRail() {
     let document = MarkdownParser.parse("1. one\n2. two\n")
     let texts = engine(.live).gutterMarkers(document: document).map(\.text)
     #expect(texts.isEmpty, "ordered items wrote \(texts) into the rail")
 }
 
-/// The rail is `RenderMetrics.gutterWidth` wide and `GutterRailView` clips to
-/// its bounds, so a marker wider than the rail is not "slightly cramped" — it
-/// is silently cut mid-token.  `> [!WARNING]` measured half again as wide as
-/// the rail and rendered as `> [!WAR` down the margin.
-///
-/// Measured at the rail's own font (`GutterRailView` uses 0.62 × body, floored
-/// at 9pt) and against the rail's own 8pt trailing pad.
 @Test func everyGutterMarkerFitsTheRail() {
     let text = """
     # H1
@@ -1044,7 +980,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
     #expect(labeled.maxX <= band.maxX)
 }
 
-// MARK: - §14 zoom × folding × find × hidden markers
 
 @Test func aSearchHitForcesItsElidedRangeVisible() {
     let text = """
@@ -1061,21 +996,18 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
     let needle = ns.range(of: "needle")
     let alphaBody = ns.range(of: "Alpha body paragraph.")
 
-    // Zoom to H1: bodies elided.
     let zoomed = ElisionPlan.make(document: document, zoom: .h1, foldedHeadingSlugs: [],
                                   searchHits: [], caret: nil, selections: [])
     #expect(!zoomed.elidedRanges.isEmpty)
     #expect(zoomed.isElided(needle.location))
     #expect(zoomed.isElided(alphaBody.location))
 
-    // A hit inside forces that range — and only that range — back.
     let withHit = ElisionPlan.make(document: document, zoom: .h1, foldedHeadingSlugs: [],
                                    searchHits: [needle], caret: nil, selections: [])
     #expect(!withHit.isElided(needle.location))
     #expect(!withHit.forcedVisibleRanges.isEmpty)
     #expect(withHit.isElided(alphaBody.location))
 
-    // Folding obeys the identical rule.
     let betaSlug = document.headings.first { $0.title.contains("Beta") }?.slug
     let slug = try! #require(betaSlug)
     let folded = ElisionPlan.make(document: document, zoom: .everything, foldedHeadingSlugs: [slug],
@@ -1086,7 +1018,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
                                          searchHits: [needle], caret: nil, selections: [])
     #expect(!foldedWithHit.isElided(needle.location))
 
-    // So does a caret, and so does a selection.
     let caretForced = ElisionPlan.make(document: document, zoom: .everything, foldedHeadingSlugs: [slug],
                                        searchHits: [], caret: needle.location, selections: [])
     #expect(!caretForced.isElided(needle.location))
@@ -1095,16 +1026,11 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
                                            searchHits: [], caret: nil, selections: [needle])
     #expect(!selectionForced.isElided(needle.location))
 
-    // A folded heading never hides its own line — there would be nothing left
-    // to click to unfold.
     let heading = try! #require(document.headings.first { $0.slug == slug })
     #expect(folded.isElided(heading.range.location) == false)
 }
 
 @Test func elisionAndMarkerHidingAreDisjointMechanisms() {
-    // §14: the two must not interact.  Elided ranges keep every character in
-    // the display string (they collapse to zero height instead), so the index
-    // map never has to know about zoom or folding.
     let text = "# Alpha\n\nBody with **bold** in it.\n"
     let document = MarkdownParser.parse(text)
     let plan = ElisionPlan.make(document: document, zoom: .h1, foldedHeadingSlugs: [],
@@ -1113,7 +1039,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
 
     let hidden = engine(.read).hiddenRanges(document: document, caret: nil, selections: [])
     let map = DisplayMap(paragraphs: ParagraphIndex(text: text as NSString), hidden: hidden)
-    // Every character of the elided body is still addressable.
     for range in plan.elidedRanges {
         for offset in range.location..<range.upperBound where map.isCanonical(offset) {
             #expect(map.sourceOffset(forTextKit: map.textKitOffset(forSource: offset)) == offset)
@@ -1121,11 +1046,8 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
     }
 }
 
-// MARK: - §12 keystroke budget
 
 @Test func keystrokeDecorationStaysUnderTheBudget() {
-    // A 5k-line document shaped like agent output: headings, prose, lists, and
-    // fenced code in roughly the proportions those actually arrive in.
     var lines: [String] = []
     var section = 0
     while lines.count < 5000 {
@@ -1150,8 +1072,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
     var document = MarkdownParser.parse(storage.string)
     engine.decorate(storage, document: document, dirty: .wholesale)
 
-    // Type into the middle of a paragraph, one character at a time, exactly as
-    // §3.5 describes: full reparse, then re-decorate only the dirty block.
     let caretSeed = (text as NSString).range(of: "Paragraph 250 with").location
     var caret = caretSeed > 0 ? caretSeed + 10 : storage.length / 2
     var samples: [Double] = []
@@ -1175,9 +1095,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
 }
 
 @Test func caretMovesRebuildTheDisplayMapWithinTheBudget() {
-    // A keystroke moves the caret, which rebuilds the substitution set and the
-    // map.  That work is on the same 8ms budget as decoration (§12), so it gets
-    // measured rather than assumed.
     var lines: [String] = []
     for i in 0..<5000 {
         lines.append(i % 9 == 0
@@ -1191,8 +1108,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
     let index = ParagraphIndex(text: ns)
     let collapsed = engine.hiddenRanges(document: document, caret: nil, selections: [])
 
-    // The document's collapsed map is built once; a caret move is an override
-    // on top of it, never a rebuild of it.
     let base = DisplayMap(paragraphs: index, hidden: collapsed)
     var samples: [Double] = []
     let seed = ns.range(of: "Line 2500 with").location
@@ -1210,11 +1125,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
         #expect(map.paragraphs.length == ns.length)
     }
 
-    // The paragraph index is the other per-edit cost in the view.  Median of
-    // more samples, not a mean of few: one scheduler hitch moves the mean by
-    // several percent, which is noise, not regression.  The release-mode
-    // `drbench` gate is the authoritative §12 enforcement; this debug-mode
-    // assertion exists to catch order-of-magnitude regressions locally.
     var indexSamples: [Double] = []
     for _ in 0..<40 {
         let indexStarted = CFAbsoluteTimeGetCurrent()
@@ -1231,16 +1141,12 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
 }
 
 @Test func aParagraphOverrideChangesOnlyThatParagraph() {
-    // The mechanism the caret-move fast path relies on: replacing one
-    // paragraph's substitutions must leave every other paragraph's conversions
-    // bit-identical, or a reveal in one place would move the caret in another.
     let text = "**a** one\n**b** two\n**c** three\n"
     let ns = text as NSString
     let index = ParagraphIndex(text: ns)
     let hidden = [0, 3, 10, 13, 20, 23].map { NSRange(location: $0, length: 2) }
     let base = DisplayMap(paragraphs: index, hidden: RangeSet.normalized(hidden))
 
-    // Reveal the second line's pair by dropping its two entries.
     let second = index.range(at: 1)
     let revealed = base.replacingParagraph(containing: second.location, with: [])
     #expect(revealed.displayString(forParagraphAt: second, in: NSAttributedString(string: text))?.string == nil)
@@ -1249,7 +1155,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
         #expect(revealed.textKitOffset(forSource: offset) == base.textKitOffset(forSource: offset),
                 "offset \(offset) moved when another paragraph was overridden")
     }
-    // And the overridden paragraph really did change.
     #expect(revealed.textKitOffset(forSource: second.location + 3)
             != base.textKitOffset(forSource: second.location + 3))
 }
@@ -1279,8 +1184,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
 }
 
 @Test func wholesaleDecorationOfALargeDocumentIsAffordable() {
-    // Not a budget in §12, but the number that decides whether a mode switch
-    // feels instant (§3.2), so it is worth having on the record.
     var lines: [String] = []
     for i in 0..<3000 {
         lines.append(i % 12 == 0 ? "## Section \(i)" : "Line \(i) with **bold** and `code` in it.")
@@ -1294,7 +1197,6 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
     #expect(storage.string == text)
 }
 
-// MARK: - Range utilities the rest of the engine assumes
 
 @Test func rangeSetNormalisationHoldsItsInvariants() {
     let normalized = RangeSet.normalized([

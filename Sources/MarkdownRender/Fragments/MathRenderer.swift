@@ -28,12 +28,6 @@ public enum MathRenderer {
     ) -> NSImage? {
         let trimmed = latex.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        // SwiftMath traps rather than fails when it cannot find its fonts, so
-        // the question has to be settled before we call into it.  `nil` is a
-        // path every caller already handles: `MathFragment` draws the LaTeX
-        // source dimmed, and inline math simply keeps its source text.  A
-        // preview that shows `\frac{a}{b}` is a degraded preview; a preview
-        // that traps is no preview at all (§10).
         guard MathFontBundle.isAvailable else { return nil }
         _ = SwiftMathDialect.registerSymbols
         let key = MathRendererCacheKey(
@@ -50,16 +44,10 @@ public enum MathRenderer {
                 labelMode: display ? .display : .text,
                 textAlignment: display ? .center : .left)
             let (error, image) = renderer.asImage()
-            // A malformed formula is agent output, not a crash: it falls back
-            // to its source text in the fragment.
             guard error == nil, let image, image.size.width > 0, image.size.height > 0 else {
                 return nil
             }
             guard padding > 0 else { return image }
-            // SwiftMath crops its bitmap tightly to the glyph bounds, so a
-            // formula can sit flush against (or past) its own frame.  The
-            // block fragment asks for 8pt of air on every edge; without it a
-            // tall integral or fraction clips through the top of the line box.
             let size = NSSize(
                 width: image.size.width + padding * 2,
                 height: image.size.height + padding * 2)

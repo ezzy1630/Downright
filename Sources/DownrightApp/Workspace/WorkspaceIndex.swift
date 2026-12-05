@@ -30,7 +30,6 @@ private final class WorkspaceScanState: @unchecked Sendable {
     var entries: [WorkspaceIndexEntry] = []
 }
 
-/// Files that can be indexed by the optional workspace surface.
 public struct WorkspaceIndexPolicy: Sendable, Equatable {
     public var markdownExtensions: Set<String>
     public var ignoredDirectoryNames: Set<String>
@@ -158,9 +157,6 @@ public struct WorkspaceIndexSnapshot: Sendable, Equatable {
     public static let empty = WorkspaceIndexSnapshot(rootURL: URL(fileURLWithPath: "/"), revision: 0, entries: [])
 }
 
-/// Optional, local-only workspace index.  The index has no database and no
-/// network path.  New scans cancel the old scan, and a stale revision cannot
-/// replace a newer snapshot.
 @MainActor
 final class WorkspaceIndex {
     typealias Enumerator = @Sendable (URL, WorkspaceIndexPolicy) -> [URL]
@@ -271,8 +267,6 @@ final class WorkspaceIndex {
         }
         let urls = collector.values
 
-        // A small worker pool gives predictable memory use without creating one
-        // task per file.  The reader is injected, so tests never touch disk.
         DispatchQueue.concurrentPerform(iterations: min(policy.readConcurrency, max(1, urls.count))) { _ in
             while true {
                 guard !cancellationToken.isCancelled else { return }
@@ -311,7 +305,7 @@ final class WorkspaceIndex {
                 let entry = Self.entry(
                     url: url,
                     rootURL: rootURL,
-                    text: "", // Search loads text on demand; keep the index lean.
+                    text: "",
                     document: document,
                     byteCount: result.byteCount
                 )

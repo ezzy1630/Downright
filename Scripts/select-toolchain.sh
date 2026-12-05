@@ -1,54 +1,20 @@
 #!/bin/bash
-# Select a Swift toolchain that can read this package's manifest, and prove it.
-#
-# `Package.swift` declares `swift-tools-version: 6.0`.  A machine whose selected
-# developer directory predates that fails at the very first `swift build` with
-#
-#     error: 'downright': package 'downright' is using Swift tools version
-#            6.0.0 but the installed version is 5.10.0
-#
-# which says nothing about *which* Xcode is selected or which ones are present.
-# GitHub's macOS images ship several Xcodes and the default selection is not
-# guaranteed to be the newest, so relying on it silently couples every CI run to
-# an image detail nobody controls.
-#
-# This script picks a compatible installed Xcode, exports it for the rest of the
-# job through `DEVELOPER_DIR` (which outranks `xcode-select` and needs no sudo),
-# and then *asserts* the resulting toolchain satisfies the manifest.  A future
-# image regression therefore fails here, naming the versions it found, instead
-# of surfacing as the cryptic error above three steps later.
-#
-# Sourcing is not required: when running under GitHub Actions the choice is
-# written to $GITHUB_ENV so every later step inherits it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# The tools version the manifest demands, read from the manifest itself so this
-# script cannot drift away from it.
 REQUIRED="$(sed -n 's|^// *swift-tools-version: *\([0-9][0-9.]*\).*|\1|p' "$ROOT/Package.swift" | head -1)"
 [ -n "$REQUIRED" ] || { echo "select-toolchain: cannot read swift-tools-version from Package.swift" >&2; exit 1; }
 REQUIRED_MAJOR="${REQUIRED%%.*}"
 REQUIRED_MINOR="$(echo "$REQUIRED" | cut -s -d. -f2)"
 REQUIRED_MINOR="${REQUIRED_MINOR:-0}"
 
-# The already-selected developer directory is tried first, so a machine that is
-# fine as it stands is left exactly as it is.  Only when the selection cannot
-# read the manifest — a Command Line Tools directory, or an Xcode too old — does
-# this reach for another, and then it takes the newest that works.
-#
-# That ordering matters on CI: the runner image's default Xcode is the one its
-# other tooling is matched to, and silently upgrading every build to whatever
-# newest Xcode happens to be installed would make the toolchain drift with the
-# image instead of with a deliberate change here.
 CANDIDATES=()
 CURRENT="$(xcode-select -p 2>/dev/null || true)"
 case "$CURRENT" in
     */Contents/Developer) CANDIDATES+=("${CURRENT%/Contents/Developer}") ;;
 esac
 
-# Remaining candidates, newest first.  `sort -V` orders 9.0 < 16.4 < 26.0
-# correctly, which a lexical sort does not.
 while IFS= read -r app; do
     [ -d "$app/Contents/Developer" ] || continue
     [ "${CANDIDATES[0]:-}" = "$app" ] && continue
@@ -85,8 +51,6 @@ for app in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
     if satisfies "$version"; then
         FOUND="$app"
         SELECTED_VERSION="$version"
-        # Probing every other installed Xcode initializes unused toolchains
-        # on hosted runners. The first compatible candidate is the selection.
         break
     fi
 done
@@ -106,13 +70,10 @@ DEVELOPER_DIR="$FOUND/Contents/Developer"
 export DEVELOPER_DIR
 echo "    $FOUND (Swift $SELECTED_VERSION)"
 
-# Hand the choice to every later step in the job.
 if [ -n "${GITHUB_ENV:-}" ]; then
     echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
 fi
 
-# Final proof: the manifest itself must parse under the selected toolchain.
-# `swift package dump-package` is the cheapest operation that reads it.
 if ! (cd "$ROOT" && swift package dump-package > /dev/null 2>&1); then
     echo "    FAILED: the manifest does not parse under Swift $SELECTED_VERSION" >&2
     (cd "$ROOT" && swift package dump-package 2>&1 | head -5) >&2

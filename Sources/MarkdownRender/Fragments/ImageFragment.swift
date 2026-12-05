@@ -1,18 +1,10 @@
 import AppKit
 import MarkdownCore
 
-/// Lets an image's async-load completion reach its text view without carrying
-/// a non-Sendable reference across the background queue.  The completion runs
-/// on the main actor, where the weak view is valid; the box only exists to
-/// make the handoff honest under strict concurrency.
 private typealias ImageLoadHost = MarkdownTextView
 
 private final class ImageLoadCompletionBox: @unchecked Sendable {
     weak var view: ImageLoadHost?
-    /// The payload reference, not a copied range: an edit that lands while the
-    /// decode is in flight projects the payload's ranges in place, so reading
-    /// `sourceRange` at completion time invalidates where the image lives
-    /// *now* rather than where it lived when the load was scheduled.
     let payload: FragmentPayload
     weak var fragment: ImageFragment?
 
@@ -23,19 +15,11 @@ private final class ImageLoadCompletionBox: @unchecked Sendable {
     }
 }
 
-/// Images (§11.3): rounded corners, a restrained shadow, alt text as a
-/// caption.  Clicking opens a lightbox, which the view posts through the
-/// delegate rather than presenting itself — the render package owns no windows.
-///
-/// Paths resolve against the document's directory, which is only possible
-/// because the app is unsandboxed (§3.4).
 final class ImageFragment: DownrightFragment {
     private var loadPending = false
 
     private enum LoadResult {
         case loaded(NSImage)
-        /// Not in the cache yet; a background decode is in flight and will
-        /// invalidate this fragment's layout when it lands.
         case loading
         case missing
         case blocked
@@ -57,13 +41,9 @@ final class ImageFragment: DownrightFragment {
         let rawPoint = point
                 guard isFirstParagraphOfBlock, let style = styleSheet else { return }
         let picture = displaySize()
-        // Images sit in the reading column, so they centre on it — centring on
-        // the full column would push every picture into the right bleed lane.
         let origin = CGPoint(x: point.x + max(0, (proseContentWidth - picture.width) / 2), y: point.y)
         let rect = CGRect(origin: origin, size: picture)
 
-        // TextKit can paint an offscreen fragment into its own rendering
-        // surface. That is not a request to fill the viewport's pixel cache.
         let shouldLoad: Bool
         if let view = context?.textView, view.enclosingScrollView != nil {
             let frame = super.layoutFragmentFrame
@@ -95,10 +75,6 @@ final class ImageFragment: DownrightFragment {
                 cg.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
             }
         } else if case .loading = result {
-            // A quiet placeholder while the background decode runs.  It is
-            // replaced within a frame for a local file; the loader invalidates
-            // this fragment, so the picture lands without the reader watching
-            // the page jump.
             cg.saveGState()
             cg.setFillColor(style.codeBackground.withAlphaComponent(0.55).cgColor)
             cg.addPath(CGPath(
@@ -109,8 +85,6 @@ final class ImageFragment: DownrightFragment {
             cg.fillPath()
             cg.restoreGState()
         } else {
-            // §8.4's trust instrument applied to images: a picture the agent
-            // says it wrote and did not is visibly absent, not silently blank.
             let failure: FailedObject = switch result {
             case .blocked: blocked
             case .missing, .loaded, .loading: missing
@@ -130,16 +104,11 @@ final class ImageFragment: DownrightFragment {
                                      width: proseContentWidth, height: style.lineHeight), flipped: true)
     }
 
-    /// Alt text, which the engine parked on `drReference` when it emitted the
-    /// fragment.
     private var caption: String {
         guard let storage = context?.storage, payload.sourceRange.location < storage.length else { return "" }
         return storage.attribute(.drReference, at: payload.sourceRange.location, effectiveRange: nil) as? String ?? ""
     }
 
-    /// The placeholder for a file that is not there.  The path is the whole
-    /// message, so it lives in the mono line and wraps; a fixed 64pt box just
-    /// clipped anything longer than the measure.
     private var missing: FailedObject {
         FailedObject(label: compactFailureLabel("Missing image"), source: "")
     }
@@ -148,21 +117,10 @@ final class ImageFragment: DownrightFragment {
         FailedObject(label: compactFailureLabel("Blocked image"), source: "")
     }
 
-    /// A missing image is usually one short path, not diagnostic source code.
-    /// Keep that fact in one compact row so a failed asset does not take more
-    /// vertical space than the prose around it. Long paths still wrap.
     private func compactFailureLabel(_ label: String) -> String {
         payload.detail.isEmpty ? label : "\(label)  ·  \(payload.detail)"
     }
 
-    /// What the image is composited over.
-    ///
-    /// Transparent line art is usually black ink, so compositing it on the page
-    /// makes it disappear in a dark theme.  DESIGN rules out auto-inverting the
-    /// artwork, so it gets a plate instead: the lighter of the theme's two
-    /// poles — the page itself in a light theme, a warm near-white in a dark
-    /// one.  An opaque image covers the plate entirely, so this costs nothing
-    /// when there is no alpha to matte.
     private func matte(for image: NSImage, style: StyleSheet) -> NSColor {
         guard (image.representations.first?.hasAlpha == true) else { return style.background }
         let page = style.background
@@ -211,9 +169,6 @@ final class ImageFragment: DownrightFragment {
         guard let image = MarkdownFragmentImageCaches.images.cachedImage(
             for: request.url, maxPixelDimension: dimension
         ) else {
-            // Never read the file here: this runs during draw and layout on
-            // the main thread.  Schedule a background decode and draw a
-            // placeholder until it lands.
             if startLoad { scheduleAsyncLoad(request.url, dimension: dimension) }
             return MarkdownFragmentImageCaches.images.hasFailed(for: request.url, maxPixelDimension: dimension)
                 ? .missing : .loading
@@ -221,13 +176,6 @@ final class ImageFragment: DownrightFragment {
         return .loaded(image)
     }
 
-    /// Asks the background loader for this image.  When it arrives the
-    /// fragment's layout is invalidated, so `overrideHeight` re-evaluates to
-    /// the picture's real size and the frame redraws it in place.
-    ///
-    /// The cache dedupes decodes by URL, so repeated misses during a slow
-    /// load share one background read. A later draw may retry a failed file;
-    /// layout measurement never starts I/O.
     private func scheduleAsyncLoad(_ url: URL, dimension: Int) {
         guard !loadPending else { return }
         loadPending = true
@@ -237,9 +185,6 @@ final class ImageFragment: DownrightFragment {
             for: url, maxPixelDimension: dimension
         ) { image in
             box.fragment?.loadPending = false
-            // Publish the first failure as a missing image. A subsequent draw
-            // may check for a repaired file, but an unchanged failure must not
-            // invalidate itself forever.
             guard image != nil || !wasFailed else { return }
             box.view?.imageLoadDidFinish(box.payload)
         }
@@ -253,8 +198,6 @@ final class ImageFragment: DownrightFragment {
         let scale = context?.textView?.window?.backingScaleFactor
             ?? NSScreen.main?.backingScaleFactor
             ?? 2
-        // A hard per-image ceiling prevents one pathological asset from
-        // defeating the cache's total budget before it can be evicted.
         let points: CGFloat
         if let request = resolvedRequest(),
            LocalAssetPolicy.allows(request, authorizer: context?.localAssetAuthorizer),
@@ -267,7 +210,6 @@ final class ImageFragment: DownrightFragment {
         return min(2048, max(1, Int(ceil(points * scale))))
     }
 
-    /// An `https:` destination and the host's loader, when it installed one.
     private func remoteRequest() -> (URL, RemoteImageLoading)? {
         guard let loader = context?.remoteImageLoader else { return nil }
         let raw = payload.detail.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -276,10 +218,6 @@ final class ImageFragment: DownrightFragment {
         return (url, loader)
     }
 
-    /// Same shape as the local path: a cached picture draws, a miss starts a
-    /// load and draws the placeholder.  The loader remembers failures, so a
-    /// broken image settles on the missing placeholder instead of refetching
-    /// on every layout pass, and the completion can invalidate either way.
     private func remoteResult(_ url: URL, loader: RemoteImageLoading, startLoad: Bool) -> LoadResult {
         let dimension = targetPixelDimension
         if let image = loader.cachedImage(for: url, maxPixelDimension: dimension) { return .loaded(image) }

@@ -4,30 +4,9 @@ import Markdown
 import MarkdownCore
 import MarkdownRender
 
-// The performance budget from §12, made runnable.
-//
-// "Wire these into a benchmark suite in P0 and run them in CI. They are the
-// product promise."  A budget nobody measures is a wish, and the numbers here
-// decide §13's P0 kill criterion — if keystroke→render will not come under 8ms,
-// the architecture needs rethinking before six months are built on top of it.
-//
-//   swift run -c release drbench
 
-// MARK: - Harness
-
-/// Set when a measured p95 misses its budget.  Release runs exit non-zero so a
-/// CI gate can treat the budget as a promise, not a wish (§12).
 var budgetViolated = false
 
-/// Nearest-rank percentile over an ascending sample array.
-///
-/// Sample count is load-bearing for any budget that gates a release.  The
-/// nearest-rank p95 of fewer than 20 samples *is* the maximum sample — the
-/// index is `ceil(0.95n) - 1`, which reaches `n - 1` exactly while `0.05n < 1`
-/// — so a 15-run budget was really "the worst of 15 runs must pass".  On a shared CI
-/// runner one scheduler stall then fails a signed release on unchanged code —
-/// which is exactly what happened to the convergence gate.  Budgeted cases
-/// below therefore take enough runs for the 95th percentile to be a percentile.
 func percentile(_ ascending: [Double], _ p: Double) -> Double {
     precondition(!ascending.isEmpty)
     let rank = Int((p * Double(ascending.count)).rounded(.up))
@@ -36,7 +15,6 @@ func percentile(_ ascending: [Double], _ p: Double) -> Double {
 
 @discardableResult
 func measure(_ label: String, budget: Double? = nil, runs: Int = 25, _ body: () -> Void) -> Double {
-    // One warm-up so first-call lazy initialisation isn't charged to the p50.
     body()
     var samples: [Double] = []
     samples.reserveCapacity(runs)
@@ -61,13 +39,6 @@ func measure(_ label: String, budget: Double? = nil, runs: Int = 25, _ body: () 
     return p95
 }
 
-// MARK: - Render dump
-//
-// `drbench render <file.md> <out.png> [mode] [width] [height]`
-//
-// A headless capture of the real container view.  Debugging "the window is
-// blank" through the app is a rebuild-relaunch-squint loop; this makes it a
-// command that produces a picture and an ink percentage.
 
 func renderToPNG(input: URL, output: URL, mode: RenderMode, size: NSSize) throws {
     let text = try String(contentsOf: input, encoding: .utf8)
@@ -101,7 +72,6 @@ func renderToPNG(input: URL, output: URL, mode: RenderMode, size: NSSize) throws
     guard let png = rep.representation(using: .png, properties: [:]) else { return }
     try png.write(to: output)
 
-    // Ink fraction against the top-left pixel, which is always page background.
     if let bytes = rep.bitmapData {
         let base = (bytes[0], bytes[1], bytes[2])
         var differing = 0, total = 0
@@ -133,11 +103,7 @@ if arguments.count >= 4, arguments[1] == "render" {
     exit(0)
 }
 
-// MARK: - Corpus
 
-/// A document shaped like agent output: headings every few lines, task lists,
-/// fenced code, tables, inline paths.  Benchmarking on prose alone would flatter
-/// the parser, since the extension passes are the part that scales badly.
 func agentDocument(lines targetLines: Int) -> String {
     var out = ""
     var lineCount = 0
@@ -173,14 +139,8 @@ func agentDocument(lines targetLines: Int) -> String {
     return out
 }
 
-// MARK: - Run
 
 let document5k = agentDocument(lines: 5_000)
-// The cold-open budget is stated for 100 KB, so the corpus has to reach it.
-// `agentDocument(lines: 2_000)` stops at roughly 48 KB, and `prefix(100_000)`
-// of a shorter string is that shorter string — this case silently measured
-// less than half the documented document size.  Generate past the target and
-// then truncate to it.
 let document100k = String(agentDocument(lines: 6_000).prefix(100_000))
 
 print("""
@@ -225,8 +185,6 @@ for (name, mutate) in variants {
     measure(name, runs: 15) { _ = MarkdownParser.parse(document5k, options: options) }
 }
 
-// Source columns arrive as UTF-8 bytes. Many inline spans on one Unicode
-// line expose repeated line scans that the ASCII agent corpus cannot catch.
 let unicodeInlineLine = String(repeating: "**café 😀 漢字** [résumé](file.md) ", count: 400)
 print("\nUnicode source positions (\(unicodeInlineLine.utf8.count) bytes, one inline-heavy line)")
 measure("Unicode inline-heavy parse", runs: 10) {
@@ -275,10 +233,6 @@ let convergenceP95 = measure("worker pipeline", budget: 100, runs: 60) {
     engine.decorate(convergenceStorage, document: fresh, dirty: set)
 }
 
-// Always break the pipeline into its phases.  A budget miss on a hosted runner
-// is diagnosed from the log the run already produced, and printing this only
-// after a failure means the one run that needed the evidence is the one run
-// whose numbers came from a machine that was already stalling.
 print("  … phase breakdown (same corpus, not separately budgeted)")
 measure("  parse phase", runs: 15) { _ = MarkdownParser.parse(editedText) }
 measure("  diff phase", runs: 15) { _ = ASTDiff.dirtySet(old: baseline, new: edited) }
@@ -306,8 +260,6 @@ Typing response p95: \(String(format: "%.2f", typingP95)) ms against an 8 ms bud
 End-to-end semantic convergence p95: \(String(format: "%.2f", convergenceP95)) ms against a 100 ms budget.
 """)
 
-// Debug numbers are not the product promise — the banner above already says so —
-// but a release run that misses a budget should fail loudly.
 if budgetViolated && !isDebugBuild {
     print("\n❌ One or more budgets were missed. The performance budget is the product promise (§12).")
     exit(1)

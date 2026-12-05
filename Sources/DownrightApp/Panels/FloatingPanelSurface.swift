@@ -1,10 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// Transparent child boundary for detached glass. The child window gives
-/// `NSGlassEffectView` a real compositor surface, so the document beneath the
-/// task panel remains available to the native lens instead of being flattened
-/// by the document window's glass container.
 @MainActor
 final class FloatingPanelWindow: NSPanel {
     weak var floatingSurface: FloatingPanelSurface?
@@ -23,9 +19,6 @@ final class FloatingPanelWindow: NSPanel {
         hasShadow = false
         becomesKeyOnlyIfNeeded = true
         hidesOnDeactivate = false
-        // This is a child of the document window, not a global HUD. A floating
-        // level survives Cmd-Tab above unrelated applications; child ordering
-        // already keeps the glass above its document.
         isFloatingPanel = false
         level = .normal
         collectionBehavior = [.moveToActiveSpace]
@@ -34,8 +27,6 @@ final class FloatingPanelWindow: NSPanel {
         setAccessibilityRole(.window)
         setAccessibilityLabel("Floating panel")
 
-        // A nonactivating child panel does not receive every first click in
-        // `sendEvent`; route the close target explicitly in both windows.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] event in
@@ -72,14 +63,9 @@ final class FloatingPanelWindow: NSPanel {
     }
 }
 
-/// A floating panel body. The body owns the material and geometry; the
-/// inspector host (when present) owns the one title/switcher header inside it.
-/// That split is intentional: a floating Tasks panel and a floating History
-/// panel must not grow two competing title rows.
 @MainActor
 final class FloatingPanelSurface: Motion.SpringSurfaceView {
     enum Top {
-        /// The ceiling leaves a readable document margin below the toolbar.
         static let windowHeightFraction: CGFloat = 0.6
         static let minimumContentHeight: CGFloat = 132
         static let pourSliverHeight: CGFloat = 22
@@ -99,8 +85,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     let content: NSView
 
     var onClose: (() -> Void)?
-    /// Optional frame owner. In-window surfaces leave this nil and let the
-    /// spring update their frame directly.
     var onWindowFrameChange: ((NSRect) -> Void)?
     var onFrameSpringSettled: (() -> Void)?
 
@@ -182,17 +166,11 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         layer?.mask = revealMask
 
         fallback.blendsWithinWindow = false
-        // Reduce Transparency is an explicit user choice. The fallback stays
-        // opaque, but it must read as a panel surface rather than borrowing
-        // the document's paper colour and disappearing into the page.
         fallback.usesSurfaceFill = true
         fallback.opaqueSurfaceColor = Self.opaqueFallbackColor(styleSheet)
         fallback.veilAlpha = 0
         fallback.autoresizingMask = [.width, .height]
         fallback.frame = bounds
-        // Native glass must be the first material the compositor ever sees.
-        // Installing the opaque fallback and removing it later still exposes
-        // one painted frame while NSGlassEffectView attaches to its window.
         if !Self.supportsGlass(styleSheet) {
             addSubview(fallback, positioned: .below, relativeTo: nil)
         }
@@ -203,11 +181,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         applySurfaceStyle()
     }
 
-    // MARK: - Geometry
 
-    /// The host calls this once before the surface is shown. It avoids a
-    /// zero-frame first paint while preserving the spring's state for later
-    /// content-driven refits.
     func setRestingFrame(_ frame: NSRect) {
         guard Self.isUsableFrame(frame) else { return }
         frameSpring.snap(to: frame)
@@ -220,8 +194,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         }
     }
 
-    /// The panel's content is laid out at its final height while the body is a
-    /// sliver clipped by the reveal mask, with both top edges pinned together.
     func configureWindowFrames(
         resting: NSRect,
         sliver: NSRect,
@@ -241,10 +213,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         revealSpring.snap(to: sliverWindowFrame.height)
         applyReveal()
         guard animated, !styleSheet.reduceMotion else {
-            // Reduce Motion is a discrete state change. The reveal and its
-            // settled callback must be complete before the caller continues;
-            // a next-turn hop briefly leaves the panel in its toolbar sliver
-            // and lets focus/height assertions observe the wrong state.
             revealSpring.snap(to: restingWindowFrame.height)
             applyReveal()
             onFrameSpringSettled?()
@@ -266,9 +234,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         armSprings()
     }
 
-    /// Prime the actual panel at the invoking control's host-space frame. No
-    /// surrogate is involved: native material, rounded shape, and eventual
-    /// panel are one view for the whole trip.
     func prepareAnchorPresentation(from anchor: NSRect) {
         guard Self.isUsableAnchor(anchor) else {
             isAnchorMorphing = false
@@ -288,9 +253,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     }
 
     func startAnchorPresentation(animated: Bool) {
-        // The controller schedules this on the next run-loop turn. A close
-        // can arrive before that turn; never let the stale opening callback
-        // retarget a panel that is already travelling back to its anchor.
         guard isAnchorMorphing, !isDismissing else { return }
         guard animated, !styleSheet.reduceMotion else {
             frameSpring.snap(to: restingWindowFrame)
@@ -327,22 +289,13 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         armSprings()
     }
 
-    /// Deterministic landing hook for geometry tests. Production motion still
-    /// uses the display-link spring; tests should inspect both the sliver
-    /// first frame and the settled target without sleeping the main run loop.
     func settleForTesting() { springsSettleImmediately() }
 
-    /// Gives Auto Layout the width it will actually receive before asking for
-    /// a fitting height. The old path measured an unhosted inspector at zero
-    /// width, so its scroll view reported only its first row.
     func prepareForMeasurement(width: CGFloat, height: CGFloat) {
         let size = NSSize(width: width, height: max(1, height))
         if onWindowFrameChange == nil {
             if frame.size != size { frame.size = size }
         } else {
-            // An external frame owner supplies current bounds. Giving content
-            // its measured width is enough for Auto Layout; the same rect
-            // spring applies the final width and height.
             frame.size.width = size.width
         }
         contentLayoutHeight = max(contentLayoutHeight, size.height)
@@ -355,14 +308,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         needsLayout = true
     }
 
-    /// Height changes use the shared rect spring. A resize can retarget both
-    /// axes, but a live resize settles immediately so the trailing edge stays
-    /// welded to the window while the user drags it.
     func retargetFrame(_ frame: NSRect, animated: Bool) {
-        // Window teardown/activation can briefly hand back an empty or
-        // non-finite screen rect. Ignore it instead of feeding a zero target
-        // into SpringRect, which would visibly fly the panel to the window's
-        // lower-left corner on the next display-link tick.
         guard Self.isUsableFrame(frame) else { return }
         if !hasSpringFrame { setRestingFrame(self.frame) }
         guard animated, !styleSheet.reduceMotion, window != nil, !inLiveResize else {
@@ -421,8 +367,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
             ? (frame.width - anchorWindowFrame.width) / widthSpan
             : 1
         let progress = Self.clampedUnit(raw)
-        // Keep type out of the elastic phase. It resolves only once the glass
-        // has enough area to carry a stable layout, then arrives quickly.
         let contentProgress = Self.clampedUnit((progress - 0.56) / 0.28)
         let smooth = contentProgress * contentProgress * (3 - 2 * contentProgress)
         content.alphaValue = smooth
@@ -508,11 +452,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
             Top.cornerRadius * (0.55 + 0.45 * progress),
             min(bounds.width, max(1, height)) / 2
         )
-        // Inflate from the toolbar-facing corner. Exposing a full-width strip
-        // on frame one looked like a backing panel arriving before the glass.
         let seedWidth = min(44, bounds.width)
-        // The top edge spreads before the body finishes dropping, like a
-        // liquid sheet finding its container rather than a box scaling up.
         let widthProgress = 1 - pow(1 - progress, 1.65)
         let visibleWidth = seedWidth + (bounds.width - seedWidth) * widthProgress
         let visibleRect = NSRect(
@@ -537,8 +477,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
             )
         arrivalGlint.frame = bounds
         arrivalGlint.path = rimMask.path
-        // The mask owns geometry. Scaling the full layer around its centre
-        // made the visible body drift away from its toolbar anchor.
         layer?.setAffineTransform(.identity)
         CATransaction.commit()
         updateSurfaceOpacity(for: NSRect(
@@ -566,9 +504,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
             height: layoutHeight
         )
         if glass != nil, let glassLayoutContent {
-            // AppKit owns the glass content view's frame. Keep our content in
-            // that view so the native effect can adapt its labels and controls
-            // against the sampled background.
             content.frame = glassLayoutContent.bounds
             glassLayoutContent.layoutSubtreeIfNeeded()
         }
@@ -594,17 +529,11 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         (content as? InspectorHostView)?.selectedContentPrefersFullHeight ?? false
     }
 
-    /// The frame the surface is actually resting at — the single source of
-    /// truth for where a morph flight should land. The floating host's
-    /// re-derivation of this frame can drift a few points from it (minimum
-    /// heights, clamp order), which is exactly the drift that leaves a glass
-    /// slab resting slightly off the card it is about to become.
     var restingWindowFrameForMorph: NSRect { restingWindowFrame }
 
     var currentWindowFrameForTesting: NSRect { frameSpring.rect }
     var contentLayoutHeightForTesting: CGFloat { contentLayoutHeight }
 
-    // MARK: - Material
 
     static func supportsGlass(_ styleSheet: StyleSheet) -> Bool {
         ChromeGlass.supportsGlass(styleSheet)
@@ -619,16 +548,10 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     }
 
     private static func glassMaterialAlpha(_ styleSheet: StyleSheet) -> CGFloat {
-        // Alpha scales the complete native effect, including its lensing and
-        // specular response. Keep clear glass at full optical strength.
         1
     }
 
     private static func clearGlassDimmingColor(_: StyleSheet) -> NSColor {
-        // The child window already gives the native effect its optical
-        // boundary. Do not paint a veil above that effect: even a small fill
-        // suppresses the document's visible lensing and makes the panel read
-        // as a dark acrylic card.
         .clear
     }
 
@@ -660,20 +583,11 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         applySurfaceStyle()
     }
 
-    /// AppKit requires controls to be the glass view's `contentView`; a sibling
-    /// overlay bypasses the native legibility and optical treatments and turns
-    /// the result into a flat blur.
     @available(macOS 26.0, *)
     private func mountContentOnGlass() {
-        // The document window's overlay lane supplies the hit-test boundary.
         fallback.removeFromSuperview()
         glass?.removeFromSuperview()
         let material = NSGlassEffectView()
-        // The Tasks surface is intentionally the app's expressive glass
-        // moment. Full-strength clear glass preserves the native lensing and
-        // refraction that regular glass mutes into an opaque popover on this
-        // dark document canvas; the content remains platform-managed through
-        // `contentView`, and accessibility settings still select the fallback.
         material.style = .clear
         material.appearance = ChromeGlass.materialAppearance(styleSheet)
         material.tintColor = nil
@@ -702,9 +616,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         PanelBackdrop.resolveDetachedGlass(in: content)
     }
 
-    /// Glass is created before attachment so measurement can run without a
-    /// window. Attaching that same view to the document stage keeps its
-    /// material identity continuous; this refresh changes properties only.
     func refreshGlassAfterWindowAttach() {
         guard usesGlass, #available(macOS 26.0, *) else { return }
         glassEffect?.appearance = ChromeGlass.materialAppearance(styleSheet)
@@ -731,10 +642,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     var visibleBodyBoundsForHitTesting: NSRect {
         let height: CGFloat
         if isAnchorMorphing {
-            // During an anchor flight the surface's frame is the body mask.
-            // `bounds` can still describe the resting card while the frame
-            // spring is travelling, which lets clicks leak through the
-            // toolbar-sized sliver and makes geometry report a full card.
             height = min(bounds.height, max(0, frameSpring.rect.height))
         } else {
             height = min(bounds.height, max(0, revealSpring.value))
@@ -771,11 +678,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
 
     func requestClose() { onClose?() }
 
-    /// Finds a native control by geometry without asking NSGlassEffectView to
-    /// participate in the hit-test walk. macOS 26 clear glass can stop that
-    /// walk at the material even though its contentView is visible and fully
-    /// represented in AX. Window-level routing uses this only for a click that
-    /// is already inside the panel.
     func nativeControl(atWindowPoint point: NSPoint) -> NSView? {
         func target(in view: NSView) -> NSView? {
             guard !view.isHidden, view.alphaValue > 0.01 else { return nil }
@@ -797,11 +699,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // AppKit supplies `point` in the receiver's superview coordinates.
-        // Always convert: the surface sits inset by the shadow margin in its
-        // child window, so a superview point usually also lies inside
-        // `bounds`. Guessing "already local" from that shifted every click
-        // by the margin and missed the panel's buttons (issue #56).
         let localPoint = superview.map { convert(point, from: $0) } ?? point
         guard visibleBodyBoundsForHitTesting.contains(localPoint) else { return nil }
         if let host = content as? InspectorHostView {
@@ -857,8 +754,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         rimGradient.startPoint = CGPoint(x: 0.08, y: 0.98)
         rimGradient.endPoint = CGPoint(x: 0.92, y: 0.02)
         rimMask.lineWidth = styleSheet.increaseContrast ? 1.5 : 1.0
-        // Native glass already draws its adaptive optical edge. The custom
-        // path adds only the bright top specular, never a second perimeter.
         rimGradient.isHidden = false
 
         layer?.cornerRadius = usesGlass ? 0 : Top.cornerRadius
@@ -873,8 +768,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         needsDisplay = true
     }
 
-    /// Native glass supplies the body edge. This path adds only the reference
-    /// card's top specular, avoiding a second full perimeter stroke.
     private static func topRimPath(rect: NSRect, radius: CGFloat) -> CGPath {
         let radius = min(radius, min(rect.width, rect.height) / 2)
         let path = CGMutablePath()
@@ -894,9 +787,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         return path
     }
 
-    /// Prime content while the travelling glass is still the visible body.
-    /// The six-point lift is small enough to keep text rasterised at its final
-    /// size; it only gives the handoff a direction when content condenses in.
     func prepareForMorphArrival() {
         isDismissing = false
         content.wantsLayer = true
@@ -910,13 +800,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         content.layer?.removeAnimation(forKey: "floating-content-arrival")
     }
 
-    /// The vessel calls this at the empty-glass handoff. Content and the
-    /// system material then land together instead of the list appearing only
-    /// after the card has stopped moving.
     func playMorphArrivalDetails() {
-        // Arrival is scheduled independently of the spring. If the user
-        // closes during the hand-off, the old arrival must not reintroduce
-        // content or alter the outbound flight.
         guard !isDismissing, !styleSheet.reduceMotion, window != nil else {
             content.layer?.transform = CATransform3DIdentity
             return
@@ -954,14 +838,11 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         arrivalGlint.add(group, forKey: "floating-arrival-glint")
     }
 
-    // MARK: - Keyboard
 
     override var acceptsFirstResponder: Bool { true }
 
     override func cancelOperation(_ sender: Any?) { onClose?() }
 
-    /// Tests use this to assert the material has a drawable body after layout;
-    /// frame-only tests cannot catch a glass view mounted at `.zero`.
     var rendersBodyForTesting: Bool {
         bounds.width > 0 && bounds.height > 0
             && (glass?.bounds.width ?? fallback.bounds.width) > 0

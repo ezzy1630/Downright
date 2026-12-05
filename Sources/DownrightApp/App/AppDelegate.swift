@@ -4,18 +4,10 @@ import MarkdownCore
 import MarkdownRender
 
 enum DocumentOpenDisposition {
-    /// Join the active document window's native tab group when one exists.
     case tab
-    /// Keep the document in a separate window.
     case window
 }
 
-/// Whether two URLs name the same file.
-///
-/// A case-sensitive path comparison is wrong on the case-insensitive volumes
-/// most Macs use: `README.md` and `readme.md` are one file, and opening both
-/// gives two buffers writing over each other.  Ask the file system for identity
-/// when it can answer, and fold case when it cannot.
 enum FileIdentity {
     static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
         let left = lhs.resolvingSymlinksInPath().standardizedFileURL
@@ -26,18 +18,11 @@ enum FileIdentity {
         return left.path.compare(right.path, options: .caseInsensitive) == .orderedSame
     }
 
-    /// Inode identity, available only for a file that exists right now.
     private static func identifier(of url: URL) -> (any NSObjectProtocol)? {
         try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
     }
 }
 
-/// The bundled tour.
-///
-/// Opening it must not touch the reader's own files, so the bundle copy is
-/// materialised in a temporary folder and opened from there: the tour stays
-/// editable — poking at it is half the point — and nothing lands on disk that
-/// the reader has to clean up.
 enum WelcomeDocument {
     static var materializedURL: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -61,9 +46,6 @@ enum WelcomeDocument {
         let copy = materializedURL
         let folder = copy.deletingLastPathComponent()
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        // A fresh copy every time: the tour should read the same on the second
-        // visit as on the first, whatever the reader typed into it. Render
-        // shortcut tokens at open time so customized bindings stay truthful.
         try? manager.removeItem(at: copy)
         let source = try String(contentsOf: bundled, encoding: .utf8)
         let rendered = try WelcomeTour.render(source)
@@ -87,32 +69,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openRepository: { [weak self] in self?.openProjectPage(nil) }
     )
     private let servicesProvider = DownrightServicesProvider()
-    /// Set by `down --edit`; applies to the documents opened in this launch only.
     private var launchMode: RenderMode?
-    /// Set by `down --line`; applies to command-line documents in this launch only.
     private var launchLine: Int?
-    /// Set by `down --review`; applies to command-line documents in this launch only.
     private var launchReview = false
-    /// Debug-only `--downright-demo-update`: show the "Update Now" pill with
-    /// synthetic metadata so the update surface can be worked on directly.
     private var launchDemoUpdate = false
-    /// Launch Services can deliver an open request between NSApplication's
-    /// will-finish and did-finish callbacks. Keep that request alive until the
-    /// app has installed its menus, preferences, and first-run surfaces rather
-    /// than letting a cold "Open With" silently fall through.
     private var hasFinishedLaunching = false
     private var pendingOpenURLs: [URL] = []
     private var appearanceObservation: NSKeyValueObservation?
     private var warningWindowObserver: NSObjectProtocol?
     private static let systemThemeChanged = Notification.Name("AppleInterfaceThemeChangedNotification")
 
-    // MARK: - Lifecycle
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         hasFinishedLaunching = false
         reportUnavailableStorage(AppPaths.prepareAll())
-        // Counted before anything can read it, so first-run affordances all
-        // agree about which launch this is.
         Preferences.shared.update { $0.launchCount += 1 }
         parseLaunchArguments()
         NSApp.mainMenu = MainMenu.build()
@@ -124,15 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Start the Sparkle updater after launch, as the spec requires.  Dev
-        // bundles without the Sparkle Info.plist block make this a no-op.
         UpdateCoordinator.shared.start()
 #if DEBUG
         if launchDemoUpdate {
-            // Deliberately after the first window is up: the pill's arrival
-            // emphasis is defined as "landed while the reader was here", so
-            // firing it before there is a window to land in would only ever
-            // exercise the silent path.
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 MainActor.assumeIsolated {
                     UpdateCoordinator.shared.presentDemoUpdateForDebugging()
@@ -144,8 +108,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(preferencesDidChange),
             name: Preferences.didChange, object: nil
         )
-        // "Follow system appearance" has to mean *while running*, not "at the
-        // next launch".  Nothing else watches the system flipping to Dark.
         appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.applySelectedTheme() }
         }
@@ -167,9 +129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.reportSettingsWriteFailure(error)
             }
         }
-        // A launch-time fault can be queued before any application window is
-        // visible. Retry when the first window appears instead of leaving the
-        // warning stranded in memory.
         warningWindowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification,
             object: nil,
@@ -177,36 +136,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.flushWarnings() }
         }
-        // The store refuses to overwrite a file it could not read, so the user
-        // is the only one who can fix it — which means they have to be told.
         KeybindingStore.shared.onLoadFailure = { [weak self] error in
             self?.reportKeybindingsLoadFailure(error)
         }
-        // History pruning at launch rather than on a timer: it touches the disk
-        // and there is no reason to do it while the user is reading (§8.3).
         SnapshotStore.shared.schedulePrune()
 
         hasFinishedLaunching = true
         starPrompt.start()
 
-        // The one-time setup panel: where the download-and-drag user gets their
-        // file association, their Quick Look extensions, and `down`.  It never
-        // appears when there is nothing left to do.
         let showingSetup = presentSetupIfNeeded()
 
         defer {
             flushWarnings()
-            // Restored documents and the start window each order themselves
-            // front as they appear, so the panel is re-raised once the rest of
-            // the launch has settled rather than when it was created.
             if showingSetup { setupWindow?.window?.makeKeyAndOrderFront(nil) }
         }
         if drainPendingOpenURLs() { return }
         guard windowControllers.isEmpty else { return }
-        // Paths on the command line, for running straight out of `.build`
-        // during development.  Launch Services never routes these through
-        // `application(_:open:)`, so without this the binary silently falls
-        // through to the open panel.
         if openCommandLineFiles() { return }
         if Preferences.shared.values.restoreSession, restoreSession() { return }
         showStartWindow()
@@ -219,7 +164,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
-            // `-NSDocumentRevisionsDebugMode YES` and friends arrive here too.
             if argument.hasPrefix("-") {
                 if argument == "--mode" || argument == "--downright-line" {
                     index += 2
@@ -261,18 +205,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // One policy for unsaved work: ask.  Quitting used to write every dirty
-        // buffer to disk without a word while closing a window offered
-        // Save / Discard / Cancel — the same intent with opposite consequences,
-        // and the silent one commits edits to a file an agent may also be
-        // writing.  A failed save still cancels termination, or macOS tears the
-        // process down after the alert and the buffer is lost.
         for controller in windowControllers where controller.markdownDocument.isDirty {
             controller.window?.makeKeyAndOrderFront(nil)
             guard controller.confirmPendingChangesBeforeClose(markDiscardForWindowClose: true) else {
-                // A Discard answered during this cancelled attempt keeps
-                // holding: the buffer it refused is still on screen, and only
-                // fresh work (the next edit) re-arms implicit saves.
                 return .terminateCancel
             }
         }
@@ -291,7 +226,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launchDemoUpdate = arguments.contains("--downright-demo-update")
     }
 
-    // MARK: - Opening
 
     private func openDeliveredURL(_ url: URL) {
         if url.isFileURL {
@@ -356,8 +290,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tabbingWith explicitHost: NSWindow? = nil,
         origin: StarPromptUsage.OpenOrigin = .user
     ) -> DocumentWindowController? {
-        // One window per file: reopening a file you already have open should
-        // raise it, not give you two buffers over the same bytes.
         if let existing = focusOpenDocument(at: url) {
             existing.applyCommandLineOpen(line: line, review: review)
             return existing
@@ -374,15 +306,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try controller.open(url, mode: mode ?? launchMode ?? Preferences.shared.values.defaultMode)
         } catch {
             presentOpenFailure(error, url: url)
-            // Keep or restore the start window when nothing else is open, including
-            // race-deleted recent files clicked while the start window was still up.
             if windowControllers.isEmpty { showStartWindow() }
             return nil
         }
         adopt(controller)
         let parsed = controller.markdownDocument.parsed
-        // Keep the importer's bounded large-file path. Ordinary documents can
-        // index the same immutable snapshot the editor just opened.
         let openedURL = controller.markdownDocument.url ?? url
         let byteCount = try? openedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
         let canReuse = SpotlightMetadataImporter.accepts(url)
@@ -495,23 +423,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.showWindow(nil)
     }
 
-    /// The launch after which the start window stops offering the tour.
-    ///
-    /// A "Take the Tour" button that never leaves is a standing admission that
-    /// the app needs explaining, and it costs a slot on the one screen where
-    /// the user is trying to get to their work.  Three launches is enough to
-    /// have noticed it and declined; after that it lives in Help, where an app
-    /// keeps the things you go looking for.
     static let tourRetirementLaunch = 3
 
-    /// Taken once retires it immediately; three launches retires it regardless.
     static func shouldOfferTour(hasTakenTour: Bool, launchCount: Int) -> Bool {
         !hasTakenTour && launchCount <= tourRetirementLaunch
     }
 
-    /// A first launch — no settings file and nothing opened before — is the one
-    /// moment the tour is more useful than the open panel, so it leads there.
-    /// Then it steps back to a quiet third action, then it goes away.
     private func guideOffer(recents: [RecentDocument]) -> StartGuideOffer {
         guard WelcomeDocument.isAvailable else { return .unavailable }
         let values = Preferences.shared.values
@@ -521,15 +438,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return Preferences.shared.isFirstRun && recents.isEmpty ? .primary : .secondary
     }
 
-    /// Help → Take the Tour.  The same document the start window offers, minus
-    /// the deadline: this one is always available.
     @objc func takeTour(_ sender: Any?) {
         openWelcomeDocument()
     }
 
     func openWelcomeDocument() {
-        // Recorded on the way in, not on completion: there is no "finished the
-        // tour" event, and having opened it once is the signal that matters.
         Preferences.shared.update { $0.hasTakenTour = true }
         do {
             open(try WelcomeDocument.materialize(), mode: .live, origin: .tour)
@@ -543,15 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - System integration (§10)
 
-    /// Shows the first-run setup panel, once.
-    ///
-    /// Skipped entirely when every step is already done — someone who installed
-    /// with `Scripts/install.sh` has a registered app, a default handler, and
-    /// `down` on their PATH, and interrupting them to say so would be the
-    /// panel's only contribution.
-    /// Returns whether the panel was put on screen.
     @discardableResult
     private func presentSetupIfNeeded() -> Bool {
         guard !Preferences.shared.values.hasAnsweredSetup else {
@@ -573,21 +478,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// LaunchServices and `pluginkit` both record an absolute path, so moving
-    /// or renaming the app leaves them pointing at nothing.  The symptom is
-    /// Quick Look quietly dropping back to plain text weeks after a setup that
-    /// did work, which is close to undiagnosable from the user's side.
-    ///
-    /// Gated on the path actually having changed: an ordinary launch should not
-    /// be paying for four subprocesses.
     private func refreshSystemRegistrationIfMoved() {
         let current = Bundle.main.bundleURL.path
         guard Preferences.shared.values.lastRegisteredBundlePath != current,
               SystemIntegration.quickLookExtensionsAreBundled,
               SystemIntegration.isPermanentlyInstalled
         else { return }
-        // No cache reset here — that discards every thumbnail on the system and
-        // is only worth it the once, when the icons first appear.
         SystemIntegration.registerWithSystem(resetThumbnailCache: false) { _ in }
         noteSystemRegistration()
     }
@@ -597,7 +493,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Preferences.shared.update { $0.lastRegisteredBundlePath = path }
     }
 
-    /// Fades the start window out in parallel with the document content fade-up.
     private func dismissStartWindow() {
         guard let controller = startWindow else { return }
         startWindow = nil
@@ -605,7 +500,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.dismiss(animated: animated)
     }
 
-    // MARK: - Session restore (§9.3)
 
     private struct SessionWindow: Codable {
         var path: String
@@ -653,11 +547,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? data.write(to: AppPaths.sessionFile, options: .atomic)
     }
 
-    /// Every window reopens with its mode, zoom level, scroll position, fold
-    /// state, and sidebar state (§9.3) — the per-document parts come back from
-    /// `DocumentStateStore`, so only the window geometry lives in the session.
-    /// Closing several windows in a row rewrites the whole session file each
-    /// time; coalesce to one write once the burst settles.
     private var sessionSaveWorkItem: DispatchWorkItem?
 
     private func scheduleSessionSave() {
@@ -722,19 +611,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return restored > 0
     }
 
-    /// A saved frame, moved onto an attached screen when the screen it was
-    /// recorded on has gone away.
-    ///
-    /// Restoring a session captured with an external display otherwise puts
-    /// every window somewhere nobody can reach, and because Downright quits
-    /// with its last window there is no obvious way back.  Returns nil for a
-    /// frame that carries no usable size, so the window keeps its own.
     static func reachableFrame(_ frame: NSRect) -> NSRect? {
         guard frame.width >= 1, frame.height >= 1 else { return nil }
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return frame }
-        // The title bar is the handle: if that strip is on a screen, the window
-        // can be moved, resized, and closed by hand.
         let titleBar = NSRect(x: frame.minX, y: frame.maxY - 24, width: frame.width, height: 24)
         if screens.contains(where: { $0.visibleFrame.intersects(titleBar) }) { return frame }
 
@@ -751,7 +631,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    // MARK: - Menu actions
 
     @objc func openRecentDocument(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
@@ -763,9 +642,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startWindow?.reloadRecents([])
     }
 
-    /// Forgetting one file re-reads the list rather than removing a row in
-    /// place: the store also drops entries whose file is gone, so the panel
-    /// after the write is the only list that is actually true.
     private func removeRecentDocument(_ path: String) {
         DocumentStateStore.shared.removeRecent(path: path)
         startWindow?.reloadRecents(
@@ -830,8 +706,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showPreferences(selecting: nil)
     }
 
-    /// Opens Settings, optionally on a named pane.  "Keyboard Shortcuts…" has
-    /// to land on Keys, not on whichever pane was open last.
     func showPreferences(selecting pane: SettingsPane?) {
         let controller = preferencesWindow as? PreferencesWindowController ?? PreferencesWindowController()
         preferencesWindow = controller
@@ -840,10 +714,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// The one place that decides which theme is current.  Reading it back from
-    /// preferences on every change — rather than only while the theme pair
-    /// follows the system — is what makes the Appearance popups take effect
-    /// without a relaunch.
     private func applySelectedTheme() {
         let appearance = Preferences.shared.values.followsSystemAppearance
             ? Self.macOSAppearance
@@ -851,8 +721,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ThemeStore.shared.select(named: Preferences.shared.themeName(for: appearance))
     }
 
-    /// The actual macOS preference, independent of any appearance an existing
-    /// app window inherited before Follow System was enabled.
     private static var macOSAppearance: NSAppearance {
         let dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
         return NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSApp.effectiveAppearance
@@ -869,10 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let menu = NSApp.mainMenu { MainMenu.refreshKeyEquivalents(in: menu) }
     }
 
-    // MARK: - Command routing
 
-    /// Commands with no document — everything else is handled by the window
-    /// controller further down the responder chain.
     func handleApplicationCommand(_ command: Command) -> Bool {
         switch command {
         case .newDocument:
@@ -884,15 +749,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             newDocument()
             return true
         case .open: showOpenPanel(); return true
-        // No document to close, so ⌘W means the window in front — the start
-        // window included, which otherwise ignored the key entirely.
         case .close: NSApp.keyWindow?.performClose(nil); return true
         case .preferences: showPreferences(selecting: nil); return true
         case .showKeybindings: showPreferences(selecting: .keys); return true
         case .reloadTheme: ThemeStore.shared.reloadUserThemes(); return true
         case .compareFiles: showComparePanel(); return true
-        // The palette has no menu validation in front of it, so it honours the
-        // same precondition the menu item does.
         case .checkForUpdates:
             guard UpdateCoordinator.shared.canCheckForUpdates else { return true }
             UpdateCoordinator.shared.checkForUpdates()
@@ -907,7 +768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.toggleTaskPanel()
             return true
         case .goToLine:
-            return false  // handled by the document window controller
+            return false
         default: return false
         }
     }
@@ -918,7 +779,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.nameFieldStringValue = "Untitled.md"
         panel.message = "Create a Markdown document"
         panel.prompt = "Create"
-        // Cancel leaves the start window key and unchanged — do not dismiss it.
         guard panel.runModal() == .OK, let url = panel.url else {
             startWindow?.window?.makeKeyAndOrderFront(nil)
             return
@@ -943,29 +803,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
 
-    /// Toggles between the currently selected light and dark themes without
-    /// opening Settings.  When following system appearance, it picks the
-    /// opposite half of the pair and stops following.
     private func toggleLightDarkTheme() {
         let isDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         Preferences.shared.update { values in
             values.followsSystemAppearance = false
             if isDark {
-                // Currently dark → switch to light.
                 if ThemeStore.shared.themes.first(where: { $0.name == values.themeName })?.appearance == .dark {
                     values.themeName = "Paper Light"
                 }
             } else {
-                // Currently light → switch to dark.
                 if ThemeStore.shared.themes.first(where: { $0.name == values.themeName })?.appearance != .dark {
                     values.themeName = values.darkThemeName
                 }
             }
         }
-        // applySelectedTheme picks up the change from the notification.
     }
 
-    // MARK: - Dock menu
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu(title: "Downright")
@@ -999,9 +852,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    // MARK: - Warnings
 
-    /// Something the user needs to know that must never stop them reading.
     private struct Warning {
         var title: String
         var message: String
@@ -1010,9 +861,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingWarnings: [Warning] = []
     private var isPresentingWarning = false
 
-    /// Queues a warning.  Sheets are window-modal, so they inform without
-    /// blocking; a fault raised before any window exists waits for one rather
-    /// than seizing the app during launch.
     private func warn(_ title: String, _ message: String) {
         pendingWarnings.append(Warning(title: title, message: message))
         flushWarnings()
@@ -1124,10 +972,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// `willClose` is posted on the main thread, so this lands on the actor the
-    /// delegate is isolated to and may touch `comparisonWindows` directly —
-    /// which the block form could not do either ("main actor-isolated property
-    /// 'comparisonWindows' can not be mutated from a Sendable closure").
     @objc private func comparisonWindowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         NotificationCenter.default.removeObserver(
@@ -1150,9 +994,6 @@ extension AppDelegate: CommandResponder {
 }
 
 extension AppDelegate: NSMenuItemValidation {
-    /// The app delegate is the last responder to see a command item, so what
-    /// it answers is the no-document state: Save and Print… must be disabled
-    /// with only the start window up, not enabled and silently inert.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         MainMenu.validate(
             menuItem,

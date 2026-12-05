@@ -57,8 +57,6 @@ struct WorkspaceTests {
         index.onUpdate = { updates.append($0.revision) }
         index.start(rootURL: root)
         #expect(await gate.waitUntilBlocked())
-        // A new scan has a new revision.  The old scan may finish later but
-        // cannot publish its snapshot.
         index.start(rootURL: root.appendingPathComponent("second"))
         gate.release()
         for _ in 0..<100 where updates.isEmpty { await Task.yield() }
@@ -148,10 +146,6 @@ struct WorkspaceTests {
 
     @Test
     func graphToleratesNormalizedPathCollisions() {
-        // `normalize` folds backslashes to slashes and trims a leading `./`, so
-        // `a\b.md` collides with `a/b.md` and `.x.md` with `x.md`.  The builder
-        // used to trap on the first duplicate; it must instead prefer the
-        // already-normalized path deterministically.
         let root = URL(fileURLWithPath: "/workspace")
         let slash = WorkspaceIndexEntry(
             url: URL(fileURLWithPath: "/workspace/a/b.md"), relativePath: "a/b.md",
@@ -243,7 +237,6 @@ private final class WorkspaceReadGate: @unchecked Sendable {
         blocked.signal()
         let deadline = Date().addingTimeInterval(5)
         while !released && condition.wait(until: deadline) {
-            // The condition may wake spuriously; re-check the release flag.
         }
         condition.unlock()
     }

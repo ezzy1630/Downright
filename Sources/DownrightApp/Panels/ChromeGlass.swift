@@ -1,9 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// One material implementation for transient chrome. Content must be mounted
-/// in `contentView`; `NSGlassEffectView` only guarantees compositing order for
-/// the content view it owns.
 @MainActor
 final class ChromeGlass: Motion.SpringSurfaceView {
     enum RoundedCorners {
@@ -161,10 +158,6 @@ final class ChromeGlass: Motion.SpringSurfaceView {
         if wantsGlass {
             if !usesGlass, #available(macOS 26.0, *) { mountGlass() }
             if #available(macOS 26.0, *) {
-                // `tint` is mutable: transient chrome can become denser when
-                // it grows around more controls. Keep the native material's
-                // style in sync too; recolouring an old `.clear` effect alone
-                // still lets document copy compete with the controls.
                 glassEffect?.style = tint == .panel ? .clear : .regular
                 glassEffect?.appearance = Self.materialAppearance(styleSheet)
                 glassEffect?.tintColor = Self.glassTint(styleSheet, tint: tint)
@@ -320,8 +313,6 @@ final class ChromeGlass: Motion.SpringSurfaceView {
     }
 
     private func chromePath(in rect: CGRect, inset: CGFloat) -> CGPath {
-        // Startup layout can supply empty or infinite rectangles. Keep invalid
-        // geometry out of the CoreGraphics path builders.
         guard !rect.isEmpty, !rect.isInfinite else { return CGMutablePath() }
         return switch roundedCorners {
         case .all:

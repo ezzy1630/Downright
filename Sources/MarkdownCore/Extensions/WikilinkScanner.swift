@@ -1,18 +1,8 @@
 import Foundation
 
-// MARK: - Wikilinks (§4.1)
-//
-// `[[Name]]` and `[[Name|Label]]`.  §2 is explicit that rendering these as
-// links is in scope and indexing them is not, so this produces a span and
-// nothing else — no registry, no backlink table.
-//
-// cmark leaves `[[Name]]` as literal text (there is no matching reference
-// definition), so this scanner only ever sees `.text` spans and cannot match
-// inside code.
 
 struct WikilinkMatch {
     var range: NSRange
-    /// Text between the brackets, before any `|`.
     var targetRange: NSRange
     var target: String
     var label: String?
@@ -33,8 +23,6 @@ enum WikilinkScanner {
                 continue
             }
             let inner = NSRange(location: i + 2, length: close - (i + 2))
-            // Reject empty or multi-line bodies on the raw UTF-16 buffer before
-            // paying for a substring and a split.
             if inner.length > 0, !containsNewline(text, range: inner) {
                 let body = text.substring(with: inner)
                 let parts = body.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
@@ -61,7 +49,7 @@ enum WikilinkScanner {
         while i + 1 < end {
             let ch = text.character(at: i)
             if ch == 0x5D, text.character(at: i + 1) == 0x5D { return i }
-            if ch == 0x5B { return nil }  // a nested `[` means this is not a wikilink
+            if ch == 0x5B { return nil }
             i += 1
         }
         return nil

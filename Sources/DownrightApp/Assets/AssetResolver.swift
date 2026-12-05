@@ -1,7 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// The source form of a Markdown image destination.
 enum AssetReferenceKind: String, Sendable {
     case relativeLocal
     case absoluteLocal
@@ -14,8 +13,6 @@ enum AssetReferenceKind: String, Sendable {
 
 struct AssetReference: Sendable {
     let source: String
-    /// Exact source characters covered by `destinationRange`.  For a
-    /// reference image this is the definition destination, not its use label.
     let sourceText: String
     let destinationRange: NSRange
     let imageRange: NSRange
@@ -48,7 +45,6 @@ struct AssetMetadata: Sendable {
     }
 }
 
-/// File access is injected.  Asset analysis itself does not touch the disk.
 struct AssetProbe: Sendable {
     let metadata: @Sendable (URL) -> AssetMetadata?
 
@@ -188,9 +184,6 @@ enum AssetReferenceParser {
         var cursor = index + 1
         while cursor < raw.length, raw.character(at: cursor) == 0x20 { cursor += 1 }
         guard cursor < raw.length, raw.character(at: cursor) == 0x28 else {
-            // Reference images do not carry a destination at the use site.
-            // Keep the label until `resolvedDestination` maps it to the exact
-            // destination in the shared definition.
             let labelRange = raw.range(
                 of: "]", options: [],
                 range: NSRange(location: cursor, length: raw.length - cursor)

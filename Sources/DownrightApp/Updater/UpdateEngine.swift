@@ -1,55 +1,28 @@
 import AppKit
 import Foundation
 
-// The `Sparkle` framework is imported only in this file's production engine.
-// Everything upstream of the engine boundary (coordinator, state machine, UI,
-// tests) speaks the protocol and never sees Sparkle.
 import Sparkle
 
-/// The updater behind the coordinator.  Production is `SparkleUpdateEngine`;
-/// tests inject `FakeUpdateEngine` so the coordinator's logic — every state
-/// transition, every exactly-once reply, every settings read — runs without
-/// the framework or the network.
 @MainActor
 protocol UpdateEngine: AnyObject {
-    /// True once `start()` has succeeded and the engine is live.
     var isRunning: Bool { get }
 
     func start() throws
     func checkForUpdates()
     func checkForUpdatesInBackground()
 
-    /// Whether a user-initiated check is currently allowed (menu validation).
     var canCheckForUpdates: Bool { get }
 
-    // Settings.  The production engine reads/writes Sparkle's *own* persisted
-    // properties — Downright's JSON preferences never duplicate them.
     var automaticallyChecksForUpdates: Bool { get set }
     var automaticallyDownloadsUpdates: Bool { get set }
     var allowsAutomaticUpdates: Bool { get }
     var updateCheckInterval: TimeInterval { get set }
     var lastUpdateCheckDate: Date? { get }
 
-    // Delegate callbacks the coordinator needs to surface.
-    /// A background (automatic) download finished.  Carries the full appcast
-    /// item so the "Restart to Update" pill can show its release notes.
     var onBackgroundDownloadCompleted: ((UpdateMetadata) -> Void)? { get set }
 }
 
-// MARK: - Production
 
-/// Owns an `SPUUpdater` configured with the app's Info.plist feed settings and
-/// Downright's custom user driver.  All calls must be made on the main thread,
-/// which the `@MainActor` annotation on the protocol enforces.
-///
-/// The updater's delegate is `BackgroundDownloadNotifier`, not the engine
-/// itself: `SPUUpdater` takes its delegate at construction, before `self` is
-/// usable, and with automatic downloads enabled that delegate is the *only*
-/// channel that learns a silent background cycle finished — Sparkle routes
-/// those cycles through `SPUAutomaticUpdateDriver`, which never presents
-/// through the user driver at all.  Without this wiring a staged update would
-/// install on quit with no pill and no panel, which is exactly the silence
-/// the coordinator's `downloadedUpdate` state exists to prevent.
 final class SparkleUpdateEngine: UpdateEngine {
     private let updater: SPUUpdater
     private let driver: DownrightUpdateDriver
@@ -64,11 +37,6 @@ final class SparkleUpdateEngine: UpdateEngine {
     init?(userDriver: DownrightUpdateDriver) {
         self.driver = userDriver
         let host = Bundle.main
-        // A dev/ad-hoc bundle, or a release bundle with incomplete updater
-        // metadata, cannot be constructed usefully. Refuse to hand partial
-        // configuration to Sparkle; the coordinator stays in its normal
-        // disabled state and the production bundle gate catches the release
-        // mistake before users ever receive it.
         guard UpdateConfiguration.isValid(infoDictionary: host.infoDictionary ?? [:]) else {
             return nil
         }
@@ -82,7 +50,7 @@ final class SparkleUpdateEngine: UpdateEngine {
 
     func start() throws {
         guard !isRunning else { return }
-        updater.clearFeedURLFromUserDefaults()  // never override the Info.plist feed
+        updater.clearFeedURLFromUserDefaults()
         try updater.start()
         isRunning = true
     }
@@ -119,9 +87,6 @@ final class SparkleUpdateEngine: UpdateEngine {
     var lastUpdateCheckDate: Date? { updater.lastUpdateCheckDate }
 }
 
-/// The one `SPUUpdaterDelegate` callback Downright needs.  A download finished
-/// — including the silent background ones that never reach the user driver —
-/// so the coordinator can raise the "Restart to Update" pill on every surface.
 @MainActor
 final class BackgroundDownloadNotifier: NSObject, SPUUpdaterDelegate {
     var handler: ((UpdateMetadata) -> Void)?
@@ -135,11 +100,7 @@ enum UpdateStartError: Error {
     case updaterRefusedToStart
 }
 
-// MARK: - Test fake
 
-/// Deterministic stand-in for Sparkle.  The coordinator is tested against this:
-/// scripts emit driver callbacks and settings reads/writes exactly like the
-/// framework would, with no network and no binary framework in the loop.
 @MainActor
 final class FakeUpdateEngine: UpdateEngine {
     private(set) var isRunning = false
@@ -174,7 +135,6 @@ final class FakeUpdateEngine: UpdateEngine {
         backgroundCheckCount += 1
     }
 
-    // Test scripting helpers.
 
     func completeBackgroundDownload(_ update: UpdateMetadata) {
         onBackgroundDownloadCompleted?(update)

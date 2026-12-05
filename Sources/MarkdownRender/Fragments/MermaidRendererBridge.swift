@@ -35,29 +35,9 @@ public enum MermaidRendererBridge {
         }
     }
 
-    /// Draws a prepared diagram into a bitmap context that has been flipped to
-    /// y=0-at-top, matching `MermaidLayer.renderImage`'s AppKit transform
-    /// sequence, then crops the result to the pixels the diagram actually
-    /// inked.
-    ///
-    /// The crop is the point of this function.  `prepared.bounds` is the
-    /// layout's own idea of its extent, and for several diagram kinds — a
-    /// sequence diagram above all — that is materially taller and wider than
-    /// anything drawn: reserved lifeline runway, room for labels that turned
-    /// out to be short.  Sizing the fragment from it left a band of dead space
-    /// under every diagram that read as a layout bug, and no amount of tuning
-    /// the fragment's own padding could fix it because the emptiness was
-    /// *inside the image*.  Rendering with slack and then measuring the alpha
-    /// channel makes the returned size mean "this is how big the drawing is",
-    /// which is the only size the fragment can lay out honestly.
-    ///
-    /// Air around the diagram is deliberately *not* baked in here — the
-    /// fragment adds it, so one place decides the spacing.
     private static func render(_ prepared: PreparedDiagram, scale: CGFloat) -> NSImage? {
         let bounds = prepared.bounds
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        // Slack only so a stroke, shadow, or overshooting label near the edge
-        // is not clipped before it can be measured; the crop takes it back.
         let slack: CGFloat = 32
         let padded = bounds.insetBy(dx: -slack, dy: -slack)
         let pixelWidth = Int((padded.width * scale).rounded())
@@ -84,14 +64,6 @@ public enum MermaidRendererBridge {
                                     height: CGFloat(cropped.height) / scale))
     }
 
-    /// The smallest pixel rect containing every non-transparent pixel, in the
-    /// image coordinates `CGImage.cropping(to:)` expects, or nil if the bitmap
-    /// is entirely empty.
-    ///
-    /// The theme renders `transparent: true`, so "inked" is exactly "alpha
-    /// above the noise floor".  The threshold is not zero: antialiasing leaves
-    /// a halo one or two units above nothing at all, and treating that as ink
-    /// would grow the crop back toward the untrimmed bounds.
     private static func inkBounds(of ctx: CGContext) -> CGRect? {
         guard let base = ctx.data, ctx.bitsPerComponent == 8 else { return nil }
         let width = ctx.width
@@ -134,9 +106,6 @@ public enum MermaidRendererBridge {
             font: styleSheet.bodyFont(),
             lineWidth: styleSheet.increaseContrast ? 2.25 : 1.75,
             cornerRadius: 8,
-            // Composited over the document background, which the fragment
-            // already fills; an opaque diagram card would read as a bordered
-            // box, and §11.3 wants restraint.
             transparent: true)
     }
 

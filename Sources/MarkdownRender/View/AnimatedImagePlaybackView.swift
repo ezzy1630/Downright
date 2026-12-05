@@ -1,8 +1,6 @@
 import AppKit
 import ImageIO
 
-/// A still until the reader explicitly presses Play. Only the next frame is
-/// decoded, and no timer remains scheduled while the view cannot be seen.
 final class AnimatedImagePlaybackView: NSView {
     let animation: AnimatedImageSource
     let playButton = NSButton()
@@ -108,8 +106,6 @@ final class AnimatedImagePlaybackView: NSView {
     }
 }
 
-/// A completed finite animation starts at frame zero when Play is pressed
-/// again; pausing partway through keeps its current loop and frame.
 struct AnimatedImagePlaybackCycle {
     private var completedLoops = 0
     private var finished = false
@@ -131,8 +127,6 @@ struct AnimatedImagePlaybackCycle {
     }
 }
 
-/// Each ImageIO source is confined to one serial queue and reused across frames.
-/// The view owns only a displayed frame and at most one pending decode.
 private final class AnimatedFrameDecoder: @unchecked Sendable {
     private let animation: AnimatedImageSource
     private let queue = DispatchQueue(label: "downright.image-playback", qos: .userInitiated)

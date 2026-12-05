@@ -1,13 +1,9 @@
-// Authored by Claude Code as directed by Brad Nicholas <70774+bradn@users.noreply.github.com>
 import AppKit
 import MarkdownCore
 import Testing
 
 @testable import MarkdownRender
 
-/// Decorating the same text twice with one engine must give the same
-/// attributes: the second pass replays cached programs instead of decorating
-/// live, and the two paths must not diverge.
 @Suite("Decoration replay")
 struct DecorationReplayTests {
     static let text = """

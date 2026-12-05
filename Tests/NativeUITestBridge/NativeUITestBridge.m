@@ -4,10 +4,6 @@
 #include <stdlib.h>
 
 
-// Preferences mirrors four settings into the user's global defaults on load
-// and update, even with DOWNRIGHT_SUPPORT_DIRECTORY set. Suppress only that
-// cross-process mirror in the test executable. The app still reads, writes
-// and broadcasts the actual document and preferences under the support root.
 void CFPreferencesSetValue(CFStringRef key, CFPropertyListRef value, CFStringRef application,
                            CFStringRef user, CFStringRef host) {
     if (CFEqual(application, kCFPreferencesAnyApplication) &&

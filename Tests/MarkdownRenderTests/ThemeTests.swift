@@ -23,9 +23,6 @@ final class ThemeTests {
     private let aqua = NSAppearance(named: .aqua)!
     private let darkAqua = NSAppearance(named: .darkAqua)!
 
-    /// `select(named:)` persists to `UserDefaults` by design, so every store
-    /// here runs against an isolated suite — a test run must never read or
-    /// rewrite the user's real theme selection.
     private static let isolatedDefaults = UserDefaults(
         suiteName: "downright.tests.themes"
     )!
@@ -48,21 +45,16 @@ final class ThemeTests {
         #expect(abs(actual - expected) <= tolerance, "\(comment) — \(actual) vs \(expected)", sourceLocation: sourceLocation)
     }
 
-    // MARK: - Bundled themes
 
     @Test("All six bundled themes decode")
     func allSixBundledThemesDecode() {
         #expect(bundled().map(\.name).sorted() == ThemeTests.bundledNames)
     }
 
-    /// `ThemeColor.resolved()` falls back to `.labelColor` on a typo, which is
-    /// the right runtime behaviour and would hide a broken shipped theme.
     @Test("Every colour in every bundled theme parses")
     func everyColourParses() {
         for theme in bundled() {
             #expect(theme.invalidColorPaths() == [], "\(theme.name) has unparseable colours")
-            // 28 palette roles + 14 code tokens.  The count is the guard: a
-            // colour dropped from the schema would otherwise still validate.
             #expect(theme.allColors().count == 28 + 14, "\(theme.name): unexpected colour count")
             for (path, color) in theme.allColors() {
                 #expect(color.validated() != nil, "\(theme.name).\(path) = \(color.raw)")
@@ -122,10 +114,8 @@ final class ThemeTests {
         let background = try #require(theme.palette.background.validated()?.usingColorSpace(.sRGB))
         let text = try #require(theme.palette.text.validated()?.usingColorSpace(.sRGB))
 
-        // Not black, and warm: red above blue (§11.2).
         #expect(background.redComponent > 0.02)
         #expect(background.redComponent > background.blueComponent)
-        // Body text near 85% white, not pure white.
         #expect(text.redComponent < 0.95)
         #expect(text.redComponent > 0.70)
         #expect(text.redComponent > text.blueComponent)
@@ -139,7 +129,6 @@ final class ThemeTests {
         #expect(background.blueComponent < 1.0)
     }
 
-    // MARK: - Store
 
     @Test("Selection moves the revision token")
     func selectionAndRevision() {
@@ -150,12 +139,10 @@ final class ThemeTests {
         #expect(store.current.name == "Nord")
         #expect(store.revision > before)
 
-        // Selecting the same theme again is not a change.
         let steady = store.revision
         store.select(named: "Nord")
         #expect(store.revision == steady)
 
-        // An unknown name is ignored rather than clearing the selection.
         store.select(named: "Nope")
         #expect(store.current.name == "Nord")
     }
@@ -188,7 +175,6 @@ final class ThemeTests {
         #expect(restored == theme)
     }
 
-    // MARK: - Typography (§11.1)
 
     @Test("Heading sizes follow the retuned document hierarchy")
     func headingSizesFollowTheScale() {
@@ -242,13 +228,6 @@ final class ThemeTests {
         for theme in bundled() {
             let sheet = StyleSheet(theme: theme, appearance: aqua)
             #expect(sheet.baselineGrid > 0)
-            // Half units, not whole.  A whole-point grid forces the line height
-            // to a multiple of four, so a 16pt body could be led 24pt or 28pt
-            // and nothing between — 1.50, which is tight for a serif running to
-            // 70 characters, or 1.75, which stripes the page.  Half units put
-            // 26pt in reach and still guarantee what the whole-point rule was
-            // protecting: `grid * 4` is always an even whole point, asserted
-            // below, so no line fragment ever lands on a fractional height.
             expectClose(
                 sheet.baselineGrid * 2, (sheet.baselineGrid * 2).rounded(), within: 0.0001,
                 "\(theme.name): half-point grid"
@@ -329,8 +308,6 @@ final class ThemeTests {
         #expect(h5 != h6)
     }
 
-    /// §11.3 — the point of sizing math against the x-height is that it lands
-    /// near the body size rather than the 1.21× KaTeX default.
     @Test("Math sits optically against body text")
     func mathSizeIsOptical() {
         for theme in bundled() {
@@ -341,7 +318,6 @@ final class ThemeTests {
         }
     }
 
-    // MARK: - Colours
 
     @Test("Every style sheet colour resolves in both appearances")
     func everyStyleSheetColourResolves() {
@@ -378,7 +354,7 @@ final class ThemeTests {
     @Test("Every callout kind has a colour and a real SF Symbol")
     func calloutSymbolsExist() throws {
         guard NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil) != nil else {
-            return  // SF Symbols unavailable in this environment.
+            return
         }
         let theme = try #require(bundled().first)
         let sheet = StyleSheet(theme: theme, appearance: aqua)
@@ -414,7 +390,6 @@ final class ThemeTests {
         #expect(ThemeColor("#11223344").validated() != nil)
     }
 
-    // MARK: - VS Code import (§11.2)
 
     private static let sampleVSCodeTheme = """
     {
@@ -479,7 +454,6 @@ final class ThemeTests {
         #expect(theme.palette.link.raw == "#7aa2f7")
         #expect(theme.palette.selection.raw == "#2a3a4a80", "translucent highlight colours keep their alpha")
 
-        // TextMate scopes map onto the small `SyntaxToken` palette.
         #expect(theme.code.comment.raw == "#5c6370")
         #expect(theme.code.string.raw == "#98c379")
         #expect(theme.code.keyword.raw == "#c678dd")
@@ -489,11 +463,9 @@ final class ThemeTests {
         #expect(theme.code.diffAdded.raw == "#98c379")
         #expect(theme.code.diffRemoved.raw == "#e06c75")
 
-        // Colours the theme never states are derived, not left blank.
         #expect(theme.invalidColorPaths() == [])
         #expect(theme.palette.codeBackground.raw != theme.palette.background.raw)
 
-        // Importing installs it, so it is selectable straight away.
         #expect(store.themes.contains { $0.name == theme.name })
         _ = StyleSheet(theme: theme, appearance: darkAqua)
     }
@@ -553,7 +525,5 @@ final class ThemeTests {
 }
 
 extension ChangeKind {
-    /// `ChangeKind` is not `CaseIterable` in `MarkdownCore`; the tests need the
-    /// full set to prove every change colour resolves.
     fileprivate static let allKinds: [ChangeKind] = [.inserted, .deleted, .modified]
 }

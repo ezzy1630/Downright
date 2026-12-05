@@ -9,8 +9,6 @@ protocol DocumentHealthViewDelegate: AnyObject {
     func documentHealthViewWantsSourceMode(_ view: DocumentHealthView)
 }
 
-/// A source-first health report.  The panel owns only presentation state.
-/// The document controller owns parsing, selection, and edits.
 @MainActor
 final class DocumentHealthView: NSView, PanelSurface {
     weak var delegate: DocumentHealthViewDelegate?
@@ -54,12 +52,8 @@ final class DocumentHealthView: NSView, PanelSurface {
     private var ignoredIDs: Set<String> = []
     private var rows: [Row] = []
     private var selectedIndex: Int?
-    /// Selection is remembered by finding id, not row: the host reparses on
-    /// every keystroke and a row number does not survive that.
     private var selectedDiagnosticID: String?
     private var lineIndex = SourceLineIndex(text: "")
-    /// What the last action did, shown where the preview normally is.  Cleared
-    /// by the first reload that is not the one the action itself caused.
     private var actionStatus: String?
     private var isApplyingFixes = false
     private var previewConstraints: [NSLayoutConstraint] = []
@@ -131,9 +125,6 @@ final class DocumentHealthView: NSView, PanelSurface {
         sourceButton.action = #selector(ButtonAction.fire(_:))
         sourceButton.setAccessibilityLabel("Open Source Focus")
 
-        // Two short rows rather than one 305pt row: the inspector can be
-        // narrower than three buttons side by side, and a control that runs off
-        // the panel is worse than one that wraps.
         let primaryRow = NSStackView(views: [applyButton, ignoreButton])
         primaryRow.orientation = .horizontal
         primaryRow.alignment = .centerY
@@ -172,7 +163,6 @@ final class DocumentHealthView: NSView, PanelSurface {
             actions.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])
 
-        // The diff box only exists while there is a change to show in it.
         previewConstraints = [preview.heightAnchor.constraint(equalToConstant: 74)]
         NSLayoutConstraint.activate(previewConstraints)
 
@@ -225,8 +215,6 @@ final class DocumentHealthView: NSView, PanelSurface {
         updateActionState()
     }
 
-    /// Reselect the same finding after a reparse rather than dropping the
-    /// user's selection — and its preview — on every keystroke.
     private func restoreSelection() {
         guard let selectedDiagnosticID,
               let index = diagnostics.firstIndex(where: { $0.id == selectedDiagnosticID }),
@@ -288,7 +276,6 @@ final class DocumentHealthView: NSView, PanelSurface {
         delegate?.documentHealthView(self, didSelect: diagnostics[index])
     }
 
-    /// Every fix this button would apply, in the order they will be written.
     private var safeFixes: [TextEdit] {
         let length = (sourceText as NSString).length
         let fixes = visibleDiagnostics.compactMap { index -> TextEdit? in
@@ -302,7 +289,6 @@ final class DocumentHealthView: NSView, PanelSurface {
     private func applySafeFixes() {
         let fixes = safeFixes
         guard !fixes.isEmpty else { return }
-        // Say what happened.  Rows vanishing is not feedback (§11.4).
         actionStatus = "Applied \(fixes.count) safe fix\(fixes.count == 1 ? "" : "es")."
         isApplyingFixes = true
         defer { isApplyingFixes = false }
@@ -330,8 +316,6 @@ final class DocumentHealthView: NSView, PanelSurface {
         reload()
     }
 
-    /// Shows the diff box only when there is a diff.  Offering to "select a
-    /// finding" over an empty list is an instruction the panel cannot honour.
     private func reloadPreview() {
         if let actionStatus {
             previewLabel.stringValue = actionStatus
@@ -367,7 +351,6 @@ final class DocumentHealthView: NSView, PanelSurface {
 
     private func updateActionState() {
         let count = safeFixes.count
-        // The button says how much it will do before it does it (§11.4).
         applyButton.title = count == 1 ? "Apply 1 Safe Fix" : "Apply \(count) Safe Fixes"
         applyButton.isEnabled = count > 0
         applyButton.setAccessibilityLabel(applyButton.title)
@@ -480,8 +463,6 @@ private final class HealthDiagnosticRowView: NSView {
     func configure(diagnostic: DocumentHealthDiagnostic, lineCaption: String, styleSheet: StyleSheet) {
         messageLabel.stringValue = "\(diagnostic.severity.rawValue.capitalized): \(diagnostic.message)"
         reasonLabel.stringValue = diagnostic.explanation
-        // A reader locates a finding by line.  VoiceOver keeps the exact source
-        // range, which is the one place the byte offsets are still useful.
         rangeLabel.stringValue = lineCaption
         messageLabel.textColor = color(for: diagnostic.severity, styleSheet: styleSheet)
         reasonLabel.textColor = styleSheet.textSecondary

@@ -164,12 +164,6 @@ public enum TableEditing {
         case let .moveRow(from, to):
             guard from > 0, to > 0, from < rowIndices.count, to < rowIndices.count else { return fail(.invalidRow) }
             let ending = records.first?.terminator ?? "\n"
-            // `rawWithTerminator` has no trailing terminator for the last record
-            // of a file that does not end in a newline.  A move can place that
-            // record in the middle, which would glue it onto its new neighbour
-            // — normalise every record to a terminator first (§3.6 editor; a
-            // missing final newline is `DocumentIO`'s fidelity concern at save
-            // time).
             var output = records.map { hasTerminator($0.rawWithTerminator) ? $0.rawWithTerminator : $0.rawWithTerminator + ending }
             let moved = output.remove(at: rowIndices[from])
             output.insert(moved, at: rowIndices[to])
@@ -249,11 +243,6 @@ public enum TableEditing {
     ) -> TableEditResult {
         let ending = records.first?.terminator ?? "\n"
         var output = records.map(\.rawWithTerminator)
-        // The last record of a file that does not end in a newline has an empty
-        // terminator.  Inserting after it would glue the new line straight onto
-        // its content (`| one | two || x | y |`), so give the record preceding
-        // the insertion a terminator first.  A missing final newline is a
-        // byte-fidelity concern handled by `DocumentIO` at save time, not here.
         if replacementAt > 0, replacementAt <= output.count, !hasTerminator(output[replacementAt - 1]) {
             output[replacementAt - 1] += ending
         }
@@ -261,11 +250,6 @@ public enum TableEditing {
         return make(document, range: range, replacement: output.joined(), summary: summary, expected: expected)
     }
 
-    /// True when the last *code unit* of the line is a line terminator.
-    /// `String.hasSuffix` cannot be used here: UAX #29 treats CRLF as a single
-    /// grapheme cluster, so `"…\r\n".hasSuffix("\n")` is false — a CRLF row
-    /// move would silently double every terminator.  Scalar comparison sees the
-    /// real last unit.
     private static func hasTerminator(_ line: String) -> Bool {
         guard let last = line.unicodeScalars.last else { return false }
         return last == "\n" || last == "\r"
@@ -388,9 +372,6 @@ public enum TableEditing {
             + parts.joined(separator: "|") + (hasTrailingPipe ? "|" : "")
     }
 
-    /// A single inserted row has no column-width context, so alignment is not
-    /// padded here — the exit-time §6.3 realign applies it to the whole table.
-    /// Emits a structurally valid row.
     private static func renderRow(cells: [String], indent: String) -> String {
         indent + "|" + cells.map { " " + escapeCell($0) + " |" }.joined()
     }

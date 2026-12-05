@@ -5,12 +5,6 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// Fragment payloads are reference values riding on NSTextStorage attribute
-/// runs.  Runs move with an edit; payload ranges do not — unless every edit
-/// funnel projects them.  The view's own funnel already did; these tests pin
-/// the document-level funnels (commands, undo/redo, external absorption),
-/// which previously left unchanged blocks below an edit pointing at pre-edit
-/// offsets until some later decoration happened to touch them.
 @Suite("Document edits project fragment payloads", .serialized)
 struct DocumentEditProjectionTests {
     private let source = """
@@ -36,7 +30,6 @@ struct DocumentEditProjectionTests {
         )
         view.update(document: document.parsed, dirty: .wholesale)
 
-        // Locate the fenced code block's payload in the decorated storage.
         let fenceLine = (source as NSString).range(of: "```swift")
         guard fenceLine.location != NSNotFound else {
             Issue.record("fixture lost its code fence")
@@ -49,15 +42,12 @@ struct DocumentEditProjectionTests {
             return
         }
 
-        // A document-level edit above the fence: two inserted characters.
         #expect(document.replace(
             NSRange(location: 0, length: 0),
             with: "Hi",
             actionName: "Type"
         ))
 
-        // The payload must now describe where the block lives *after* the
-        // edit, matching what a fresh parse of the current text says.
         let reparsed = MarkdownParser.parse(document.text)
         var expected = NSRange(location: 0, length: 0)
         reparsed.root.walk { block in

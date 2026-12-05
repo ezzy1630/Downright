@@ -4,11 +4,8 @@ import MarkdownRender
 
 private final class PresentationSnapshotLayer: CALayer {}
 
-/// Small actions the context menus and delegates reach for.
 extension DocumentWindowController {
 
-    /// Follows a link in this window or focuses the window already editing the
-    /// destination. Callers apply any follow-up selection to the returned window.
     @discardableResult
     func openInPlace(
         _ url: URL, fragment: String? = nil, recordingHistory: Bool = true
@@ -23,8 +20,6 @@ extension DocumentWindowController {
         }
         let previousPosition = readingHistoryEntry(label: "Reading position")
         guard confirmPendingChangesBeforeClose(markDiscardForWindowClose: false) else { return nil }
-        // The prompt can dispatch another open while it is up. A Discard
-        // decision has already reset the origin if this hop reuses a tab.
         if let existing = focusOpenDocument?(url) {
             if let fragment { existing.revealLinkedHeading(fragment) }
             return existing
@@ -54,17 +49,12 @@ extension DocumentWindowController {
             if reachedTarget { onDocumentOpen?() }
             return self
         } catch {
-            // The hop died mid-flight (the target vanished between the click
-            // and the read).  The document is closed and watcherless now; put
-            // the file the reader was actually looking at back instead of
-            // leaving a dead surface that no longer tracks external writes.
             if let previousURL {
                 do {
                     try open(previousURL, mode: mode)
                     resetWorkspaceState(for: previousURL)
                     return nil
                 } catch {
-                    // The previous file is gone too; fall through to the beep.
                 }
             }
             NSSound.beep()
@@ -100,8 +90,6 @@ extension DocumentWindowController {
         let span = min(1, visibleHeight / documentHeight)
         densityGutterView.visibleRange = top...min(1, top + span)
         densityGutterView.readProgress = max(densityGutterView.readProgress, min(1, top + span))
-        // Only update outline entries / panel indices when the current heading
-        // actually changes, to avoid creating a new array on every scroll frame.
         let previousCurrent = densityGutterView.outlineEntries.firstIndex(where: \.isCurrent)
         if previousCurrent != current {
             densityGutterView.outlineEntries = densityGutterView.outlineEntries.enumerated().map { index, entry in
@@ -112,7 +100,6 @@ extension DocumentWindowController {
         }
     }
 
-    // MARK: - Activity cue (§12)
 
     func beginActivity() {
         activityIndicator.begin()
@@ -122,7 +109,6 @@ extension DocumentWindowController {
         activityIndicator.end()
     }
 
-    // MARK: - Images
 
     func presentLightbox(source: String, caption: String?) {
         guard window != nil else { return }
@@ -140,11 +126,6 @@ extension DocumentWindowController {
         let present = { [weak self] in
             guard let self else { return }
             self.documentPanes.forEach { $0.textView.refreshLocalAssets() }
-            // Decoding — and for a remote image, downloading — must never
-            // block the main thread: a slow or hanging server would freeze
-            // the whole app inside the click handler. Read off-main, then
-            // present on the main actor against the window that is current
-            // when the image actually arrives.
             let reduceMotion = self.activeStyleSheet.reduceMotion
             let reduceTransparency = self.activeStyleSheet.reduceTransparency
             Task.detached(priority: .userInitiated) {
@@ -183,7 +164,6 @@ extension DocumentWindowController {
         }
     }
 
-    // MARK: - Code blocks
 
     private func codeBlockContents(for range: NSRange) -> String {
         let source = markdownDocument.text as NSString
@@ -219,9 +199,6 @@ extension DocumentWindowController {
         }
     }
 
-    /// Fenced code has no file of its own, so "open in editor" writes it to a
-    /// temp file first — the point is to get it into the user's editor, not to
-    /// pretend it came from somewhere.
     func openCodeBlockInEditor(range: NSRange) {
         let code = codeBlockContents(for: range)
         let directory = FileManager.default.temporaryDirectory
@@ -246,7 +223,6 @@ extension DocumentWindowController {
         }
     }
 
-    // MARK: - Tables (§6.3)
 
     func tableInsertRow(_ tableRange: NSRange, at hitOffset: Int? = nil) {
         markdownDocument.ensureParsedCurrent()
@@ -299,8 +275,6 @@ extension DocumentWindowController {
     }
 }
 
-/// File extension for a fence language, used when handing a snippet to an
-/// external editor so its own syntax highlighting kicks in.
 enum CodeFileExtensions {
     static func `extension`(for language: String) -> String {
         switch language.lowercased() {
@@ -331,25 +305,6 @@ enum CodeFileExtensions {
     }
 }
 
-// MARK: - Toolbar
-//
-// The toolbar has three stable zones: document identity at the leading edge,
-// Document/Source at the optical centre, and a compact trailing cluster —
-// activity, the panels a reader reaches for, task progress, overflow — that
-// never nudges the centre rail.
-//
-// Find is in that cluster rather than inside `···` on purpose.
-// The overflow was the only interactive control on the trailing edge, which
-// put a frequent document action one unlabelled glyph and one menu away in a
-// window with room for another button.  `···` keeps what a reader reaches for
-// occasionally; Find stays visible because it is used constantly.
-//
-// The cluster ships as a single toolbar item, not five: AppKit pads every
-// custom-view item by its own margin — a tax even a hidden 1pt placeholder
-// pays — which scattered the row with uneven 14pt/42pt gaps and stretched
-// the button plates to 36pt beside the ring's 30pt one.  `ToolbarTrailingCluster`
-// owns the spacing instead, so the row reads as one tight unit against the
-// trailing edge and the hidden spinner and pill cost nothing.
 
 extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbarItemValidation {
     private static let identityItem = NSToolbarItem.Identifier("document-identity")
@@ -417,9 +372,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             toolbarFindButton = findButton
             let pill = updateStatusPill ?? UpdateStatusPill()
             updateStatusPill = pill
-            // Held weakly because History and Context fly out of it: a morph
-            // needs the seat of the control the reader actually clicked, and
-            // for everything behind `···` that control is this button.
             let overflowButton = ToolbarMenuButton(menu: makeOverflowMenu())
             toolbarOverflowButton = overflowButton
             let item = NSToolbarItem(itemIdentifier: identifier)
@@ -432,10 +384,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             ])
             item.isBordered = false
             item.label = "Actions"
-            // The ring is a permanent control — it shows an empty track rather
-            // than hiding on a document with no tasks — so the cluster must
-            // not be the first item the toolbar drops, and each view's own
-            // tooltip is richer than a static one here.
             item.visibilityPriority = .high
             progressRing.onActivate = { [weak self] in
                 self?.toolbarShowTasks(nil)
@@ -446,9 +394,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             activityIndicator.onVisibilityChange = { [weak self] _ in
                 self?.window?.toolbar?.validateVisibleItems()
             }
-            // When the window narrows enough to drop the cluster, the
-            // toolbar's overflow chevron shows this in its place; the submenu
-            // keeps the panels one reach away.
             let menuRep = NSMenuItem(title: "Actions", action: nil, keyEquivalent: "")
             let repMenu = NSMenu(title: "Actions")
             repMenu.addItem(menuItem(
@@ -485,38 +430,18 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        // Every toolbar control is always reachable: the mode switch, and the
-        // cluster's panels, ring, pill, and menu.  The pill decides for
-        // itself what a click opens, based on the update coordinator's state.
         true
     }
 
-    /// The presentation the document is actually in: `0` Document, `1` Source.
-    /// Read from the text surface rather than the rail, which a swipe in
-    /// flight has scrubbed somewhere between the two.
     var presentationSegment: Int {
         primaryContainer.textView.sourceFocus != .none
             || (splitContainer.map { $0.textView.sourceFocus != .none } ?? false) ? 1 : 0
     }
 
-    /// Switch presentation.  Shared by the rail and the two-finger swipe, so
-    /// both land on exactly one transition and one cost — the swipe adds no
-    /// rendering of its own precisely because this is not cheap.
-    /// How many lines the open document has.  The swipe asks, because whether
-    /// it can afford to drag the next presentation in under the fingers is a
-    /// question about this document's length.
     var documentLineCount: Int {
         markdownDocument.parsed.lineStarts.count
     }
 
-    /// Switch presentation with no transition of its own.
-    ///
-    /// The live drag takes this rather than `changePresentation(to:)`: it is
-    /// already drawing the transition itself, it drives the rail itself, and it
-    /// performs the switch *behind* a still of the outgoing page — so a second
-    /// animation would flicker and a rail refresh would snap the indicator out
-    /// from under the fingers.  It also has to be able to put the mode back
-    /// when a drag is abandoned, which an animated switch cannot do quietly.
     func setPresentationSegment(_ segment: Int) {
         let showSource = segment == 1
         let started = DispatchTime.now().uptimeNanoseconds
@@ -530,9 +455,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         recordPresentationSwitchCost(since: started)
     }
 
-    /// Feed what the switch actually cost back into the swipe's budget, so the
-    /// estimate is calibrated on this machine and this document rather than on
-    /// the one the constant was measured on.
     private func recordPresentationSwitchCost(since started: UInt64) {
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
         PresentationSwitchBudget.record(cost: elapsed, lines: documentLineCount)
@@ -552,9 +474,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         }
         recordPresentationSwitchCost(since: started)
         refreshSourceFocusToolbar()
-        // The mode control should change presentation, then return the user to
-        // the editor. Leaving first responder on the toolbar makes an editable
-        // Document mode feel inert until a second click.
         window?.makeFirstResponder(primaryContainer.textView)
     }
 
@@ -570,8 +489,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             guard !view.bounds.isEmpty,
                   let image = PresentationStill.capture(of: view, scale: 0.5)
             else { return nil }
-            // A layer-backed NSView can allocate a second Retina bitmap when
-            // AppKit redisplays it. This still owns only the captured image.
             let snapshot = PresentationSnapshotLayer()
             snapshot.frame = view.bounds
             snapshot.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
@@ -584,9 +501,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         }
     }
 
-    /// Keep the viewport fixed while the two presentations pass each other.
-    /// The direction communicates the state change; the short overlap hides
-    /// TextKit's synchronous fragment rebuild without turning it into a flash.
     private func animatePresentationChange(
         in pane: MarkdownContainerView,
         outgoing: CALayer?,
@@ -689,8 +603,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         addCommands([.tidyDocument, .readerProfiles], to: menu)
 
         menu.addItem(sectionHeader("Share"))
-        // The section header has always said Share; until now everything under
-        // it wrote a file the reader then had to go and find.
         addCommands([.share, .shareAsPDF], to: menu)
         let export = NSMenu(title: "Export")
         addCommands([.exportPDF, .exportHTML, .exportSelectionAsImage], to: export)
@@ -740,10 +652,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         refreshToolbarPanelButtons()
     }
 
-    /// Keeps the promoted panel buttons lit in step with the panels they open,
-    /// the same way the task ring lights when its own panel is showing — a
-    /// control that opens a panel and then says nothing about it is how a
-    /// toolbar stops being trustworthy.
     func refreshToolbarPanelButtons() {
         toolbarFindButton?.styleSheet = activeStyleSheet
         toolbarFindButton?.isOn = findBar != nil

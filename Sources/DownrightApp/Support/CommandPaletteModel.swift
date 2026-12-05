@@ -1,6 +1,5 @@
 import AppKit
 
-/// A small, typed description of one command shown by the palette.
 struct CommandPaletteEntry: Identifiable, Equatable {
     let command: Command
     let title: String
@@ -15,9 +14,6 @@ struct CommandPaletteEntry: Identifiable, Equatable {
         return scopes.map(\.paletteTitle).filter { seen.insert($0).inserted }.joined(separator: " / ")
     }
 
-    /// Everything a query is allowed to match.  The rendered subtitle
-    /// ("⌘⇧K  ·  Document") is deliberately absent: searching it made `doc`
-    /// match nearly every command in the app.
     var searchCandidates: [String] { [title] + synonyms }
 }
 
@@ -30,9 +26,6 @@ extension CommandScope {
     }
 }
 
-/// A persistence seam for command history.  The palette does not know where
-/// history lives, which keeps tests deterministic and avoids disk work while
-/// the user types.
 protocol CommandPaletteRecentStore: AnyObject {
     func recentCommands() -> [Command]
     func record(_ command: Command)
@@ -65,16 +58,7 @@ final class UserDefaultsCommandPaletteRecentStore: CommandPaletteRecentStore {
     }
 }
 
-/// Fuzzy search for the palette.
-///
-/// There is one matcher in the app: `FuzzyMatcher`, the dynamic program the
-/// outline panel already uses, which scores word boundaries, prefixes, and
-/// consecutive runs and reports the positions it matched.  This wrapper only
-/// decides *which strings* a query is allowed to see and how several terms
-/// combine.
 enum PaletteSearch {
-    /// Best score across `candidates`; nil when the query matches none of them.
-    /// An empty query matches everything with score 0.
     static func score(_ query: String, in candidates: [String]) -> Int? {
         let terms = query.lowercased()
             .split(whereSeparator: { $0 == " " || $0 == "\t" })
@@ -83,8 +67,6 @@ enum PaletteSearch {
         let haystacks = candidates.filter { !$0.isEmpty }
         guard !haystacks.isEmpty else { return nil }
 
-        // Every term must land somewhere, so `edit cells` finds the command
-        // whose title and synonyms together cover both words.
         var total = 0
         for term in terms {
             let best = haystacks.compactMap { FuzzyMatcher.match(needle: term, in: $0)?.score }.max()
@@ -95,7 +77,6 @@ enum PaletteSearch {
     }
 }
 
-/// Pure search and selection state for the command palette.
 struct CommandPaletteModel {
     private final class PaletteResultCache {
         var resultsQuery: String?
@@ -150,12 +131,7 @@ struct CommandPaletteModel {
         )
     }
 
-    // MARK: - Ranking
 
-    /// A candidate and the numbers it is ordered by.  One ordering serves both
-    /// result lists, so the palette cannot rank one way and the quick-open
-    /// list another — which is how recency used to be dropped on the path that
-    /// actually ran.
     private struct Ranked<Value> {
         var value: Value
         var score: Int
@@ -163,7 +139,6 @@ struct CommandPaletteModel {
         var title: String
     }
 
-    /// Score, then recency, then title.
     private static func ordered<Value>(_ items: [Ranked<Value>], recents: [Command]) -> [Value] {
         items.sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
@@ -185,7 +160,6 @@ struct CommandPaletteModel {
         }
     }
 
-    // MARK: - Results
 
     var results: [CommandPaletteEntry] {
         if cache.results == nil || cache.resultsQuery != query {
@@ -207,7 +181,6 @@ struct CommandPaletteModel {
         return values[selectedIndex]
     }
 
-    /// One ranked list for commands and every injected Quick Open provider.
     var quickResults: [QuickOpenResult] {
         if cache.quickResults == nil || cache.quickQuery != query {
             cache.quickResults = Self.computeQuickResults(
@@ -228,8 +201,6 @@ struct CommandPaletteModel {
         var candidates: [Ranked<QuickOpenResult>] = []
 
         if parsed.filter == .all || parsed.filter == .commands {
-            // Commands keep the score the entry matcher computed, synonyms and
-            // all; re-scoring them against rendered text would throw it away.
             candidates += rankedEntries(entries, query: parsed.terms).map { ranked in
                 let entry = ranked.value
                 let result = QuickOpenResult(
@@ -244,8 +215,6 @@ struct CommandPaletteModel {
             }
         }
 
-        // Providers list; they do not rank.  One function scores everything so
-        // a heading and a command compete on the same scale.
         for result in providers.flatMap({ $0.results(for: parsed) }) {
             guard let score = PaletteSearch.score(parsed.terms, in: [result.title, result.searchText]) else {
                 continue
@@ -280,7 +249,6 @@ struct CommandPaletteModel {
         return values[selectedIndex]
     }
 
-    // MARK: - Selection
 
     mutating func updateQuery(_ value: String) {
         guard query != value else { return }

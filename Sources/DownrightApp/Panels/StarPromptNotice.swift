@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// A child window leaves TextKit geometry, reading anchors, and first responder
-/// alone. It uses an opaque themed surface, with no continuous animation.
 @MainActor
 final class StarPromptNotice: NSObject {
     let panel: NSPanel
@@ -121,7 +119,7 @@ final class StarPromptNotice: NSObject {
                 }
                 guard event.window !== self.panel else { return false }
                 self.dismiss()
-                return false // Keep the outside click's original action live.
+                return false
             }
             return consume ? nil : event
         }
@@ -143,7 +141,6 @@ final class StarPromptNotice: NSObject {
 
     private func applyStyle() {
         guard let parent else { return }
-        // Native button chrome must use the same appearance as the themed body.
         panel.appearance = parent.effectiveAppearance
         let sheet = StyleSheet(theme: ThemeStore.shared.current, appearance: parent.effectiveAppearance)
         body.layer?.backgroundColor = sheet.background.cgColor

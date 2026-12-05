@@ -2,11 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// The version timeline (§8.3, `⌘⇧V`).
-///
-/// A separate window rather than an in-window overlay (§15 Q6): scrubbing
-/// through a month of an agent's rewrites is a *comparison* activity, and the
-/// document you are comparing against needs to stay visible next to it.
 @MainActor
 final class VersionTimelineWindowController: NSWindowController {
     private let markdownDocument: MarkdownDocument
@@ -86,9 +81,6 @@ final class VersionTimelineWindowController: NSWindowController {
         ])
     }
 
-    /// Renders one version, highlighting what changed relative to the version
-    /// immediately before it — so scrubbing shows changes *between steps*
-    /// rather than against the current buffer.
     private func show(_ record: SnapshotStore.VersionRecord) {
         guard let text = SnapshotStore.shared.text(for: record) else { return }
         previewStorage.replaceCharacters(

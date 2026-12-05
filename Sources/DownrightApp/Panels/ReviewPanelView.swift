@@ -23,8 +23,6 @@ final class ReviewPanelView: NSView, PanelSurface {
     var sourceText: String = "" {
         didSet {
             guard sourceText != oldValue else { return }
-            // The document changed, so every anchor has to be resolved again —
-            // but only once each, not once per row per reload.
             resolutions.removeAll(keepingCapacity: true)
             reload()
         }
@@ -43,11 +41,7 @@ final class ReviewPanelView: NSView, PanelSurface {
     private weak var rejectButton: NSButton?
     private weak var resolveButton: NSButton?
     private var actions: [ButtonAction] = []
-    /// Anchor resolution memoised per document revision.  Resolving every
-    /// anchor over the whole document per row per reload made the panel cost
-    /// O(reviews × document) on the main thread for every keystroke.
     private var resolutions: [ReviewAnchor: ReviewAnchorStatus] = [:]
-    /// What the last action did.  Rows disappearing is not feedback.
     private var actionStatus: String?
     private var isActing = false
 
@@ -123,8 +117,6 @@ final class ReviewPanelView: NSView, PanelSurface {
         table.setAccessibilityLabel("Review items")
         addSubview(scroll)
         emptyState.install(in: self, over: scroll)
-        // Anchored under the buttons rather than 70pt below the title: a magic
-        // constant stops being right the moment a button grows.
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -196,8 +188,6 @@ final class ReviewPanelView: NSView, PanelSurface {
         act("Rejected “\(review.title)”.") { self.delegate?.reviewPanel(self, didReject: review) }
     }
 
-    /// Reports the outcome in the status label and keeps it there through the
-    /// reload the action itself causes.
     private func act(_ message: String, _ body: () -> Void) {
         actionStatus = message
         isActing = true
@@ -235,7 +225,6 @@ extension ReviewPanelView: NSTableViewDataSource, NSTableViewDelegate {
         PanelList.selectionRow(in: tableView, owner: self, styleSheet: styleSheet)
     }
 
-    /// One resolution per anchor per document revision.
     private func status(for anchor: ReviewAnchor) -> ReviewAnchorStatus {
         if let cached = resolutions[anchor] { return cached }
         let status = ReviewAnchorResolver.resolve(anchor, in: sourceText).status

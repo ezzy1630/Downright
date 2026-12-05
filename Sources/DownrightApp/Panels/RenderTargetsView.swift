@@ -10,8 +10,6 @@ protocol RenderTargetsViewDelegate: AnyObject {
     func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView)
 }
 
-/// A renderer compatibility report.  Profiles are data, so the host can add
-/// custom targets without changing this panel or the core analyzer.
 @MainActor
 final class RenderTargetsView: NSView, PanelSurface {
     weak var delegate: RenderTargetsViewDelegate?
@@ -70,10 +68,8 @@ final class RenderTargetsView: NSView, PanelSurface {
     private var sourceAction: ButtonAction?
     private var rows: [Row] = []
     private var selectedIndex: Int?
-    /// Selection survives a reparse by diagnostic id rather than row number.
     private var selectedDiagnosticID: String?
     private var lineIndex = SourceLineIndex(text: "")
-    /// What the last action did, shown where the preview normally is.
     private var actionStatus: String?
     private var isApplyingFixes = false
     private var previewConstraints: [NSLayoutConstraint] = []
@@ -178,7 +174,6 @@ final class RenderTargetsView: NSView, PanelSurface {
             actions.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])
 
-        // The diff box only exists while there is a diff to put in it.
         previewConstraints = [preview.heightAnchor.constraint(equalToConstant: 74)]
         NSLayoutConstraint.activate(previewConstraints)
 
@@ -251,8 +246,6 @@ final class RenderTargetsView: NSView, PanelSurface {
         updateActionState()
     }
 
-    /// Reselect the same finding after a reparse instead of clearing the
-    /// selection — and the preview — on every keystroke in the document.
     private func restoreSelection() {
         guard let selectedDiagnosticID,
               let index = report.diagnostics.firstIndex(where: { $0.id == selectedDiagnosticID }),
@@ -309,7 +302,6 @@ final class RenderTargetsView: NSView, PanelSurface {
         delegate?.renderTargetsView(self, didSelect: report.diagnostics[index])
     }
 
-    /// Every edit the apply button would write, in the order it will write them.
     private var safeEdits: [TextEdit] {
         let length = (sourceText as NSString).length
         let edits = report.diagnostics.compactMap { diagnostic -> TextEdit? in
@@ -339,8 +331,6 @@ final class RenderTargetsView: NSView, PanelSurface {
         }
     }
 
-    /// Shows the diff box only when there is a diff.  Asking the reader to
-    /// "select a finding" over an empty list is an instruction with no target.
     private func reloadPreview() {
         if let actionStatus {
             previewLabel.stringValue = actionStatus
@@ -472,8 +462,6 @@ private final class CompatibilityDiagnosticRowView: NSView {
     func configure(diagnostic: CompatibilityDiagnostic, lineCaption: String, styleSheet: StyleSheet) {
         titleLabel.stringValue = diagnostic.title
         detailLabel.stringValue = diagnostic.explanation
-        // Line for the reader; the exact range stays on the accessibility
-        // label, where a precise source position is still worth having.
         rangeLabel.stringValue = lineCaption
         titleLabel.textColor = styleSheet.calloutColor(.warning)
         detailLabel.textColor = styleSheet.textSecondary

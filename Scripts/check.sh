@@ -1,6 +1,4 @@
 #!/bin/bash
-# Build everything and run every source suite. CI splits out the unchanged
-# release benchmark so its independent toolchain graph can run in parallel.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -63,9 +61,6 @@ PY
         Scripts/test.sh || exit 1
 
         echo "==> Version consistency (single source: Config/version.env)"
-        # This script runs without `set -e` on purpose (the test step inspects its own
-        # status), so every gate here must be checked explicitly.  A drift report that
-        # only prints is a release gate that always passes.
         if ! "$ROOT/Scripts/sync-versions.sh"; then
             echo "    FAILED"
             exit 1
@@ -80,7 +75,7 @@ PY
         fi
         for file in $SPARKLE_IMPORTS; do
             case "$file" in
-                Sources/DownrightApp/Updater/*) : ;;  # the engine boundary, as designed
+                Sources/DownrightApp/Updater/*) : ;;
                 Sources/DownrightApp/*) : ;;
                 *) echo "    FAIL: Sparkle imported outside the host app: $file"; exit 1 ;;
             esac
@@ -89,8 +84,6 @@ PY
 
         echo
         echo "==> Theme contrast"
-        # Same rule as the version gate above: a WCAG regression must fail the run,
-        # not just decorate its output.
         if ! python3 "$ROOT/Scripts/check-contrast.py"; then
             echo "    FAILED"
             exit 1
@@ -102,18 +95,11 @@ PY
 fi
 if [ "${1:-}" = "--source-only" ]; then exit 0; fi
 
-# `RUN_DRBENCH=1 Scripts/check.sh` builds release and treats the budget as a
-# gate. Run the corpus once: release enforces the product budgets, while the
-# default debug run only checks that the tool runs.
 if [ "${RUN_DRBENCH:-0}" = "1" ]; then
     echo "==> Bench (release, budgets enforced)"
     BENCH_RELEASE_LOG="$LOG_DIR/downright-bench-release-$LOG_TAG.log"
     if ! swift run ${VERBOSE_FLAG:+"$VERBOSE_FLAG"} -c release --scratch-path "${BENCH_SCRATCH:-${SCRATCH}-bench}" drbench > "$BENCH_RELEASE_LOG" 2>&1; then
         echo "    FAILED — a performance budget was violated (or the build failed)"
-        # Both halves are needed. SwiftPM compiles in parallel, so a build
-        # failure's `error:` lines can be followed by enough output from other
-        # in-flight modules to push them past the tail; a budget miss, in
-        # contrast, is only legible in the run's full table.
         grep -aE "✗|❌|error:" "$BENCH_RELEASE_LOG" | sort -u | head -40
         echo "    --- last 80 lines ---"
         tail -80 "$BENCH_RELEASE_LOG"

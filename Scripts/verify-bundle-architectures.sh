@@ -1,9 +1,4 @@
 #!/bin/bash
-# Universal hosts must not ship host-only CLI/importer/framework binaries.
-# Development and production updater smoke builds may intentionally be thin.
-#
-# Diagnostics go to stderr and the verdict is the exit status: callers branch on
-# the status, so nothing here may print to stdout.
 set -euo pipefail
 APP="${1:?usage: verify-bundle-architectures.sh Downright.app}"
 

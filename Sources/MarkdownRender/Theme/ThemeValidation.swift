@@ -12,11 +12,6 @@ public struct ThemeContrastFailure: Equatable, Sendable {
     }
 }
 
-// `ThemeColor.resolved()` deliberately falls back to `.labelColor` so a typo in
-// a hand-edited theme degrades instead of crashing while the user is mid-edit
-// (§11.2 hot reload).  That is the right runtime behaviour and the wrong
-// *validation* behaviour — a fallback is indistinguishable from a colour that
-// really is `labelColor`.  These helpers make the failure visible.
 
 extension ThemeColor {
     /// `nil` when `raw` is neither a parseable hex literal nor a known
@@ -64,8 +59,6 @@ extension Theme {
             ("palette.textOnCode", palette.text, palette.codeBackground, 4.5),
             ("palette.textOnInlineCode", palette.text, palette.inlineCodeBackground, 4.5),
             ("palette.textOnSelection", palette.text, palette.selection, 4.0),
-            // Comments and markers are intentionally quiet chrome, but they
-            // still need a measurable floor against their actual surfaces.
             ("code.commentOnCode", code.comment, palette.codeBackground, 2.0),
             ("palette.markerOnBackground", palette.marker, palette.background, 1.5),
             ("palette.calloutNoteOnBackground", palette.calloutNote, palette.background, 2.0),

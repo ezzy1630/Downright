@@ -54,16 +54,10 @@ struct PanelAccessibilityTests {
         checkbox.frame.origin = NSPoint(x: 48, y: 13)
         parent.addSubview(checkbox)
 
-        // `hitTest` receives its point in the receiver's *superview* space
-        // (AppKit feeds the chain unconverted), so every probe is expressed
-        // in the parent's coordinates.
         let centre = NSPoint(x: 48 + 8.5, y: 13 + 8.5)
         #expect(checkbox.hitTest(centre) === checkbox)
-        // The 6pt slack around the drawn box still belongs to it.
         #expect(checkbox.hitTest(NSPoint(x: 48 - 5, y: 13 + 8.5)) === checkbox)
-        // Beyond the slack the box must not claim hits.
         #expect(checkbox.hitTest(NSPoint(x: 48 - 7, y: 13 + 8.5)) == nil)
-        // Nothing outside the parent's bounds routes to the box.
         #expect(checkbox.hitTest(NSPoint(x: 179, y: 8.5)) == nil)
     }
 
@@ -95,18 +89,10 @@ struct PanelAccessibilityTests {
         #expect((view.accessibilityValue() as? String) == "1 task done")
         #expect(view.statusLineForTesting == "1 task done")
         #expect(view.captionForTesting == "1 task done")
-        // A section with nothing left lists its finished work instead of
-        // piling it.  The pile keeps completed tasks from becoming a wall of
-        // check marks *above the work that remains*; with no work remaining
-        // there is no wall to hold back, and hiding the section's only
-        // contents left the panel looking empty beside a document showing all
-        // of them.
         #expect(view.visibleTaskCountForTesting == 1)
         #expect(view.pileRowCountForTesting == 0, "a finished section should not pile")
     }
 
-    /// The pile still does its job where it earns it: a section that has both
-    /// finished and unfinished work leads with what is left.
     @Test
     func taskPanelPilesCompletedWorkWhileWorkRemains() {
         let view = TaskPanelView()
@@ -134,7 +120,6 @@ struct PanelAccessibilityTests {
         #expect(view.preferredWidth == 300)
         #expect(view.statusLineForTesting == "1 of 2 done · next: Open")
         #expect(view.captionForTesting == "1 of 2 done")
-        // Open work lists; the finished task waits in the collapsed pile.
         #expect(view.visibleTaskCountForTesting == 1)
 
         view.setCompletedPileExpandedForTesting(true, section: 0)

@@ -64,8 +64,6 @@ struct DensityRailTests {
             maximumTrailingX: 360,
             opensInward: false
         ) == 280)
-        // A ~1020pt window leaves ~166pt of margin beside the wall-pinned
-        // rail: the card shrinks into it rather than vanishing.
         #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
             anchorX: 72,
             maximumTrailingX: 246,
@@ -133,11 +131,6 @@ struct DensityRailTests {
         }
     }
 
-    /// The integrator is the closed-form damped-harmonic solution, so where
-    /// the state lands after any elapsed time is a pure function of that time
-    /// — a dropped 33 ms frame lands exactly where the 120 Hz stream would
-    /// have, instead of Euler's error accumulating.  Advancing half twice
-    /// must land exactly where advancing once lands, mid-flight.
     @Test("Spring integration is frame-rate independent")
     func springIsFrameRateIndependent() {
         for dt: CGFloat in [1.0 / 120.0, 1.0 / 60.0, 1.0 / 30.0] {
@@ -153,10 +146,6 @@ struct DensityRailTests {
         }
     }
 
-    /// A sub-unit trip (glow 0 → 0.12, breathe 1 → 1.08) used to settle on an
-    /// absolute tolerance and teleport across its last fraction.  The band is
-    /// travel-scaled now, but the rule under test is the same: a finite step
-    /// count must never jump the full travel.
     @Test("Sub-unit springs traverse the travel instead of teleporting")
     func subUnitSpringsTraverse() {
         var glow = Motion.SpringScalar(value: 0, perceptualDuration: Motion.springQuick)
@@ -209,20 +198,15 @@ struct DensityRailTests {
         ) == 1)
     }
 
-    /// With an adaptive pitch a fixed 4pt hover row leaves a gap between marks
-    /// that resolves to no mark at all, so the preview blinks out on every
-    /// crossing.  The row has to scale with the spacing.
     @Test("Hover hands over between marks with no dead band")
     func hoverHandover() {
         let tight: [CGFloat] = [100, 109, 118]
         let wide: [CGFloat] = [100, 120, 140]
         #expect(DensityGutterView.dismissalSlop(for: tight) == 4.5)
         #expect(DensityGutterView.dismissalSlop(for: wide) == 10)
-        // Never below the floor, and defined for a lone mark.
         #expect(DensityGutterView.dismissalSlop(for: [100, 104]) == 4)
         #expect(DensityGutterView.dismissalSlop(for: [100]) == 4)
 
-        // Every point between two marks resolves to one of them.
         let slop = DensityGutterView.dismissalSlop(for: wide)
         for step in 0...40 {
             let y = 100 + CGFloat(step) / 2
@@ -254,15 +238,6 @@ struct DensityRailTests {
         #expect(DensityGutterView.headingMarkWidth(level: 4, emphasized: true) == 32)
     }
 
-    /// The rail's hover regression, as a clock rule.
-    ///
-    /// Every pointer event arms the driver, and arming used to re-base the
-    /// clock.  Mouse events and the display link share the main run loop, so an
-    /// event landing shortly before a frame left that frame only the sliver of
-    /// time since the event to integrate — and a continuous hover retargets at
-    /// the event rate, so nearly every frame's elapsed time was thrown away.
-    /// The springs crawled while the pointer moved and completed the instant it
-    /// stopped: motion in glue.  Arming a running clock must be inert.
     @Test("Arming a running driver never swallows elapsed time")
     func armingDoesNotRebaseTheClock() {
         var clock = Motion.FrameClock()
@@ -272,12 +247,8 @@ struct DensityRailTests {
         let frame: CFTimeInterval = 1.0 / 120.0
         #expect(abs(clock.tick(now: frame) - CGFloat(frame)) < 1e-9)
 
-        // A pointer event arrives mid-frame and arms the already-running
-        // driver.  It must report "already running" and touch nothing.
         #expect(clock.start(now: frame * 1.9) == false)
 
-        // The next frame therefore still integrates a whole frame, not the
-        // sliver between the event and the tick.
         #expect(abs(clock.tick(now: frame * 2) - CGFloat(frame)) < 1e-9)
 
         clock.stop()
@@ -285,9 +256,6 @@ struct DensityRailTests {
         #expect(clock.start(now: 99) == true)
     }
 
-    /// A parked driver re-armed after an idle spell starts from *now*, so the
-    /// first frame back is one frame long — never the whole idle gap replayed
-    /// into the springs as a teleport.
     @Test("Re-arming after a park starts the clock fresh")
     func reArmingStartsFresh() {
         var clock = Motion.FrameClock()
@@ -306,9 +274,6 @@ struct DensityRailTests {
         #expect(DensityGutterView.neighborhoodFactor(index: 5, hoveredIndex: 2) == 0.82)
     }
 
-    /// The whole point of the sizing rules: the cluster is a share of the rail,
-    /// not a fixed cluster that is a huddle in a tall window and a solid bar in
-    /// a short one.
     @Test("Stack span scales with the rail and never fills or collapses it")
     func stackSpanEnvelope() {
         for height in stride(from: 120.0, through: 1600.0, by: 20.0) {
@@ -325,13 +290,8 @@ struct DensityRailTests {
                 height: CGFloat(height), count: capacity, markGap: pitch
             )
             let span = positions.last! - positions.first!
-            // Never a second scrollbar…
             #expect(span <= trackHeight * DensityGutterView.maxSpanFraction + 0.001)
-            // …and never a lonely dash in an empty column.  The stack is
-            // deliberately condensed, so the floor is the tightest a full
-            // stack gets in a tall window: (ceiling − 1) × maxPitch.
             #expect(span >= trackHeight * 0.12)
-            // Stays inside the track it was measured against.
             #expect(positions.first! >= track.top - 0.001)
             #expect(positions.last! <= track.bottom + 0.001)
         }
@@ -349,7 +309,6 @@ struct DensityRailTests {
         #expect(short > tiny)
         #expect(tiny < DensityGutterView.minimumStackMarks)
 
-        // A short rail thins rather than squeezing marks under the legible pitch.
         for track in stride(from: 40.0, through: 1600.0, by: 4.0) {
             let capacity = DensityGutterView.stackCapacity(track: CGFloat(track))
             guard capacity > 1 else { continue }
@@ -414,8 +373,6 @@ struct DensityRailTests {
         #expect(!DensityGutterView.isOverlay(.callout))
     }
 
-    /// Body-shape bands are kept for the hover preview, so the rail has to
-    /// exclude them itself rather than relying on the band builder.
     @Test("Body-shape bands become neither marks nor pips")
     func bodyBandsAreNotIndexed() {
         let bands = [
@@ -452,7 +409,6 @@ struct DensityRailTests {
         #expect((positions.first! + positions.last!) / 2 == 400)
     }
 
-    // MARK: - Selection
 
     private func heading(_ level: Int, _ fraction: CGFloat) -> DensityBand {
         DensityBand(kind: .heading(level: level), startFraction: fraction, endFraction: fraction)
@@ -465,8 +421,6 @@ struct DensityRailTests {
         }
     }
 
-    /// Index-stride thinning could keep an H3 while dropping the H1 that
-    /// contains it, so the rail described a shape the document has not got.
     @Test("Thinning drops depth before it drops position")
     func depthBudgetKeepsStructure() {
         var bands: [DensityBand] = []
@@ -479,13 +433,10 @@ struct DensityRailTests {
 
         let selected = DensityGutterView.selectHeadings(bands, capacity: 6)
         #expect(selected.count <= 6)
-        // Every H1 survives; the H3s are what gets thinned.
         #expect(levels(selected).filter { $0 == 1 }.count == 4)
         #expect(selected.map(\.startFraction).sorted() == selected.map(\.startFraction))
     }
 
-    /// One H1 and forty H2s used to draw a single tick: the deepest depth that
-    /// fits whole is the H1 on its own.
     @Test("Spare capacity is filled from the next depth down")
     func depthBudgetFillsSpareSlots() {
         var bands = [heading(1, 0)]
@@ -505,8 +456,6 @@ struct DensityRailTests {
         #expect(DensityGutterView.selectHeadings(bands, capacity: 20).count == 5)
     }
 
-    /// Thinning used to run over the merged band list, so a Find with many
-    /// matches could evict the outline it was meant to annotate.
     @Test("Overlay volume never reduces the heading stack")
     func overlaysDoNotEvictHeadings() {
         let headings = (0..<8).map { heading(1, CGFloat($0) / 8) }
@@ -546,16 +495,12 @@ struct DensityRailTests {
         #expect(selection.pips.allSatisfy { $0.isEmpty })
     }
 
-    /// An overlay belongs to the section it falls in, not to whichever mark is
-    /// physically closest — a change at the top of a section is not the
-    /// previous section's change.
     @Test("Pips attach to the enclosing section")
     func pipsAttachToEnclosingSection() {
         let marks = [heading(1, 0.0), heading(1, 0.5), heading(1, 0.9)]
         let overlays = [
             DensityBand(kind: .change(.inserted), startFraction: 0.52, endFraction: 0.55),
             DensityBand(kind: .searchHit, startFraction: 0.95, endFraction: 0.96),
-            // Before every heading — front matter belongs to the first section.
             DensityBand(kind: .change(.deleted), startFraction: 0.0, endFraction: 0.0),
         ]
 
@@ -577,9 +522,6 @@ struct DensityRailTests {
         #expect(DensityGutterView.pips(for: overlays, on: marks)[0].change == .modified)
     }
 
-    /// Sparse documents still need a hover target for their available
-    /// headings. Only a rail that is physically too short suppresses its
-    /// stack.
     @Test("Sparse documents keep their available heading anchors")
     func sparseDocumentsKeepHeadingAnchors() {
         let two = (0..<2).map { heading(1, CGFloat($0) / 2) }
@@ -588,14 +530,11 @@ struct DensityRailTests {
         let three = (0..<3).map { heading(1, CGFloat($0) / 3) }
         #expect(DensityGutterView.selection(for: three, capacity: 20).marks.count == 3)
 
-        // A tiny rail suppresses the stack rather than packing marks into an
-        // unreadable bar.
         let many = (0..<40).map { heading(1, CGFloat($0) / 40) }
         let tinyCapacity = DensityGutterView.stackCapacity(track: 20)
         #expect(DensityGutterView.selection(for: many, capacity: tinyCapacity).marks.isEmpty)
     }
 
-    /// A document with no headings still has to show its review state.
     @Test("Heading-less documents index their overlays instead")
     func headinglessDocumentsIndexOverlays() {
         let changes = (0..<6).map {
@@ -644,30 +583,18 @@ struct DensityRailTests {
         ))
     }
 
-    // MARK: - Detents
 
     @Test("Arriving at a mark taps; leaving the stack does not")
     func detentFiresOnArrivalAndCrossingOnly() {
-        // Arrival and hand-over: both are the pointer taking up a new position
-        // the rail actually depicts.
         #expect(DensityGutterView.isDetentCrossing(from: nil, to: 0))
         #expect(DensityGutterView.isDetentCrossing(from: 0, to: 1))
 
-        // Standing still is not a crossing, however many pointer moves arrive.
         #expect(!DensityGutterView.isDetentCrossing(from: 1, to: 1))
 
-        // Leaving is silent.  The rail is against the window edge, so this
-        // transition fires on pointer travel that never meant to touch it.
         #expect(!DensityGutterView.isDetentCrossing(from: 0, to: nil))
         #expect(!DensityGutterView.isDetentCrossing(from: nil, to: nil))
     }
 
-    /// The rail is a control you read by dragging along it, so the tap has to
-    /// survive a scrub without becoming a buzz — and the landing punch has to
-    /// stay audible to the hand rather than merging with the detent that
-    /// preceded it by a millisecond.
-    /// Pinned rather than inherited: a runner with Reduce Motion set silences
-    /// the rail, and a tap-counting test would then pass by measuring nothing.
     @MainActor
     private func rail(reduceMotion: Bool) -> DensityGutterView {
         let rail = DensityGutterView(styleSheet: StyleSheet(
@@ -694,9 +621,6 @@ struct DensityRailTests {
         var taps = 0
         rail.performHapticFeedback = { taps += 1 }
 
-        // One unbroken sweep from one end of the track to the other.  Every
-        // mark is crossed, so an ungated rail taps ~40 times in the handful of
-        // milliseconds this loop takes.
         var crossings = 0
         var previous: Int?
         let positions = rail.markPositionsForTesting
@@ -716,23 +640,15 @@ struct DensityRailTests {
 
         #expect(crossings > 20, "the sweep did not actually cross the stack")
         #expect(taps > 0, "a sweep across the stack produced no detent at all")
-        // The claim is a ratio, not a count: however fast the machine runs the
-        // loop, the taps are bounded by the clock and not by the marks.
         #expect(taps < crossings / 4,
                 "\(taps) taps for \(crossings) crossings — the rail is buzzing, not ticking")
 
-        // Suppression must not wedge it: once the floor has passed, the very
-        // next crossing taps again.  Aim at a drawn mark rather than at the
-        // end of the track — the stack is inset, so the extremes resolve to no
-        // mark at all and would cross nothing.
         let before = taps
         Thread.sleep(forTimeInterval: DensityGutterView.detentInterval * 2)
         rail.driveHoverForTesting(toY: try #require(positions.first))
         #expect(taps > before, "the rail stopped tapping after its first detent")
     }
 
-    /// Reduce Motion already parks the rail's springs, so a rail that kept
-    /// tapping would answer movement the reader asked not to have.
     @Test("Reduce Motion silences the rail's detents and its landing punch")
     @MainActor
     func reduceMotionSilencesTheRail() throws {
@@ -746,9 +662,6 @@ struct DensityRailTests {
         }
         #expect(taps == 0, "the rail tapped \(taps) times with Reduce Motion set")
 
-        // The same sweep on a rail that has not been asked for less motion is
-        // what proves the silence above came from the setting and not from a
-        // stack the pointer never crossed.
         let loud = rail(reduceMotion: false)
         var loudTaps = 0
         loud.performHapticFeedback = { loudTaps += 1 }

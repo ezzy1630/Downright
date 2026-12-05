@@ -3,23 +3,12 @@ import MarkdownCore
 import MarkdownRender
 import QuickLookThumbnailing
 
-/// Real Finder icons for markdown files (§10).
-///
-/// Nobody does this, and on a folder full of agent output it is transformative:
-/// twelve files called `plan.md`, `output.md`, and `summary.md` become twelve
-/// distinguishable documents, because the icon shows the first heading.
-///
-/// Runs under the same memory ceiling as the preview extension, so it parses
-/// with `ParseOptions.structureOnly` and never touches math, mermaid, or images.
 @available(macOS 14.0, *)
 final class ThumbnailProvider: QLThumbnailProvider {
     override func provideThumbnail(
         for request: QLFileThumbnailRequest,
         _ handler: @escaping (QLThumbnailReply?, Error?) -> Void
     ) {
-        // Only the head of the file matters for a thumbnail, and reading 64KB
-        // instead of a 4MB agent transcript is the difference between an icon
-        // that appears and one that doesn't.
         guard let head = DocumentIO.readHead(contentsOf: request.fileURL, limit: 64 * 1024) else {
             handler(nil, CocoaError(.fileReadCorruptFile))
             return
@@ -33,10 +22,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
         let taskCount = document.tasks.count
         let doneCount = document.tasks.filter(\.isChecked).count
 
-        // A page, not a square.  `maximumSize` is a bounding box, and handing it
-        // back unchanged is what made these icons squares sitting among every
-        // other app's portrait documents — the single thing that made a folder
-        // of them look wrong before you had read a word.
         let size = ThumbnailProvider.pageSize(fitting: request.maximumSize)
 
         // This renderer uses AppKit text and paths, so request Quick Look's
@@ -54,10 +39,7 @@ final class ThumbnailProvider: QLThumbnailProvider {
         handler(reply, nil)
     }
 
-    // MARK: - Geometry
 
-    /// US Letter, near enough.  Every document icon on the system is this shape
-    /// and an icon that isn't reads as a mistake long before it reads as a file.
     private static let pageAspect: CGFloat = 8.5 / 11.0
 
     static func pageSize(fitting maximum: CGSize) -> CGSize {
@@ -67,26 +49,13 @@ final class ThumbnailProvider: QLThumbnailProvider {
         return CGSize(width: maximum.width, height: maximum.width / pageAspect)
     }
 
-    /// Below this the page is a few points wide per line of type and real text
-    /// is a grey smudge, so the icon switches to ruled lines that at least read
-    /// as a document.  Finder's list and column views live down here; icon view
-    /// and Cover Flow live above it.
     private static let legibleTextHeight: CGFloat = 72
 
-    // MARK: - Palette
-    //
-    // Fixed sRGB, never `labelColor` or `textBackgroundColor`.  A thumbnail is
-    // drawn once by a background process with no appearance context and then
-    // cached by the system for months; a dynamic colour resolves to whatever
-    // that process happened to be and bakes it in, so a light icon can end up
-    // permanently stuck in a dark Finder or the reverse.  Document icons are
-    // artwork — Pages and TextEdit are white pages in both appearances too.
 
     private static func srgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
     }
 
-    /// The warm paper of the app icon, not a clinical white.
     private static let paper = srgb(0.980, 0.973, 0.957)
     private static let pageEdge = srgb(0, 0, 0, 0.12)
     private static let spine = srgb(0.141, 0.251, 0.373)
@@ -95,7 +64,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
     private static let faintInk = srgb(0.604, 0.631, 0.667)
     private static let accent = srgb(0.290, 0.498, 0.757)
 
-    // MARK: - Drawing
 
     private static func draw(
         title: String, subtitle: String, tasks: (done: Int, total: Int)?,
@@ -110,8 +78,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
         paper.setFill()
         outline.fill()
 
-        // The spine is clipped to the page so it follows the rounded corners
-        // instead of squaring them off, which the old full-height rect did.
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
         spine.setFill()
@@ -141,8 +107,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
 
         var cursor = content.maxY
         let titleSize = max(7, size.height * 0.098)
-        // Each block advances the cursor by the height it actually used, so a
-        // one-line title no longer leaves a three-line hole above the body.
         let titleHeight = drawText(
             title, font: .systemFont(ofSize: titleSize, weight: .semibold), color: titleInk,
             in: NSRect(x: content.minX, y: content.minY,
@@ -166,24 +130,15 @@ final class ThumbnailProvider: QLThumbnailProvider {
             }
         }
 
-        // A plan's completion state is the single most useful thing an icon can
-        // say about agent output (§8.5), and a bar says it before the eye has
-        // resolved the digits.
         if let tasks { drawTaskBadge(tasks, in: content, size: size) }
     }
 
-    /// Draws `text` with its top edge at `topAt` and returns the height used.
     @discardableResult
     private static func drawText(
         _ text: String, font: NSFont, color: NSColor,
         in bounds: NSRect, topAt: CGFloat, lines: Int
     ) -> CGFloat {
         guard bounds.height > 0 else { return 0 }
-        // Word wrapping on the paragraph, truncation on the container.  A
-        // paragraph style set to `.byTruncatingTail` never wraps at all — it
-        // lays the whole string on one line and clips it — which is why these
-        // icons only ever showed one line of title and one line of body no
-        // matter how much page was left underneath.
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.maximumLineHeight = font.pointSize * 1.26
@@ -203,11 +158,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
         let glyphs = layout.glyphRange(for: container)
         let used = layout.usedRect(for: container)
 
-        // NSLayoutManager lays text out top-down — line 0 sits at the smallest
-        // y of its own coordinate space — so drawing it straight into this
-        // unflipped page puts the first line at the bottom and the paragraph
-        // reads backwards.  One line hides the fault entirely, which is how it
-        // survived; give the glyphs a flipped context of their own.
         let previous = NSGraphicsContext.current
         guard let cgContext = previous?.cgContext else { return used.height }
         cgContext.saveGState()
@@ -221,7 +171,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
         return used.height
     }
 
-    /// The small-size fallback: proportioned rules that read as a page of text.
     private static func drawRuledLines(in content: NSRect, tasks: (done: Int, total: Int)?, size: CGSize) {
         let rule = max(1, size.height * 0.055)
         let gap = rule * 0.85
@@ -231,7 +180,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
         NSBezierPath(roundedRect: NSRect(x: content.minX, y: y, width: content.width * 0.82, height: rule),
                      xRadius: rule / 2, yRadius: rule / 2).fill()
 
-        // Ragged widths so it reads as prose rather than a barcode.
         let widths: [CGFloat] = [0.95, 0.72, 0.88, 0.6]
         faintInk.setFill()
         for width in widths {
@@ -277,7 +225,6 @@ final class ThumbnailProvider: QLThumbnailProvider {
         )
     }
 
-    // MARK: - Reading
 
     static func firstProseLine(in document: ParsedDocument) -> String? {
         let source = document.text as NSString

@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// The visual table editor is transient. It writes through MarkdownDocument,
-/// then refreshes both surfaces from the new parsed snapshot.
 extension DocumentWindowController: TableEditorDelegate {
     var caretIsInTable: Bool { tableIndex(at: caretOffset()) != nil }
     func presentTableEditor() {
@@ -48,7 +46,6 @@ extension DocumentWindowController: TableEditorDelegate {
     func tableEditorDidFinish(_ editor: TableEditorView) { closeTableEditor() }
 
     func tableEditorDidCancel(_ editor: TableEditorView) {
-        // Every accepted operation was exactly one undo step.
         for _ in 0..<editor.appliedEditCount where markdownDocument.undoManager.canUndo {
             markdownDocument.undoManager.undo()
         }

@@ -16,7 +16,6 @@ struct PendingPresentationTests {
             let storage = NSTextStorage(string: original)
             let view = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 700, height: 400), storage: storage)
             view.update(document: MarkdownParser.parse(original), dirty: .wholesale)
-            // Source edits land before their asynchronous semantic parse.
             storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: replacement)
             var sheet = view.styleSheet
             sheet.text = .systemPurple

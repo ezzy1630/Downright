@@ -5,8 +5,6 @@ import Testing
 
 @testable import DownrightApp
 
-/// The app fixture owns the controller and files. WindowInput is also usable
-/// by renderer tests that host their own views without the app executable.
 @MainActor
 final class UIDriver {
     let controller: DocumentWindowController
@@ -32,8 +30,6 @@ final class UIDriver {
         test: String = #function,
         run: (UIDriver) async throws -> Void
     ) async throws {
-        // These app services are process singletons. Select the isolated
-        // support root before swift test starts, as check.sh already does.
         let environment = ProcessInfo.processInfo.environment
         let support = try #require(environment["DOWNRIGHT_SUPPORT_DIRECTORY"], "Set a temporary DOWNRIGHT_SUPPORT_DIRECTORY before launching swift test")
         let supportURL = URL(fileURLWithPath: support).resolvingSymlinksInPath()
@@ -119,16 +115,11 @@ final class UIDriver {
         return try point(insideGlyphAt: range.location + (range.length - 1) / 2)
     }
 
-    /// A point a quarter into the glyph at `offset`, which AppKit resolves to
-    /// the insertion boundary before it. A point exactly on a line's leading
-    /// boundary also touches the margin rail's edge and can miss the editor.
     func point(insideGlyphAt offset: Int) throws -> NSPoint {
         let glyph = (source as NSString).rangeOfComposedCharacterSequence(at: offset)
         let start = try point(atSourceOffset: glyph.location)
         let end = try point(atSourceOffset: glyph.upperBound)
         guard start.y == end.y else { return start }
-        // Aim inside the glyph but before its midpoint, so a plain click
-        // resolves to the insertion boundary at offset.
         return NSPoint(x: start.x + (end.x - start.x) * 0.25, y: start.y)
     }
 
@@ -148,8 +139,6 @@ final class UIDriver {
         try input.drag(from: from, to: to)
     }
 
-    /// A mouse-down outside the editor leaves its selection untouched, which
-    /// otherwise reads as a selection bug. Name the view that took the point.
     private func requireEditorHit(at point: NSPoint) throws {
         let content = window.contentView
         let hit = content?.hitTest(content?.superview?.convert(point, from: nil) ?? point)

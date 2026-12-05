@@ -2,8 +2,6 @@ import AppKit
 import Foundation
 import MarkdownCore
 
-/// The context in which a paste is applied.  Markdown syntax transforms are
-/// useful in prose, but surprising inside a code or otherwise literal block.
 enum MarkdownPasteContext: Equatable {
     case markdown
     case code
@@ -16,8 +14,6 @@ enum MarkdownPasteMode: Equatable {
     case matchStyle
 }
 
-/// A clipboard payload independent of `NSPasteboard`, keeping flavour policy
-/// pure and all source-coordinate mutation in `MarkdownTextView`.
 enum MarkdownPastePayload: Equatable {
     case markdown(String)
     case url(String)
@@ -29,10 +25,6 @@ enum MarkdownPastePayload: Equatable {
 }
 
 enum MarkdownSmartPaste {
-    /// Ordinary paste is conservative: lossless Downright Markdown wins, then
-    /// the producer's visible plain text. Rich conversion belongs to the
-    /// explicit Paste as Markdown command; Match Style also prefers visible
-    /// text and strips formatting from rich-only payloads as a fallback.
     static func payload(
         from pasteboard: NSPasteboard,
         mode: MarkdownPasteMode = .smart
@@ -89,8 +81,6 @@ enum MarkdownSmartPaste {
                     return .file(url.path)
                 }
             } else if type == .tiff || type == .png {
-                // Embedding requires a document-owned file name. Keep the
-                // operation explicit until the document layer can choose one.
                 return .image
             } else if let text = pasteboard.string(forType: type) {
                 return .text(text)
@@ -117,9 +107,6 @@ enum MarkdownSmartPaste {
             return plainText(for: payload)
         }
         if mode == .smart && context != .markdown {
-            // Existing Source/Code behavior intentionally leaves HTML visible
-            // when the producer did not provide a text fallback; only the
-            // explicit Match Style command strips it to words.
             if case .html(let html, let fallback) = payload {
                 return fallback.isEmpty ? html : fallback
             }
@@ -171,9 +158,6 @@ enum MarkdownSmartPaste {
 
     private static let maximumRichPayloadBytes = 8 * 1_024 * 1_024
 
-    /// A range is literal when it intersects a code block.  The block lookup
-    /// is deliberately source-based, matching `MarkdownTextView`'s selection
-    /// contract; a caret at a block boundary belongs to the following block.
     static func context(
         for range: NSRange,
         in document: ParsedDocument,

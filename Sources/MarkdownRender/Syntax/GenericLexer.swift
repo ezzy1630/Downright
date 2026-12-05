@@ -1,12 +1,5 @@
 import Foundation
 
-/// The shared scanner.  One pass, no backtracking beyond a fixed lookahead, no
-/// regular expressions.
-///
-/// Order of attempts inside the loop is the whole correctness story: trivia
-/// before literals means a comment marker inside a string is never a comment
-/// and a quote inside a comment is never a string, because whichever construct
-/// opened first consumes to its own terminator.
 struct GenericLexer {
     private let spec: LanguageSpec
     private let units: [Unit]
@@ -51,9 +44,6 @@ struct GenericLexer {
             if isSpaceUnit(c) { i += 1; continue }
             let start = i
 
-            // Skip recognizers whose opening characters cannot match. The
-            // table comes from this language's delimiters, so raw strings,
-            // sigils, and section headers retain their ordered precedence.
             if !member(c, specialStarts) {
                 if isNumberStart() { scanNumber(); builder.emit(.number, start..<i); continue }
                 if isLetterUnit(c) || c == 0x5F || c >= 0x80 {
@@ -76,7 +66,6 @@ struct GenericLexer {
             if scanSigil(start: start) { continue }
             if let string = matchStringOpen(at: i) {
                 scanString(string)
-                // `"key": value` — a quoted key is an attribute, not a value.
                 let isKey = spec.keysFromStrings && isFollowedByKeyTerminator()
                 builder.emit(isKey ? .attribute : .string, start..<i)
                 continue
@@ -99,7 +88,6 @@ struct GenericLexer {
         return builder.finish()
     }
 
-    // MARK: - Primitives
 
     @inline(__always) private func matches(_ bytes: [UInt8], at pos: Int) -> Bool {
         guard pos >= 0, pos + bytes.count <= count else { return false }
@@ -112,14 +100,12 @@ struct GenericLexer {
         return index < count && index >= 0 ? units[index] : 0
     }
 
-    /// Only blanks precede `pos` on its line.
     private func isAtLineStart(_ pos: Int) -> Bool {
         var j = pos - 1
         while j >= 0, isBlankUnit(units[j]) { j -= 1 }
         return j < 0 || isNewlineUnit(units[j])
     }
 
-    /// Bash's rule for `#`: it opens a comment only at the start of a word.
     private func isAtWordStart(_ pos: Int) -> Bool {
         guard pos > 0 else { return true }
         let previous = units[pos - 1]
@@ -128,7 +114,6 @@ struct GenericLexer {
             || previous == .of("(") || previous == .of(")") || previous == .of("`")
     }
 
-    // MARK: - Trivia
 
     private mutating func scanTrivia() -> Bool {
         for marker in spec.lineComments where matches(marker, at: i) {
@@ -160,7 +145,6 @@ struct GenericLexer {
         return false
     }
 
-    // MARK: - Strings
 
     private func matchStringOpen(at pos: Int) -> StringSpec? {
         for string in spec.strings where matches(string.open, at: pos) { return string }
@@ -184,10 +168,6 @@ struct GenericLexer {
         }
     }
 
-    /// Raw-string forms are checked before identifiers because their prefixes
-    /// (`r`, `br`, `R`) are identifier characters.  The main loop only reaches
-    /// here at a token boundary, so a trailing `r` in a longer identifier has
-    /// already been consumed and cannot be mistaken for a prefix.
     private mutating func scanRawString() -> Bool {
         for style in spec.rawStrings {
             switch style {
@@ -199,9 +179,6 @@ struct GenericLexer {
         return false
     }
 
-    /// `#"…"#`, `##"…"##`, `#"""…"""#`.  Escapes need no handling: in a raw
-    /// string the terminator is `"` followed by exactly the opening run of `#`,
-    /// and no escape sequence can produce that.
     private mutating func scanSwiftRawString() -> Bool {
         let save = i
         var hashes = 0
@@ -214,7 +191,6 @@ struct GenericLexer {
         return true
     }
 
-    /// `r"…"`, `r#"…"#`, `br"…"`, `br#"…"#`.
     private mutating func scanRustRawString() -> Bool {
         let save = i
         var j = i
@@ -229,8 +205,6 @@ struct GenericLexer {
         return true
     }
 
-    /// `R"tag(…)tag"` — the tag makes the terminator unambiguous, which is the
-    /// whole point of the form.
     private mutating func scanCppRawString() -> Bool {
         guard unit(0) == .of("R"), unit(1) == .of("\"") else { return false }
         i += 2
@@ -277,12 +251,10 @@ struct GenericLexer {
         }
     }
 
-    // MARK: - Sigils
 
     private mutating func scanSigil(start: Int) -> Bool {
         let c = units[i]
 
-        // Objective-C `@"…"`: the sigil belongs to the literal.
         if spec.objcStringSigil, c == .of("@"), let string = matchStringOpen(at: i + 1) {
             i += 1
             scanString(string)
@@ -291,7 +263,7 @@ struct GenericLexer {
         }
         if spec.variableSigils.contains(c) {
             var j = i + 1
-            while j < count, units[j] == c { j += 1 }  // `$$`, Ruby `@@ivar`
+            while j < count, units[j] == c { j += 1 }
             if j < count, isWordUnit(units[j]) || units[j] == .of("{") {
                 i = j
                 if units[i] == .of("{") {
@@ -309,8 +281,6 @@ struct GenericLexer {
             builder.emit(.attribute, start..<i)
             return true
         }
-        // Rust attributes read as one unit; splitting `#[derive(Debug)]` into
-        // punctuation and calls makes the annotation compete with the code.
         if spec.hashAttributes, c == .of("#"), unit(1) == .of("[") || unit(1) == .of("!") {
             i += 1
             if i < count, units[i] == .of("!") { i += 1 }
@@ -339,12 +309,10 @@ struct GenericLexer {
         return false
     }
 
-    /// `'a'`, `'\n'`, `'😀'` — anything else after a quote is a Rust lifetime.
     private func isCharacterLiteral(at pos: Int) -> Bool {
         guard pos + 2 < count else { return false }
         if units[pos + 1] == .of("\\") { return true }
         if units[pos + 2] == .of("'") { return true }
-        // A surrogate pair is two units wide.
         if units[pos + 1] >= 0xD800, units[pos + 1] <= 0xDBFF, pos + 3 < count, units[pos + 3] == .of("'") {
             return true
         }
@@ -361,7 +329,6 @@ struct GenericLexer {
         } while i < count && depth > 0
     }
 
-    // MARK: - Numbers
 
     private func isNumberStart() -> Bool {
         let c = units[i]
@@ -369,9 +336,6 @@ struct GenericLexer {
         return c == .of(".") && isDigitUnit(unit(1))
     }
 
-    /// Deliberately permissive about suffixes (`1u8`, `1.0f`, `2px`, `10n`) and
-    /// strict about the decimal point: `.` is only consumed when a digit
-    /// follows, so Rust's `1..5` and `1.foo()` still split correctly.
     private mutating func scanNumber() {
         if units[i] == .of("0"), i + 1 < count {
             let kind = units[i + 1] | 0x20
@@ -411,15 +375,12 @@ struct GenericLexer {
         while i < count, isLetterUnit(units[i]) || isDigitUnit(units[i]) || units[i] == .of("_") { i += 1 }
     }
 
-    // MARK: - Identifiers
 
     private func isIdentifierStart(at pos: Int) -> Bool {
         guard pos >= 0, pos < count else { return false }
         let c = units[pos]
         if isLetterUnit(c) || c == .of("_") || c >= 0x80 { return true }
         guard spec.identifierExtraStarts.contains(c) else { return false }
-        // An extra start only counts when a real identifier character follows,
-        // so CSS `-5px` is a number and `--main` is a custom property.
         let next = pos + 1 < count ? units[pos + 1] : 0
         return isLetterUnit(next) || next == .of("_") || spec.identifierExtraStarts.contains(next)
     }
@@ -432,7 +393,6 @@ struct GenericLexer {
         while i < count, isIdentifierContinue(units[i]) { i += 1 }
         let word = start..<i
 
-        // `f"…"`, `r'…'`, `b"…"`: the identifier is the literal's prefix.
         if let prefix = matchStringPrefix(word), let string = matchStringOpen(at: i) {
             scanString(string.escaping(prefix.escapes))
             builder.emit(.string, start..<i)
@@ -460,7 +420,6 @@ struct GenericLexer {
         return nil
     }
 
-    /// `MAX_RETRIES` but not `X`, `_`, or `HTTPResponse`.
     private func isScreamingCase(_ word: Range<Int>) -> Bool {
         guard word.count >= 2 else { return false }
         var sawLetter = false
@@ -488,7 +447,6 @@ struct GenericLexer {
         return after >= count || isSpaceUnit(units[after])
     }
 
-    // MARK: - Punctuation
 
     private static let operatorUnits = asciiTable("+-*/%=<>!&|^~?")
     private static let punctuationUnits = asciiTable("()[]{},;.:")

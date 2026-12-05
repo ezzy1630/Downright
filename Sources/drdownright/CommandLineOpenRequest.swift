@@ -34,7 +34,6 @@ public struct CommandLineOpenRequest {
         review = options.review
     }
 
-    // MARK: Handoff
 
     /// The per-user temporary directory (`/var/folders/…/T`), from the system
     /// rather than `$TMPDIR`, so the CLI and the app agree on it.
@@ -63,7 +62,6 @@ public struct CommandLineOpenRequest {
         guard payload.count <= Self.maximumPayloadBytes else { throw HandoffError.payloadTooLarge }
         let id = UUID().uuidString
         let file = Self.handoffFile(id: id, in: directory)
-        // O_EXCL + O_NOFOLLOW: never reuse or follow something already there.
         let descriptor = Darwin.open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(descriptor) }
@@ -107,7 +105,6 @@ public struct CommandLineOpenRequest {
         let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
-        // One shot: consume it whatever it contains.
         unlink(path)
         var status = stat()
         guard fstat(descriptor, &status) == 0,
@@ -177,7 +174,6 @@ public struct CommandLineOpenRequest {
         directory.appendingPathComponent("downright-cli-\(id).request", isDirectory: false)
     }
 
-    // MARK: Payload
 
     var payloadURL: URL {
         var parts = URLComponents()

@@ -46,7 +46,6 @@ public final class ThemeStore {
         reloadUserThemes()
     }
 
-    // MARK: - Selection
 
     public func select(named name: String) {
         guard themes.contains(where: { $0.name == name }), name != selectedName else { return }
@@ -55,7 +54,6 @@ public final class ThemeStore {
         bumpAndNotify()
     }
 
-    // MARK: - Loading
 
     /// User themes live in ~/Library/Application Support/Downright/Themes.
     public func reloadUserThemes() {
@@ -80,21 +78,11 @@ public final class ThemeStore {
         themes = bundled + userOnly
     }
 
-    /// SwiftPM's generated `Bundle.module` looks for the resource bundle beside
-    /// `Bundle.main.bundleURL` and then falls back to an absolute path inside
-    /// the build directory.  Neither is right once the code ships: a macOS
-    /// bundle keeps resources in `Contents/Resources`, so `Bundle.module`
-    /// resolves only via the build-directory fallback — which exists on the
-    /// machine that compiled it and nowhere else.  Inside the sandboxed Quick
-    /// Look extension it is unreachable even there, and the fallback traps.
-    ///
-    /// So resolve the bundle against the layouts we actually ship before
-    /// deferring to `Bundle.module` for `swift run` and `swift test`.
     private static let resourceBundle: Bundle = {
         let name = "Downright_MarkdownRender.bundle"
         let token = Bundle(for: BundleToken.self)
         let roots = [
-            Bundle.main.resourceURL,       // Downright.app, DownrightQL.appex
+            Bundle.main.resourceURL,
             token.resourceURL,
             token.bundleURL.deletingLastPathComponent(),
             Bundle.main.bundleURL,
@@ -121,15 +109,8 @@ public final class ThemeStore {
         return decode(contents.filter { $0.pathExtension.lowercased() == "json" })
     }
 
-    /// A theme is a palette, not a data set. Bound every read so a runaway
-    /// file in the hot-reloaded user folder cannot turn each reload event —
-    /// one per editor save burst in that directory — into an unbounded
-    /// allocation on the watch queue.
     private static let maximumThemeFileBytes = 8 * 1024 * 1024
 
-    /// A theme that fails to decode is skipped rather than surfaced: with hot
-    /// reload the file is very often half-written, and the next event brings
-    /// the good version a moment later.
     private static func decode(_ urls: [URL]) -> [Theme] {
         let decoder = JSONDecoder()
         return urls
@@ -163,7 +144,6 @@ public final class ThemeStore {
             .appendingPathComponent("Downright/Themes", isDirectory: true)
     }
 
-    // MARK: - Hot reload (§11.2)
 
     private func startWatching(_ directory: URL) {
         guard watcher == nil else { return }
@@ -192,7 +172,6 @@ public final class ThemeStore {
         for handler in observers.values { handler(theme) }
     }
 
-    // MARK: - Import / export
 
     /// Imports a VS Code / Shiki theme and installs it as a user theme, so code
     /// blocks and mermaid diagrams end up sharing one palette (§11.2).
@@ -270,8 +249,6 @@ public final class ThemeObservation {
 
     fileprivate init(store: ThemeStore) { self.store = store }
 
-    /// Dropping the token cancels the observation, so a caller that forgets to
-    /// retain it leaks nothing.
     deinit { cancel() }
 
     public func cancel() {
@@ -294,20 +271,11 @@ public enum ThemeStoreError: LocalizedError, Equatable {
     }
 }
 
-// MARK: - Directory watching
 
-/// A coarse vnode watch on the user themes directory.  Coarse on purpose: the
-/// reload re-reads every file anyway, so per-file watches would cost descriptors
-/// for no benefit, and an editor that saves by rename would defeat them.
 final class DirectoryWatcher {
     private let url: URL
     private let onChange: () -> Void
     private let queue = DispatchQueue(label: "com.downright.theme-watch")
-    /// Watch state is touched from three threads: `start()` runs on the
-    /// constructing thread, source events and restarts run on `queue`, and
-    /// `deinit` can land anywhere. Lock-guarded rather than queue-confined —
-    /// `queue.sync` from `deinit` could deadlock if the last release ever
-    /// happened inside a queue block.
     private let stateLock = NSLock()
     private var source: DispatchSourceFileSystemObject?
     private var descriptor: CInt = -1
@@ -331,9 +299,6 @@ final class DirectoryWatcher {
         )
         source.setEventHandler { [weak self] in
             guard let self else { return }
-            // A rename or delete invalidates the descriptor: an editor that
-            // saves atomically replaces the directory entry, and the watch has
-            // to follow the new one or it goes quiet forever.
             if source.data.contains(.rename) || source.data.contains(.delete) {
                 self.restart()
             }
@@ -357,15 +322,10 @@ final class DirectoryWatcher {
         let source = self.source
         self.source = nil
         descriptor = -1
-        // Cancelling inside the lock keeps stop atomic against a racing
-        // start(): the cancel handler closes exactly the descriptor that was
-        // current when the decision to stop was made.
         source?.cancel()
         stateLock.unlock()
     }
 
-    /// One save produces a burst of events; coalescing keeps the reload — and
-    /// therefore the full redecorate it triggers — to one per burst.
     private func scheduleReload() {
         stateLock.lock()
         pending?.cancel()
@@ -376,5 +336,4 @@ final class DirectoryWatcher {
     }
 }
 
-/// Anchors `Bundle(for:)` to whichever bundle this module was loaded from.
 private final class BundleToken {}

@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Calculate the cumulative total download count
         env:
@@ -61,7 +61,6 @@ jobs:
             exit 0
           fi
           TAG="$(gh release view --json tagName --jq .tagName)"
-          # Metrics are mutable; signed application archives and feeds are not.
           gh release upload "$TAG" \
             "$RUNNER_TEMP/download-counter/downloads.json" \
             "$RUNNER_TEMP/download-counter/downloads.svg" --clobber

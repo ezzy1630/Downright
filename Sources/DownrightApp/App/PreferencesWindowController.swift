@@ -2,11 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// The panes of the Settings window, in the order they appear.
-///
-/// A typed value rather than a title string: "Keyboard Shortcuts…" has to be
-/// able to name the pane it opens, and the search field has to be able to jump
-/// to one.
 enum SettingsPane: String, CaseIterable {
     case general, appearance, typography, editor, history, updates, keys
 
@@ -35,19 +30,12 @@ enum SettingsPane: String, CaseIterable {
     }
 }
 
-/// A pane that participates in the settings search.
 @MainActor
 protocol PreferenceSearchable: AnyObject {
-    /// Words the user typed; empty means "show everything".
     var searchQuery: String { get set }
-    /// How many rows survive the current query.
     var searchMatchCount: Int { get }
 }
 
-/// Settings, including the keybinding editor.
-///
-/// The keys pane is generated from the `Command` table, so a command added
-/// anywhere in the app is remappable here without touching this file.
 @MainActor
 final class PreferencesWindowController: NSWindowController {
     private let tabs: NSTabViewController
@@ -62,13 +50,6 @@ final class PreferencesWindowController: NSWindowController {
         window.title = "Downright Settings"
         window.styleMask.insert(.resizable)
         window.setContentSize(NSSize(width: 760, height: 620))
-        // Resizable, but not to the point of self-harm.  The forms lay out at a
-        // fixed leading inset with wrapping help text under each control, so a
-        // narrow window clips labels rather than reflowing them, and a short one
-        // hides the keys pane's table behind its own footer.  This floor is the
-        // narrowest width at which the longest setting label still fits on one
-        // line, and the shortest height that leaves the keys table more rows
-        // than chrome.
         window.contentMinSize = NSSize(width: 620, height: 420)
         window.setFrameAutosaveName("DownrightSettingsWindow")
         self.init(window: window, tabs: tabs)
@@ -84,18 +65,10 @@ final class PreferencesWindowController: NSWindowController {
             controller.title = pane.title
             panes.append((pane, controller))
             let item = NSTabViewItem(viewController: controller)
-            // `NSTabViewItem(viewController:)` copies the controller's `title`
-            // once, when it is built, and never reads it again — a pane that
-            // names itself later (the keys pane did, in `loadView()`, which does
-            // not run until the tab is first selected) shows up in the toolbar
-            // as "DownrightApp.KeybindingsPane".  `SettingsPane` already owns
-            // the titles, so the label is taken from there rather than left to
-            // the order in which two objects happen to be constructed.
             item.label = pane.title
             item.identifier = pane.rawValue
             item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: pane.title)
             tabs.addTabViewItem(item)
-            // AppKit may re-read the controller title while adopting the item.
             item.label = pane.title
         }
         let saved = UserDefaults.standard.integer(forKey: "settings.selectedPane")
@@ -110,16 +83,12 @@ final class PreferencesWindowController: NSWindowController {
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    /// The controller behind a pane.  One place builds them, so a pane cannot
-    /// be assembled one way here and another way in a test.
     static func controller(for pane: SettingsPane) -> NSViewController {
         pane == .keys
             ? KeybindingsPane()
             : PreferencesPane(pane: pane, rows: PreferencesForms.rows(for: pane))
     }
 
-    /// The names the tab toolbar shows, for the regression test that keeps a
-    /// pane from advertising its class name.
     var tabLabelsForTesting: [String] { tabs.tabViewItems.map(\.label) }
 
     func select(_ pane: SettingsPane) {
@@ -144,12 +113,7 @@ final class PreferencesWindowController: NSWindowController {
         window?.setContentSize(NSSize(width: 760, height: height))
     }
 
-    // MARK: - Search
 
-    /// Seven panes and about thirty controls is more than anyone should have to
-    /// scan by eye.  The rows are already declarative data, so filtering them
-    /// costs one pass — and because every pane filters at once, a query also
-    /// tells the user which pane the setting lives in.
     private func installSearchField(in window: NSWindow) {
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.placeholderString = "Search settings"
@@ -180,8 +144,6 @@ final class PreferencesWindowController: NSWindowController {
             (entry.controller as? PreferenceSearchable)?.searchQuery = query
         }
         guard !query.isEmpty else { return }
-        // Jump to the first pane that has something to show, so a query that
-        // matches one setting lands the user on it rather than on an empty pane.
         if let hit = panes.firstIndex(where: {
             ($0.controller as? PreferenceSearchable).map { $0.searchMatchCount > 0 } ?? false
         }) {
@@ -190,11 +152,7 @@ final class PreferencesWindowController: NSWindowController {
     }
 }
 
-// MARK: - Form rows
 
-/// A row in a settings pane.  Keeping the panes declarative means a new
-/// preference is one line in `PreferencesForms`, not a layout exercise — and it
-/// is what lets the search filter them.
 enum PreferenceRow {
     case toggle(String, help: String?, get: () -> Bool, set: (Bool) -> Void)
     case stepper(String, help: String?, range: ClosedRange<Double>, step: Double, get: () -> Double, set: (Double) -> Void)
@@ -205,25 +163,16 @@ enum PreferenceRow {
     case note(String)
     case themePreview
 
-    /// What a popup should show.
-    ///
-    /// A stored value that is no longer in the list — a theme whose file was
-    /// deleted, an editor that was uninstalled — must stay visible.  Falling
-    /// back to the first item makes the popup disagree with the setting behind
-    /// it, and the user has no way to tell.
     enum ChoiceSelection {
         case index(Int)
         case missing(String)
     }
 
-    /// Header rows carry no control of their own and survive a search only when
-    /// something under them does.
     var isSection: Bool {
         if case .section = self { return true }
         return false
     }
 
-    /// Every word the user might type to find this row.
     var searchableText: String {
         switch self {
         case .toggle(let title, let help, _, _),
@@ -245,13 +194,9 @@ enum PreferenceRow {
     }
 }
 
-/// The body font popup: Preset Default first, then installed families.
-/// Pure, so the index mapping is testable without a window.
 enum BodyFontChoices {
     static let presetDefaultTitle = "Preset Default"
 
-    /// Installed families in the order a reader scans a list: alphabetical,
-    /// ignoring case and treating digits as numbers.
     static func families(installed: [String] = NSFontManager.shared.availableFontFamilies) -> [String] {
         installed.filter { !$0.hasPrefix(".") }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
@@ -261,8 +206,6 @@ enum BodyFontChoices {
         return families.firstIndex(of: family).map { .index($0 + 1) } ?? .missing(family)
     }
 
-    /// The stored value for a popup index: `.some(nil)` for Preset Default,
-    /// nil for an index outside the list.
     static func family(at index: Int, families: [String]) -> String?? {
         if index == 0 { return .some(nil) }
         guard families.indices.contains(index - 1) else { return nil }
@@ -270,10 +213,6 @@ enum BodyFontChoices {
     }
 }
 
-/// The monospace popup: SF Mono first, then installed families.  SF Mono is
-/// the default code face but is often not installed as a named family — the
-/// renderer reaches it as the system monospaced font — so it is always listed
-/// rather than shown as "not available".
 enum MonoFontChoices {
     static let systemMonospace = "SF Mono"
 
@@ -282,11 +221,7 @@ enum MonoFontChoices {
     }
 }
 
-/// Pure filtering, so the search behaviour is testable without a window.
 enum PreferenceRowFilter {
-    /// Keeps rows matching every word of the query, then drops section headers
-    /// that ended up with nothing beneath them.  A query that matches a section
-    /// title keeps that whole section.
     static func apply(_ rows: [PreferenceRow], query: String) -> [PreferenceRow] {
         let words = query.lowercased().split(separator: " ").map(String.init)
         guard !words.isEmpty else { return rows }
@@ -306,7 +241,6 @@ enum PreferenceRowFilter {
             }
             if sectionMatched || matches(row) { kept.append(row) }
         }
-        // Trailing pass: a header with no rows under it is noise.
         var pruned: [PreferenceRow] = []
         for (index, row) in kept.enumerated() {
             if row.isSection {
@@ -386,9 +320,6 @@ private final class ThemePreviewView: NSView {
 @MainActor
 final class PreferencesPane: NSViewController, PreferenceSearchable {
     private let pane: SettingsPane
-    /// Rows are re-read, not snapshotted.  A theme imported since the window
-    /// was built, a history folder that has grown, an updater that has checked
-    /// since — all of it is stale the moment it is captured.
     private let makeRows: () -> [PreferenceRow]
     private let stack = FlippedStackView()
     private let emptyLabel = NSTextField(labelWithString: "No settings match your search.")
@@ -398,10 +329,6 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
             guard searchQuery != oldValue else { return }
             guard isViewLoaded else { return }
             rebuild()
-            // A filtered pane is a different list.  The clip view clamps itself
-            // when the rows no longer fill the window, but a query that still
-            // overflows keeps the offset the previous list had — and lands the
-            // user below every match it just found for them.
             scrollToTop()
         }
     }
@@ -453,8 +380,6 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
         }
     }
 
-    /// Every appearance rebuilds: the window is long-lived and the values
-    /// behind these controls are not.
     override func viewWillAppear() {
         super.viewWillAppear()
         rebuild()
@@ -522,9 +447,6 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
             return labelled(button, help: help)
 
         case .stepper(let title, let help, let range, let step, let get, let set):
-            // The formatter comes from the row's own step, so a fractional
-            // setting can actually be typed: a bare NumberFormatter allows zero
-            // fraction digits and quietly rejects "1.55" for line height.
             let formatter = PreferencesPane.numberFormatter(range: range, step: step)
             let field = NSTextField(string: formatter.string(from: NSNumber(value: get())) ?? "")
             field.formatter = formatter
@@ -570,14 +492,10 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
             case .index(let index):
                 popup.selectItem(at: min(max(0, index), max(0, options.count - 1)))
             case .missing(let name):
-                // Show what is stored, disabled, instead of silently selecting
-                // something else: the setting and the popup must agree.
                 popup.addItem(withTitle: "\(name) (not available)")
                 popup.lastItem?.isEnabled = false
                 popup.select(popup.lastItem)
             }
-            // The row label sits beside the popup, not on it; without this
-            // VoiceOver announces only the selected item.
             popup.setAccessibilityLabel(title)
             if let help { popup.setAccessibilityHelp(help) }
             let handler = ActionHandler { set(popup.indexOfSelectedItem) }
@@ -632,7 +550,6 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
         }
     }
 
-    /// Decimal places implied by a step: 1 → none, 0.05 → two.
     static func numberFormatter(range: ClosedRange<Double>, step: Double) -> NumberFormatter {
         let digits = step > 0 ? max(0, Int(ceil(-log10(step)))) : 0
         let formatter = NumberFormatter()
@@ -668,10 +585,8 @@ final class ActionHandler: NSObject {
     @objc func run() { block() }
 }
 
-// MARK: - Form definitions
 
 enum PreferencesForms {
-    /// One row-builder per pane, evaluated afresh every time a pane appears.
     @MainActor
     static func rows(for pane: SettingsPane) -> () -> [PreferenceRow] {
         switch pane {
@@ -685,8 +600,6 @@ enum PreferencesForms {
         }
     }
 
-    /// The shortcut a command answers to right now.  Settings copy must never
-    /// hard-code a chord: every binding here is user-editable.
     @MainActor
     static func shortcut(for command: Command) -> String? {
         KeybindingStore.shared.primaryBinding(for: command)?.displayString
@@ -694,8 +607,6 @@ enum PreferencesForms {
 
     @MainActor
     static func general() -> [PreferenceRow] {
-        // Offering an editor that isn't installed makes "Open in Editor" fail
-        // with no explanation, so the list is what this Mac actually has.
         let editors = ExternalEditor.allCases.filter(\.isInstalled)
         return [
             .section("On open"),
@@ -748,13 +659,6 @@ enum PreferencesForms {
         ] + systemIntegration()
     }
 
-    /// The first-run setup panel's steps, kept reachable for good.
-    ///
-    /// The panel is shown once and answering "Not now" is meant to stick, so
-    /// this is where someone goes when they change their mind, when Quick Look
-    /// stops working after a macOS update, or when they moved the app and the
-    /// registration went stale.  Rows are rebuilt every time the pane appears,
-    /// so what they say is what is true right now.
     @MainActor
     static func systemIntegration() -> [PreferenceRow] {
         var rows: [PreferenceRow] = [.section("System integration")]
@@ -823,8 +727,6 @@ enum PreferencesForms {
                 SystemIntegration.openQuickLookSettings()
             })
         } else {
-            // A SwiftPM dev build genuinely cannot carry an `.appex`; saying so
-            // beats offering a button that can only ever fail.
             rows.append(.note("Quick Look previews are available in the installed release of Downright."))
         }
 
@@ -833,17 +735,8 @@ enum PreferencesForms {
         return rows
     }
 
-    /// Coding agents rewriting Markdown under the reader is the case this app
-    /// exists for, so the hook that makes them hand the file over belongs beside
-    /// the other system registrations.
-    ///
-    /// Like every row above it, this reads live state rather than a stored
-    /// preference: the truth is in the agent's own settings file, which the user
-    /// may edit by hand or replace entirely.
     @MainActor
     static func agentIntegration() -> [PreferenceRow] {
-        // The hook invokes `down` by absolute path, so without the CLI there is
-        // nothing to install and a button would only ever fail.
         guard AgentIntegration.executablePath != nil else {
             return [.note("Install the down command line tool above to let coding agents open Markdown here.")]
         }
@@ -878,8 +771,6 @@ enum PreferencesForms {
         ]
     }
 
-    /// Names the app that currently owns Markdown, so the row explains what it
-    /// would be changing rather than only what it would be setting.
     @MainActor
     private static func defaultHandlerDescription() -> String {
         guard let type = SystemIntegration.claimedTypes.first,
@@ -995,9 +886,6 @@ enum PreferencesForms {
 
     @MainActor
     static func appearance() -> [PreferenceRow] {
-        // Both lists are read here, on every rebuild, and again inside the
-        // setters — an imported or reloaded theme must not leave the popup
-        // indices pointing at names that have moved.
         let light = ThemeStore.shared.themes.filter { $0.appearance != .dark }.map(\.name)
         let dark = ThemeStore.shared.themes.filter { $0.appearance != .light }.map(\.name)
         return [
@@ -1142,7 +1030,6 @@ enum PreferencesForms {
     }
 }
 
-// MARK: - Keybindings pane
 
 @MainActor
 final class KeybindingsPane: NSViewController, PreferenceSearchable {
@@ -1167,10 +1054,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
 
     var searchMatchCount: Int { KeybindingsPane.filtered(allCommands, query: searchQuery).count }
 
-    /// The pane names itself here rather than in `loadView()`.  Its view is not
-    /// loaded until the tab is first selected, and by then everything that reads
-    /// a controller's title — the tab item's label above all — has already read
-    /// it and settled on the class name.
     init() {
         super.init(nibName: nil, bundle: nil)
         title = SettingsPane.keys.title
@@ -1178,7 +1061,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    /// Commands whose menu, name, or current shortcut matches every word typed.
     static func filtered(_ commands: [Command], query: String) -> [Command] {
         let words = query.lowercased().split(separator: " ").map(String.init)
         guard !words.isEmpty else { return commands }
@@ -1191,8 +1073,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
     }
 
     override func loadView() {
-        // A query typed before this pane was ever shown must survive the view
-        // finally loading.
         commands = KeybindingsPane.filtered(allCommands, query: searchQuery)
 
         table.headerView = NSTableHeaderView()
@@ -1256,8 +1136,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
     override func viewDidAppear() {
         super.viewDidAppear()
         table.reloadData()
-        // A recorder that outlives the window would swallow the next keystroke
-        // anywhere in the app, so it is torn down the moment focus leaves.
         if let window = view.window {
             resignKeyObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didResignKeyNotification, object: window, queue: .main
@@ -1287,7 +1165,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
         }
     }
 
-    // MARK: Recording
 
     @objc private func toggleRecording() {
         if recordingRow != nil {
@@ -1305,9 +1182,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
     }
 
     private func beginRecording(row: Int) {
-        // Always tear the previous monitor down first.  Two live monitors both
-        // write into whichever row was recorded last, and the older one can
-        // never be removed.
         cancelRecording()
         recordingRow = row
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -1319,8 +1193,8 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
             let command = self.commands[row]
             defer { self.endRecording() }
 
-            if event.keyCode == 53 { return nil }                      // ⎋ cancels
-            if event.keyCode == 51 {                                   // ⌫ clears
+            if event.keyCode == 53 { return nil }
+            if event.keyCode == 51 {
                 KeybindingStore.shared.setBinding(nil, for: command)
                 return nil
             }
@@ -1329,9 +1203,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
 
             let conflicts = KeybindingStore.shared.conflicts(for: binding, excluding: command)
             if !conflicts.isEmpty {
-                // A local monitor is still on the event-dispatch stack here.
-                // Tear it down before presenting so the modal loop cannot feed
-                // a key back into the recorder.
                 self.cancelRecording()
                 DispatchQueue.main.async {
                     let alert = NSAlert()
@@ -1351,8 +1222,6 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
         }
     }
 
-    /// Stops listening without changing anything.  Safe to call when nothing is
-    /// being recorded, which is what makes it usable from every exit path.
     private func cancelRecording() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
@@ -1376,14 +1245,10 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
         resetRowButton.isEnabled = hasSelection && recordingRow == nil
     }
 
-    // MARK: Resetting
 
     @objc private func resetSelected() {
         let row = table.selectedRow
         guard row >= 0, row < commands.count else { return }
-        // Restores the shipped chord for this command.  A command that ships
-        // with several chords keeps only the first until `KeybindingStore`
-        // learns how to drop a single override.
         KeybindingStore.shared.setBinding(
             KeybindingDefaults.table[commands[row]]?.first,
             for: commands[row]
@@ -1416,8 +1281,6 @@ extension KeybindingsPane: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { commands.count }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        // Moving to another command abandons the recording rather than pointing
-        // it somewhere the user is no longer looking.
         cancelRecording()
         refreshButtons()
     }

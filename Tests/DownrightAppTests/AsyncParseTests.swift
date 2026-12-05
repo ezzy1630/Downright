@@ -86,8 +86,6 @@ struct AsyncParseTests {
         #expect(document.text == incoming)
         #expect(document.parsed.text == incoming)
 
-        // Drain the delegate callbacks from absorb, undo, and redo. The next
-        // edit must still be treated as a user mutation after all of them.
         await drainTestMainQueue()
         let reparsed = TestSignal()
         var reparseCount = 0
@@ -116,8 +114,6 @@ struct AsyncParseTests {
         let document = MarkdownDocument()
         document.adopt(text: "# Heading\n", displayURL: nil)
 
-        // The source edit leaves the old tree in place until the worker result
-        // commits.  A semantic command must synchronously converge first.
         #expect(document.replace(
             NSRange(location: 0, length: document.storage.length),
             with: "- [ ] task\n",
@@ -232,8 +228,6 @@ struct AsyncParseTests {
 
         document.replace(NSRange(location: 0, length: document.storage.length), with: "three\n", actionName: nil)
         document.flushScheduledReparse()
-        // The second snapshot waits in the coordinator's one-item pending
-        // slot.  It must not start while the first cmark parse is held.
         for _ in 0..<4 { await Task.yield() }
         #expect(await gate.requestCount == 1)
         #expect(concurrency.maximum == 1)
@@ -352,10 +346,6 @@ struct AsyncParseTests {
         #expect(document.parsed.text == "three\n")
     }
 
-    /// The architectural P0 invariant: the synchronous edit path never parses.
-    /// The 8 ms budget itself is a release measurement owned by drbench
-    /// (RUN_DRBENCH=1); asserting it here in a debug build only produced flaky
-    /// red runs on loaded machines, so the wall clock stays informational.
     @Test @MainActor
     func sourceEditPathNeverParsesSynchronously() {
         let calls = WorkerCallCounter()
@@ -463,8 +453,6 @@ private final class WorkerConcurrencyCounter: @unchecked Sendable {
     }
 }
 
-/// Buffered so synchronous completions and notifications that arrive before
-/// the test suspends are observable too. The clock bounds missing signals.
 struct TestSignal: Sendable {
     private let stream: AsyncStream<Void>
     private let continuation: AsyncStream<Void>.Continuation
@@ -500,7 +488,6 @@ func drainTestMainQueue() async {
     }
 }
 
-/// Last resort for AppKit state with no completion or notification.
 @MainActor
 func waitForAppKitState(
     _ description: String,

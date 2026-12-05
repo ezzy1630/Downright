@@ -29,8 +29,6 @@ final class PlantUMLFragment: DownrightFragment {
         let payload = payload
         let generation = context?.textView?.updateGeneration
         loader.render(source: payload.detail, dark: dark) { [weak self, weak view = context?.textView] in
-            // A retained fragment may outlive its cached image. Permit a new
-            // request after eviction, but never repair another source revision.
             self?.requested = false
             guard let generation else { return }
             view?.plantUMLDidRender(in: payload.sourceRange, source: payload.detail, dark: dark,

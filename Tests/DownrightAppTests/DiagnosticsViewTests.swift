@@ -48,7 +48,6 @@ struct DiagnosticsViewTests {
         view.selectFindingForTesting(at: 1)
         view.ignoreSelectionForTesting()
         #expect(view.numberOfRows(in: NSTableView()) == 0)
-        // Reset is intentionally local.  It does not change the source or the report.
         view.resetIgnoredFindings()
         #expect(view.numberOfRows(in: NSTableView()) == 2)
     }

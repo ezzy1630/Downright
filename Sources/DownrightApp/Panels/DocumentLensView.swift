@@ -8,8 +8,6 @@ protocol DocumentLensViewDelegate: AnyObject {
     func documentLens(_ view: DocumentLensView, didSelectRenderTarget profile: RenderTargetProfile)
 }
 
-/// A compact source map for the current document.  The panel only owns view
-/// state.  The host owns parsing, diagnostics, and selection.
 @MainActor
 final class DocumentLensView: NSView, PanelSurface {
     weak var delegate: DocumentLensViewDelegate?
@@ -25,9 +23,6 @@ final class DocumentLensView: NSView, PanelSurface {
         didSet { reload() }
     }
 
-    /// The document text the model was built from.  Supplied so rows can name a
-    /// line instead of a byte offset; without it a row simply omits the
-    /// position rather than reporting a wrong one.
     var sourceText: String = "" {
         didSet {
             guard sourceText != oldValue else { return }
@@ -56,9 +51,6 @@ final class DocumentLensView: NSView, PanelSurface {
     private let backdrop: PanelBackdrop
     private let titleLabel = NSTextField(labelWithString: Command.documentLens.panelTitle)
     private let countLabel = NSTextField(labelWithString: "")
-    /// Seven sections cannot fit a segmented control at the inspector's minimum
-    /// width — "Structure" and "Render Target" truncated in every tab.  A popup
-    /// names the section in full and carries its count as well (§11.4).
     private let tabControl = NSPopUpButton()
     private let targetControl = NSPopUpButton()
     private let emptyState = PanelEmptyStateView()
@@ -70,9 +62,6 @@ final class DocumentLensView: NSView, PanelSurface {
         case item(DocumentLensItem)
     }
     private var rows: [Row] = []
-    /// Selection survives a reload by identity, not by row number: the host
-    /// reparses on every keystroke, and losing the selected finding (and its
-    /// preview) mid-sentence is the panel forgetting what you were doing.
     private var selectedItemID: String?
     private var lineIndex: SourceLineIndex?
 
@@ -176,7 +165,6 @@ final class DocumentLensView: NSView, PanelSurface {
         updateEmptyState(section: section)
     }
 
-    /// Reselect the same item, wherever the reparse moved it to.
     private func restoreSelection() {
         guard let selectedItemID,
               let row = rows.firstIndex(where: {
@@ -242,8 +230,6 @@ final class DocumentLensView: NSView, PanelSurface {
         }
     }
 
-    /// Test and accessibility harness entry point.  Production keyboard
-    /// activation uses the same `PanelTableView` path.
     func selectItemForTesting(at row: Int) {
         guard row >= 0, row < rows.count, case .item = rows[row] else { return }
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)

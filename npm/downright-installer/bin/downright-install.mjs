@@ -5,11 +5,6 @@ import { spawnSync } from "node:child_process";
 
 const installerURL = process.env.DOWNRIGHT_INSTALLER_URL ?? "https://downright.cc/install";
 
-// The installer endpoint serves the repository's Scripts/install-release.sh.
-// Piping a fetched script straight into bash would make any compromise of
-// that endpoint arbitrary code execution at user privileges, so the expected
-// SHA-256 is pinned here and verified before a single byte runs.  Update this
-// constant in the same commit that changes install-release.sh.
 const INSTALLER_SHA256 =
   "2a78e36dd43fb2e21e62153536e1efaf00239f3441f8f2cd11cc3c49add9e869";
 

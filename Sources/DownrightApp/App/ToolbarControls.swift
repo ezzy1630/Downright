@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// One policy for toolbar motion and emphasis. Keeping these decisions pure
-/// prevents individual controls from drifting into different timings or tones.
 enum ToolbarChromePolicy {
     enum InteractionState {
         case idle
@@ -15,18 +13,12 @@ enum ToolbarChromePolicy {
         let segment: Int
     }
 
-    // Timing is `Motion`'s to decide, not this file's.  These names stay
-    // because the controls read better for them, but they are views onto the
-    // one vocabulary rather than a second set of numbers that can drift.
     static let hoverDuration: CFTimeInterval = Motion.hover
     static let pressInDuration: CFTimeInterval = Motion.pressIn
     static let pressOutDuration: CFTimeInterval = Motion.pressOut
     static let selectionDuration: CFTimeInterval = Motion.selection
     static let emphasisDuration: CFTimeInterval = Motion.emphasis
     static let pressedScale: CGFloat = 0.985
-    /// The task ring's press dips further than a plate button's: the glyph
-    /// itself compresses, so the travel has to read at 22pt — a 1.5% dip
-    /// would be invisible on a ring that small.
     static let ringPressedScale: CGFloat = 0.86
 
     static func timingFunction() -> CAMediaTimingFunction {
@@ -55,9 +47,6 @@ enum ToolbarChromePolicy {
         }
     }
 
-    /// The same state for a gesture that reports how far across the rail it
-    /// has travelled rather than where a pointer sits — the two-finger swipe
-    /// happens over the document and has no pointer in the control to read.
     static func scrubState(
         position: CGFloat,
         leftCenterX: CGFloat,
@@ -93,10 +82,6 @@ enum ToolbarScrubPhase {
     case cancelled
 }
 
-/// Leading titlebar identity. It mirrors the window's document title while
-/// preserving a deliberate two-line hierarchy and the titlebar drag region.
-/// A quiet proxy opens the path menu; a compact native label names exceptional
-/// document state. Neutral documents remain visually silent.
 @MainActor
 final class ToolbarDocumentIdentityView: NSView {
     private enum Metrics {
@@ -256,10 +241,6 @@ final class ToolbarDocumentIdentityView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        // The observations retain the window they observe and their closures
-        // capture it strongly.  Without invalidating them here, closing the
-        // document window leaves the whole toolbar chain — window, toolbar,
-        // item, this view — alive in a retain cycle.
         titleObservation?.invalidate()
         subtitleObservation?.invalidate()
         editedObservation?.invalidate()
@@ -272,7 +253,6 @@ final class ToolbarDocumentIdentityView: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // `point` is in the superview's coordinate space.
         let pointInSelf = convert(point, from: superview)
         if proxyButton.frame.insetBy(dx: -2, dy: -2).contains(pointInSelf) {
             return proxyButton
@@ -280,10 +260,6 @@ final class ToolbarDocumentIdentityView: NSView {
         return self
     }
 
-    /// The proxy wears the document's own icon, the way the titlebar proxy in
-    /// every other macOS document window does.  A generic `doc.text` symbol is
-    /// the single clearest tell that a titlebar was hand-built: it says the
-    /// same thing for a Markdown file, a folder, and an alias.
     private func updateProxyIcon(for url: URL?) {
         guard let url, FileManager.default.fileExists(atPath: url.path) else {
             proxyButton.image = NSImage(
@@ -297,14 +273,9 @@ final class ToolbarDocumentIdentityView: NSView {
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         icon.size = NSSize(width: Metrics.proxySize, height: Metrics.proxySize)
         proxyButton.image = icon
-        // A file icon is already coloured; tinting it would flatten it to a
-        // silhouette.
         proxyButton.contentTintColor = nil
     }
 
-    /// Dragging the proxy hands the file to whatever is under the pointer —
-    /// Finder, Mail, a terminal.  It is the other half of what makes a proxy a
-    /// proxy rather than a button with a picture on it.
     override func mouseDragged(with event: NSEvent) {
         let start = convert(event.locationInWindow, from: nil)
         guard proxyButton.frame.insetBy(dx: -2, dy: -2).contains(start),
@@ -466,8 +437,6 @@ extension ToolbarDocumentIdentityView: NSDraggingSource {
     }
 }
 
-/// A two-state titlebar rail for the document surface. Selection is expressed
-/// by typography and one baseline, not a capsule competing with the document.
 @MainActor
 final class ToolbarPresentationControl: Motion.SpringSurfaceView {
     var styleSheet: StyleSheet = .current {
@@ -619,9 +588,6 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
         if scrubbedSegment == nil,
            indicatorLayoutWidth.map({ abs($0 - bounds.width) > 0.01 }) ?? true
         {
-            // Button layout happens below this view in AppKit's layout pass.
-            // Derive the indicator from our stable capsule geometry instead
-            // of sampling child frames before Auto Layout has placed them.
             indicatorLayoutWidth = bounds.width
             settleIndicatorOnLayout()
         }
@@ -712,12 +678,6 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
         }
     }
 
-    /// Track a gesture that owns the mode change itself — the two-finger
-    /// swipe over the document.  Unlike `updateScrub`, this never calls
-    /// `onChange`: the document has already switched behind the transition,
-    /// and switching again on release would undo it.
-    ///
-    /// `position` runs `0` at Document to `1` at Source.
     func trackSwipe(position: CGFloat) {
         let centers = segmentCenters
         let state = ToolbarChromePolicy.scrubState(
@@ -734,9 +694,6 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
         }
     }
 
-    /// Land the indicator on a segment after such a gesture.  Unconditional
-    /// rather than a `setSelectedSegment` no-op, because a cancelled swipe
-    /// ends on the segment it started from with the rail scrubbed away from it.
     func settleSwipe(at segment: Int) {
         let normalized = min(max(segment, 0), 1)
         scrubbedSegment = nil
@@ -850,9 +807,6 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
     var selectedSegmentCenterForTesting: CGFloat { indicatorCenterX(for: selectedSegment) }
 }
 
-/// Shared compositor-only pointer feedback for titlebar buttons. One owner
-/// keeps hover timing, press scale, tracking, and Reduce Motion behavior in
-/// sync across the mode rail and trailing menu.
 @MainActor
 class ToolbarInteractiveButton: NSButton {
     var styleSheet: StyleSheet = .current { didSet { styleSheetDidChange() } }
@@ -993,7 +947,6 @@ class ToolbarInteractiveButton: NSButton {
     }
 }
 
-/// One segment in `ToolbarPresentationControl`.
 @MainActor
 private final class ToolbarModeButton: ToolbarInteractiveButton {
     enum Typography {
@@ -1081,9 +1034,6 @@ private final class ToolbarModeButton: ToolbarInteractiveButton {
 
 }
 
-/// Compact trailing menu button.  `NSMenuToolbarItem` adds a second pill and
-/// chevron around the symbol; this keeps one deliberate icon and lets the
-/// menu itself provide the disclosure affordance when opened.
 @MainActor
 final class ToolbarMenuButton: ToolbarInteractiveButton {
     private enum Metrics {
@@ -1112,9 +1062,6 @@ final class ToolbarMenuButton: ToolbarInteractiveButton {
         controlSize = .regular
         isBordered = false
         focusRingType = .default
-        // A real target/action is what makes Space and Return reach the menu:
-        // `mouseDown` never calls super, so without this the button had no
-        // keyboard path at all and only VoiceOver's press worked.
         target = self
         action = #selector(showMenu(_:))
         setAccessibilityRole(.popUpButton)
@@ -1149,17 +1096,6 @@ final class ToolbarMenuButton: ToolbarInteractiveButton {
     }
 }
 
-/// A plain symbol button for the toolbar's trailing cluster.
-///
-/// The toolbar used to carry exactly one interactive control on the right — the
-/// `···` overflow — with Outline, Find, and everything else folded inside it.
-/// That is a lot of the app to hide behind an unlabelled glyph in a window that
-/// has room for three more buttons, and it made the two panels a reader reaches
-/// for constantly cost a menu each time.
-///
-/// It shares `ToolbarInteractiveButton`'s hover plate and press feedback with
-/// `ToolbarMenuButton`, and its 30pt square is the same geometry, so the
-/// cluster reads as one row of controls rather than as a row of near-misses.
 final class ToolbarActionButton: ToolbarInteractiveButton {
     private enum Metrics {
         static let side: CGFloat = PanelMetrics.toolbarControlSide
@@ -1169,8 +1105,6 @@ final class ToolbarActionButton: ToolbarInteractiveButton {
     private var glass: ChromeGlass?
     private let symbolView = NSImageView()
 
-    /// Lit the way the task ring lights when its panel is open, so "this panel
-    /// is showing" is said the same way by every control that owns one.
     var isOn: Bool = false {
         didSet {
             guard isOn != oldValue else { return }
@@ -1212,9 +1146,6 @@ final class ToolbarActionButton: ToolbarInteractiveButton {
         setAccessibilityHelp(help)
         toolTip = help
         if usesGlassSurface {
-            // The glass is circular. A rounded-square hover layer beneath it
-            // leaked around the rim and looked like a second button. Keep the
-            // hit target square, but make its visual feedback the same circle.
             feedbackInsetX = 0
             feedbackInsetY = 0
             feedbackCornerRadius = Metrics.side / 2
@@ -1265,23 +1196,9 @@ final class ToolbarActionButton: ToolbarInteractiveButton {
     var usesGlassSurfaceForTesting: Bool { glass != nil }
 }
 
-/// The trailing cluster as one toolbar item: activity, Find, the task ring,
-/// the update pill, and the `···` overflow, laid out by hand on a fixed pitch.
-///
-/// These used to ship as five separate toolbar items, which leaves the gaps
-/// to AppKit — and AppKit pads every custom-view item by roughly 20pt, a tax
-/// even the collapsed 1pt placeholders pay, so the row rendered with a 14pt
-/// gap beside a 42pt one and the buttons' plates auto-stretched to 36pt next
-/// to the ring's 30pt one.  One stack view takes the geometry back: every gap
-/// is `Metrics.spacing`, every plate is 30pt, every centre is on the same
-/// line, and the spinner and pill cost nothing while hidden because a stack
-/// view detaches hidden arranged subviews outright.
 @MainActor
 final class ToolbarTrailingCluster: NSStackView {
     private enum Metrics {
-        /// Edge-to-edge gap between neighbours.  Tight enough that the row
-        /// reads as one cluster against the trailing edge, wide enough that
-        /// two adjacent hover plates never touch.
         static let spacing: CGFloat = 8
     }
 
@@ -1290,9 +1207,6 @@ final class ToolbarTrailingCluster: NSStackView {
         orientation = .horizontal
         alignment = .centerY
         spacing = Metrics.spacing
-        // The layout depends on this: the activity cue and the update pill
-        // hide rather than resize, and a detached view takes no spacing with
-        // it, so a hidden neighbour never leaves a hole in the row.
         detachesHiddenViews = true
         for view in views { addArrangedSubview(view) }
     }

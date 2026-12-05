@@ -1,9 +1,6 @@
 import AppKit
 import MarkdownCore
 
-// §7.1 — the pointer is the primary interaction path, and every capability
-// here is reachable without touching the keyboard.  Read mode has no insertion
-// caret and *all* of this still works.
 extension MarkdownTextView {
     /// NSTextView otherwise asks Launch Services to open its `.link` attribute
     /// during `super.mouseDown`, before our Markdown handler runs. Mouse
@@ -77,7 +74,6 @@ extension MarkdownTextView {
         var blockRange: NSRange
     }
 
-    // MARK: - Hit testing
 
     /// Source offset for a point in view coordinates.
     ///
@@ -87,17 +83,10 @@ extension MarkdownTextView {
         currentDisplayMap.sourceOffset(forTextKit: characterIndexForInsertion(at: point))
     }
 
-    /// Attribute under the pointer.  Checks the character before the insertion
-    /// index as well, because an insertion index sits *between* characters and
-    /// a link's last glyph would otherwise not be hoverable.
     func attribute(_ key: NSAttributedString.Key, at point: NSPoint) -> (value: Any, range: NSRange)? {
         attribute(key, at: point, sourceOffset: sourceOffset(at: point))
     }
 
-    /// Attribute under a point when the caller already resolved its source
-    /// offset. Inline targets need one extra check: TextKit returns the nearest
-    /// insertion boundary, so the usual `offset - 1` fallback can otherwise
-    /// make the whitespace immediately after a link activate that link.
     private func attribute(
         _ key: NSAttributedString.Key,
         at point: NSPoint,
@@ -114,13 +103,6 @@ extension MarkdownTextView {
         return nil
     }
 
-    /// The same hit test against an offset the caller already resolved.
-    ///
-    /// `sourceOffset(at:)` forces a TextKit hit test, and hover asks several
-    /// independent questions about one pointer position — fragment, link,
-    /// footnote, path, checkbox.  Resolving the offset once per event and
-    /// sharing it is the difference between one hit test per mouse move and
-    /// six, which is what made the pointer lag on a long document (§7.1, §12).
     func attribute(
         _ key: NSAttributedString.Key,
         atSourceOffset offset: Int
@@ -168,7 +150,6 @@ extension MarkdownTextView {
         return nil
     }
 
-    // MARK: - Hover (§7.1)
 
     public override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
@@ -182,10 +163,6 @@ extension MarkdownTextView {
 
     public override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        // Keep the chip alive while the pointer crosses into the adjacent
-        // gutter.  AppKit sends `mouseExited` before the rail's tracking area
-        // receives `mouseEntered`; clearing here made the control disappear
-        // for one frame and discarded the heading target mid-handoff.
         if let rail = gutterRail,
            rail.window === window,
            rail.bounds.contains(rail.convert(event.locationInWindow, from: nil)) {
@@ -196,13 +173,10 @@ extension MarkdownTextView {
 
     func updateHover(at point: NSPoint) {
         var needsRedraw = false
-        // One TextKit hit test answers every question this method asks.
         let offset = sourceOffset(at: point)
         let payload = fragmentPayload(atSourceOffset: offset)?.payload
         let linkHit = attribute(.drLink, at: point, sourceOffset: offset)
 
-        // Code blocks reveal a copy button; images reveal that they open; tables
-        // zebra the row under the pointer (§7.1, §11.3).
         let code = codeFragment(at: point, sourceOffset: offset)?.payload.sourceRange
         let hoveredFragment = code ?? (payload?.kind == .image || payload?.kind == .frontMatter ? payload?.sourceRange : nil)
         if fragmentContext.hoveredFragmentRange != hoveredFragment {
@@ -220,31 +194,19 @@ extension MarkdownTextView {
             needsRedraw = true
         }
 
-        // Hovering a heading puts an anchor glyph in the gutter (§7.1).
         let headingIndex = parsedDocument.headings.firstIndex { $0.range.contains(offset: offset) }
         if hoveredHeadingIndex != headingIndex {
             hoveredHeadingIndex = headingIndex
             gutterRail?.needsDisplay = true
         }
 
-        // The cursor is owned by `cursorUpdate`, which is AppKit's sanctioned
-        // path and cooperates with the text view's own i-beam cursor rect.
-        // Setting it from a mouse-moved handler as well made it flicker.
 
-        // Links underline under the pointer (§7.1).  Images carry `.drLink`
-        // for their source too, but an image has no text to underline.
         var linkRange: NSRange?
         if let linkHit, linkHit.range.length > 0, payload?.kind != .image {
             linkRange = linkHit.range
         } else if let pathHit = attribute(.drPathToken, at: point, sourceOffset: offset),
                   pathHit.range.length > 0,
                   attribute(.drPathExists, atSourceOffset: offset)?.value as? Bool == true {
-            // A resolvable path is interactive, so it answers the pointer the
-            // way every other interactive run does — on hover.  It used to say
-            // so permanently, with an accent bar down its leading edge, which
-            // on a dark ground is indistinguishable from an insertion point
-            // parked mid-sentence: a caret that never blinks and never moves,
-            // once per path, in prose that is full of them.
             linkRange = pathHit.range
         }
         if linkRange != hoveredLinkRange {
@@ -254,8 +216,6 @@ extension MarkdownTextView {
 
         let nextToolTip: String?
         if payload?.kind == .image {
-            // The alt text is the one thing about an image the reader cannot
-            // see, and it doubles as the cue that the image opens.
             let alt = payload?.detail.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             nextToolTip = alt.isEmpty ? nil : alt
         } else if payload?.kind == .frontMatter, canEditFrontMatter {
@@ -287,18 +247,12 @@ extension MarkdownTextView {
         window?.invalidateCursorRects(for: self)
     }
 
-    /// One definition of "the pointer is over something that responds", shared
-    /// by the cursor and by hover feedback so they can never disagree.
     private func hasInteractiveTarget(at point: NSPoint) -> Bool {
-        // The checkbox probe samples its own x inside the measure, so it keeps
-        // its own hit test; every remaining question shares one.
         if semanticCheckbox(at: point) != nil { return true }
         let offset = sourceOffset(at: point)
         if let code = codeFragment(at: point, sourceOffset: offset),
            code.role == .collapsedChip || copyControlContains(point, in: code) { return true }
         if mode == .live {
-            // Rendered targets are actionable on a normal click. Option-click
-            // still falls through to the editor for caret placement.
             return attribute(.drCheckbox, at: point, sourceOffset: offset) != nil
                 || attribute(.drLink, at: point, sourceOffset: offset) != nil
                 || attribute(.drReference, at: point, sourceOffset: offset) != nil
@@ -324,9 +278,6 @@ extension MarkdownTextView {
         }
     }
 
-    /// Confirms a toggle with a short pop, unless the user asked for less
-    /// motion — the box already changes to a filled accent tick, which is
-    /// answer enough on its own.
     private func confirmCheckboxToggle(in blockRange: NSRange, checked: Bool) {
         guard !styleSheet.reduceMotion else {
             setNeedsDisplay(pulseInvalidationRect(for: [blockRange]))
@@ -336,17 +287,10 @@ extension MarkdownTextView {
         driveCheckboxPulseRedraw()
     }
 
-    /// Keeps redrawing while any checkbox pulse is live, then parks the
-    /// driver.  The pop is drawn by the fragment, not stored as text
-    /// attributes, so the only thing this has to do is ask for frames; halving
-    /// the pulse-started members of the clock is done by the shared document
-    /// driver's `advance` hook, which also carries the scroll inertia coast.
     private func driveCheckboxPulseRedraw() {
         armMotionDriver()
     }
 
-    /// The area a pulsing ornament can reach: the blocks holding the boxes,
-    /// widened into the hanging indent the ornament is drawn in.
     func pulseInvalidationRect(for ranges: [NSRange]) -> NSRect {
         var union = NSRect.zero
         for range in ranges {
@@ -365,12 +309,7 @@ extension MarkdownTextView {
         setPointerCursor(interactive: hasInteractiveTarget(at: point))
     }
 
-    // MARK: - Click (§7.1)
 
-    /// Whether a single click is eligible to follow a rendered target. The
-    /// actual activation waits until AppKit finishes tracking the gesture so a
-    /// drag can still select link text and double/triple-clicks can still make
-    /// words or paragraphs.
     private func clickActivates(
         _: NSRange,
         modifiers: NSEvent.ModifierFlags,
@@ -424,10 +363,6 @@ extension MarkdownTextView {
             return
         }
 
-        // The ornament lives in the hanging indent, outside the hidden source
-        // marker's glyph rect. Hit-test the same 28pt control that is drawn,
-        // so Document mode does not require a trip to Source. In Source mode
-        // the literal `[ ]` remains ordinary editable text.
         if let hit = semanticCheckbox(at: point) {
             guard event.clickCount == 1 else { return }
             markdownDelegate?.markdownTextView(self, didToggleCheckboxAtMarkOffset: hit.markOffset)
@@ -474,10 +409,6 @@ extension MarkdownTextView {
             activateAfterTracking = { [weak self] in
                 guard let self else { return }
                 self.markdownDelegate?.markdownTextView(self, didNavigateTo: footnote.range.location)
-                // `.visible`, not `.center`: centring drags the page even when
-                // the definition is already on screen, which is the "click
-                // teleports the camera" jolt. Reveal only when the target is
-                // actually off screen.
                 self.scroll(toOffset: footnote.range.location, position: .visible, animated: true)
             }
         }
@@ -489,8 +420,6 @@ extension MarkdownTextView {
            ) {
             activateAfterTracking = { [weak self] in
                 guard let self else { return }
-                // §7.1: click an image → lightbox. The render package owns no
-                // windows, so it reports and the app presents.
                 self.markdownDelegate?.markdownTextView(
                     self,
                     didActivateImage: payload.detail,
@@ -499,9 +428,6 @@ extension MarkdownTextView {
             }
         }
 
-        // A plain click in a fence's padding aims at the code, not at the
-        // invisible fence. Shift-, option- and multi-clicks go to AppKit for
-        // selection tracking.
         if event.clickCount == 1, modifiers.isEmpty,
            let redirect = redirectedCodeFenceCaret(at: point) {
             window?.makeFirstResponder(self)
@@ -521,12 +447,6 @@ extension MarkdownTextView {
     private func trackTextMouseSelection(
         with event: NSEvent, mathSelection: NSRange?, activateAfterTracking: (() -> Void)? = nil
     ) {
-        // `super` owns the whole click/drag gesture.  Make the target first
-        // responder explicitly; relying on the window's default mouse routing
-        // leaves a split-pane click visually correct but sends the next key to
-        // the other pane on some AppKit layouts.  Delay marker reveal until
-        // it resolves to a caret or a selection, so selection never causes a
-        // transient source flash or moves the glyphs under the pointer.
         window?.makeFirstResponder(self)
         isTrackingMouseSelection = true
         suppressesCaretReveal = true
@@ -534,10 +454,6 @@ extension MarkdownTextView {
         isTrackingMouseSelection = false
         suppressesCaretReveal = false
 
-        // The formula is drawn in the center of the fragment. TextKit's
-        // invisible source glyphs sit at the left and a centered click can
-        // resolve outside the block. Align a caret or multi-click selection
-        // to the formula source after AppKit finishes tracking the gesture.
         if let mathSelection, event.clickCount > 1 || sourceSelectedRange.length == 0 {
             setSourceSelectedRanges([mathSelection])
         }
@@ -559,9 +475,6 @@ extension MarkdownTextView {
     }
 
     private func linkSelectionEvent(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> NSEvent {
-        // Live mode uses Option to select link text without following it.
-        // AppKit's Option-modified tracking can narrow a word to one character
-        // at mouse-up. Hand it the normal multi-click selection gesture.
         guard mode == .live, event.clickCount > 1,
               modifiers.intersection([.option, .shift, .control, .command]) == .option else { return event }
         return NSEvent.mouseEvent(
@@ -579,13 +492,6 @@ extension MarkdownTextView {
 
     private func semanticCheckbox(at point: NSPoint) -> CheckboxHit? {
         guard mode != .source else { return nil }
-        // Called from every mouse-moved event, and `rect(forOffset:)` forces
-        // TextKit layout — so walking every task in the document made the
-        // pointer visibly lag on exactly the documents this app is for
-        // (agent checklists).  Only a task occupying the pointer's own line
-        // can be under it, so resolve that line once and skip the rest.
-        // Sample inside the measure: the ornament itself lives in the hanging
-        // indent, where there are no glyphs to hit-test against.
         let columnLeft = textContainerOrigin.x
         let sampleX = min(max(point.x, columnLeft + 1), columnLeft + styleSheet.measureWidth - 1)
         let pointOffset = sourceOffset(at: NSPoint(x: sampleX, y: point.y))
@@ -623,20 +529,6 @@ extension MarkdownTextView {
         clearSourceFocus()
     }
 
-    /// Where a click on a fenced block's chrome rows should really put the caret.
-    ///
-    /// The fence lines are kept in the storage on purpose (§11.3) — they are
-    /// what the band's padding is made of, and keeping them means ⌘C still
-    /// yields a complete fenced block.  But in Document mode their glyphs are
-    /// suppressed, and AppKit happily resolves a click in that padding to a
-    /// character position part-way along an invisible ```` ```swift ````.  The
-    /// caret then blinks in empty space above the code with nothing under it,
-    /// and the next keystroke edits a fence the reader cannot see.
-    ///
-    /// Aim at the code instead: the top row lands on the first code line, the
-    /// bottom row on the end of the last one.  Source mode and a revealed
-    /// source-focus scope both show the fences, so there the click is honest
-    /// and stands.
     func redirectedCodeFenceCaret(at point: NSPoint) -> Int? {
         guard mode != .source, let storage = textStorage, storage.length > 0 else { return nil }
         let offset = sourceOffset(at: point)
@@ -649,7 +541,6 @@ extension MarkdownTextView {
         if body.location > block.location, offset < body.location {
             return body.location
         }
-        // An unclosed or indented block has no closing chrome.
         if body.upperBound < block.upperBound, offset >= body.upperBound {
             let text = storage.string as NSString
             let lastLine = text.lineRange(for: NSRange(location: body.upperBound - 1, length: 0))
@@ -658,12 +549,9 @@ extension MarkdownTextView {
         return nil
     }
 
-    /// Copy button and collapsed-chip expansion, both hit-tested against the
-    /// same geometry the fragment draws with.
     func handleCodeBlockChrome(at point: NSPoint, pasteboard: NSPasteboard = .general) -> Bool {
         guard let code = codeFragment(at: point, sourceOffset: sourceOffset(at: point)) else { return false }
         if code.role == .collapsedChip {
-            // §5.1: click the chip to expand.
             setCodeBlockCollapsed(false, at: code.payload.sourceRange.location)
             return true
         }
@@ -685,9 +573,6 @@ extension MarkdownTextView {
         if let code = layout.textLayoutFragment(for: local) as? CodeBlockFragment,
            code.bandInTextContainer.contains(local) { return code }
 
-        // At the right edge, the native frame or insertion hit can end at the
-        // last glyph. Probe both sides of that boundary, then use the band the
-        // fragment actually paints to decide whether this is a code hit.
         guard let hit = fragmentPayload(atSourceOffset: sourceOffset)?.payload,
               hit.kind == .codeBlock || hit.kind == .collapsedCodeBlock else { return nil }
         for candidate in [sourceOffset, sourceOffset - 1] where candidate >= 0 {
@@ -763,8 +648,6 @@ extension MarkdownTextView {
         guard range.length > 0 else { return "" }
         let text = storage.string as NSString
         var end = range.upperBound
-        // Drop the separator before the closing fence while keeping any
-        // intentional blank lines and the actual line endings within the body.
         if end < payload.sourceRange.upperBound {
             if text.character(at: end - 1) == 0x0A { end -= 1 }
             if end > range.location, text.character(at: end - 1) == 0x0D { end -= 1 }
@@ -772,7 +655,6 @@ extension MarkdownTextView {
         return text.substring(with: NSRange(location: range.location, length: end - range.location))
     }
 
-    // MARK: - Context menus (§7.1)
 
     public override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
@@ -831,12 +713,10 @@ extension MarkdownTextView {
         )
     }
 
-    /// Called by the gutter rail when a marker or anchor glyph is clicked.
     func activateHeadingAnchor(_ index: Int, modifiers: NSEvent.ModifierFlags) {
         markdownDelegate?.markdownTextView(self, didActivateHeadingAnchor: index, modifiers: modifiers)
     }
 
-    // MARK: - Editing, in source coordinates
 
     /// Every mutation in the view funnels through here.  The range is a
     /// *source* range; nothing else is ever handed to the storage, which is
@@ -850,21 +730,12 @@ extension MarkdownTextView {
         guard isEditable, let storage = textStorage else { return false }
         let clamped = NSRange(location: max(0, min(range.location, storage.length)),
                               length: max(0, min(range.length, storage.length - min(range.location, storage.length))))
-        // Capture before `didChangeText()` can run AppKit's implicit
-        // make-caret-visible path. Capturing after the mutation records the
-        // teleported camera as if it were intentional.
         let viewportAnchor = captureViewportAnchor()
-        // AppKit's `shouldChangeText` coalesces into the undo manager. Synthetic
-        // key events (and a few edge focus paths) can arrive with no open group;
-        // open one so typing never traps on `NSUndoManager` state.
         let undo = undoManager
         let openedUndoGroup = undo.map { $0.groupingLevel == 0 } ?? false
         if openedUndoGroup { undo?.beginUndoGrouping() }
         defer { if openedUndoGroup { undo?.endUndoGrouping() } }
         guard shouldChangeText(in: clamped, replacementString: replacement) else { return false }
-        // Structural zoom is a reading projection. Editing through an elided
-        // projection makes nearby paragraphs appear and disappear around the
-        // caret, so the first mutation returns to the complete document.
         if zoomLevel != .everything { zoomLevel = .everything }
 
         let oldParagraphs = paragraphIndex
@@ -900,14 +771,9 @@ extension MarkdownTextView {
         return true
     }
 
-    /// Keep reference-valued fragment metadata aligned with the storage while
-    /// the parser works on its immutable snapshot. Attribute runs move with an
-    /// `NSTextStorage` edit; their payload objects must be moved explicitly.
     private func projectFragmentPayloads(across range: NSRange, insertedLength: Int) {
         guard let storage = textStorage, storage.length > 0 else { return }
         var seen = Set<ObjectIdentifier>()
-        // A list carrier can precede an edit inside its label. Include the
-        // paragraph prefix before projecting the suffix's reference payloads.
         let start = paragraphIndex.paragraphRange(containing: min(range.location, storage.length)).location
         storage.enumerateAttribute(
             .drFragment,
@@ -1008,9 +874,6 @@ extension MarkdownTextView {
             composingParagraph = paragraphRange(containing: caret)
             refreshDisplayMapForComposition()
         }
-        // NSTextView registers marked-text replacement with its undo manager.
-        // Downright disables event grouping so source commands own exact undo
-        // boundaries; IME must therefore supply the group AppKit expects.
         let openedUndoGroup = undoManager?.groupingLevel == 0
         if openedUndoGroup { undoManager?.beginUndoGrouping() }
         defer { if openedUndoGroup { undoManager?.endUndoGrouping() } }
@@ -1120,8 +983,6 @@ extension MarkdownTextView {
         let document = parsedDocument
         let blocks = document.root.children
         guard let firstEdit = firstUnparsedSourceEdit else {
-            // Skip the list walk for ordinary prose. The last block on this
-            // line still counts if cmark stopped before trailing spaces.
             guard let block = lastBlockStarting(in: blocks, atOrBefore: offset),
                   document.line(at: offset) <= document.line(at: max(block.range.location, block.range.upperBound - 1))
             else { return nil }
@@ -1133,10 +994,6 @@ extension MarkdownTextView {
             }
         }
 
-        // A rapid Return may see a new marker or a now-empty item. Recover
-        // context from an unchanged block boundary, including an opening
-        // fence or quote prefix when the line lives inside one. A later item
-        // in a top-level list can start its own local parse at its marker.
         let prefixEnd = max(0, min(firstEdit, offset) - 1)
         let block = lastBlockStarting(in: blocks, atOrBefore: prefixEnd)
         let anchor: MDBlock?
@@ -1159,8 +1016,6 @@ extension MarkdownTextView {
         let local = MarkdownParser.parse(text, options: options)
         guard var continuation = ListEditing.continuation(local, at: offset - start) else { return nil }
         if continuation.replaceRange.length > 0, end < storage.length {
-            // A clipped tail made only of whitespace cannot prove the item
-            // is empty. Preserve its marker until its parse catches up.
             let tail = (text as NSString).substring(from: lineEnd - start)
             guard !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         }
@@ -1188,15 +1043,10 @@ extension MarkdownTextView {
         applyPaste(mode: .smart)
     }
 
-    /// Explicitly prefer Markdown semantics even when the selection is in a
-    /// literal block. This is the command counterpart to Downright's private
-    /// lossless clipboard flavour.
     @objc public func pasteAsMarkdown(_ sender: Any?) {
         applyPaste(mode: .markdown)
     }
 
-    /// Insert only the source's visible words, dropping formatting and table
-    /// conversion. This mirrors AppKit's Paste and Match Style action.
     @objc public func pasteAndMatchStyle(_ sender: Any?) {
         applyPaste(mode: .matchStyle)
     }
@@ -1206,9 +1056,6 @@ extension MarkdownTextView {
         let pasteboard = NSPasteboard.general
         guard let payload = markdownPastePayload(from: pasteboard, mode: pasteMode) else { return }
         if case .image = payload {
-            // An unnamed bitmap has no honest Markdown destination until the
-            // document owner chooses an asset path. Never replace a selection
-            // with guessed placeholder text.
             NSSound.beep()
             return
         }
@@ -1275,9 +1122,6 @@ extension MarkdownTextView {
         performSourceEdit(range: range, replacement: "")
     }
 
-    /// AppKit's word commands are expressed in the text system's hybrid
-    /// offsets. Resolve the word in source space so hidden Markdown markers
-    /// never make Option-Delete edit the wrong byte range.
     private func wordDeletionRange(before caret: Int, in storage: NSTextStorage) -> NSRange? {
         let string = storage.string as NSString
         let clampedCaret = min(max(caret, 0), string.length)
@@ -1316,8 +1160,6 @@ extension MarkdownTextView {
         return deletionRange(after: clampedCaret, in: storage)
     }
 
-    /// Resolve clipboard flavour according to the invoked command. Ordinary
-    /// paste remains literal; rich conversion is an explicit choice.
     private func markdownPastePayload(
         from pasteboard: NSPasteboard,
         mode: MarkdownPasteMode
@@ -1325,11 +1167,7 @@ extension MarkdownTextView {
         MarkdownSmartPaste.payload(from: pasteboard, mode: mode)
     }
 
-    /// A hidden marker is deleted whole.  Deleting half of `**` would leave
-    /// the document in a state the user did not ask for and cannot see.
     private func deletionRange(before caret: Int, in storage: NSTextStorage) -> NSRange {
-        // Layout maps keep hidden markers as same-length joiners (`displayLength`
-        // > 0); semantic hiding is still `isHidden`.
         if let hidden = currentDisplayMap.substitutionEnding(at: caret), hidden.isHidden {
             return hidden.sourceRange
         }
@@ -1343,7 +1181,6 @@ extension MarkdownTextView {
         return (storage.string as NSString).rangeOfComposedCharacterSequence(at: caret)
     }
 
-    // MARK: - Copy and export (§9.5)
 
     /// Standard Copy follows the visible surface.  Raw Markdown travels as a
     /// private alternate flavour, so a round-trip within Downright keeps the
@@ -1384,8 +1221,6 @@ extension MarkdownTextView {
         return true
     }
 
-    /// Only a complete selected construct owns its hidden edge markers. An
-    /// adjacent delimiter might open the next word or close the preceding one.
     private func losslessMarkdownRange(forVisibleSourceRange range: NSRange) -> NSRange {
         let map = currentDisplayMap
         guard map.substitutionEnding(at: range.location)?.isHidden == true
@@ -1474,13 +1309,6 @@ extension MarkdownTextView {
         return out
     }
 
-    /// Characters the display map inserts purely to hold TextKit's coordinate
-    /// space level with the source: word joiners standing in for hidden
-    /// markers, and the zero-width space that joins a hard-wrapped line.  They
-    /// are invisible on screen and meaningless outside Downright, so anything
-    /// leaving the app has to shed them — a paste into a terminal, a diff, a
-    /// commit message or a search box would otherwise look right and compare
-    /// wrong (§9.5).
     private static let layoutFillers: Set<unichar> = [0x2060, 0x200B, 0xFEFF]
 
     /// The selection as another application should receive it.
@@ -1507,7 +1335,6 @@ extension MarkdownTextView {
         if let start = runStart {
             fillerRuns.append(NSRange(location: start, length: text.length - start))
         }
-        // Back to front, so each deletion leaves the earlier ranges valid.
         for run in fillerRuns.reversed() { out.deleteCharacters(in: run) }
         return out
     }
@@ -1548,8 +1375,6 @@ extension MarkdownTextView {
         return mapped
     }
 
-    /// Drop DisplayMap geometry fillers from speech text while remembering how
-    /// each spoken UTF-16 unit maps back into the rich-text (TextKit) string.
     private func speechProjection(sourceRange: NSRange) -> (text: String, speechToTextKit: [Int]) {
         let attributed = attributedStringForRichTextCopy(range: sourceRange)
         let ns = attributed.string as NSString
@@ -1586,32 +1411,9 @@ extension MarkdownTextView {
     }
 }
 
-// MARK: - Dropping files and images onto the document (§7.1)
 
-/// Inserting an image is the single most common thing anyone does in a
-/// Markdown editor, and until now the only surface in Downright that accepted
-/// a drop was the Start window.  Everything below is the render half of
-/// closing that: recognising the drag, resolving where under the pointer it
-/// would land *in source coordinates*, drawing that place, and handing the
-/// pasteboard to the app.  Not one line of it writes a file or invents a path
-/// — see `MarkdownTextViewDelegate` for why that split is load-bearing.
 extension MarkdownTextView {
 
-    /// Everything the document surface is willing to be a drop target for, on
-    /// top of whatever `NSTextView` already claims for text drags.
-    ///
-    /// `.fileURL` covers Finder, Preview, and any app that drags a real file.
-    /// The four image types cover the other half of the story — an image
-    /// dragged straight out of a browser or a preview window arrives as bytes
-    /// with no file behind them at all.  They are `CapturedImage`'s
-    /// passthrough set plus TIFF, which is what AppKit itself hands over when
-    /// the source app offers nothing more specific.
-    ///
-    /// Deliberately *not* here: file promises and `public.url`.  Both mean
-    /// "there will be a file, later, if you ask the network or the source app
-    /// for it", and a drop that silently starts a download is not something
-    /// this app should do without the remote-asset trust prompt the reader
-    /// would normally see first.
     static let documentDropTypes: [NSPasteboard.PasteboardType] = [
         .fileURL, .png, .tiff,
         NSPasteboard.PasteboardType("public.jpeg"),
@@ -1626,20 +1428,9 @@ extension MarkdownTextView {
     /// the method AppKit calls is the only registration that survives.
     public override func updateDragTypeRegistration() {
         super.updateDragTypeRegistration()
-        // Additive, and idempotent: whatever `super` decided to register for
-        // text drags is kept, our types are added exactly once, and — this is
-        // the part that has to be explicit — they are *removed* again when the
-        // surface stops being editable.  A drop is a source mutation, and a
-        // read-only surface accepts none; leaving the types behind from a
-        // previous mode would make Read mode editable through the one door
-        // nobody thought to lock.
         let ours = MarkdownTextView.documentDropTypes
         var types = registeredDraggedTypes.filter { !ours.contains($0) }
         if isEditable { types += ours }
-        // `registerForDraggedTypes([])` is not the same as unregistering —
-        // AppKit treats the empty array as "nothing to add" and leaves the
-        // previous list in place, which is how a surface that had just become
-        // read-only kept advertising itself as a drop target.
         if types.isEmpty {
             unregisterDraggedTypes()
         } else {
@@ -1647,17 +1438,6 @@ extension MarkdownTextView {
         }
     }
 
-    /// The drop point, converted once, the only way it may be converted.
-    ///
-    /// `sourceOffset(at:)` routes through `DisplayMap`, and reusing the raw
-    /// TextKit index instead is the bug this feature is most likely to ship
-    /// with — precisely because it would look right.  The layout map pads
-    /// every hidden marker run out with zero-width joiners so hit testing
-    /// stays aligned, so on most documents the two numbers are equal.  They
-    /// come apart wherever a substitution genuinely changes length inside the
-    /// paragraph being dropped into: a footnote reference is four source
-    /// characters drawn as one superscript, and after three of them the image
-    /// lands nine characters early, in the middle of a word.
     private func drop(for sender: NSDraggingInfo) -> DocumentDrop {
         DocumentDrop(
             pasteboard: sender.draggingPasteboard,
@@ -1678,9 +1458,6 @@ extension MarkdownTextView {
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        // A drag's pasteboard cannot change while it is in flight, so the
-        // claim made on entry stands for the whole drag.  Only the position
-        // is re-resolved, which is what the reader is actually moving.
         guard claimsActiveDrag else { return super.draggingUpdated(sender) }
         setDropInsertionOffset(drop(for: sender).sourceOffset)
         return .copy
@@ -1701,10 +1478,6 @@ extension MarkdownTextView {
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard claimsActiveDrag else { return super.performDragOperation(sender) }
-        // Resolve the position one last time from the release point rather
-        // than trusting the last `draggingUpdated`: AppKit coalesces drag
-        // updates, and on a fast flick the release can land a line or two
-        // past the last position the caret was drawn at.
         let released = drop(for: sender)
         setDropInsertionOffset(nil)
         claimsActiveDrag = false
@@ -1717,11 +1490,6 @@ extension MarkdownTextView {
         super.concludeDragOperation(sender)
     }
 
-    /// Moves the drop caret, repainting only the two lines it can have been on.
-    ///
-    /// A full `needsDisplay` here would redraw the whole visible page on every
-    /// `draggingUpdated`, and AppKit sends those continuously while the
-    /// pointer is inside the view even when it has not moved (§12).
     private func setDropInsertionOffset(_ offset: Int?) {
         guard offset != dropInsertionOffset else { return }
         let previous = dropInsertionOffset
@@ -1735,24 +1503,15 @@ extension MarkdownTextView {
         }
     }
 
-    /// Where the drop caret is drawn for a source offset, in view coordinates.
     private func dropCaretRect(at sourceOffset: Int) -> NSRect? {
         let width: CGFloat = 2
         if let rect = rect(forOffset: sourceOffset) {
             return NSRect(x: rect.minX - width / 2, y: rect.minY, width: width, height: rect.height)
         }
-        // The very end of the document has no character to measure, so fall
-        // back to the trailing edge of the last one.  Without this the caret
-        // simply vanishes when the reader aims past the final line, which
-        // reads as "this drop will not work" for the one target that always
-        // does.
         guard sourceOffset > 0, let rect = rect(forOffset: sourceOffset - 1) else { return nil }
         return NSRect(x: rect.maxX - width / 2, y: rect.minY, width: width, height: rect.height)
     }
 
-    /// The insertion indicator, drawn in the accent colour so it reads as the
-    /// same "this is where it goes" mark the caret is, without being mistaken
-    /// for the caret itself — it is twice as wide and it does not blink.
     func drawDropInsertionCaret(in dirtyRect: NSRect) {
         guard let offset = dropInsertionOffset, let rect = dropCaretRect(at: offset),
               rect.intersects(dirtyRect) else { return }
@@ -1761,13 +1520,7 @@ extension MarkdownTextView {
     }
 }
 
-// MARK: - Quick Look (§7.1)
 
-/// Two ways into one preview: a force click on a path or a local link, and the
-/// Quick Look command.  Both resolve a `ContextTarget` — the same "what is
-/// under here" table the context menu is built from, so a force click and a
-/// right-click can never disagree about what the reader is pointing at — and
-/// hand it to the app, which owns the panel.
 extension MarkdownTextView {
 
     /// AppKit turns a force click into `quickLook(with:)` —
@@ -1792,24 +1545,6 @@ extension MarkdownTextView {
         super.quickLook(with: event)
     }
 
-    /// A previewable thing under a point, or nil for anything else.
-    ///
-    /// Narrower than `contextTarget(at:offset:)` on purpose: a heading, a
-    /// table, a code block and a bare word all have context menus but none of
-    /// them is a file, and returning one of those would swallow the force
-    /// click that should have opened the dictionary.
-    ///
-    /// The context menu's own answer is preferred, so a force click and a
-    /// right-click name the same thing whenever they can.  It is only the
-    /// *first* answer, though, because it is gated on `renderedTextContains`,
-    /// which refuses a hit whose glyph rectangle it cannot confirm.  That gate
-    /// exists to stop hover underlining the whitespace after a link, and it is
-    /// the right trade for a pointer drifting across a page — but a force
-    /// click is not a drift.  The reader pressed, deliberately, on one word.
-    /// Falling back to the attribute run at the resolved source offset means
-    /// the gesture answers wherever the source says there is a link or a path,
-    /// and it cannot over-fire: prose carries neither attribute, so Look Up
-    /// still gets every ordinary word.
     func quickLookTarget(at point: NSPoint) -> ContextTarget? {
         let offset = sourceOffset(at: point)
         return previewable(contextTarget(at: point, offset: offset))
@@ -1828,14 +1563,9 @@ extension MarkdownTextView {
     public func quickLookTargetAtSelection() -> ContextTarget? {
         let selection = sourceSelectedRange
         guard selection.length > 0 || primarySourceCaret != nil else { return nil }
-        // Scanned from the start of the selection so a selection that begins
-        // on a link and runs into the prose after it still previews the link.
         return previewableTarget(atSourceOffset: selection.location)
     }
 
-    /// The previewable attribute run at a source offset, geometry not
-    /// consulted.  Shared by the force click's fallback and by the command, so
-    /// "the caret is on a link" means one thing in both.
     private func previewableTarget(atSourceOffset offset: Int) -> ContextTarget? {
         if let hit = attribute(.drPathToken, atSourceOffset: offset), let token = hit.value as? PathToken {
             return ContextTarget(kind: .pathToken(token), sourceRange: hit.range, hitOffset: offset)
@@ -1851,23 +1581,6 @@ extension MarkdownTextView {
         return nil
     }
 
-    /// Space, but only where it can never be a character.
-    ///
-    /// Space is the keyboard's most dangerous binding to spend, so it is not
-    /// spent in the command table at all — a table entry is remappable, is
-    /// evaluated against a scope the app computes, and would be one refactor
-    /// away from firing while somebody is typing.  The guard that matters is
-    /// `isEditable`, which is the *same fact* that decides whether this view
-    /// has an insertion point, read straight off the view microseconds before
-    /// the decision.  On an editable surface this method returns false before
-    /// it looks at anything else, and the space becomes a space.
-    ///
-    /// ⌘Y — the chord Finder, Mail and Photos all use — is the trigger the
-    /// reader actually gets in Downright today, because Read mode is no longer
-    /// one of `RenderMode.userFacingModes`.  This path stays because the
-    /// package still ships a read-only surface (§10's Quick Look extension),
-    /// and because "Space previews" should be true the moment a read-only
-    /// document view exists again rather than discovered missing then.
     func handleQuickLookSpace(_ event: NSEvent) -> Bool {
         guard !isEditable, event.keyCode == 49,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,

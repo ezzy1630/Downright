@@ -1,18 +1,10 @@
 import Foundation
 
-/// The result of a bounded Quick Look load.  A file that was small when the
-/// preview request began can grow before its handle is opened; in that case it
-/// is treated exactly like the large-file path instead of being read whole.
 enum QuickLookLoadedContent: Equatable, Sendable {
     case full(String)
     case prefix(String)
 }
 
-/// Reads preview input without ever materialising more than the policy allows.
-///
-/// The initial stat is only a hint.  The handle read is independently capped,
-/// so replacing a small file with a large one between stat and open cannot
-/// turn the full path into an unbounded allocation.
 enum QuickLookLoader {
     static func load(
         contentsOf url: URL,
@@ -32,8 +24,6 @@ enum QuickLookLoader {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
 
-        // One sentinel byte tells us whether the file exceeded the cap while
-        // keeping the allocation strictly bounded (limit + 1 bytes).
         let boundedData: Data
         do { boundedData = try handle.read(upToCount: limit + 1) ?? Data() }
         catch { return nil }
@@ -80,8 +70,6 @@ enum QuickLookLoader {
             encoding = guessed.encoding
             codeUnitWidth = guessed.width
         } else {
-            // An otherwise UTF-8 prefix can end partway through a scalar.
-            // Recover it before treating the whole file as Latin-1.
             return (decodeUTF8(data, nextByte: nextByte)
                 ?? String(data: data, encoding: .isoLatin1)).map(normalizeLineEndings)
         }
@@ -92,15 +80,11 @@ enum QuickLookLoader {
         }
 
         if encoding == .utf8 {
-            // The BOM settles the encoding, so a scalar torn at the end of the
-            // file (not only at the cap) is trimmed rather than failing.
             return decodeUTF8(body, nextByte: nextByte, encodingIsKnown: true).map(normalizeLineEndings)
         }
         if let decoded = String(data: body, encoding: encoding) {
             return normalizeLineEndings(decoded)
         }
-        // A UTF-16 cap can land on a whole code unit but leave its partner
-        // surrogate unread. Remove the high surrogate only at a known cut.
         guard nextByte != nil, codeUnitWidth == 2,
               let highByte = encoding == .utf16LittleEndian ? body.last : body.suffix(2).first,
               (0xD8...0xDB).contains(highByte) else { return nil }
@@ -109,8 +93,6 @@ enum QuickLookLoader {
 
     private static func decodeUTF8(_ data: Data, nextByte: UInt8?, encodingIsKnown: Bool = false) -> String? {
         if let text = String(data: data, encoding: .utf8) { return text }
-        // Without a BOM, trim only at a known cut: the sentinel continues the
-        // torn scalar.  Otherwise the bytes may simply be Latin-1.
         guard encodingIsKnown || nextByte.map({ (0x80...0xBF).contains($0) }) == true else { return nil }
         for count in 1...min(3, data.count) {
             let suffix = data.suffix(count)

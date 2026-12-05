@@ -32,22 +32,12 @@ public final class AgentWatcher {
         weak var watcher: AgentWatcher?
     }
     private var streamContext: StreamContext?
-    /// Resolved once at `start()`.  Recomputing it per event would stat the
-    /// file system on every write in a busy directory to answer a question whose
-    /// answer cannot change while the stream is running.
     private var watchPlan = WatchPlan(directories: [], recursivePrefixes: [], allowedFiles: [])
-    /// Paths accumulated since the last flush, in first-seen order.
     private var pending: [String] = []
     private var pendingSeen = Set<String>()
     private var flush: DispatchWorkItem?
-    /// Content signature of every path already reported, so a metadata-only
-    /// event cannot report the same unchanged bytes twice.  Bounded below.
     private var reported: [String: Signature] = [:]
 
-    /// Enough of a file to tell "the agent rewrote this" from "something touched
-    /// its metadata".  Deliberately *not* a hash: this runs on every event in a
-    /// directory that may be churning, and reading file contents to decide
-    /// whether to read file contents is the wrong trade.
     struct Signature: Equatable {
         var modified: Date
         var size: Int
@@ -62,9 +52,6 @@ public final class AgentWatcher {
         }
     }
 
-    /// Ceiling on the signature table for a watch left running over a large
-    /// tree.  Clearing it is safe: a forgotten path is reported once more, which
-    /// is a duplicate open at worst, never a missed change.
     private static let signatureLimit = 4096
 
     /// - Parameters:
@@ -86,15 +73,8 @@ public final class AgentWatcher {
 
     deinit { stop() }
 
-    /// The directories FSEvents is asked to watch, and the file filter derived
-    /// from the roots.  Split out from `start()` because it is the part worth
-    /// reasoning about: a root that is a file contributes its parent directory
-    /// to the watch set and its own path to the allow-list, while a root that is
-    /// a directory contributes itself and allows everything beneath it.
     struct WatchPlan {
         var directories: [String]
-        /// Only explicit directory roots permit recursive events. Watching a
-        /// file's parent supplies replacement events for that one file.
         var recursivePrefixes: [String]
         var allowedFiles: Set<String>
     }
@@ -111,9 +91,6 @@ public final class AgentWatcher {
                 directories.append(path)
                 recursivePrefixes.append(path == "/" ? "/" : path + "/")
             } else {
-                // A file that does not exist yet is still a legitimate target —
-                // agents create files as well as rewrite them — so this does not
-                // require existence, only that the parent directory is real.
                 let parent = physicalDirectoryPath(root.deletingLastPathComponent().path)
                 directories.append(parent)
                 allowedFiles.insert(URL(fileURLWithPath: parent, isDirectory: true)
@@ -122,22 +99,18 @@ public final class AgentWatcher {
         }
         var seen = Set<String>()
         directories = directories.filter { seen.insert($0).inserted }
-        // A directory root subsumes only the file roots under that directory.
         allowedFiles = allowedFiles.filter { file in
             !recursivePrefixes.contains { file.hasPrefix($0) }
         }
         return WatchPlan(directories: directories, recursivePrefixes: recursivePrefixes, allowedFiles: allowedFiles)
     }
 
-    /// FSEvents supplies physical paths, including /private/var when the
-    /// command was given /var. Resolve directories before matching events.
     private static func physicalDirectoryPath(_ path: String) -> String {
         guard let resolved = realpath(path, nil) else { return path }
         defer { free(resolved) }
         return String(cString: resolved)
     }
 
-    /// True when an event path should be reported, given a plan.
     static func accepts(_ path: String, plan: WatchPlan) -> Bool {
         guard MarkdownCLI.isMarkdownPath(path) else { return false }
         return plan.allowedFiles.contains(path) || plan.recursivePrefixes.contains { path.hasPrefix($0) }
@@ -171,11 +144,6 @@ public final class AgentWatcher {
             },
             copyDescription: nil
         )
-        // Without `kFSEventStreamCreateFlagUseCFTypes` the callback receives a
-        // plain `char **`.  That is deliberate: the CFTypes form hands back a
-        // `CFArrayRef`, and reading one as a C array does not fail loudly — it
-        // decodes garbage that quietly fails the Markdown filter, so the watcher
-        // runs forever and simply never reports anything.
         let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
             let box = Unmanaged<StreamContext>.fromOpaque(info).takeUnretainedValue()
@@ -190,9 +158,6 @@ public final class AgentWatcher {
             watcher.absorb(changed)
         }
 
-        // `FileEvents` is what makes the callback report individual paths rather
-        // than the directory; without it every event would arrive as the folder
-        // and the filter below could not tell Markdown from build output.
         let flags = UInt32(
             kFSEventStreamCreateFlagFileEvents
                 | kFSEventStreamCreateFlagNoDefer

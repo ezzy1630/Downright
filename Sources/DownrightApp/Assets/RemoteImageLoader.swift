@@ -1,18 +1,10 @@
-// Authored by Claude Code as directed by Brad Nicholas <70774+bradn@users.noreply.github.com>
 import ImageIO
 import MarkdownRender
 import AppKit
 
-/// Fetches HTTPS images only after View > Load Remote Images for this document.
-///
-/// Loading a web image tells its server your IP address and when you opened
-/// the document, so each document requires explicit permission. Requests
-/// carry no cookies or credentials, and responses go
-/// through a small cache of their own.
 @MainActor
 final class RemoteImageLoader: RemoteImageLoading {
 
-    /// Larger responses are refused rather than decoded.
     nonisolated static let maximumBytes = 20 * 1024 * 1024
 
     private let session: URLSession
@@ -121,8 +113,6 @@ final class RemoteImageLoader: RemoteImageLoading {
         case failed
     }
 
-    /// Runs on the session's queue: checks the response and decodes raster
-    /// formats, downsampled the way local images are.
     nonisolated static func decode(data: Data?, response: URLResponse?, error: Error?,
                                    maxPixelDimension: Int) -> Decoded {
         guard error == nil, let data, !data.isEmpty, data.count <= maximumBytes else { return .failed }
@@ -142,10 +132,7 @@ final class RemoteImageLoader: RemoteImageLoading {
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return .failed
         }
-        // Retain a bounded raster, fitted by the renderer to its column.
         let image = NSImage(cgImage: cgImage, size: CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
-        // Multi-frame images keep this still frame plus their animation,
-        // which the native playback view decodes on demand.
         image.animatedSource = AnimatedImageSource(data: data)
         return .image(image)
     }

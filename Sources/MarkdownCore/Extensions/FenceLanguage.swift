@@ -1,12 +1,5 @@
 import Foundation
 
-// MARK: - Fenced language flags (§4.1)
-//
-// The info string decides which fragment renderer a fence gets.  `mermaid`
-// becomes a diagram and `math`/`latex` become a display formula; everything
-// else stays a code block.  `diff` stays a code block deliberately — §11.3
-// wants real diff colouring, which is a code-block treatment, not a separate
-// node kind — so its language is preserved rather than consumed.
 
 enum FenceLanguage {
     static let mermaidAliases: Set<String> = ["mermaid"]
@@ -29,9 +22,6 @@ enum FenceLanguage {
         return .code
     }
 
-    /// Guesses a language for §9.1's `codeFenceLanguages` rule.  Deliberately a
-    /// short list of high-precision signals: a wrong hint is worse than none,
-    /// because it silently mis-highlights the block forever after.
     static func guess(from code: String) -> String? {
         let lines = code.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         guard !lines.isEmpty else { return nil }
@@ -45,7 +35,6 @@ enum FenceLanguage {
             if lower.contains("bash") || lower.contains("/sh") || lower.contains("zsh") { return "bash" }
         }
 
-        // Every line a shell prompt is unambiguous; a lone `$` is not.
         let commandLines = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         if !commandLines.isEmpty, commandLines.allSatisfy({ $0.hasPrefix("$ ") || $0.hasPrefix("% ") }) {
             return "bash"
@@ -67,8 +56,6 @@ enum FenceLanguage {
            contains(body, any: ["<html", "<div", "<span", "<p>", "<!DOCTYPE", "</"]) {
             return "html"
         }
-        // Leading whitespace is legal in JSON documents, so trim before
-        // sniffing an opening brace or bracket.
         let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedBody.hasPrefix("{") || trimmedBody.hasPrefix("["),
            contains(body, any: ["\": ", "\":"]) {

@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import DownrightApp
 
-/// The production probe's conditional-GET contract: validators round-trip as
-/// the matching conditional header, the server's own validators are preferred
-/// over ours, and an unchanged feed answers with no body to hash.
 @Suite(.serialized)
 @MainActor
 struct ReleaseFeedURLProbeTests {
@@ -58,7 +55,6 @@ struct ReleaseFeedURLProbeTests {
         }
         #expect(validator == "lastModified:\(date)")
 
-        // The next probe carries the date and a 304 answers without a body.
         StubURLProtocol.handler = { request in
             #expect(request.value(forHTTPHeaderField: "If-Modified-Since") == date)
             return (Self.response(status: 304, url: request.url!), Data())
