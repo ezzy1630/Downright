@@ -23,6 +23,7 @@ class SourceGateTests(unittest.TestCase):
             shutil.copy2(REPOSITORY / "Scripts" / script, self.root / "Scripts" / script)
         (self.root / "Sources/DownrightApp/Updater/Updater.swift").write_text("import Sparkle\n")
         self.executable("Scripts/sync-versions.sh", '#!/bin/bash\nexit "${VERSION_STATUS:-0}"\n')
+        self.executable("Scripts/check-fast.sh", '#!/bin/bash\nexit "${FAST_STATUS:-0}"\n')
         self.executable("bin/python3", "#!/bin/bash\ncat >/dev/null\nexit 0\n")
         self.executable("bin/xcode-select", "#!/bin/bash\necho /Applications/Xcode.app/Contents/Developer\n")
         self.executable("bin/swift", f"#!{sys.executable}\n" + '''
@@ -183,6 +184,12 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][:3], ["run", "-c", "release"])
+
+    def test_fast_failure_blocks_the_source_gate_before_any_build(self):
+        result, calls = self.run_gate("--source-only", FAST_STATUS="1")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Fast checks", result.stdout)
+        self.assertEqual(calls, [])
 
     def test_focused_runner_forwards_filter_and_isolates_support(self):
         result = subprocess.run(

@@ -178,15 +178,13 @@ done
 echo "==> Embedding Sparkle.framework"
 FRAMEWORKS="$CONTENTS/Frameworks"
 mkdir -p "$FRAMEWORKS"
-if [ -d "$BIN_DIR/Sparkle.framework" ]; then
-    cp -R "$BIN_DIR/Sparkle.framework" "$FRAMEWORKS/"
+"$ROOT/Scripts/embed-sparkle.sh" "$APP" "$BIN_DIR/Sparkle.framework"
+if [ -d "$FRAMEWORKS/Sparkle.framework" ]; then
     # SwiftPM links the executable against the framework with an rpath that
     # points into the scratch build directory.  Inside a relocated bundle that
     # rpath is wrong, so add the bundle-relative one; the stale entry is
     # harmless.
     install_name_tool -add_rpath @executable_path/../Frameworks "$MACOS/$APP_NAME" 2>/dev/null || true
-else
-    echo "    WARNING: Sparkle.framework not found in SwiftPM products; bundle has no updater."
 fi
 
 if [ "$PRODUCTION" = "1" ]; then
