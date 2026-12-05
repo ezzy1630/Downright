@@ -107,6 +107,71 @@ public enum DocumentIO {
         return String(data: body, encoding: .isoLatin1)
     }
 
+    /// Decodes a bounded prefix of a file's bytes: the head read that stopped
+    /// at a cap, so the final scalar or surrogate pair may be torn. `nextByte`
+    /// is the first byte past the cap, or nil when the data ends at EOF; it is
+    /// what tells a torn scalar (trim it) from Latin-1 text (keep it). Encoding
+    /// detection matches a full `decode`. Line endings are returned raw;
+    /// presentation surfaces normalize them with `dominantLineEnding`.
+    public static func decodePrefix(_ data: Data, nextByte: UInt8?) -> String? {
+        let bom = detectBOM(data)
+        let body = data.dropFirst(bom?.length ?? 0)
+
+        let encoding: TextEncodingKind
+        if let bom {
+            encoding = bom.encoding
+        } else if let guessed = sniffBOMlessUTF16or32(body) {
+            encoding = guessed
+        } else if String(data: body, encoding: .utf8) != nil {
+            return String(data: body, encoding: .utf8)
+        } else {
+            // An otherwise UTF-8 prefix can end partway through a scalar.
+            // Recover it before treating the whole file as Latin-1.
+            return decodeUTF8Prefix(body, nextByte: nextByte, encodingIsKnown: false)
+                ?? String(data: body, encoding: .isoLatin1)
+        }
+
+        var trimmedBody = Data(body)
+        let width = encoding.codeUnitWidth
+        if width > 1, trimmedBody.count % width != 0 {
+            trimmedBody = Data(trimmedBody.prefix(trimmedBody.count - trimmedBody.count % width))
+        }
+
+        if encoding == .utf8 {
+            // The BOM settles the encoding, so a scalar torn at the end of the
+            // prefix (not only at the cap) is trimmed rather than failing.
+            return decodeUTF8Prefix(trimmedBody, nextByte: nextByte, encodingIsKnown: true)
+        }
+        if let decoded = String(data: trimmedBody, encoding: encoding.stringEncoding) {
+            return decoded
+        }
+        // A UTF-16 cap can land on a whole code unit but leave its partner
+        // surrogate unread. Remove the high surrogate only at a known cut.
+        guard nextByte != nil, width == 2,
+              let highByte = encoding == .utf16LE ? trimmedBody.last : trimmedBody.suffix(2).first,
+              (0xD8...0xDB).contains(highByte) else { return nil }
+        return String(data: trimmedBody.dropLast(2), encoding: encoding.stringEncoding)
+    }
+
+    private static func decodeUTF8Prefix(
+        _ data: Data, nextByte: UInt8?, encodingIsKnown: Bool
+    ) -> String? {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        // Without a BOM, trim only at a known cut: the next byte continues the
+        // torn scalar. Otherwise the bytes may simply be Latin-1.
+        guard encodingIsKnown || nextByte.map({ (0x80...0xBF).contains($0) }) == true else { return nil }
+        for count in 1...min(3, data.count) {
+            let suffix = data.suffix(count)
+            guard let lead = suffix.first, (0xC2...0xF4).contains(lead),
+                  suffix.dropFirst().allSatisfy({ (0x80...0xBF).contains($0) }) else { continue }
+            let scalarWidth = lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4)
+            if count < scalarWidth {
+                return String(data: data.dropLast(count), encoding: .utf8)
+            }
+        }
+        return nil
+    }
+
     public static func write(_ text: String, to url: URL, fidelity: ByteFidelity) throws {
         try encodedData(text, fidelity: fidelity).write(to: url, options: .atomic)
     }
@@ -454,7 +519,7 @@ public enum DocumentIO {
     /// `.crlf` or `.cr` only when *every* line break in the file agrees.  A
     /// mixed file reports `.lf`, which makes `write` a no-op on line endings
     /// and keeps the round trip byte-identical.
-    static func dominantLineEnding(_ text: String) -> LineEnding {
+    public static func dominantLineEnding(_ text: String) -> LineEnding {
         var sawLF = false, sawCRLF = false, sawCR = false
         var previousWasCR = false
         for scalar in text.unicodeScalars {
