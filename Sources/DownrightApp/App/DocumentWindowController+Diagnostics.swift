@@ -1,26 +1,11 @@
 import AppKit
 import MarkdownCore
 import MarkdownRender
-import ObjectiveC
-
-private var healthPanelKey: UInt8 = 0
-private var targetPanelKey: UInt8 = 0
-
 /// Window hooks for the two source-first diagnostics surfaces.  The panels
 /// never mutate the document.  This extension owns validation, one-step undo,
 /// and source selection.
 @MainActor
 extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsViewDelegate {
-    private var healthPanel: DocumentHealthView? {
-        get { objc_getAssociatedObject(self, &healthPanelKey) as? DocumentHealthView }
-        set { objc_setAssociatedObject(self, &healthPanelKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
-    private var renderTargetsPanel: RenderTargetsView? {
-        get { objc_getAssociatedObject(self, &targetPanelKey) as? RenderTargetsView }
-        set { objc_setAssociatedObject(self, &targetPanelKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
     func toggleDocumentHealthPanel() {
         if let panel = healthPanel {
             dismissTrailing(panel)

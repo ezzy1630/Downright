@@ -1,32 +1,10 @@
 import AppKit
-import ObjectiveC
-
-private var commandPaletteAssociationKey: UInt8 = 0
-private var quickOpenProvidersAssociationKey: UInt8 = 0
-
 /// Floating command palette presentation.  The palette asks this controller to
 /// run one `Command`; it never edits the document or dispatches actions itself.
 @MainActor
 extension DocumentWindowController: CommandPaletteViewDelegate {
-    private var quickOpenProviders: [any QuickOpenProvider] {
-        get { objc_getAssociatedObject(self, &quickOpenProvidersAssociationKey) as? [any QuickOpenProvider] ?? [] }
-        set { objc_setAssociatedObject(self, &quickOpenProvidersAssociationKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
     func setQuickOpenProviders(_ providers: [any QuickOpenProvider]) {
         quickOpenProviders = providers
-    }
-
-    private var commandPaletteWindow: NSPanel? {
-        get { objc_getAssociatedObject(self, &commandPaletteAssociationKey) as? NSPanel }
-        set {
-            objc_setAssociatedObject(
-                self,
-                &commandPaletteAssociationKey,
-                newValue,
-                .OBJC_ASSOCIATION_RETAIN_NONATOMIC
-            )
-        }
     }
 
     /// Show or focus the palette.  Add this method to the command switch and
@@ -86,12 +64,7 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
             if self.commandPaletteWindow === panel { self.commandPaletteWindow = nil }
         }
         panel.delegate = closeHandler
-        objc_setAssociatedObject(
-            panel,
-            &commandPaletteAssociationKey,
-            closeHandler,
-            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
-        )
+        commandPaletteCloseHandler = closeHandler
 
         commandPaletteWindow = panel
         if let parent = window {
@@ -138,7 +111,7 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
 }
 
 @MainActor
-private final class CommandPaletteWindowDelegate: NSObject, NSWindowDelegate {
+final class CommandPaletteWindowDelegate: NSObject, NSWindowDelegate {
     private let onClose: () -> Void
 
     init(onClose: @escaping () -> Void) {
