@@ -488,6 +488,61 @@ def extract_command_english_titles(commands_path: Path) -> tuple[list[TrCall], l
         i += 1
 
     if not calls:
+        # Table form: titles live in the `static let metadata` dictionary as
+        # `title: "..."` rows. Collect those instead.
+        meta_start = None
+        for idx in range(len(tokens) - 3):
+            if (
+                tokens[idx][0] == "ident"
+                and tokens[idx][1] == "let"
+                and tokens[idx + 1][0] == "ident"
+                and tokens[idx + 1][1] == "metadata"
+                and tokens[idx + 2][0] == "punct"
+                and tokens[idx + 2][1] == ":"
+                and tokens[idx + 3][0] == "punct"
+                and tokens[idx + 3][1] == "["
+            ):
+                # Skip the `[Command: Info]` type annotation; the literal
+                # dictionary opens after the `=` of the declaration.
+                for j in range(idx + 3, len(tokens)):
+                    if tokens[j][0] == "punct" and tokens[j][1] == "=":
+                        for k in range(j + 1, len(tokens)):
+                            if tokens[k][0] == "punct" and tokens[k][1] == "[":
+                                meta_start = k
+                                break
+                        break
+                break
+        if meta_start is not None:
+            depth = 1
+            i = meta_start + 1
+            while i < len(tokens) and depth > 0:
+                tok = tokens[i]
+                if tok[0] == "punct" and tok[1] == "[":
+                    depth += 1
+                elif tok[0] == "punct" and tok[1] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif (
+                    tok[0] == "ident"
+                    and tok[1] == "title"
+                    and i + 2 < len(tokens)
+                    and tokens[i + 1][0] == "punct"
+                    and tokens[i + 1][1] == ":"
+                    and tokens[i + 2][0] == "string"
+                ):
+                    text, has_interp, line = tokens[i + 2][1], tokens[i + 2][2], tokens[i + 2][3]
+                    if has_interp:
+                        errors.append(
+                            f"{commands_path.relative_to(REPO_ROOT)}:{line}: interpolated metadata title"
+                        )
+                    else:
+                        calls.append(
+                            TrCall(key=text, english_text=text, path=commands_path, line=line, arg_count=0)
+                        )
+                i += 1
+
+    if not calls:
         errors.append(f"{commands_path.relative_to(REPO_ROOT)}: extracted zero titles from Command.englishTitle")
     return calls, errors
 
