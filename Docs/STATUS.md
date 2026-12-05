@@ -211,22 +211,10 @@ Approximate:
 
 ## Performance
 
-The budget in §12 is the product promise, so it is measured rather than
-asserted. `Sources/drbench/` is that measurement, runnable:
-
-```bash
-swift run -c release drbench
-```
-
-It prints p50/p95 for parse, AST diff, text diff, synchronous typing response,
-incremental decoration, end-to-end semantic convergence, and cold open. Parse
-and diff run outside the synchronous typing path.
-
-Run `RUN_DRBENCH=1 Scripts/check.sh` for current release-mode typing and semantic
-convergence results. Each result belongs to its measured checkout and machine.
-
-See [PERFORMANCE.md](PERFORMANCE.md) for recorded comparisons and the remaining
-large-document peak-memory limitation.
+Budgets, the drbench measurement, and recorded comparisons live in
+[PERFORMANCE.md](PERFORMANCE.md). Each recorded result belongs to its measured
+checkout and machine; `RUN_DRBENCH=1 Scripts/check.sh` reruns the release
+budgets on the current tree.
 
 ## Test suites
 
