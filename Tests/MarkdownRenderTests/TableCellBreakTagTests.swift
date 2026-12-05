@@ -4,12 +4,6 @@ import Testing
 
 @testable import MarkdownRender
 
-/// Issue 71: pandoc converted Word tables carry `<br>` tags inside cells.
-/// A cell cannot hold a source newline, so `<br>` is how the break is
-/// written; the cell must present it as a new line, not as literal tag
-/// text. Only a break tag converts: code stays literal, other HTML stays
-/// as written, and the `$$ <br> … <br> $$` math padding is already
-/// consumed by the typeset formula.
 @Suite
 @MainActor
 struct TableCellBreakTagTests {
@@ -97,8 +91,6 @@ struct TableCellBreakTagTests {
                 "Broken row \(layout.rowHeights) is not taller than the header row")
         #expect(!layout.isStacked, "A fitting broken table stacked")
     }
-
-    // MARK: - Helpers
 
     private func bodyCell(_ source: String, row: Int, column: Int) throws -> (TableCell, NSAttributedString) {
         let document = MarkdownParser.parse(source)
