@@ -1290,7 +1290,6 @@ final class DocumentWindowController: NSWindowController {
         if let assetDoctorPanel { configureAssetDoctor(assetDoctorPanel) }
         refreshDocumentLensIfVisible()
         refreshDiagnosticsPanels()
-        refreshVisualDebuggerIfVisible()
         refreshReviewPanelIfVisible()
         let completedTasks = parsed.tasks.reduce(into: 0) { count, task in
             if task.isChecked { count += 1 }

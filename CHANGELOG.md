@@ -15,6 +15,7 @@ every release; Sparkle orders updates by it.
 ### Changed
 
 - Downright now relies on Sparkle's hourly scheduled check to offer updates instead of a separate appcast watcher. A running copy may take up to an hour to offer a just-published update. Checking for updates manually still works right away.
+- Removed the Visual Debugger panel from the View menu. Document Health and Render Targets still report document problems with exact ranges.
 
 ## [1.0.30] - 2026-12-02
 
