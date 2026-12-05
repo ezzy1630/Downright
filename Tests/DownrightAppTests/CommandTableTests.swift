@@ -43,6 +43,15 @@ struct CommandTableTests {
     /// command table again — commands reachable only from the palette, menus
     /// whose groups were never iterated, and items duplicated across two menus
     /// are all the same failure.
+    @Test("Every command has exactly one metadata row")
+    func everyCommandHasMetadata() {
+        #expect(Command.metadata.count == Command.allCases.count)
+        for command in Command.allCases {
+            #expect(Command.metadata[command] != nil, "\(command.rawValue) is missing its metadata row")
+            #expect(!command.englishTitle.isEmpty)
+        }
+    }
+
     @Test func everyCommandAppearsInExactlyOneMenu() {
         let counts = placements().reduce(into: [Command: Int]()) { $0[$1.command, default: 0] += 1 }
         for command in Command.allCases {

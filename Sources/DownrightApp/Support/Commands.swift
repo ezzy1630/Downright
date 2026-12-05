@@ -75,122 +75,7 @@ enum Command: String, CaseIterable, Codable {
         L10n.tr(englishTitle)
     }
 
-    var englishTitle: String {
-        switch self {
-        case .sourceMode: return "Source Focus"
-        case .splitView: return "Split View"
-        case .pinWindow: return "Pin Window"
-        case .focusMode: return "Focus Mode"
-        case .typewriterScrolling: return "Typewriter Scrolling"
-        case .statusBar: return "Status Bar"
-        case .taskPanel: return "Tasks"
-        case .versionTimeline: return "Version Timeline"
-        case .compareFiles: return "Compare Files…"
-        case .frontMatterEditor: return "Front Matter"
-        case .tableEditor: return "Edit Table…"
-        case .assetDoctor: return "Asset Doctor"
-        case .commandPalette: return "Command Palette…"
-        case .documentLens: return "Contents / Outline"
-        case .readerProfiles: return "Reader Profiles"
-        case .loadRemoteImages: return "Load Remote Images"
-        case .documentHealth: return "Document Health"
-        case .renderTargets: return "Render Targets"
-        case .reviewPanel: return "Review"
-        case .workspace: return "Workspace"
-        case .localAI: return "On-Device AI"
-        case .nextHeading: return "Next Heading"
-        case .previousHeading: return "Previous Heading"
-        case .nextChange: return "Next Change"
-        case .previousChange: return "Previous Change"
-        case .markChangesReviewed: return "Mark Changes Reviewed"
-        case .followLinkAtCaret: return "Open Link at Caret"
-        case .nextLink: return "Next Link"
-        case .previousLink: return "Previous Link"
-        case .scrollDown: return "Scroll Down"
-        case .scrollUp: return "Scroll Up"
-        case .pageDown: return "Page Down"
-        case .pageUp: return "Page Up"
-        case .documentStart: return "Top of Document"
-        case .documentEnd: return "End of Document"
-        case .goBack: return "Back"
-        case .goForward: return "Forward"
-        case .zoomLevel1: return "Detail: Top-Level Headings"
-        case .zoomLevel2: return "Detail: Headings Through Level 2"
-        case .zoomLevel3: return "Detail: All Headings"
-        case .zoomLevel4: return "Detail: Outline and Summaries"
-        case .zoomLevel5: return "Detail: Full Document"
-        case .zoomIn: return "Show More Detail"
-        case .zoomOut: return "Show Less Detail"
-        case .find: return "Find…"
-        case .findNext: return "Find Next"
-        case .findPrevious: return "Find Previous"
-        case .findReplace: return "Find and Replace…"
-        case .findInSiblings: return "Find in Sibling Files…"
-        case .useSelectionForFind: return "Use Selection for Find"
-        case .promoteHeading: return "Promote Heading"
-        case .demoteHeading: return "Demote Heading"
-        case .headingLevel1: return "Heading 1"
-        case .headingLevel2: return "Heading 2"
-        case .headingLevel3: return "Heading 3"
-        case .headingLevel4: return "Heading 4"
-        case .headingLevel5: return "Heading 5"
-        case .headingLevel6: return "Heading 6"
-        case .headingToBody: return "Body Text"
-        case .moveBlockUp: return "Move Block Up"
-        case .moveBlockDown: return "Move Block Down"
-        case .foldSection: return "Fold Section"
-        case .unfoldSection: return "Unfold Section"
-        case .foldAll: return "Fold All"
-        case .unfoldAll: return "Unfold All"
-        case .convertToParagraph: return "Convert to Paragraph"
-        case .convertToBulletList: return "Convert to Bullet List"
-        case .convertToNumberedList: return "Convert to Numbered List"
-        case .convertToTaskList: return "Convert to Task List"
-        case .convertToBlockquote: return "Convert to Blockquote"
-        case .sortListAlphabetically: return "Sort List Alphabetically"
-        case .sortListByState: return "Sort List by Checkbox"
-        case .insertTableOfContents: return "Insert Table of Contents"
-        case .tidyDocument: return "Tidy Document…"
-        case .toggleBold: return "Bold"
-        case .toggleItalic: return "Italic"
-        case .insertLink: return "Link"
-        case .toggleStrikethrough: return "Strikethrough"
-        case .toggleInlineCode: return "Inline Code"
-        case .indentList: return "Indent"
-        case .outdentList: return "Outdent"
-        case .toggleTaskAtCaret: return "Toggle Task"
-        case .newDocument: return "New…"
-        case .open: return "Open…"
-        case .save: return "Save"
-        case .saveAs: return "Save As…"
-        case .quickLook: return "Quick Look"
-        case .revealInFinder: return "Reveal in Finder"
-        case .openInEditor: return "Open in Editor"
-        case .close: return "Close"
-        case .copyAsMarkdown: return "Copy as Markdown"
-        case .copyAsRichText: return "Copy as Rich Text"
-        case .copyAsPlainText: return "Copy as Plain Text"
-        case .copySection: return "Copy Section"
-        case .copySectionLink: return "Copy Link to Section"
-        case .printDocument: return "Print…"
-        case .exportHTML: return "Export HTML…"
-        case .exportPDF: return "Export PDF…"
-        case .exportSelectionAsImage: return "Export Selection as Image…"
-        case .share: return "Share…"
-        case .shareAsPDF: return "Share as PDF…"
-        case .increaseTextSize: return "Bigger Text"
-        case .decreaseTextSize: return "Smaller Text"
-        case .resetTextSize: return "Actual Size"
-        case .speakDocument: return "Speak Selection or Document"
-        case .stopSpeaking: return "Stop Speaking"
-        case .preferences: return "Settings…"
-        case .reloadTheme: return "Reload Themes"
-        case .showKeybindings: return "Keyboard Shortcuts…"
-        case .checkForUpdates: return "Check for Updates…"
-        case .toggleLightDark: return "Toggle Light/Dark Theme"
-        case .goToLine: return "Go to Line…"
-        }
-    }
+    var englishTitle: String { Self.metadata[self]!.title }
 
     /// Where the command appears in the menu bar.
     ///
@@ -217,109 +102,145 @@ enum Command: String, CaseIterable, Codable {
         }
     }
 
-    var menu: Menu {
-        switch self {
-        case .newDocument, .open, .save, .saveAs, .close, .revealInFinder, .openInEditor,
-             .printDocument, .exportHTML, .exportPDF, .exportSelectionAsImage, .compareFiles,
-             .versionTimeline, .share, .shareAsPDF, .quickLook:
-            return .file
-        case .copyAsMarkdown, .copyAsRichText, .copyAsPlainText, .copySection, .copySectionLink,
-             .find, .findNext, .findPrevious, .findReplace, .findInSiblings, .useSelectionForFind,
-             .speakDocument, .stopSpeaking:
-            return .edit
-        case .toggleBold, .toggleItalic, .insertLink, .toggleStrikethrough, .toggleInlineCode,
-             .convertToParagraph, .convertToBulletList, .convertToNumberedList, .convertToTaskList,
-             .convertToBlockquote, .indentList, .outdentList, .toggleTaskAtCaret,
-             .promoteHeading, .demoteHeading, .headingLevel1, .headingLevel2, .headingLevel3,
-             .headingLevel4, .headingLevel5, .headingLevel6, .headingToBody:
-            return .format
-        case .sourceMode, .zoomLevel1, .zoomLevel2, .zoomLevel3, .zoomLevel4,
-             .zoomLevel5, .zoomIn, .zoomOut, .increaseTextSize, .decreaseTextSize, .resetTextSize,
-             .focusMode, .typewriterScrolling, .statusBar, .taskPanel,
-             .reloadTheme, .commandPalette, .documentLens,
-             .readerProfiles, .loadRemoteImages, .documentHealth, .renderTargets,
-             .reviewPanel, .workspace, .localAI:
-            return .view
-        case .nextHeading, .previousHeading, .nextChange, .previousChange,
-             .markChangesReviewed,
-             .followLinkAtCaret, .nextLink, .previousLink, .scrollDown, .scrollUp,
-             .pageDown, .pageUp, .documentStart, .documentEnd, .goBack, .goForward:
-            return .navigate
-        case .moveBlockUp, .moveBlockDown, .foldSection,
-             .unfoldSection, .foldAll, .unfoldAll, .sortListAlphabetically, .sortListByState,
-             .insertTableOfContents, .tidyDocument, .frontMatterEditor, .tableEditor,
-             .assetDoctor:
-            return .document
-        case .splitView, .pinWindow:
-            return .window
-        case .preferences, .showKeybindings, .checkForUpdates, .toggleLightDark:
-            // Settings…, Keyboard Shortcuts…, and Check for Updates… live in
-            // the app menu on macOS, and that is what the editor must say.
-            // Toggle Light/Dark is here too — it's an app-wide toggle, not a
-            // per-document setting.
-            return .application
-        case .goToLine:
-            return .navigate
-        }
-    }
+    var menu: Menu { Self.metadata[self]!.menu }
 
     /// Modes in which the command is dispatchable.
     var scopes: Set<CommandScope> {
-        switch self {
-        case .toggleBold, .toggleItalic, .insertLink, .toggleStrikethrough, .toggleInlineCode,
-             .indentList, .outdentList:
-            return [.live]
-        default:
-            return [.read, .live, .source]
-        }
+        Self.metadata[self]!.liveOnly ? [.live] : [.read, .live, .source]
     }
 
     /// What must hold before this command can do its job.  Menu validation is
     /// derived from this, so an item is never enabled in a state where running
     /// it would be a no-op.
-    var requires: CommandPrecondition {
-        switch self {
-        case .newDocument, .open, .preferences, .showKeybindings,
-             .reloadTheme, .compareFiles, .toggleLightDark:
-            return .always
-        case .checkForUpdates:
-            return .updateCheck
-        case .save:
-            return .unsavedChanges
-        case .findNext, .findPrevious:
-            return .findQuery
-        case .goBack:
-            return .backHistory
-        case .goForward:
-            return .forwardHistory
-        case .stopSpeaking:
-            return .speaking
-        case .tableEditor:
-            return .tableAtCaret
-        case .revealInFinder, .openInEditor, .versionTimeline, .copySectionLink, .findInSiblings:
-            return .documentWithFile
-        case .useSelectionForFind, .exportSelectionAsImage:
-            return .selection
-        case .quickLook:
-            // Not `.selection`: the caret sitting *on* a link is enough, and
-            // requiring a highlighted range would disable the command in the
-            // state it is most often wanted from.
-            return .quickLookTarget
-        case .share, .shareAsPDF:
-            // Deliberately `.document`, not `.documentWithFile`.  A never-saved
-            // buffer still holds something worth sending, and disabling Share
-            // for it would be the one state where the reader most wants it —
-            // notes typed into an Untitled window they have not filed yet.
-            // `DocumentShareSource` covers the gap by writing what is on screen
-            // to a real `.md` before the sheet opens, so AirDrop always carries
-            // a file the receiver can open rather than a nameless text blob.
-            return .document
-        case .nextChange, .previousChange, .markChangesReviewed:
-            return .changeMarks
-        default:
-            return .document
-        }
+    var requires: CommandPrecondition { Self.metadata[self]!.requires }
+
+    /// One row of the command table: everything a new command needs beyond
+    /// its name and its dispatch case.  Adding a command is one enum case,
+    /// one row here, and one dispatch case — no parallel switches to edit.
+    struct Info {
+        var title: String
+        var menu: Menu
+        var requires: CommandPrecondition = .document
+        var liveOnly = false
     }
+
+    /// The whole registry, keyed by command.  `CommandTableTests` asserts
+    /// this covers every case, so a missing row fails in tests, not at runtime.
+    static let metadata: [Command: Info] = [
+        .sourceMode: Info(title: "Source Focus", menu: .view),
+        .splitView: Info(title: "Split View", menu: .window),
+        .pinWindow: Info(title: "Pin Window", menu: .window),
+        .focusMode: Info(title: "Focus Mode", menu: .view),
+        .typewriterScrolling: Info(title: "Typewriter Scrolling", menu: .view),
+        .statusBar: Info(title: "Status Bar", menu: .view),
+        .taskPanel: Info(title: "Tasks", menu: .view),
+        .versionTimeline: Info(title: "Version Timeline", menu: .file, requires: .documentWithFile),
+        .compareFiles: Info(title: "Compare Files…", menu: .file, requires: .always),
+        .frontMatterEditor: Info(title: "Front Matter", menu: .document),
+        .tableEditor: Info(title: "Edit Table…", menu: .document, requires: .tableAtCaret),
+        .assetDoctor: Info(title: "Asset Doctor", menu: .document),
+        .commandPalette: Info(title: "Command Palette…", menu: .view),
+        .documentLens: Info(title: "Contents / Outline", menu: .view),
+        .readerProfiles: Info(title: "Reader Profiles", menu: .view),
+        .loadRemoteImages: Info(title: "Load Remote Images", menu: .view),
+        .documentHealth: Info(title: "Document Health", menu: .view),
+        .renderTargets: Info(title: "Render Targets", menu: .view),
+        .reviewPanel: Info(title: "Review", menu: .view),
+        .workspace: Info(title: "Workspace", menu: .view),
+        .localAI: Info(title: "On-Device AI", menu: .view),
+        .nextHeading: Info(title: "Next Heading", menu: .navigate),
+        .previousHeading: Info(title: "Previous Heading", menu: .navigate),
+        .nextChange: Info(title: "Next Change", menu: .navigate, requires: .changeMarks),
+        .previousChange: Info(title: "Previous Change", menu: .navigate, requires: .changeMarks),
+        .markChangesReviewed: Info(title: "Mark Changes Reviewed", menu: .navigate, requires: .changeMarks),
+        .followLinkAtCaret: Info(title: "Open Link at Caret", menu: .navigate),
+        .nextLink: Info(title: "Next Link", menu: .navigate),
+        .previousLink: Info(title: "Previous Link", menu: .navigate),
+        .scrollDown: Info(title: "Scroll Down", menu: .navigate),
+        .scrollUp: Info(title: "Scroll Up", menu: .navigate),
+        .pageDown: Info(title: "Page Down", menu: .navigate),
+        .pageUp: Info(title: "Page Up", menu: .navigate),
+        .documentStart: Info(title: "Top of Document", menu: .navigate),
+        .documentEnd: Info(title: "End of Document", menu: .navigate),
+        .goBack: Info(title: "Back", menu: .navigate, requires: .backHistory),
+        .goForward: Info(title: "Forward", menu: .navigate, requires: .forwardHistory),
+        .zoomLevel1: Info(title: "Detail: Top-Level Headings", menu: .view),
+        .zoomLevel2: Info(title: "Detail: Headings Through Level 2", menu: .view),
+        .zoomLevel3: Info(title: "Detail: All Headings", menu: .view),
+        .zoomLevel4: Info(title: "Detail: Outline and Summaries", menu: .view),
+        .zoomLevel5: Info(title: "Detail: Full Document", menu: .view),
+        .zoomIn: Info(title: "Show More Detail", menu: .view),
+        .zoomOut: Info(title: "Show Less Detail", menu: .view),
+        .find: Info(title: "Find…", menu: .edit),
+        .findNext: Info(title: "Find Next", menu: .edit, requires: .findQuery),
+        .findPrevious: Info(title: "Find Previous", menu: .edit, requires: .findQuery),
+        .findReplace: Info(title: "Find and Replace…", menu: .edit),
+        .findInSiblings: Info(title: "Find in Sibling Files…", menu: .edit, requires: .documentWithFile),
+        .useSelectionForFind: Info(title: "Use Selection for Find", menu: .edit, requires: .selection),
+        .promoteHeading: Info(title: "Promote Heading", menu: .format),
+        .demoteHeading: Info(title: "Demote Heading", menu: .format),
+        .headingLevel1: Info(title: "Heading 1", menu: .format),
+        .headingLevel2: Info(title: "Heading 2", menu: .format),
+        .headingLevel3: Info(title: "Heading 3", menu: .format),
+        .headingLevel4: Info(title: "Heading 4", menu: .format),
+        .headingLevel5: Info(title: "Heading 5", menu: .format),
+        .headingLevel6: Info(title: "Heading 6", menu: .format),
+        .headingToBody: Info(title: "Body Text", menu: .format),
+        .moveBlockUp: Info(title: "Move Block Up", menu: .document),
+        .moveBlockDown: Info(title: "Move Block Down", menu: .document),
+        .foldSection: Info(title: "Fold Section", menu: .document),
+        .unfoldSection: Info(title: "Unfold Section", menu: .document),
+        .foldAll: Info(title: "Fold All", menu: .document),
+        .unfoldAll: Info(title: "Unfold All", menu: .document),
+        .convertToParagraph: Info(title: "Convert to Paragraph", menu: .format),
+        .convertToBulletList: Info(title: "Convert to Bullet List", menu: .format),
+        .convertToNumberedList: Info(title: "Convert to Numbered List", menu: .format),
+        .convertToTaskList: Info(title: "Convert to Task List", menu: .format),
+        .convertToBlockquote: Info(title: "Convert to Blockquote", menu: .format),
+        .sortListAlphabetically: Info(title: "Sort List Alphabetically", menu: .document),
+        .sortListByState: Info(title: "Sort List by Checkbox", menu: .document),
+        .insertTableOfContents: Info(title: "Insert Table of Contents", menu: .document),
+        .tidyDocument: Info(title: "Tidy Document…", menu: .document),
+        .toggleBold: Info(title: "Bold", menu: .format, liveOnly: true),
+        .toggleItalic: Info(title: "Italic", menu: .format, liveOnly: true),
+        .insertLink: Info(title: "Link", menu: .format, liveOnly: true),
+        .toggleStrikethrough: Info(title: "Strikethrough", menu: .format, liveOnly: true),
+        .toggleInlineCode: Info(title: "Inline Code", menu: .format, liveOnly: true),
+        .indentList: Info(title: "Indent", menu: .format, liveOnly: true),
+        .outdentList: Info(title: "Outdent", menu: .format, liveOnly: true),
+        .toggleTaskAtCaret: Info(title: "Toggle Task", menu: .format),
+        .newDocument: Info(title: "New…", menu: .file, requires: .always),
+        .open: Info(title: "Open…", menu: .file, requires: .always),
+        .save: Info(title: "Save", menu: .file, requires: .unsavedChanges),
+        .saveAs: Info(title: "Save As…", menu: .file),
+        .revealInFinder: Info(title: "Reveal in Finder", menu: .file, requires: .documentWithFile),
+        .openInEditor: Info(title: "Open in Editor", menu: .file, requires: .documentWithFile),
+        .close: Info(title: "Close", menu: .file),
+        // Not `.selection`: the caret sitting on a link is enough.
+        .quickLook: Info(title: "Quick Look", menu: .file, requires: .quickLookTarget),
+        .copyAsMarkdown: Info(title: "Copy as Markdown", menu: .edit),
+        .copyAsRichText: Info(title: "Copy as Rich Text", menu: .edit),
+        .copyAsPlainText: Info(title: "Copy as Plain Text", menu: .edit),
+        .copySection: Info(title: "Copy Section", menu: .edit),
+        .copySectionLink: Info(title: "Copy Link to Section", menu: .edit, requires: .documentWithFile),
+        .printDocument: Info(title: "Print…", menu: .file),
+        .exportHTML: Info(title: "Export HTML…", menu: .file),
+        .exportPDF: Info(title: "Export PDF…", menu: .file),
+        .exportSelectionAsImage: Info(title: "Export Selection as Image…", menu: .file, requires: .selection),
+        .share: Info(title: "Share…", menu: .file),
+        .shareAsPDF: Info(title: "Share as PDF…", menu: .file),
+        .increaseTextSize: Info(title: "Bigger Text", menu: .view),
+        .decreaseTextSize: Info(title: "Smaller Text", menu: .view),
+        .resetTextSize: Info(title: "Actual Size", menu: .view),
+        .speakDocument: Info(title: "Speak Selection or Document", menu: .edit),
+        .stopSpeaking: Info(title: "Stop Speaking", menu: .edit, requires: .speaking),
+        .preferences: Info(title: "Settings…", menu: .application, requires: .always),
+        .reloadTheme: Info(title: "Reload Themes", menu: .view, requires: .always),
+        .showKeybindings: Info(title: "Keyboard Shortcuts…", menu: .application, requires: .always),
+        .checkForUpdates: Info(title: "Check for Updates…", menu: .application, requires: .updateCheck),
+        .toggleLightDark: Info(title: "Toggle Light/Dark Theme", menu: .application, requires: .always),
+        .goToLine: Info(title: "Go to Line…", menu: .navigate),
+    ]
 
     func isEnabled(in context: CommandContext) -> Bool {
         requires.isSatisfied(in: context)
