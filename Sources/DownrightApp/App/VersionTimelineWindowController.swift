@@ -41,7 +41,14 @@ final class VersionTimelineWindowController: NSWindowController {
         timeline.styleSheet = styleSheet
         timeline.versions = versions
         timeline.selectedIndex = max(0, versions.count - 1)
-        timeline.delegate = self
+        timeline.onScrubTo = { [weak self, weak timeline] record in
+            guard let self, let timeline else { return }
+            versionTimeline(timeline, didScrubTo: record)
+        }
+        timeline.onRequestRestore = { [weak self, weak timeline] record in
+            guard let self, let timeline else { return }
+            versionTimeline(timeline, didRequestRestore: record)
+        }
         timeline.translatesAutoresizingMaskIntoConstraints = false
 
         let root = NSView()
@@ -116,7 +123,7 @@ final class VersionTimelineWindowController: NSWindowController {
     }
 }
 
-extension VersionTimelineWindowController: VersionTimelineDelegate {
+extension VersionTimelineWindowController {
     func versionTimeline(_ view: VersionTimelineView, didScrubTo record: SnapshotStore.VersionRecord) {
         show(record)
     }

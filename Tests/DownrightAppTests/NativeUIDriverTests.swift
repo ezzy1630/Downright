@@ -185,7 +185,7 @@ struct NativeUIDriverTests {
             try ui.click(onText: "Original prose")
             try ui.type("unsaved ")
             try #require(ui.isDirty)
-            ui.controller.taskPanel(TaskPanelView(), didRequestNewTask: "Second task", headingIndex: nil)
+            ui.controller.handleNewTask(text: "Second task", headingIndex: nil)
             #expect(ui.source.contains("Second task") && ui.source.contains("unsaved "))
             #expect(ui.isDirty)
             #expect(try Data(contentsOf: ui.fixture) == Data(original.utf8))
@@ -195,7 +195,7 @@ struct NativeUIDriverTests {
     @Test func taskPanelEditOnACleanDocumentStillWritesThrough() async throws {
         let original = "- [ ] First task\n"
         try await UIDriver.withDocument(original) { ui in
-            ui.controller.taskPanel(TaskPanelView(), didRequestNewTask: "Second task", headingIndex: nil)
+            ui.controller.handleNewTask(text: "Second task", headingIndex: nil)
             #expect(!ui.isDirty)
             let saved = try String(contentsOf: ui.fixture, encoding: .utf8)
             #expect(saved.contains("Second task"))

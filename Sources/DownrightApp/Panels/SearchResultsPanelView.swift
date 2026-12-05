@@ -2,10 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol SearchResultsDelegate: AnyObject {
-    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SiblingSearch.Hit)
-}
 
 /// Cross-file search results (§9.4, `⌘⇧F`).
 ///
@@ -13,7 +9,7 @@ protocol SearchResultsDelegate: AnyObject {
 /// no index and no vault (§2): the host hands over hits from a shallow scan of
 /// the sibling list, and this view's only job is to make them scannable.
 final class SearchResultsPanelView: NSView, PanelSurface {
-    weak var delegate: SearchResultsDelegate?
+    var onSelectHit: ((_ hit: SiblingSearch.Hit) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet { applyStyle() }
@@ -216,7 +212,7 @@ final class SearchResultsPanelView: NSView, PanelSurface {
     private func activateSelection() {
         let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
         guard row >= 0, row < rows.count, case .hit(let index) = rows[row], index < hits.count else { return }
-        delegate?.searchResults(self, didSelect: hits[index])
+        onSelectHit?(hits[index])
     }
 }
 

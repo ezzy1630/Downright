@@ -279,7 +279,14 @@ extension DocumentWindowController {
             edits: edits,
             styleSheet: currentStyleSheet
         )
-        sheet.delegate = self
+        sheet.onApply = { [weak self, weak sheet] edits in
+            guard let self, let sheet else { return }
+            tidySheet(sheet, didApply: edits)
+        }
+        sheet.onCancelRequested = { [weak self, weak sheet] in
+            guard let self, let sheet else { return }
+            tidySheetDidCancel(sheet)
+        }
         sheetWindow.contentView = sheet
         tidySheetWindow = sheetWindow
         window.beginSheet(sheetWindow)
@@ -294,7 +301,7 @@ extension DocumentWindowController {
         inspectorHost?.setTitle(Command.findInSiblings.panelTitle, for: .search)
         if searchResults == nil {
             let panel = SearchResultsPanelView()
-            panel.delegate = self
+            panel.onSelectHit = { [weak self] hit in self?.handleSearchHit(hit) }
             panel.styleSheet = currentStyleSheet
             searchResults = panel
         }

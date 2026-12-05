@@ -1,17 +1,13 @@
 import AppKit
 import MarkdownRender
 
-@MainActor
-protocol ReaderProfilePickerDelegate: AnyObject {
-    func readerProfilePicker(_ picker: ReaderProfilePickerView, didPreview profile: ReaderProfile)
-    func readerProfilePicker(_ picker: ReaderProfilePickerView, didSelect profile: ReaderProfile)
-}
 
 /// A transient, keyboard-first profile picker. Profiles own reader metrics;
 /// themes and colors stay in ThemeStore.
 @MainActor
 final class ReaderProfilePickerView: NSView, PanelSurface {
-    weak var delegate: ReaderProfilePickerDelegate?
+    var onPreviewProfile: ((_ profile: ReaderProfile) -> Void)?
+    var onSelectProfile: ((_ profile: ReaderProfile) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet { backdrop.styleSheet = styleSheet; applyStyle() }
@@ -69,12 +65,12 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         if initialProfile == nil { initialProfile = profile }
         reloadProfileList()
         updateRevertState()
-        delegate?.readerProfilePicker(self, didSelect: profile)
-        delegate?.readerProfilePicker(self, didPreview: profile)
+        onSelectProfile?(profile)
+        onPreviewProfile?(profile)
     }
 
     func updatePreview() {
-        delegate?.readerProfilePicker(self, didPreview: selectedProfile)
+        onPreviewProfile?(selectedProfile)
     }
 
     func saveCustomProfileForTesting(name: String) {
@@ -226,7 +222,7 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         guard !isReloading, profiles.indices.contains(index) else { return }
         selectedProfile = profiles[index]
         loadControls()
-        delegate?.readerProfilePicker(self, didSelect: selectedProfile)
+        onSelectProfile?(selectedProfile)
         updatePreview()
     }
 
@@ -250,7 +246,7 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         selectedProfile = initialProfile
         reloadProfileList()
         updateRevertState()
-        delegate?.readerProfilePicker(self, didSelect: initialProfile)
+        onSelectProfile?(initialProfile)
         updatePreview()
     }
 
@@ -272,7 +268,7 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         store.saveCustomProfiles(customProfiles)
         selectedProfile = profile
         reloadProfileList()
-        delegate?.readerProfilePicker(self, didSelect: profile)
+        onSelectProfile?(profile)
         updatePreview()
     }
 
@@ -282,7 +278,7 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         store.saveCustomProfiles(customProfiles)
         selectedProfile = builtIns[0]
         reloadProfileList()
-        delegate?.readerProfilePicker(self, didSelect: selectedProfile)
+        onSelectProfile?(selectedProfile)
         updatePreview()
     }
 

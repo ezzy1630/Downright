@@ -48,7 +48,7 @@ struct AssetDoctorViewTests {
             reference: reference
         )
         let delegate = RecordingAssetDoctorDelegate()
-        view.delegate = delegate
+        delegate.wire(to: view)
         let proposal = AssetDoctor.relinkProposal(for: diagnostic.reference, to: "assets/new image.png")
 
         view.apply(proposal)
@@ -84,23 +84,12 @@ struct AssetDoctorViewTests {
 }
 
 @MainActor
-private final class RecordingAssetDoctorDelegate: AssetDoctorViewDelegate {
+private final class RecordingAssetDoctorDelegate {
     var selected: AssetDiagnostic?
     var applied: AssetSourceProposal?
 
-    func assetDoctorView(_ view: AssetDoctorView, didSelect diagnostic: AssetDiagnostic) {
-        selected = diagnostic
-    }
-
-    func assetDoctorView(_ view: AssetDoctorView, didReveal diagnostic: AssetDiagnostic) {}
-
-    func assetDoctorView(
-        _ view: AssetDoctorView,
-        didRequestProposal kind: AssetProposalKind,
-        for diagnostic: AssetDiagnostic
-    ) {}
-
-    func assetDoctorView(_ view: AssetDoctorView, didApply proposal: AssetSourceProposal) {
-        applied = proposal
+    func wire(to view: AssetDoctorView) {
+        view.onSelectDiagnostic = { [self] diagnostic in selected = diagnostic }
+        view.onApplyProposal = { [self] proposal in applied = proposal }
     }
 }

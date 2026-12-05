@@ -849,7 +849,7 @@ struct WindowChromeTests {
     func everyFindBarControlDispatchesItsDocumentAction() throws {
         let bar = FindBarView()
         let delegate = FindBarDelegateRecorder()
-        bar.delegate = delegate
+        delegate.wire(to: bar)
         bar.statusText = "1 of 2"
         bar.showsReplace = true
 
@@ -1182,7 +1182,7 @@ struct WindowChromeTests {
 }
 
 @MainActor
-private final class FindBarDelegateRecorder: FindBarDelegate {
+private final class FindBarDelegateRecorder {
     struct Replacement: Equatable {
         let text: String
         let all: Bool
@@ -1193,20 +1193,13 @@ private final class FindBarDelegateRecorder: FindBarDelegate {
     var replacements: [Replacement] = []
     var closeCount = 0
 
-    func findBar(_ bar: FindBarView, didChange query: FindQuery) {
-        queries.append(query)
-    }
-
-    func findBar(_ bar: FindBarView, didRequestAdvance forward: Bool) {
-        advances.append(forward)
-    }
-
-    func findBar(_ bar: FindBarView, didRequestReplace replacement: String, all: Bool) {
-        replacements.append(Replacement(text: replacement, all: all))
-    }
-
-    func findBarDidRequestClose(_ bar: FindBarView) {
-        closeCount += 1
+    func wire(to bar: FindBarView) {
+        bar.onQueryChanged = { [self] query in queries.append(query) }
+        bar.onAdvanceRequested = { [self] forward in advances.append(forward) }
+        bar.onReplaceRequested = { [self] replacement, all in
+            replacements.append(Replacement(text: replacement, all: all))
+        }
+        bar.onCloseRequested = { [self] in closeCount += 1 }
     }
 }
 

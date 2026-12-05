@@ -2,25 +2,13 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol TaskPanelDelegate: AnyObject {
-    /// `markOffset` is the location of the single character between the
-    /// brackets, so the host's write is a one-character replacement (§8.5).
-    func taskPanel(_ panel: TaskPanelView, didToggleTaskAt markOffset: Int)
-    func taskPanel(_ panel: TaskPanelView, didSelectTaskAt contentOffset: Int)
-    /// Quick-add: insert `- [ ] text` at the end of the section's task list.
-    func taskPanel(_ panel: TaskPanelView, didRequestNewTask text: String, headingIndex: Int?)
-    /// Drag reorder within one sibling group.  `targetIndex == nil` moves the
-    /// task to the end of its group.
-    func taskPanel(_ panel: TaskPanelView, didMoveTask taskIndex: Int, before targetIndex: Int?)
-}
 /// Task panel (§8.5) — the plan, live.
 ///
 /// "Agent plans are `- [ ]` all the way down."  The panel answers the two
 /// questions a reader actually has, in one glance: *how is the plan going*
 /// (the section-map bar, one segment per heading) and *let me work it* (the
 /// list — open tasks first, tick, quick-add,
-/// drag to reorder — every one of them a source edit through the delegate, so
+/// drag to reorder — every one of them a source edit through a closure, so
 /// the document remains the only source of truth).  *What do I do next* needs
 /// no chrome of its own: the list is open-first, so the next task is simply
 /// the first row, and Space ticks it before any row is selected.
@@ -44,7 +32,14 @@ protocol TaskPanelDelegate: AnyObject {
 /// same x.  A worklist that lines up is the difference between a plan and a
 /// form.
 final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
-    weak var delegate: TaskPanelDelegate?
+    /// `markOffset` is the location of the single character between the
+    /// brackets, so the host's write is a one-character replacement (§8.5).
+    var onToggleTask: ((Int) -> Void)?
+    var onSelectTask: ((Int) -> Void)?
+    /// Quick-add: insert `- [ ] text` at the end of the section's task list.
+    var onRequestNewTask: ((_ text: String, _ headingIndex: Int?) -> Void)?
+    /// Drag reorder within one sibling group. `before == nil` moves to the end.
+    var onMoveTask: ((_ taskIndex: Int, _ before: Int?) -> Void)?
     var onClose: (() -> Void)?
     /// Fired after the row model changes. The floating owner refits directly
     /// from this signal; a queued frame was both late and prone to racing a
@@ -687,7 +682,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
         } else {
             pendingCompletionMark = nil
         }
-        delegate?.taskPanel(self, didToggleTaskAt: task.markRange.location)
+        onToggleTask?(task.markRange.location)
     }
 
     private func undoCompletion() {
@@ -697,7 +692,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
         else { return }
         // An un-tick is a plain toggle, not a completion: no pill, no hold.
         pendingCompletionMark = nil
-        delegate?.taskPanel(self, didToggleTaskAt: mark)
+        onToggleTask?(mark)
     }
 
     @discardableResult
@@ -710,13 +705,13 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
     @discardableResult
     private func jumpToUpNext() -> Bool {
         guard let up = worklist.upNext else { return false }
-        delegate?.taskPanel(self, didSelectTaskAt: up.entry.contentOffset)
+        onSelectTask?(up.entry.contentOffset)
         return true
     }
 
     private func jumpToSelection() {
         guard let index = selectedTaskIndex(), index < tasks.count else { return }
-        delegate?.taskPanel(self, didSelectTaskAt: tasks[index].contentRange.location)
+        onSelectTask?(tasks[index].contentRange.location)
     }
 
     /// A click on a section-map segment: unfold the section if the reader had
@@ -791,7 +786,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
         let heading = section >= 0 && section < worklist.sections.count
             ? worklist.sections[section].headingIndex
             : nil
-        delegate?.taskPanel(self, didRequestNewTask: text, headingIndex: heading)
+        onRequestNewTask?(text, heading)
     }
 
     private func cancelNewTask() {
@@ -820,7 +815,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
             let menu = NSMenu()
             menu.addItem(item(L10n.tr("Jump to Source")) { [weak self] in
                 guard let self else { return }
-                self.delegate?.taskPanel(self, didSelectTaskAt: task.contentRange.location)
+                onSelectTask?(task.contentRange.location)
             })
             menu.addItem(item(task.isChecked ? L10n.tr("Mark Incomplete") : L10n.tr("Mark Complete")) { [weak self] in
                 self?.toggleTask(task)
@@ -1178,9 +1173,9 @@ extension TaskPanelView: NSTableViewDataSource, NSTableViewDelegate {
         else { return false }
         switch target {
         case .before(let index):
-            delegate?.taskPanel(self, didMoveTask: source, before: index)
+            onMoveTask?(source, index)
         case .endOfGroup:
-            delegate?.taskPanel(self, didMoveTask: source, before: nil)
+            onMoveTask?(source, nil)
         }
         return true
     }
@@ -1810,7 +1805,7 @@ private final class TaskPileRowView: TaskRowSurfaceView {
 
 /// The section's "+ Add task" row, and the reason the panel is two-way.  Idle
 /// it is a quiet affordance on the text column; editing it is an inline field
-/// that writes `- [ ] …` into the source through the delegate — Return
+/// that writes `- [ ] …` into the source through a closure — Return
 /// commits, Esc cancels, clicking away commits whatever is typed.
 private final class TaskAddRowView: TaskRowSurfaceView, NSTextFieldDelegate {
     var onBeginEdit: (() -> Void)?

@@ -4,7 +4,7 @@ import MarkdownRender
 /// Optional folder workspace hooks.  The normal single-file path stays
 /// unchanged until the user summons this panel.
 @MainActor
-extension DocumentWindowController: WorkspaceSidebarViewDelegate {
+extension DocumentWindowController {
     func toggleWorkspaceSidebar() {
         if let panel = workspaceSidebar {
             dismissTrailing(panel)
@@ -16,7 +16,14 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
             return
         }
         let panel = WorkspaceSidebarView(styleSheet: activeStyleSheet)
-        panel.delegate = self
+        panel.onSelectFile = { [weak self, weak panel] url, range, inNewWindow in
+            guard let self, let panel else { return }
+            workspaceSidebar(panel, didSelect: url, range: range, inNewWindow: inNewWindow)
+        }
+        panel.onSearch = { [weak self, weak panel] query in
+            guard let self, let panel else { return }
+            workspaceSidebar(panel, didSearch: query)
+        }
         workspaceSidebar = panel
         let index = WorkspaceIndex()
         workspaceIndex = index

@@ -4,18 +4,11 @@ import MarkdownRender
 
 /// The small, safe front matter editor.  It edits only flat scalar fields.
 /// Nested YAML, comments, anchors, and block scalars stay in Source mode.
-@MainActor
-protocol FrontMatterEditorDelegate: AnyObject {
-    func frontMatterEditor(
-        _ editor: FrontMatterEditorView,
-        didRequest operation: FrontMatterEditOperation
-    )
-    func frontMatterEditorWantsSourceMode(_ editor: FrontMatterEditorView)
-}
 
 @MainActor
 final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasuring {
-    weak var delegate: FrontMatterEditorDelegate?
+    var onRequestOperation: ((_ operation: FrontMatterEditOperation) -> Void)?
+    var onWantsSourceMode: (() -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -201,7 +194,7 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
 
         let source = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.frontMatterEditorWantsSourceMode(self)
+            onWantsSourceMode?()
         }
         sourceAction = source
         sourceButton.target = source
@@ -288,12 +281,12 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
             let row = FrontMatterFieldRow(field: field, styleSheet: styleSheet)
             row.onCommit = { [weak self, weak row] key, value in
                 guard let self, let row else { return }
-                self.delegate?.frontMatterEditor(self, didRequest: .set(key: key, value: value))
+                onRequestOperation?(.set(key: key, value: value))
                 row.clearError()
             }
             row.onRemove = { [weak self] key in
                 guard let self else { return }
-                self.delegate?.frontMatterEditor(self, didRequest: .remove(key: key))
+                onRequestOperation?(.remove(key: key))
             }
             row.isEnabled = canEdit
             rows.append(row)
@@ -378,7 +371,7 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
         let value = FrontMatterFieldRow.value(
             from: addValueField.stringValue, kindIndex: addTypePopup.indexOfSelectedItem
         )
-        delegate?.frontMatterEditor(self, didRequest: .add(key: key, value: value))
+        onRequestOperation?(.add(key: key, value: value))
         addKeyField.stringValue = ""
         addValueField.stringValue = ""
     }

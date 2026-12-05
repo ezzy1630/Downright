@@ -35,7 +35,7 @@ struct ReaderProfileTests {
         let store = InMemoryReaderProfileStore()
         let picker = ReaderProfilePickerView(store: store, styleSheet: .current)
         let delegate = ReaderProfileDelegateSpy()
-        picker.delegate = delegate
+        delegate.wire(to: picker)
 
         picker.selectProfile(id: ReaderProfileID.presentation.rawValue)
 
@@ -77,10 +77,10 @@ struct ReaderProfileTests {
 }
 
 @MainActor
-private final class ReaderProfileDelegateSpy: ReaderProfilePickerDelegate {
+private final class ReaderProfileDelegateSpy {
     var previewed: [ReaderProfile] = []
-    func readerProfilePicker(_ picker: ReaderProfilePickerView, didPreview profile: ReaderProfile) {
-        previewed.append(profile)
+
+    func wire(to picker: ReaderProfilePickerView) {
+        picker.onPreviewProfile = { [self] profile in previewed.append(profile) }
     }
-    func readerProfilePicker(_ picker: ReaderProfilePickerView, didSelect profile: ReaderProfile) { }
 }

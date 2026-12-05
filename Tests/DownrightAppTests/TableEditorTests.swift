@@ -128,7 +128,18 @@ struct TableEditorTests {
         let document = controller.markdownDocument
         document.ensureParsedCurrent()
         let editor = TableEditorView(document: document.parsed, sourceRevision: document.revision)
-        editor.delegate = controller
+        editor.onRequestSource = { [weak controller, weak editor] range in
+            guard let controller, let editor else { return }
+            controller.tableEditor(editor, didRequestSource: range)
+        }
+        editor.onFinishRequested = { [weak controller, weak editor] in
+            guard let controller, let editor else { return }
+            controller.tableEditorDidFinish(editor)
+        }
+        editor.onCancelRequested = { [weak controller, weak editor] in
+            guard let controller, let editor else { return }
+            controller.tableEditorDidCancel(editor)
+        }
         controller.tableEditorWindow = sheetFixture(editor)
         return editor
     }
@@ -170,7 +181,14 @@ struct TidySheetTests {
         document.ensureParsedCurrent()
         let sheet = TidySheetView(document: document.parsed, revision: document.revision,
                                   edits: TidyDocument.plan(document.parsed), styleSheet: controller.currentStyleSheet)
-        sheet.delegate = controller
+        sheet.onApply = { [weak controller, weak sheet] edits in
+            guard let controller, let sheet else { return }
+            controller.tidySheet(sheet, didApply: edits)
+        }
+        sheet.onCancelRequested = { [weak controller, weak sheet] in
+            guard let controller, let sheet else { return }
+            controller.tidySheetDidCancel(sheet)
+        }
         controller.tidySheetWindow = sheetFixture(sheet)
         return sheet
     }

@@ -2,13 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol FindBarDelegate: AnyObject {
-    func findBar(_ bar: FindBarView, didChange query: FindQuery)
-    func findBar(_ bar: FindBarView, didRequestAdvance forward: Bool)
-    func findBar(_ bar: FindBarView, didRequestReplace replacement: String, all: Bool)
-    func findBarDidRequestClose(_ bar: FindBarView)
-}
 
 /// Find bar (§9.4).
 ///
@@ -103,7 +96,10 @@ final class FindBarView: NSView {
         case inspector
     }
 
-    weak var delegate: FindBarDelegate?
+    var onQueryChanged: ((FindQuery) -> Void)?
+    var onAdvanceRequested: ((_ forward: Bool) -> Void)?
+    var onReplaceRequested: ((_ replacement: String, _ all: Bool) -> Void)?
+    var onCloseRequested: (() -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -462,11 +458,11 @@ final class FindBarView: NSView {
 
         let previous = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.findBar(self, didRequestAdvance: false)
+            onAdvanceRequested?(false)
         }
         let next = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.findBar(self, didRequestAdvance: true)
+            onAdvanceRequested?(true)
         }
         actions.append(contentsOf: [previous, next])
 
@@ -513,7 +509,7 @@ final class FindBarView: NSView {
         if presentation == .bar {
             let close = ButtonAction { [weak self] in
                 guard let self else { return }
-                self.delegate?.findBarDidRequestClose(self)
+                onCloseRequested?()
             }
             actions.append(close)
             let closeButton = PanelButton.symbol(
@@ -605,11 +601,11 @@ final class FindBarView: NSView {
 
         let replace = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.findBar(self, didRequestReplace: self.replaceField.stringValue, all: false)
+            onReplaceRequested?(self.replaceField.stringValue, false)
         }
         let replaceAll = ButtonAction { [weak self] in
             guard let self else { return }
-            self.delegate?.findBar(self, didRequestReplace: self.replaceField.stringValue, all: true)
+            onReplaceRequested?(self.replaceField.stringValue, true)
         }
         actions.append(contentsOf: [replace, replaceAll])
 
@@ -872,7 +868,7 @@ final class FindBarView: NSView {
 
     private func emitQuery() {
         queryRevision &+= 1
-        delegate?.findBar(self, didChange: currentQuery)
+        onQueryChanged?(currentQuery)
     }
 
     // MARK: - Style
@@ -1028,15 +1024,15 @@ extension FindBarView: NSSearchFieldDelegate {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             if control === replaceField {
-                delegate?.findBar(self, didRequestReplace: replaceField.stringValue, all: false)
+                onReplaceRequested?(replaceField.stringValue, false)
             } else {
                 // ⏎ advances, ⇧⏎ goes back — the platform's find-bar idiom.
                 let backwards = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
-                delegate?.findBar(self, didRequestAdvance: !backwards)
+                onAdvanceRequested?(!backwards)
             }
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            delegate?.findBarDidRequestClose(self)
+            onCloseRequested?()
             return true
         default:
             return false

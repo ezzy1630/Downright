@@ -2,11 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-@MainActor
-protocol VersionTimelineDelegate: AnyObject {
-    func versionTimeline(_ view: VersionTimelineView, didScrubTo record: SnapshotStore.VersionRecord)
-    func versionTimeline(_ view: VersionTimelineView, didRequestRestore record: SnapshotStore.VersionRecord)
-}
 
 /// Version timeline scrubber (§8.3, `⌘⇧V`).
 ///
@@ -16,7 +11,8 @@ protocol VersionTimelineDelegate: AnyObject {
 /// gap.  Evenly spaced ticks would erase exactly the information you opened the
 /// timeline to find.
 final class VersionTimelineView: NSView {
-    weak var delegate: VersionTimelineDelegate?
+    var onScrubTo: ((_ record: SnapshotStore.VersionRecord) -> Void)?
+    var onRequestRestore: ((_ record: SnapshotStore.VersionRecord) -> Void)?
 
     var styleSheet: StyleSheet {
         didSet {
@@ -64,7 +60,7 @@ final class VersionTimelineView: NSView {
 
         let restore = ButtonAction { [weak self] in
             guard let self, let record = self.selectedRecord else { return }
-            self.delegate?.versionTimeline(self, didRequestRestore: record)
+            onRequestRestore?(record)
         }
         restoreAction = restore
         restoreButton.target = restore
@@ -323,7 +319,7 @@ final class VersionTimelineView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard let index = nearestIndex(toX: point.x), index != selectedIndex else { return }
         selectedIndex = index
-        if let record = selectedRecord { delegate?.versionTimeline(self, didScrubTo: record) }
+        if let record = selectedRecord { onScrubTo?(record) }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -339,7 +335,7 @@ final class VersionTimelineView: NSView {
         let next = min(max(0, selectedIndex + delta), versions.count - 1)
         guard next != selectedIndex else { return }
         selectedIndex = next
-        if let record = selectedRecord { delegate?.versionTimeline(self, didScrubTo: record) }
+        if let record = selectedRecord { onScrubTo?(record) }
     }
 
     override func accessibilityPerformIncrement() -> Bool {

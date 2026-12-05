@@ -19,19 +19,14 @@ struct PanelAccessibilityTests {
         #expect(view.accessibilityValue() as? String == "8149 of 16298 tasks done")
         #expect(view.accessibilityCustomActions()?.count == 8_149)
     }
-    private final class TaskDelegateSpy: TaskPanelDelegate {
+    private final class TaskDelegateSpy {
         var additions: [(text: String, headingIndex: Int?)] = []
 
-        func taskPanel(_ panel: TaskPanelView, didToggleTaskAt markOffset: Int) {}
-        func taskPanel(_ panel: TaskPanelView, didSelectTaskAt contentOffset: Int) {}
-        func taskPanel(
-            _ panel: TaskPanelView, didRequestNewTask text: String, headingIndex: Int?
-        ) {
-            additions.append((text, headingIndex))
+        func wire(to view: TaskPanelView) {
+            view.onRequestNewTask = { [self] text, headingIndex in
+                additions.append((text, headingIndex))
+            }
         }
-        func taskPanel(
-            _ panel: TaskPanelView, didMoveTask taskIndex: Int, before targetIndex: Int?
-        ) {}
     }
 
     private func makeTask(
@@ -146,7 +141,7 @@ struct PanelAccessibilityTests {
     func taskPanelEmptyStatePointsAtQuickAdd() {
         let view = TaskPanelView()
         let delegate = TaskDelegateSpy()
-        view.delegate = delegate
+        delegate.wire(to: view)
         #expect((view.accessibilityValue() as? String) == "No tasks")
         #expect(view.visibleTaskCountForTesting == 0)
         #expect(view.captionForTesting == "")
