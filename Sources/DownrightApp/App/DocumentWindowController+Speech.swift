@@ -1,29 +1,14 @@
 import AppKit
 import MarkdownRender
-import ObjectiveC
-
-private var speechCoordinatorKey: UInt8 = 0
-private var speechSourceRangeKey: UInt8 = 0
-
 @MainActor
 extension DocumentWindowController: SpeechCoordinatorDelegate {
     var isSpeakingDocument: Bool { speechCoordinator.isSpeaking }
     private var speechCoordinator: SpeechCoordinator {
-        if let value = objc_getAssociatedObject(self, &speechCoordinatorKey) as? SpeechCoordinator {
-            return value
-        }
+        if let speechCoordinatorStorage { return speechCoordinatorStorage }
         let value = SpeechCoordinator()
         value.delegate = self
-        objc_setAssociatedObject(self, &speechCoordinatorKey, value, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        speechCoordinatorStorage = value
         return value
-    }
-
-    private var speechSourceRange: NSRange {
-        get {
-            (objc_getAssociatedObject(self, &speechSourceRangeKey) as? NSValue)?.rangeValue
-                ?? NSRange(location: 0, length: 0)
-        }
-        set { objc_setAssociatedObject(self, &speechSourceRangeKey, NSValue(range: newValue), .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
     }
 
     func speakSelectionOrDocument() {

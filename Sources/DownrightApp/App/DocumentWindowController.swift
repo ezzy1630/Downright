@@ -128,6 +128,35 @@ final class DocumentWindowController: NSWindowController {
     private var floatingActivationObserver: NSObjectProtocol?
     var frontMatterEditor: FrontMatterEditorView?
     var assetDoctorPanel: AssetDoctorView?
+
+    // Transient panel and feature state owned by sibling extensions.
+    // These are ordinary stored properties; they were Objective-C associated
+    // objects only because extensions cannot store properties.
+    var documentLensPanel: DocumentLensView?
+    var documentLensThemeObservation: ThemeObservation?
+    var sharingPicker: NSSharingServicePicker?
+    var localAIPanel: LocalAIPanelView?
+    var localAIProviderStorage: LocalAIProvider?
+    var localAICoordinatorStorage: LocalAILatestWinsController?
+    var reviewPanel: ReviewPanelView?
+    var reviewStoreStorage: ReviewSidecarStore?
+    var healthPanel: DocumentHealthView?
+    var renderTargetsPanel: RenderTargetsView?
+    var trustStoreStorage: TrustStore?
+    var trustPrompt: TrustPromptView?
+    var pendingTrustAction: (() -> Void)?
+    var trustThemeObservation: ThemeObservation?
+    var quickOpenProviders: [any QuickOpenProvider] = []
+    var commandPaletteWindow: NSPanel?
+    var commandPaletteCloseHandler: CommandPaletteWindowDelegate?
+    var speechCoordinatorStorage: SpeechCoordinator?
+    var speechSourceRange = NSRange(location: 0, length: 0)
+    var workspaceIndex: WorkspaceIndex?
+    var workspaceSidebar: WorkspaceSidebarView?
+    var workspaceSearch: WorkspaceSearchSession?
+    var workspaceGraph: WorkspaceLinkGraph = .empty
+    var quickLookSessionStorage: QuickLookSession?
+    var readerProfileStateStorage: ReaderProfileControllerState?
     var tidySheetWindow: NSWindow?
     var tableEditorWindow: NSWindow?
     private var auxiliaryWindows: [NSWindowController] = []
