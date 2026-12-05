@@ -19,6 +19,14 @@ struct TableCellBreakTagTests {
                 "Cell \(source.debugDescription) presented \(presented.debugDescription)")
     }
 
+    @Test func adjacentBreakTagsEachProduceANewLine() throws {
+        let source = "| Name | Address |\n|---|---|\n| Janet | Line one<br><br>Line two |\n"
+        let (cell, storage) = try bodyCell(source, row: 0, column: 1)
+        let presented = TableCellPresentation.plainText(for: cell, in: storage)
+        #expect(presented == "Line one\n\nLine two",
+                "Adjacent breaks presented \(presented.debugDescription)")
+    }
+
     @Test func issueTablePresentsEachBreakAsANewLine() throws {
         let source = """
             | Michael XXX | Ellen\u{2019}s brother |
