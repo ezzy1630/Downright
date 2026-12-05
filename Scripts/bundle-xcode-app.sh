@@ -86,21 +86,9 @@ echo "==> Embedding Sparkle.framework"
 # SwiftPM path uses, and deterministic across XcodeGen/Xcode versions.
 FRAMEWORKS="$APP/Contents/Frameworks"
 mkdir -p "$FRAMEWORKS"
-SPARKLE_SOURCE=""
-for candidate in \
+"$ROOT/Scripts/embed-sparkle.sh" "$APP" \
     "$ROOT/$SCRATCH/Build/Products/$CONFIGURATION/Sparkle.framework" \
-    "$ROOT/$SCRATCH/Build/Products/$CONFIGURATION/PackageFrameworks/Sparkle.framework"; do
-    if [ -d "$candidate" ]; then
-        SPARKLE_SOURCE="$candidate"
-        break
-    fi
-done
-if [ -n "$SPARKLE_SOURCE" ]; then
-    rm -rf "$FRAMEWORKS/Sparkle.framework"
-    cp -R "$SPARKLE_SOURCE" "$FRAMEWORKS/"
-else
-    echo "    WARNING: Sparkle.framework not found in Xcode products; bundle has no updater."
-fi
+    "$ROOT/$SCRATCH/Build/Products/$CONFIGURATION/PackageFrameworks/Sparkle.framework"
 
 echo "==> Embedding down CLI"
 # Read the architectures first so a failed lookup is an error rather than an
@@ -126,12 +114,7 @@ echo "==> Flattening resource bundles"
 # asserts the flat files.  Lift Contents/Resources to the bundle root wherever
 # a nested bundle appears — host and .appex alike — so both pipelines ship one
 # layout.  Runs before signing: nothing signed yet may be mutated afterwards.
-while IFS= read -r bundle; do
-    deep="$bundle/Contents/Resources"
-    [ -d "$deep" ] || continue
-    ditto "$deep" "$bundle"
-    rm -rf "$bundle/Contents"
-done < <(find "$APP" -type d -name "*.bundle")
+"$ROOT/Scripts/flatten-resource-bundles.sh" "$APP"
 
 echo "==> Embedding Spotlight importer"
 APP="$APP" SPOTLIGHT_SCRATCH="$SWIFTPM_SCRATCH" \

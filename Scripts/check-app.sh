@@ -127,12 +127,7 @@ chmod +x "$APP/Contents/MacOS/down"
 # Xcode places SwiftPM resources at bundle/Contents/Resources, while the
 # runtime resolvers and the shared bundle verifier use the flat layout. Lift
 # every nested resource bundle before re-signing the modified app.
-while IFS= read -r bundle; do
-    deep="$bundle/Contents/Resources"
-    [ -d "$deep" ] || continue
-    ditto "$deep" "$bundle"
-    rm -rf "$bundle/Contents"
-done < <(find "$APP" -type d -name "*.bundle")
+"$ROOT/Scripts/flatten-resource-bundles.sh" "$APP"
 
 echo "==> Embedding the filesystem Spotlight importer"
 APP="$APP" \

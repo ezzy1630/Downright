@@ -193,36 +193,12 @@ jobs:
           # direct product and an archive-only BuildProductsPath across Xcode
           # releases. Prefer the already-embedded archive product, then the
           # known derived-data locations, rather than assuming one layout.
-          FW=""
-          for candidate in \
-              "$APP/Contents/Frameworks/Sparkle.framework" \
-              ".build-release/Build/Products/Release/Sparkle.framework" \
-              ".build-release/Build/Products/Release/PackageFrameworks/Sparkle.framework" \
-              ".build-release/Build/Intermediates.noindex/ArchiveIntermediates/Downright/BuildProductsPath/Release/Sparkle.framework"; do
-            if [ -d "$candidate" ]; then
-              FW="$candidate"
-              break
-            fi
-          done
-          test -n "$FW"
-          echo "Sparkle source: $FW"
-          test -d "$FW"
-          if [ "$FW" != "$APP/Contents/Frameworks/Sparkle.framework" ]; then
-            rm -rf "$APP/Contents/Frameworks/Sparkle.framework"
-            cp -R "$FW" "$APP/Contents/Frameworks/"
-          fi
-          # Xcode emits SwiftPM resource bundles as deep bundles
-          # (Contents/Resources/…), while the runtime resource resolvers and
-          # the bundle contract use the flat layout. Flatten every bundle,
-          # including the nested SwiftMath font bundle, before anything is
-          # signed. The final verify-bundle call runs after signing because it
-          # also checks the Quick Look sandbox entitlements.
-          while IFS= read -r bundle; do
-            deep="$bundle/Contents/Resources"
-            [ -d "$deep" ] || continue
-            ditto "$deep" "$bundle"
-            rm -rf "$bundle/Contents"
-          done < <(find "$APP" -type d -name "*.bundle")
+          EMBED_SPARKLE_REQUIRED=1 Scripts/embed-sparkle.sh "$APP" \
+            "$APP/Contents/Frameworks/Sparkle.framework" \
+            ".build-release/Build/Products/Release/Sparkle.framework" \
+            ".build-release/Build/Products/Release/PackageFrameworks/Sparkle.framework" \
+            ".build-release/Build/Intermediates.noindex/ArchiveIntermediates/Downright/BuildProductsPath/Release/Sparkle.framework"
+          Scripts/flatten-resource-bundles.sh "$APP"
           # The manual embed above put Sparkle in place; prove it.
           test -d "$APP/Contents/Frameworks/Sparkle.framework"
           # A classic MDImporter is nested code too. Build it from the same
