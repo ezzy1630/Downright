@@ -27,13 +27,10 @@ asserts a non-zero test count, so the silent no-op fails loudly instead.
 Scripts/check.sh
 ```
 
-### Quick Look is built on the CLT-only path
+### Quick Look appexes come from the Xcode bundler
 
-`Scripts/bundle-quicklook.sh` builds the preview and thumbnail `.appex`
-bundles as ordinary bundles (executables using `NSExtensionMain`) and embeds
-them, keeping every target on the same Command-Line-Tools-only path as the app
-— no Xcode needed. `Scripts/bundle-xcode-app.sh` remains an alternative for
-machines with Xcode and `xcodegen`. `Sources/DownrightQL/` and
+`Scripts/bundle-xcode-app.sh` builds the preview and thumbnail `.appex`
+bundles inside the production-shaped app. `Sources/DownrightQL/` and
 `Sources/DownrightThumb/` also compile as libraries in CI and carry the full
 memory discipline §10 demands.
 

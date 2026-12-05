@@ -202,14 +202,6 @@ Release caches also require a successful production run to populate. Inspect
 the requested/restored keys and branch scope before changing cache boundaries;
 a cold first run alone is not a reason to remove coverage or broaden keys.
 
-`Scripts/audit-ci.py --workflow ci.yml --limit 30 --output .build-ci-audit.json`
-reads historical jobs and step durations through `gh`. For release runs, use
-`--workflow release.yml`. It reports successful-job median and p95 separately
-from failed/cancelled runs. Start delay includes dependencies and scheduling;
-it is not labelled pure runner queue time. Hosted before/after improvements
-require comparable runs on the published workflow. Local cold/warm results
-cannot establish hosted cache savings.
-
 ## Coverage boundaries
 
 Disabled real-window tests use Swift Testing's enabled trait and appear as
@@ -227,13 +219,5 @@ Mach-O structure does not prove Intel execution.
 Fixed-seed document sequences exercise Unicode edits, source/display mapping,
 shared panes, selection, undo/redo, exact source preservation and dirty/conflict
 state. A failure reports its seed and operation index so it can become a focused
-regression. The source gate remains serial. To measure isolated core tests after
-a full build, run:
-
-```bash
-python3 Scripts/compare-test-parallelism.py --scratch-path .build-main \
-  --output .build-core-parallelism
-```
-
-It alternates serial/parallel ordering,
-requires equal nonzero execution counts, and does not change default parallelism.
+regression.
+The source gate remains serial.
