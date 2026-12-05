@@ -1,10 +1,8 @@
 import AppKit
 import MarkdownCore
 import MarkdownRender
-import ObjectiveC
 import Quartz
 
-private var quickLookSessionKey: UInt8 = 0
 
 /// What a Quick Look gesture on the document surface should actually open.
 ///
@@ -73,7 +71,7 @@ enum QuickLookRequest: Equatable {
 /// Held on the controller through an associated object because
 /// `DocumentWindowController`'s stored properties live in a file this feature
 /// does not own; the sharing picker next door keeps its state the same way.
-private final class QuickLookSession {
+final class QuickLookSession {
     var url: URL?
     /// Source range of the thing being previewed, so the panel can zoom out of
     /// the text it came from instead of appearing from the middle of nowhere.
@@ -85,11 +83,9 @@ extension DocumentWindowController: @preconcurrency QLPreviewPanelDataSource,
     @preconcurrency QLPreviewPanelDelegate {
 
     private var quickLookSession: QuickLookSession {
-        if let existing = objc_getAssociatedObject(self, &quickLookSessionKey) as? QuickLookSession {
-            return existing
-        }
+        if let quickLookSessionStorage { return quickLookSessionStorage }
         let session = QuickLookSession()
-        objc_setAssociatedObject(self, &quickLookSessionKey, session, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        quickLookSessionStorage = session
         return session
     }
 

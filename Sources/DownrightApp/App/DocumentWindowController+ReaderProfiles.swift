@@ -1,8 +1,7 @@
 import AppKit
 import MarkdownRender
-import ObjectiveC
 
-private final class ReaderProfileControllerState: NSObject {
+final class ReaderProfileControllerState: NSObject {
     var profile = ReaderProfile.builtIns[0]
     var baseTheme: Theme?
     /// The open picker, so the command can close the one it opened.  The
@@ -13,16 +12,12 @@ private final class ReaderProfileControllerState: NSObject {
     )
 }
 
-private var readerProfileStateKey: UInt8 = 0
-
 @MainActor
 extension DocumentWindowController: ReaderProfilePickerDelegate {
     private var readerProfileState: ReaderProfileControllerState {
-        if let state = objc_getAssociatedObject(self, &readerProfileStateKey) as? ReaderProfileControllerState {
-            return state
-        }
+        if let readerProfileStateStorage { return readerProfileStateStorage }
         let state = ReaderProfileControllerState()
-        objc_setAssociatedObject(self, &readerProfileStateKey, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        readerProfileStateStorage = state
         return state
     }
 

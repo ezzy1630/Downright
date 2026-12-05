@@ -1,12 +1,5 @@
 import AppKit
 import MarkdownRender
-import ObjectiveC
-
-private var trustStoreKey: UInt8 = 0
-private var trustPromptKey: UInt8 = 0
-private var trustActionKey: UInt8 = 0
-private var trustThemeKey: UInt8 = 0
-
 /// Trust hooks for external effects.  Existing link, asset, and path handlers
 /// call `authorizeTrust(_:action:)`; this extension owns the decision UI only.
 @MainActor
@@ -33,20 +26,10 @@ extension DocumentWindowController: TrustPromptViewDelegate {
     }
 
     private var trustStore: TrustStore {
-        if let store = objc_getAssociatedObject(self, &trustStoreKey) as? TrustStore { return store }
+        if let trustStoreStorage { return trustStoreStorage }
         let store = TrustStore.shared
-        objc_setAssociatedObject(self, &trustStoreKey, store, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        trustStoreStorage = store
         return store
-    }
-
-    private var trustPrompt: TrustPromptView? {
-        get { objc_getAssociatedObject(self, &trustPromptKey) as? TrustPromptView }
-        set { objc_setAssociatedObject(self, &trustPromptKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
-    private var pendingTrustAction: (() -> Void)? {
-        get { objc_getAssociatedObject(self, &trustActionKey) as? (() -> Void) }
-        set { objc_setAssociatedObject(self, &trustActionKey, newValue, .OBJC_ASSOCIATION_COPY_NONATOMIC) }
     }
 
     func trustDecision(for request: TrustRequest) -> TrustDecision {
@@ -141,7 +124,7 @@ extension DocumentWindowController: TrustPromptViewDelegate {
             guard let self, let prompt, let window = self.window else { return }
             prompt.styleSheet = StyleSheet(theme: theme, appearance: window.effectiveAppearance)
         }
-        objc_setAssociatedObject(self, &trustThemeKey, observation, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        trustThemeObservation = observation
     }
 
     func revokeTrust(scope: TrustScope, path: URL) {
@@ -175,7 +158,7 @@ extension DocumentWindowController: TrustPromptViewDelegate {
     private func finishTrustPrompt(runPending: Bool) {
         if let prompt = trustPrompt { dismissTrailing(prompt) }
         trustPrompt = nil
-        objc_setAssociatedObject(self, &trustThemeKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        trustThemeObservation = nil
         let action = pendingTrustAction
         pendingTrustAction = nil
         if runPending { action?() }

@@ -1,37 +1,10 @@
 import AppKit
 import MarkdownCore
 import MarkdownRender
-import ObjectiveC
-
-private var workspaceIndexKey: UInt8 = 0
-private var workspaceSidebarKey: UInt8 = 0
-private var workspaceSearchKey: UInt8 = 0
-private var workspaceGraphKey: UInt8 = 0
-
 /// Optional folder workspace hooks.  The normal single-file path stays
 /// unchanged until the user summons this panel.
 @MainActor
 extension DocumentWindowController: WorkspaceSidebarViewDelegate {
-    private var workspaceIndex: WorkspaceIndex? {
-        get { objc_getAssociatedObject(self, &workspaceIndexKey) as? WorkspaceIndex }
-        set { objc_setAssociatedObject(self, &workspaceIndexKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
-    private var workspaceSidebar: WorkspaceSidebarView? {
-        get { objc_getAssociatedObject(self, &workspaceSidebarKey) as? WorkspaceSidebarView }
-        set { objc_setAssociatedObject(self, &workspaceSidebarKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
-    private var workspaceSearch: WorkspaceSearchSession? {
-        get { objc_getAssociatedObject(self, &workspaceSearchKey) as? WorkspaceSearchSession }
-        set { objc_setAssociatedObject(self, &workspaceSearchKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
-    private var workspaceGraph: WorkspaceLinkGraph {
-        get { (objc_getAssociatedObject(self, &workspaceGraphKey) as? WorkspaceLinkGraph) ?? .empty }
-        set { objc_setAssociatedObject(self, &workspaceGraphKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
     func toggleWorkspaceSidebar() {
         if let panel = workspaceSidebar {
             dismissTrailing(panel)
