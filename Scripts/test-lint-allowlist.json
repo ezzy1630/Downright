@@ -1,14 +1,11 @@
 {
-  "Tests/DownrightAppTests/ReleaseWatchProbeTests.swift": {
+  "Tests/DownrightAppTests/FakeUpdateEngine.swift": {
     "test-double": 1
   },
   "Tests/DownrightAppTests/RenderSmokeTests.swift": {
     "known-issue": 1
   },
   "Tests/DownrightAppTests/ScrollGestureChainTests.swift": {
-    "test-double": 1
-  },
-  "Tests/DownrightAppTests/UpdateCoordinatorTests.swift": {
     "test-double": 1
   },
   "Tests/DownrightUITests/DownrightActivatedAppTests.swift": {

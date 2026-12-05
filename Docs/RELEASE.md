@@ -76,8 +76,6 @@ or duplicate matching section fails the release request before any build.
 - Pills live in document titlebars and the start window; the update panel is a
   single nonmodal window that renders release notes through the app's own
   `MarkdownTextView`.
-- `Sources/DownrightApp/Updater/ReleaseWatch.swift` — notices that the appcast
-  moved and asks Sparkle to look. See "Update latency" below.
 - The pill acts rather than opens: one press installs and relaunches, and
   resting on it unfurls `UpdateNotesPopover` with the notes the appcast already
   embedded. Unsaved work is *not* handled in the updater — Sparkle's install
@@ -88,27 +86,18 @@ or duplicate matching section fails the release request before any build.
 ## Update latency
 
 An explicit release dispatch publishes a signed appcast; merging to `main`
-does not publish. Once a release is requested, three things decide how long
+does not publish. Once a release is requested, two things decide how long
 an already-running copy takes to notice:
 
 | Stage | Cost |
 |---|---|
 | Release dispatch → signed appcast live on Pages | the release workflow's own run time |
-| Appcast live → `ReleaseWatch` notices | ~90s frontmost, ~15 min backgrounded |
-| Noticed → pill offers it | one Sparkle background check |
+| Appcast live → Sparkle scheduled check notices | up to `SUScheduledCheckInterval` (1 hour) |
 
-`ReleaseWatch` is a **trigger, not a trust path**. It issues a conditional
-`GET` against `SUFeedURL`, and on a changed validator calls
-`checkForUpdatesInBackground()`. It never parses the appcast, never compares
-versions, never reads an enclosure URL, and cannot cause an install: every
-signature check, ordering decision, and download stays inside Sparkle.
-Shortening the latency of an update therefore leaves the security model of one
-untouched.
-
-`SUScheduledCheckInterval` (1 hour) remains as the fallback for an app that was
-asleep, offline, or in Low Power Mode while a build shipped. Sparkle enforces a
-one-hour floor on scheduled checks, which is why the watch drives its own
-trigger rather than simply setting a shorter interval.
+Sparkle owns update discovery. Its scheduled check issues a conditional
+`GET` against `SUFeedURL`, and every signature check, ordering decision, and
+download stays inside Sparkle. A manual "Check for Updates…" looks
+immediately, regardless of the schedule.
 
 To work on the update surface without waiting out a release, launch a **debug**
 build with `--downright-demo-update`. It fills in synthetic metadata so the

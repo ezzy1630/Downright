@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Changed
+
+- Downright now relies on Sparkle's hourly scheduled check to offer updates instead of a separate appcast watcher. A running copy may take up to an hour to offer a just-published update. Checking for updates manually still works right away.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed
