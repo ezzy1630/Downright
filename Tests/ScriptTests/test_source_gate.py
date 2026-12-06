@@ -130,7 +130,7 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         self.assertEqual(tests[tests.index("--scratch-path") + 1], ".build-isolated-tests")
         self.assert_cli_built_outside_the_test_graph(calls)
 
-    def test_clt_framework_flags_keep_tests_in_a_separate_graph(self):
+    def test_clt_selection_keeps_tests_in_a_separate_graph(self):
         frameworks = self.root / "clt-frameworks"
         (frameworks / "Testing.framework").mkdir(parents=True)
         script = self.root / "Scripts/test.sh"
@@ -142,8 +142,8 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         tests = next(call for call in calls if call[0] == "test")
         self.assertEqual(tests[tests.index("--scratch-path") + 1], ".build-gate-test")
-        self.assertIn(str(frameworks), tests)
-        self.assertIn("-Xswiftc", tests)
+        # Framework flags live in Package.swift now, not in the runner invocation.
+        self.assertNotIn("-Xswiftc", tests)
         self.assert_cli_built_outside_the_test_graph(calls)
 
     def test_test_failure_survives_ci_tee_and_never_runs_benchmarks(self):

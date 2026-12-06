@@ -62,8 +62,8 @@ and waits for hosted CI. Use `--fast` for local lint only.
 
 - `Scripts/check-fast.sh`: version consistency, contrast, shell/Python syntax,
   test honesty, and pinned Actionlint validation.
-- `Scripts/test.sh [--filter REGEX]`: serial Swift tests with CLT framework
-  flags when needed and a fresh Application Support sandbox each run. A filter
+- `Scripts/test.sh [--filter REGEX]`: serial Swift tests in a separate graph on CLT
+  (Package.swift owns the Testing.framework flags) with a fresh sandbox each run. A filter
   that matches zero executed tests fails. Use the same `SCRATCH` as the source
   gate to reuse build products.
 - `Scripts/check.sh`: complete source gate and informational debug benchmark.
@@ -165,7 +165,7 @@ Concurrent checks use distinct `SCRATCH`, `TEST_SCRATCH`,
 `APP_ACCEPTANCE_SCRATCH`, and `SPOTLIGHT_SCRATCH` locations. Under Xcode,
 the source gate builds products and tests together in `SCRATCH` by default.
 It checks that the build produced the Spotlight importer before running tests.
-CLT tests use `${SCRATCH}-test` for their distinct framework flags.
+CLT tests use `${SCRATCH}-test` for their distinct graph; the framework flags themselves live in Package.swift.
 `TEST_SCRATCH` overrides either default. Release benchmarks use `${SCRATCH}-bench` unless
 `BENCH_SCRATCH` overrides it.
 

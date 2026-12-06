@@ -41,14 +41,14 @@ CLI_BUILD_LOG="$LOG_DIR/downright-cli-build-$LOG_TAG.log"
 VERBOSE_FLAG=""
 if [ "${CHECK_VERBOSE_BUILD:-0}" = "1" ]; then VERBOSE_FLAG=--verbose; fi
 
-# CLT ships Testing.framework outside SwiftPM's default search paths. Without
-# -F the generated runner can compile out Swift Testing and execute zero tests.
+# CLT ships Testing.framework outside SwiftPM's default search paths.
+# Package.swift owns those -F/rpath flags for test targets; this script only
+# keeps CLT test runs in their own graph so the manifest plan differs from
+# the products-only graph check.sh builds.
 CLT_FRAMEWORKS="/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
-TEST_FLAGS=()
 SELECTED_DEVELOPER="$(xcode-select -p 2>/dev/null || true)"
 if [[ "$SELECTED_DEVELOPER" == /Library/Developer/CommandLineTools* ]] \
     && [ -d "$CLT_FRAMEWORKS/Testing.framework" ]; then
-    TEST_FLAGS=(-Xswiftc -F -Xswiftc "$CLT_FRAMEWORKS")
     TEST_SCRATCH="${TEST_SCRATCH:-${SCRATCH}-test}"
 else
     TEST_SCRATCH="${TEST_SCRATCH:-$SCRATCH}"
@@ -59,7 +59,7 @@ fi
 # separate `--product` build there would plan a different manifest and make
 # `swift test` re-check and relink the CLI. A separate test graph never builds
 # it, so build it here, even on a cold focused run.
-if [ "$TEST_SCRATCH" != "$SCRATCH" ] || [ "${#TEST_FLAGS[@]}" -gt 0 ]; then
+if [ "$TEST_SCRATCH" != "$SCRATCH" ]; then
     if ! swift build --scratch-path "$SCRATCH" --product down > "$CLI_BUILD_LOG" 2>&1; then
         tail -40 "$CLI_BUILD_LOG" >&2
         exit 1
@@ -73,7 +73,7 @@ export DOWNRIGHT_TEST_CLI_EXECUTABLE="$CLI_BIN_DIRECTORY/down"
 
 run_swift_tests() {
     swift test ${VERBOSE_FLAG:+"$VERBOSE_FLAG"} --no-parallel --scratch-path "$TEST_SCRATCH" \
-        ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} ${TEST_SELECTION[@]+"${TEST_SELECTION[@]}"}
+        ${TEST_SELECTION[@]+"${TEST_SELECTION[@]}"}
 }
 if [ "${CI:-}" = "true" ]; then
     # Preserve source-test progress in CI. pipefail keeps the swift test status.
