@@ -689,29 +689,23 @@ public final class MarkdownTextView: NSTextView {
     public internal(set) var lastMutationProvenance = "Edit"
     /// A local edit should leave the caret in charge of the camera while its
     /// asynchronous parse result catches up.
-    var shouldFollowCaretAfterLocalEdit = false
-    /// Camera captured before the local storage mutation. `didChangeText()`
-    /// may ask AppKit to reveal the caret before the parse result arrives, so
-    /// capturing in `update(document:dirty:)` is already too late: it would
-    /// faithfully preserve the accidental scroll. The offset is projected
-    /// across the edit and carried into the parse commit instead.
-    var localEditViewportAnchor: ViewportAnchor?
+    var shouldFollowCaretAfterLocalEdit: Bool {
+        get { viewportRepair.shouldFollowCaretAfterLocalEdit }
+        set { viewportRepair.shouldFollowCaretAfterLocalEdit = newValue }
+    }
+    /// Camera captured before the local storage mutation. See
+    /// `ViewportRepairCoordinator.localEditViewportAnchor`.
+    var localEditViewportAnchor: ViewportAnchor? {
+        get { viewportRepair.localEditViewportAnchor }
+        set { viewportRepair.localEditViewportAnchor = newValue }
+    }
     /// AppKit sends many selection updates while a drag is in flight. Do not
     /// rebuild substitutions or scroll the document until that gesture ends.
     var isTrackingMouseSelection = false
-    private struct CaretPresentation {
-        let caret: Int?
-        let selections: [NSRange]
+    private var mouseSelectionPresentation: MouseSelectionPresentation? {
+        get { viewportRepair.mouseSelectionPresentation }
+        set { viewportRepair.mouseSelectionPresentation = newValue }
     }
-    private struct MouseSelectionPresentation {
-        let caretPresentation: CaretPresentation
-        let viewportAnchor: ViewportAnchor
-        let updateGeneration: Int
-        let sourceFocus: SourceFocus
-        var clickCount: Int
-        var timestamp: TimeInterval
-    }
-    private var mouseSelectionPresentation: MouseSelectionPresentation?
     /// True while AppKit is deciding whether a mouse-down becomes a caret or
     /// a drag selection.  Marker reveal waits for mouse-up, preventing the
     /// first character of a drag from flashing into source and moving.
@@ -731,15 +725,25 @@ public final class MarkdownTextView: NSTextView {
     private var objectChangeMarks: [ChangeMark] = []
     private var fragmentAccessibilityElements: [NSAccessibilityElement] = []
     private var plantUMLBlocksByHash: [UInt64: [MDBlock]] = [:]
-    private var pathExistence: [PathToken: Bool] = [:]
+    let viewportRepair = ViewportRepairCoordinator()
+    private var pathExistence: [PathToken: Bool] {
+        get { viewportRepair.pathExistence }
+        set { viewportRepair.pathExistence = newValue }
+    }
     private var pathRefreshGeneration: UInt = 0
     private var codeCollapseOverrides: [Int: Bool] = [:]
     private var invisiblesApplied = false
     private var hoverTracking: NSTrackingArea?
     private var scrollObserver: NSObjectProtocol?
     private var resignKeyObserver: NSObjectProtocol?
-    private var pendingResizeRequest: ContentResizeRequest?
-    private var resizeWorkItem: DispatchWorkItem?
+    private var pendingResizeRequest: ContentResizeRequest? {
+        get { viewportRepair.pendingResizeRequest }
+        set { viewportRepair.pendingResizeRequest = newValue }
+    }
+    private var resizeWorkItem: DispatchWorkItem? {
+        get { viewportRepair.resizeWorkItem }
+        set { viewportRepair.resizeWorkItem = newValue }
+    }
     var copiedCodeFeedbackWorkItem: DispatchWorkItem?
     /// The one per-view driver for the document surface's motion: the short
     /// checkbox confirm pop (§7.1) and the scroll inertia coast share a
@@ -747,21 +751,38 @@ public final class MarkdownTextView: NSTextView {
     /// view leaves its window, park in `deinit` (§11.4).
     private var motionDriver: Motion.SpringDriver?
     var checkboxPulseDisplayLink: CADisplayLink?
-    private var resizeGeneration: UInt = 0
-    /// Cancels late AppKit caret-camera repairs when a newer parse commit or
-    /// deliberate user navigation supersedes them.
-    private var viewportRepairGeneration: UInt = 0
-    /// Chrome repairs may survive edits, but never a different source buffer.
-    private var documentPresentationGeneration: UInt = 0
-    private var pendingResizeAnchor: ViewportAnchor?
-    /// The anchor the last mode switch restored, and where restoring it last
-    /// left the camera.
-    private var modeSwitchAnchor: (anchor: ViewportAnchor, clipY: CGFloat)?
-    private var pendingResizeViewportY: CGFloat?
-    /// One-shot camera lock for semantic controls such as checkboxes. Their
-    /// edit changes source bytes but is not a navigation request.
-    private var nextDocumentUpdateViewportY: CGFloat?
-    private var resizeNeedsRepair = false
+    private var resizeGeneration: UInt {
+        get { viewportRepair.resizeGeneration }
+        set { viewportRepair.resizeGeneration = newValue }
+    }
+    private var viewportRepairGeneration: UInt {
+        get { viewportRepair.viewportRepairGeneration }
+        set { viewportRepair.viewportRepairGeneration = newValue }
+    }
+    private var documentPresentationGeneration: UInt {
+        get { viewportRepair.documentPresentationGeneration }
+        set { viewportRepair.documentPresentationGeneration = newValue }
+    }
+    private var pendingResizeAnchor: ViewportAnchor? {
+        get { viewportRepair.pendingResizeAnchor }
+        set { viewportRepair.pendingResizeAnchor = newValue }
+    }
+    private var modeSwitchAnchor: (anchor: ViewportAnchor, clipY: CGFloat)? {
+        get { viewportRepair.modeSwitchAnchor }
+        set { viewportRepair.modeSwitchAnchor = newValue }
+    }
+    private var pendingResizeViewportY: CGFloat? {
+        get { viewportRepair.pendingResizeViewportY }
+        set { viewportRepair.pendingResizeViewportY = newValue }
+    }
+    private var nextDocumentUpdateViewportY: CGFloat? {
+        get { viewportRepair.nextDocumentUpdateViewportY }
+        set { viewportRepair.nextDocumentUpdateViewportY = newValue }
+    }
+    private var resizeNeedsRepair: Bool {
+        get { viewportRepair.resizeNeedsRepair }
+        set { viewportRepair.resizeNeedsRepair = newValue }
+    }
     /// Presentation already applied to storage. Keeping this lifecycle explicit
     /// prevents Document-mode parse commits from sweeping `.drSourceFocus`
     /// across the entire document when no source presentation is active.
@@ -770,9 +791,18 @@ public final class MarkdownTextView: NSTextView {
     /// (shrinking there would clamp the clip view and drop the page).  A
     /// one-shot main-queue repair settles it with an explicit source anchor;
     /// the scroll observer remains a fallback for a user-initiated move.
-    private var pendingShrinkRepair = false
-    private var pendingShrinkRepairWorkItem: DispatchWorkItem?
-    private var applyingPendingShrinkRepair = false
+    private var pendingShrinkRepair: Bool {
+        get { viewportRepair.pendingShrinkRepair }
+        set { viewportRepair.pendingShrinkRepair = newValue }
+    }
+    private var pendingShrinkRepairWorkItem: DispatchWorkItem? {
+        get { viewportRepair.pendingShrinkRepairWorkItem }
+        set { viewportRepair.pendingShrinkRepairWorkItem = newValue }
+    }
+    private var applyingPendingShrinkRepair: Bool {
+        get { viewportRepair.applyingPendingShrinkRepair }
+        set { viewportRepair.applyingPendingShrinkRepair = newValue }
+    }
     /// Coalesced scroll handler: during a momentum scroll the bounds change
     /// notification fires 30–60×/s, but the gutter, breadcrumb, and density
     /// rail only need to update once per display refresh. We coalesce via
@@ -864,6 +894,7 @@ public final class MarkdownTextView: NSTextView {
         contentStorage.delegate = substitution
 
         super.init(frame: frame, textContainer: container)
+        viewportRepair.owner = self
         observeSourceEdits(in: storage)
 
         fragmentProvider = FragmentProvider(context: fragmentContext)
@@ -1049,23 +1080,7 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func discardPreviousDocumentCameraRepairs() {
-        mouseSelectionPresentation = nil
-        documentPresentationGeneration &+= 1
-        interruptAnimatedScroll()
-        resizeGeneration &+= 1
-        resizeWorkItem?.cancel()
-        resizeWorkItem = nil
-        pendingResizeRequest = nil
-        pendingResizeAnchor = nil
-        pendingResizeViewportY = nil
-        resizeNeedsRepair = false
-        pendingShrinkRepairWorkItem?.cancel()
-        pendingShrinkRepairWorkItem = nil
-        pendingShrinkRepair = false
-        localEditViewportAnchor = nil
-        nextDocumentUpdateViewportY = nil
-        shouldFollowCaretAfterLocalEdit = false
-        viewportRepairGeneration &+= 1
+        viewportRepair.discardPreviousDocumentCameraRepairs()
     }
 
     /// Capture before any peer decorates shared storage: its attribute changes
@@ -1609,11 +1624,6 @@ public final class MarkdownTextView: NSTextView {
         max(frame.width, (textContainer?.size.width ?? 0) + 2 * textContainerInset.width)
     }
 
-    private enum ContentLayoutScope {
-        case viewport
-        case document
-    }
-
     /// Paragraphs the eager path may materialise before the estimate takes over.
     ///
     /// `ensureLayout(for: documentRange)` builds — and holds — one
@@ -1653,7 +1663,7 @@ public final class MarkdownTextView: NSTextView {
         return paragraphIndex.starts.count > Self.eagerLayoutParagraphLimit
     }
 
-    private func resizeToFitContent(
+    func resizeToFitContent(
         layoutScope: ContentLayoutScope,
         preservingReadingPosition: Bool = true
     ) {
@@ -1695,19 +1705,7 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func deferShrinkRepair() {
-        pendingShrinkRepair = true
-        guard pendingShrinkRepairWorkItem == nil else { return }
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.pendingShrinkRepairWorkItem = nil
-            guard self.pendingShrinkRepair else { return }
-            self.pendingShrinkRepair = false
-            self.applyingPendingShrinkRepair = true
-            self.resizeToFitContent(layoutScope: .document)
-            self.applyingPendingShrinkRepair = false
-        }
-        pendingShrinkRepairWorkItem = workItem
-        DispatchQueue.main.async(execute: workItem)
+        viewportRepair.deferShrinkRepair()
     }
 
     /// The viewport-scope repair inflates the frame by 40% of a viewport, and
