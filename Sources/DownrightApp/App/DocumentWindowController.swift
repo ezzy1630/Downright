@@ -64,13 +64,21 @@ final class DocumentWindowController: NSWindowController {
 
     // Transient panels (§11.4)
     var taskPanel: TaskPanelView?
-    var findBar: FindBarView?
+    let findController = FindController()
+    let panelPresenter = PanelPresenter()
+    var findBar: FindBarView? {
+        get { findController.bar }
+        set { findController.bar = newValue }
+    }
     var conflictBar: ConflictBarView?
     var changeSummaryBar: ChangeSummaryBarView?
     /// Held for layout tests and the transient toast's fixed corner inset.
     var changeSummaryTopConstraint: NSLayoutConstraint?
     private var changeSummaryDismissWorkItem: DispatchWorkItem?
-    var searchResults: SearchResultsPanelView?
+    var searchResults: SearchResultsPanelView? {
+        get { findController.searchResults }
+        set { findController.searchResults = newValue }
+    }
     /// Sibling search is a presentation state, not a mode to keep in sync.
     /// Deriving it from the visible inspector also lets an in-place document
     /// hop rebind the retained search surface to the replacement scanner.
@@ -82,50 +90,83 @@ final class DocumentWindowController: NSWindowController {
             && inspectorHost?.selectedSection == .search
             && floatingSurface?.isDismissing == false
     }
-    var siblingSearchGeneration = 0
-    let siblingSearchQueue = DispatchQueue(
-        label: "com.ezzy.downright.sibling-search",
-        qos: .userInitiated
-    )
-    var siblingSearchCancellation: SiblingSearchCancellationToken?
-    var siblingSearchRunner: SiblingSearchRunner = { query, urls, shouldCancel in
-        SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
+    var siblingSearchGeneration: Int {
+        get { findController.siblingGeneration }
+        set { findController.siblingGeneration = newValue }
     }
-    var searchInspector: SearchInspectorView?
+    var siblingSearchQueue: DispatchQueue { findController.siblingQueue }
+    var siblingSearchCancellation: SiblingSearchCancellationToken? {
+        get { findController.siblingCancellation }
+        set { findController.siblingCancellation = newValue }
+    }
+    var siblingSearchRunner: SiblingSearchRunner {
+        get { findController.siblingRunner }
+        set { findController.siblingRunner = newValue }
+    }
+    var searchInspector: SearchInspectorView? {
+        get { findController.searchInspector }
+        set { findController.searchInspector = newValue }
+    }
     var historyInspector: HistoryInspectorView?
-    var inspectorHost: InspectorHostView?
+    var inspectorHost: InspectorHostView? {
+        get { panelPresenter.inspectorHost }
+        set { panelPresenter.inspectorHost = newValue }
+    }
     /// The floating Tasks surface (§8.5's floating clause): the one panel
     /// that pours out of the toolbar edge and hangs over the document
     /// instead of docking in the split.  Kept for as long as it is on screen;
     /// torn down on dismissal.
-    private(set) var floatingSurface: FloatingPanelSurface?
+    private(set) var floatingSurface: FloatingPanelSurface? {
+        get { panelPresenter.floatingSurface }
+        set { panelPresenter.floatingSurface = newValue }
+    }
     /// Transparent boundary that lets the native panel glass sample the
     /// document while keeping the surface out of the document's glass group.
-    private var floatingPanelWindow: FloatingPanelWindow?
+    private var floatingPanelWindow: FloatingPanelWindow? {
+        get { panelPresenter.floatingPanelWindow }
+        set { panelPresenter.floatingPanelWindow = newValue }
+    }
     var isTaskPanelFloating: Bool {
         guard let surface = floatingSurface, !surface.isDismissing else { return false }
         return inspectorHost?.selectedSection == .tasks
     }
     /// The surface's resting frame in screen space, remembered so a retarget
     /// can still aim after the dismissal hands the glass off early.
-    private var floatingSurfaceFrame = NSRect.zero
+    private var floatingSurfaceFrame: NSRect {
+        get { panelPresenter.floatingSurfaceFrame }
+        set { panelPresenter.floatingSurfaceFrame = newValue }
+    }
     /// Toolbar-space origin captured before the surface begins moving.
     /// Dismissal uses this same geometry, so an in-flight toolbar relayout can
     /// never redirect the panel sideways.
-    private var floatingControlAnchorFrame = NSRect.zero
+    private var floatingControlAnchorFrame: NSRect {
+        get { panelPresenter.floatingControlAnchorFrame }
+        set { panelPresenter.floatingControlAnchorFrame = newValue }
+    }
     /// The responder that was active before a floating surface opened. It is
     /// restored before the original outside click is delivered, so a dismiss
     /// never costs the document caret.
-    private weak var floatingFocusRestoreView: NSView?
     /// A spring settle is also emitted for content-driven refits. Only the
     /// opening flight is allowed to move first responder into the panel.
-    private var floatingPresentationNeedsFocus = false
+    private var floatingPresentationNeedsFocus: Bool {
+        get { panelPresenter.floatingPresentationNeedsFocus }
+        set { panelPresenter.floatingPresentationNeedsFocus = newValue }
+    }
     /// Camera repairs finish when the panel's own spring reports its settled
     /// state, not after a guessed wall-clock interval.
-    private var floatingDismissViewportRepairs: [() -> Void] = []
+    private var floatingDismissViewportRepairs: [() -> Void] {
+        get { panelPresenter.floatingDismissViewportRepairs }
+        set { panelPresenter.floatingDismissViewportRepairs = newValue }
+    }
     /// Keeps the settled or travelling surface fitted during a live resize.
-    private var floatingResizeToken: NSObjectProtocol?
-    private var floatingActivationObserver: NSObjectProtocol?
+    private var floatingResizeToken: NSObjectProtocol? {
+        get { panelPresenter.floatingResizeToken }
+        set { panelPresenter.floatingResizeToken = newValue }
+    }
+    private var floatingActivationObserver: NSObjectProtocol? {
+        get { panelPresenter.floatingActivationObserver }
+        set { panelPresenter.floatingActivationObserver = newValue }
+    }
     var frontMatterEditor: FrontMatterEditorView?
     var assetDoctorPanel: AssetDoctorView?
 
@@ -192,7 +233,7 @@ final class DocumentWindowController: NSWindowController {
     var pathResolver: PathResolver?
     private var resolvesPathTokens = Preferences.shared.values.resolvePathTokens
     private var isClearingDisabledPathState = false
-    let findSession = FindSession()
+    var findSession: FindSession { findController.session }
     let jumpHistory = JumpHistory()
     var activeStyleSheet = DocumentWindowController.makeStyleSheet(
         theme: ThemeStore.shared.current,
@@ -316,15 +357,33 @@ final class DocumentWindowController: NSWindowController {
     /// Coalesces panel/metrics refresh so typing does not rebuild outline,
     /// density bands, and diagnostics on every parse commit.
     private var derivedUIRefreshWorkItem: DispatchWorkItem?
-    private var findRefreshWorkItem: DispatchWorkItem?
-    private var findQueryWorkItem: DispatchWorkItem?
-    private var findSelectionScope: NSRange?
+    private var findRefreshWorkItem: DispatchWorkItem? {
+        get { findController.refreshWorkItem }
+        set { findController.refreshWorkItem = newValue }
+    }
+    private var findQueryWorkItem: DispatchWorkItem? {
+        get { findController.queryWorkItem }
+        set { findController.queryWorkItem = newValue }
+    }
+    var findSelectionScope: NSRange? {
+        get { findController.selectionScope }
+        set { findController.selectionScope = newValue }
+    }
     /// A closing find bar stays mounted until its material exit completes.
     /// Keep this separate from `findBar` so commands can reopen immediately
     /// without the old animation retiring the new bar.
-    private var exitingFindBar: FindBarView?
-    private var exitingSearchInspector: SearchInspectorView?
-    private var findBarExitGeneration = 0
+    var exitingFindBar: FindBarView? {
+        get { findController.exitingBar }
+        set { findController.exitingBar = newValue }
+    }
+    var exitingSearchInspector: SearchInspectorView? {
+        get { findController.exitingInspector }
+        set { findController.exitingInspector = newValue }
+    }
+    var findBarExitGeneration: Int {
+        get { findController.exitGeneration }
+        set { findController.exitGeneration = newValue }
+    }
     private var cachedMetricsDocumentID: ObjectIdentifier?
     private var cachedSectionMetrics: [ReadingMetrics] = []
     private var cachedWordCount = 0
@@ -371,6 +430,7 @@ final class DocumentWindowController: NSWindowController {
         window.isRestorable = false
         window.minSize = NSSize(width: 520, height: 400)
         self.init(window: window)
+        panelPresenter.owner = self
         window.applyThemeAppearance(for: ThemeStore.shared.current)
         window.backgroundColor = activeStyleSheet.background
         window.delegate = self
@@ -1673,11 +1733,6 @@ final class DocumentWindowController: NSWindowController {
 
     // MARK: - End of life
 
-    deinit {
-        if let floatingResizeToken {
-            NotificationCenter.default.removeObserver(floatingResizeToken)
-        }
-    }
 
     // MARK: - Panels
 
@@ -1694,7 +1749,7 @@ final class DocumentWindowController: NSWindowController {
     /// button, a second press of the ring, or a click on the document outside
     /// the glass. Ordinary app switching is deliberately not a dismissal;
     /// the surface remains available when the window becomes key again.
-    private func presentFloatingSurface(_ surface: FloatingPanelSurface) {
+    func presentFloatingSurface(_ surface: FloatingPanelSurface) {
         guard let window, let target = window.contentView else { return }
         let morphsFromControl = usesFloatingControlMorph
         let width = min(
@@ -1833,7 +1888,7 @@ final class DocumentWindowController: NSWindowController {
 
     /// The same surface retreats into the toolbar ring. Offscreen and Reduce
     /// Motion dismissals use the deterministic sliver path.
-    private func dismissFloatingSurface() {
+    func dismissFloatingSurface() {
         guard let surface = floatingSurface else {
             removeFloatingSurface()
             return
@@ -1869,7 +1924,7 @@ final class DocumentWindowController: NSWindowController {
         }
     }
 
-    private func removeFloatingSurface() {
+    func removeFloatingSurface() {
         if let documentWindow = window as? DocumentWindow {
             documentWindow.floatingSurface = nil
             documentWindow.onFloatingOutsideMouseDown = nil
@@ -2008,7 +2063,7 @@ final class DocumentWindowController: NSWindowController {
         window.convertToScreen(view.convert(frame, to: nil))
     }
 
-    private func refitFloatingSurface(animated: Bool = true) {
+    func refitFloatingSurface(animated: Bool = true) {
         guard let surface = floatingSurface, !surface.isDismissing,
               let window, let target = window.contentView
         else { return }
@@ -2046,7 +2101,7 @@ final class DocumentWindowController: NSWindowController {
         refitFloatingSurface()
     }
 
-    private func focusFloatingSurface(_ surface: FloatingPanelSurface) {
+    func focusFloatingSurface(_ surface: FloatingPanelSurface) {
         guard let panelWindow = surface.window else { return }
         panelWindow.makeKey()
         if let host = surface.content as? InspectorHostView {
@@ -2123,102 +2178,24 @@ final class DocumentWindowController: NSWindowController {
     }
 
 
-    /// `title` names the surface after the command that opened it; without one
-    /// the header keeps the section's generic name.
     func installTrailing(_ view: NSView, title: String? = nil) {
-        // The title must be in place before the surface measures its header:
-        // with Tasks mounted, the switcher hides a generic title row but not
-        // a command name, and a title set afterwards left the body 22pt short.
-        showInInspector(view, section: .context, title: title)
+        panelPresenter.installTrailing(view, title: title)
     }
 
     func dismissTrailing(_ view: NSView) {
-        inspectorHost?.removeContent(view, section: .context)
-        if inspectorHost?.hasContent != true { closeInspector() }
-        else { refreshToolbarSelectionState() }
+        panelPresenter.dismissTrailing(view)
     }
 
     func showInInspector(_ view: NSView, section: InspectorSection, title: String? = nil) {
-        // A close can still be springing toward the toolbar when the command
-        // is invoked again. That surface will remove itself on arrival, so it
-        // cannot safely host the reopened panel; retire it and create a fresh
-        // surface whose lifecycle belongs to this presentation.
-        if floatingSurface?.isDismissing == true {
-            removeFloatingSurface()
-        }
-        let host: InspectorHostView
-        if let inspectorHost { host = inspectorHost }
-        else {
-            let created = InspectorHostView()
-            // The host is chrome like any panel and has to be born in the
-            // document's theme; it used to be styled only on the next theme
-            // change, so a window opened under a non-default theme drew its
-            // inspector header in the default one until something moved.
-            created.styleSheet = activeStyleSheet
-            created.onClose = { [weak self] in
-                self?.closeInspector()
-            }
-            created.onSelectionChange = { [weak self] section in
-                self?.inspectorSelectionDidChange(section)
-            }
-            inspectorHost = created
-            host = created
-        }
-        if floatingSurface == nil {
-            floatingFocusRestoreView = window?.firstResponder as? NSView
-            host.setContent(view, section: section, title: title)
-            let surface = FloatingPanelSurface(styleSheet: activeStyleSheet, content: host)
-            surface.onClose = { [weak self] in self?.closeInspector() }
-            presentFloatingSurface(surface)
-        } else {
-            // Switching sections reuses the same glass body and header. The
-            // document never enters a split-view resize path.
-            host.setContent(view, section: section, title: title)
-            floatingSurface?.layoutSubtreeIfNeeded()
-            refitFloatingSurface()
-            focusFloatingSurface(floatingSurface!)
-        }
-        if section == .tasks { progressRing.isActive = true }
-        refreshToolbarSelectionState()
+        panelPresenter.showInInspector(view, section: section, title: title)
     }
 
     private func inspectorSelectionDidChange(_ section: InspectorSection?) {
-        cancelSiblingSearch()
-        if let bar = visibleFindBar, searchInspector != nil {
-            runFind(bar.currentQuery, scrollToMatch: false)
-        } else if section != .search, let bar = searchInspector?.findBar {
-            suspendFindPresentation(bar)
-        }
+        panelPresenter.inspectorSelectionDidChange(section)
     }
 
-    /// Closing is the arrival run backwards: the panel folds up toward the
-    /// toolbar control that opened it, and only then does the pane give its
-    /// width back to the document.  Collapsing first would make the panel
-    /// vanish and the text jump in the same frame, which is the snap this
-    /// replaces.
     func closeInspector(restoringFocus: Bool = true) {
-        cancelSiblingSearch()
-        guard floatingSurface != nil else {
-            refreshToolbarSelectionState()
-            return
-        }
-        if let bar = visibleFindBar, searchInspector != nil {
-            suspendFindPresentation(bar)
-        }
-        progressRing.isActive = false
-        floatingDismissViewportRepairs = documentPanes.map { $0.textView.makeViewportRepair() }
-        let restore = floatingFocusRestoreView
-        dismissFloatingSurface()
-        if restoringFocus {
-            window?.makeKey()
-            if let restore, restore.window === window {
-                window?.makeFirstResponder(restore)
-            } else {
-                window?.makeFirstResponder(primaryContainer.textView)
-            }
-        }
-        floatingFocusRestoreView = nil
-        refreshToolbarSelectionState()
+        panelPresenter.closeInspector(restoringFocus: restoringFocus)
     }
 
     /// Keeps auxiliary windows (timeline, compare, lightbox) alive for as long
@@ -2614,7 +2591,7 @@ final class DocumentWindowController: NSWindowController {
         }
     }
 
-    private func suspendFindPresentation(_ bar: FindBarView) {
+    func suspendFindPresentation(_ bar: FindBarView) {
         cancelFindWork()
         // A typed query may still be debouncing when the bar is dismissed.
         // Remember it for Find Next without painting it or moving the page.
