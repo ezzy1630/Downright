@@ -388,7 +388,7 @@ The current rolling release is tracked in
 [GitHub Releases](https://github.com/ezzy1630/Downright/releases), and current
 polish is tracked under [Unreleased](CHANGELOG.md). The repository contains
 the app, CLI, Quick Look extensions, updater, signing, notarization, DMG, and
-release automation. See [Status](Docs/STATUS.md) for known gaps and
+release automation. See [Architecture](Docs/ARCHITECTURE.md#known-gaps) for known gaps and
 implementation notes.
 
 ## License

@@ -1,4 +1,8 @@
-# Status
+# Design deviations and decisions
+
+This file records deliberate departures from the spec and the reasoning
+behind them. It is not a status snapshot: live state comes from the
+checkout, the contracts it points at, and fresh gate output.
 
 An honest accounting of what this build does, what is approximate, and where it
 departs from the original design. Read this before filing a bug.
@@ -185,29 +189,7 @@ Approximate:
   Math's x-height against SF Pro would give 1.19× — the same number that makes
   KaTeX look too big everywhere else (§11.3).
 
-## Known gaps
-
-- **Sparkle updates** and **notarised distribution** use the main-channel release
-  workflow; dev bundles disable the updater. Verify the exact workflow, signed
-  artifacts, appcast and installed build using [RELEASE.md](RELEASE.md).
-- **Spotlight acceptance on a clean installed artifact.** The classic
-  `MDImporter` target, schema, shared metadata extractor, bundle embedding, and
-  release signing hooks exist. The remaining release gate is a live
-  `mdimport` run against a freshly installed signed/notarised artifact; local
-  source and bundle checks do not substitute for that OS registration proof.
-- **A dedicated Share extension.** The app provides a macOS Service and an App
-  Intent. Finder's Share menu does not yet contain a Downright extension.
-- **System document versions.** Downright has undo, atomic saves, external
-  change detection, and local snapshots. It does not yet use `NSDocument` or
-  show the standard macOS Versions interface.
-- **Rich link previews.** Links and footnotes have local tooltips, and a
-  footnote reference can jump to its definition. Remote link previews are not
-  fetched in the background.
-- **Reverse editor integration** (§15 Q5) — deliberately deferred.
-- **A plugin system** — explicitly out of scope for 1.0 (§2).
-- **`LightboxWindow` uses literal black and white** for its scrim and caption
-  rather than theme colours: a tinted scrim discolours the image you opened it
-  to look at. It goes opaque under Reduce Transparency.
+Known gaps live in [ARCHITECTURE.md](ARCHITECTURE.md#known-gaps).
 
 ## Performance
 
@@ -216,15 +198,4 @@ Budgets, the drbench measurement, and recorded comparisons live in
 checkout and machine; `RUN_DRBENCH=1 Scripts/check.sh` reruns the release
 budgets on the current tree.
 
-## Test suites
-
-`Scripts/check.sh` reports the executed test count and fails on zero tests or
-unexpected known-issue suppressions. Activated-app acceptance runs separately
-through `Scripts/check-app.sh`.
-
-| Suite | Covers |
-|---|---|
-| `MarkdownCoreTests` | Byte-identical round trips over a tricky corpus, source-range invariants, every extension pass including the negative math cases (`echo $PATH` must not be math), AST diff locality, text diff, tidy idempotence, restructuring, and zoom plans. |
-| `MarkdownRenderTests` | Theme decoding and colour resolution, type scale and measure cap, VS Code theme import, the lexer per language, decoration byte-identity across all three modes, the source↔display index map round-tripping every offset, and the keystroke benchmark. |
-| `DownrightAppTests` | Scroll anchoring, change-mark shifting and navigation, snapshot restore, selection and split-view restore, find/regex/replace, path resolution, key bindings, jump history, export, sibling scanning, native integrations, local AI, speech, and offscreen rendering in all three modes. |
-| `MarkdownCLITests` | Command parsing, health checks, render-target checks, outline output, JSON output, and error policy. |
+Suite coverage and evidence boundaries live in [CI.md](CI.md).

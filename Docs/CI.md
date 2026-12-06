@@ -222,3 +222,49 @@ shared panes, selection, undo/redo, exact source preservation and dirty/conflict
 state. A failure reports its seed and operation index so it can become a focused
 regression.
 The source gate remains serial.
+
+## Evidence by surface
+
+The operational rules agents apply on each surface. `AGENTS.md` carries the
+one-line invariants; the procedures live here.
+
+- If source, `HEAD`, or relevant outputs change during validation, discard the
+  affected evidence and rerun on the intended snapshot. Caches accelerate
+  builds; they never replace required checks.
+- After verification, stop owned processes and verify owned paths are idle
+  before removing task-created builds, scratch, fixtures/profiles,
+  logs/screenshots, and downloaded test assets, including outside this
+  checkout. Preserve source, credentials, installed apps, shared caches,
+  other owners' work, deliverables, and minimal evidence. Report cleanup
+  deferred while artifacts remain in use.
+- When the installed app is the acceptance surface, install the intended
+  artifact explicitly with `APP_SOURCE=... Scripts/install.sh`, stop stale
+  Downright instances when safe, and verify bundle path, version/build,
+  executable identity, signature, embedded components, and running process
+  before exercising the feature.
+- Use a disposable document copy for destructive editing, Replace All, task
+  toggles, metadata, save/discard, or conflict QA. Restore task-created
+  preferences/state afterward.
+- For changed visual or interaction behavior, verify the relevant journey in
+  the exact app: launch, first visible frame, transition, settled state,
+  real pointer/keyboard interaction, dismissal, rapid reopen or interruption,
+  and resize. Check only the relevant light/dark and accessibility states.
+- For glass/material work, verify document sampling, crisp foreground
+  content, no first-frame material swap, and working pointer, keyboard,
+  focus, outside-click, and fallback behavior.
+- When the report concerns clicking, caret placement, hover, drag,
+  scrolling, or a close/checkbox control, use a real native input path.
+  Accessibility actions, `performClick`, screenshots, hashes, and direct
+  method calls are supporting evidence, not substitutes.
+- Quick Look preview and Finder thumbnail are separate acceptance surfaces.
+  Use the packaged installed extensions, verify current registration, test
+  an actual Finder Spacebar preview after startup settles, and generate a
+  fresh thumbnail. Do not infer one from the other or from `qlmanage`
+  generation alone.
+- Report performance by the layer measured: edit/storage response,
+  parse/semantic convergence, TextKit layout, and visible frame/scroll
+  stability are different claims. Pair performance-sensitive editor changes
+  with the repository budgets and a real large-document exercise.
+- Strengthen existing evidence, bundle, and public-update scripts when
+  failures recur; retain the original failing journey as regression
+  coverage. Avoid parallel success checks or more instruction paragraphs.

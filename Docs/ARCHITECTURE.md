@@ -562,3 +562,27 @@ the `down` CLI, Spotlight importers, and exporters never localize.
   preview update when reopened. macOS system panels (`NSOpenPanel`,
   `NSSavePanel`, Print, Share) and Sparkle dialogs follow `AppleLanguages` and
   update on the next launch.
+
+## Known gaps
+
+- **Sparkle updates** and **notarised distribution** use the main-channel release
+  workflow; dev bundles disable the updater. Verify the exact workflow, signed
+  artifacts, appcast and installed build using [RELEASE.md](RELEASE.md).
+- **Spotlight acceptance on a clean installed artifact.** The classic
+  `MDImporter` target, schema, shared metadata extractor, bundle embedding, and
+  release signing hooks exist. The remaining release gate is a live
+  `mdimport` run against a freshly installed signed/notarised artifact; local
+  source and bundle checks do not substitute for that OS registration proof.
+- **A dedicated Share extension.** The app provides a macOS Service and an App
+  Intent. Finder's Share menu does not yet contain a Downright extension.
+- **System document versions.** Downright has undo, atomic saves, external
+  change detection, and local snapshots. It does not yet use `NSDocument` or
+  show the standard macOS Versions interface.
+- **Rich link previews.** Links and footnotes have local tooltips, and a
+  footnote reference can jump to its definition. Remote link previews are not
+  fetched in the background.
+- **Reverse editor integration** (§15 Q5) — deliberately deferred.
+- **A plugin system** — explicitly out of scope for 1.0 (§2).
+- **`LightboxWindow` uses literal black and white** for its scrim and caption
+  rather than theme colours: a tinted scrim discolours the image you opened it
+  to look at. It goes opaque under Reduce Transparency.

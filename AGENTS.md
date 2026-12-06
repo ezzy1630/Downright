@@ -37,27 +37,20 @@ This file contains Downright-specific context, invariants, and evidence gates. F
 
 ## Validation by Surface
 
-- CI must retain source-test progress and collect diagnostics only from the gate’s descendant processes. Diagnostic collection must preserve test exit status and existing budgets.
-- PRs have no required review or CI checks. Keep unfinished work in draft; Cubic reviews non-draft PRs once. Assess reachable failures against invariants, batch confirmed fixes, and request another review only for a specific unresolved concern or material new risk. See `cubic.yaml` and `Docs/CI.md`.
-- For code changes, use focused tests while iterating, then run `Scripts/check.sh` as the authoritative source gate. For documentation-only changes, inspect content, links, and referenced commands without rebuilding the app. Do not substitute bare `swift test`; zero executed tests or a masked pipeline failure is a failed gate.
-- Run integration validation after review fixes settle. Before reporting a PR ready, run `python3 Scripts/check-pr-ci.py --pr NUMBER`; reviewer approval is not source/native validation. Pushes and merges do not publish; release dispatch validates its selected commit. Cadence, commands, and coverage boundaries belong in `Docs/CI.md`.
-- Give concurrent checks unique scratch/build locations using the supported variables in `Docs/CI.md`. If source, `HEAD`, or relevant outputs change during validation, discard the affected evidence and rerun on the intended snapshot. Caches accelerate builds; they never replace required checks.
-- After verification, stop owned processes and verify owned paths are idle before removing task-created builds, scratch, fixtures/profiles, logs/screenshots, and downloaded test assets, including outside this checkout. Preserve source, credentials, installed apps, shared caches, other owners' work, deliverables, and minimal evidence. Report cleanup deferred while artifacts remain in use.
-- `Scripts/bundle-app.sh` is appropriate for host-only iteration but does not prove Finder extensions. Use `Scripts/bundle-xcode-app.sh` and `Scripts/check-app.sh` for Quick Look, thumbnails, Finder integration, or production-shaped app acceptance. Development/ad-hoc bundles do not prove production Sparkle behavior. Every nested Mach-O must support all architectures of its host; universal release archives must include Intel and Apple Silicon CLI and Spotlight binaries.
-- When the installed app is the acceptance surface, install the intended artifact explicitly with `APP_SOURCE=... Scripts/install.sh`, stop stale Downright instances when safe, and verify bundle path, version/build, executable identity, signature, embedded components, and running process before exercising the feature.
-- Use a disposable document copy for destructive editing, Replace All, task toggles, metadata, save/discard, or conflict QA. Restore task-created preferences/state afterward.
-- For changed visual or interaction behavior, verify the relevant journey in the exact app: launch, first visible frame, transition, settled state, real pointer/keyboard interaction, dismissal, rapid reopen or interruption, and resize. Check only the relevant light/dark and accessibility states.
-- For glass/material work, verify document sampling, crisp foreground content, no first-frame material swap, and working pointer, keyboard, focus, outside-click, and fallback behavior.
-- When the report concerns clicking, caret placement, hover, drag, scrolling, or a close/checkbox control, use a real native input path. Accessibility actions, `performClick`, screenshots, hashes, and direct method calls are supporting evidence, not substitutes.
-- Quick Look preview and Finder thumbnail are separate acceptance surfaces. Use the packaged installed extensions, verify current registration, test an actual Finder Spacebar preview after startup settles, and generate a fresh thumbnail. Do not infer one from the other or from `qlmanage` generation alone.
-- Report performance by the layer measured: edit/storage response, parse/semantic convergence, TextKit layout, and visible frame/scroll stability are different claims. Pair performance-sensitive editor changes with the repository budgets and a real large-document exercise.
-- Strengthen existing evidence, bundle, and public-update scripts when failures recur; retain the original failing journey as regression coverage. Avoid parallel success checks or more instruction paragraphs. Acceptance records and resource ownership belong in `Docs/CI.md`.
+Procedures live in `Docs/CI.md` ("Evidence by surface"); the invariants:
+
+- `Scripts/check.sh` is the only authoritative source gate. Zero executed
+  tests or a masked failure fails it. Doc-only changes: inspect, don't rebuild.
+- PRs have no required checks. Draft until ready; Cubic reviews non-draft
+  once. Run `Scripts/check-pr-ci.py --pr NUMBER` before reporting ready.
+- Bundles, the installed app, Finder extensions and releases are distinct
+  surfaces. Each proves only itself.
 
 ## Plans and Release Evidence
 
-- For a numbered audit or broad implementation plan, keep an acceptance record mapping each original item and later correction to its reproduction, changed behavior, exact artifact, evidence, and remaining limitation. Reconcile each as proved, explicitly approved as changed, or blocked before claiming completion; use the format in `Docs/CI.md`.
-- Obtain explicit authorization immediately before a push or merge to this repository’s `main`. Publishing is a separate consequential action: obtain authorization for the exact `main` commit before dispatching `release.yml`. Feature-branch pushes, main commits and merged PRs are not release proof.
-- Documentation lands with the change. Before any PR merges or a land runs, customer-facing behavior has a plain-language `[Unreleased]` entry in `CHANGELOG.md` and the affected README, contracts, and help text are updated. That changelog section becomes the in-app update notes, so write it for someone deciding whether to press Update. Move it into the matching version before publishing; the release request fails without that section. After publishing, refresh the website's app data from the released commit. Never rebuild or overwrite released app artifacts: recover matching retained publication inputs or release a new, higher-build commit. Only the download-counter and `metrics` branch badge files remain mutable. Follow `Docs/RELEASE.md`.
-- For release claims, follow `Docs/RELEASE.md` and keep these states distinct: intended `main` SHA, workflow completion, version/build, GitHub Release, signed/notarized/stapled DMG and checksum, stable download URL, signed Sparkle appcast/enclosure, update availability, and installed `/Applications` bundle.
-- Verify every release stage the request places in scope and label the rest unverified. “Update available” does not mean existing installations have already updated.
-- Requested publication remains unfinished after a workflow failure. Diagnose and repair within scope; continue independent preparation until the customer-facing result is verified or a concrete approval or owner-only prerequisite blocks progress. Follow `Docs/RELEASE.md` for recovery; changed release commits need their own authorization.
+- Broad plans keep an acceptance record per `Docs/CI.md`; reconcile every
+  item as proved, approved-as-changed, or blocked.
+- Push/merge to `main` and release dispatch each need explicit authorization
+  for that action and commit. Merges do not publish.
+- Changelog `[Unreleased]` entry lands with customer-facing changes.
+  Release states and artifact immutability: `Docs/RELEASE.md`.
