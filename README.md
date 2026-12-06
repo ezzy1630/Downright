@@ -172,6 +172,11 @@ measure. A Reader Profile can set a different width, type scale, and motion
 preference for a document. Its settings stay with that document when you change
 themes or reopen it.
 
+In **Settings → Editor**, **Keep tables rendered** leaves a table as a table
+when you click into it or select text inside it; typing in the table still
+shows the Markdown so in-place edits stay visible. **Source** and **Edit
+Table…** are unaffected, so a locked-looking table is still fully editable.
+
 In **Settings → General**, When the last document closes offers **Show start
 window**, **Quit Downright**, and **Do nothing**. The default remains Show start
 window; closing a document with unsaved changes still offers the normal save

@@ -15,6 +15,7 @@ every release; Sparkle orders updates by it.
 ### Added
 
 - Copy the open file’s full path from the editor menu, document title, File menu, or Command Palette. Copy the file name from the editor or document title menu.
+- **Settings → Editor → Keep tables rendered** leaves a table drawn when you click or select inside it. Typing in the table still shows its Markdown. Off by default.
 
 ### Changed
 

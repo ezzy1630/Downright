@@ -53,6 +53,11 @@ final class Preferences {
         var showInvisibles: Bool = false
         /// Source-wrapped prose reads as one paragraph while source bytes stay intact.
         var reflowHardWrappedParagraphs: Bool = true
+        /// Clicking or selecting inside a table leaves it rendered instead of
+        /// swapping the block to its Markdown source. Editing in place still
+        /// reveals the source. Defaults off so Live mode keeps its full
+        /// in-place-editing behaviour.
+        var keepTablesRendered: Bool = false
         var typewriterScrolling: Bool = false
         var focusMode: Bool = false
 
@@ -127,6 +132,7 @@ final class Preferences {
             typographicSubstitution = get(.typographicSubstitution, false)
             showInvisibles = get(.showInvisibles, false)
             reflowHardWrappedParagraphs = get(.reflowHardWrappedParagraphs, true)
+            keepTablesRendered = get(.keepTablesRendered, false)
             typewriterScrolling = get(.typewriterScrolling, false)
             focusMode = get(.focusMode, false)
             codeBlockCollapseThreshold = get(.codeBlockCollapseThreshold, 20)
