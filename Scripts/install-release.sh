@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Install the latest signed Downright release from GitHub.
+# The one Downright installer implementation: staged swap, backup and
+# restore, trigram registration and CLI links live here only.
 #
-# This is the remote installer used by https://downright.cc/install and by the
-# npm launcher. It deliberately downloads the stable DMG and its published
-# checksum, then verifies the mounted app before replacing an existing copy.
+# Default mode downloads the latest signed release from GitHub — this is the
+# remote installer used by https://downright.cc/install and by the npm
+# launcher, so this file stays a single self-contained script. With
+# --from-app <path> it installs an already-built local app bundle instead;
+# Scripts/install.sh is the local entry point that resolves and verifies
+# that bundle, then delegates here.
 set -euo pipefail
 
 RELEASE_BASE_URL="${DOWNRIGHT_RELEASE_BASE_URL:-https://github.com/ezzy1630/Downright/releases/latest/download}"
@@ -30,6 +34,15 @@ fail() {
     printf 'error: %s\n' "$*" >&2
     exit 1
 }
+
+move_into_app_parent() {
+    if [ -w "$DEST_PARENT" ]; then
+        mv "$@"
+    else
+        sudo mv "$@"
+    fi
+}
+
 
 cleanup() {
     local status=$?
@@ -61,9 +74,27 @@ trap 'exit 130' INT TERM
 
 [ "$(uname -s)" = "Darwin" ] || fail "this installer only supports macOS"
 
-for command_name in curl shasum hdiutil diskutil ditto codesign awk; do
-    command -v "$command_name" >/dev/null 2>&1 || fail "required command not found: $command_name"
+SOURCE_APP_OVERRIDE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --from-app)
+            [ $# -ge 2 ] || fail "--from-app needs an app bundle path"
+            SOURCE_APP_OVERRIDE="$2"
+            shift 2
+            ;;
+        *) fail "unknown argument: $1" ;;
+    esac
 done
+
+if [ -n "$SOURCE_APP_OVERRIDE" ]; then
+    for command_name in codesign ditto awk; do
+        command -v "$command_name" >/dev/null 2>&1 || fail "required command not found: $command_name"
+    done
+else
+    for command_name in curl shasum hdiutil diskutil ditto codesign awk; do
+        command -v "$command_name" >/dev/null 2>&1 || fail "required command not found: $command_name"
+    done
+fi
 
 DEST_PARENT="$(dirname "$APP_DEST")"
 [ -d "$DEST_PARENT" ] || fail "application directory does not exist: $DEST_PARENT"
@@ -72,38 +103,36 @@ if pgrep -f "^${APP_DEST}/Contents/MacOS/Downright$" >/dev/null 2>&1; then
     fail "Downright is running; close it and run the installer again"
 fi
 
-mkdir -p "$MOUNT_DIR"
-log "Downloading the latest Downright release"
-curl -fsSL --retry 3 --retry-delay 1 --connect-timeout 15 --max-time 600 \
-    "$RELEASE_BASE_URL/Downright.dmg" -o "$DMG_PATH"
-curl -fsSL --retry 3 --retry-delay 1 --connect-timeout 15 --max-time 60 \
-    "$RELEASE_BASE_URL/Downright.dmg.sha256" -o "$CHECKSUM_PATH"
+if [ -n "$SOURCE_APP_OVERRIDE" ]; then
+    SOURCE_APP="$SOURCE_APP_OVERRIDE"
+    [ -d "$SOURCE_APP" ] || fail "local app bundle does not exist: $SOURCE_APP"
+    log "Installing local app from $SOURCE_APP"
+else
+    mkdir -p "$MOUNT_DIR"
+    log "Downloading the latest Downright release"
+    curl -fsSL --retry 3 --retry-delay 1 --connect-timeout 15 --max-time 600 \
+        "$RELEASE_BASE_URL/Downright.dmg" -o "$DMG_PATH"
+    curl -fsSL --retry 3 --retry-delay 1 --connect-timeout 15 --max-time 60 \
+        "$RELEASE_BASE_URL/Downright.dmg.sha256" -o "$CHECKSUM_PATH"
 
-EXPECTED_SHA="$(awk 'NF { print tolower($1); exit }' "$CHECKSUM_PATH")"
-ACTUAL_SHA="$(shasum -a 256 "$DMG_PATH" | awk '{ print tolower($1) }')"
-[ "${#EXPECTED_SHA}" -eq 64 ] || fail "release checksum file is malformed"
-[ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || fail "DMG checksum mismatch"
-log "DMG checksum verified"
+    EXPECTED_SHA="$(awk 'NF { print tolower($1); exit }' "$CHECKSUM_PATH")"
+    ACTUAL_SHA="$(shasum -a 256 "$DMG_PATH" | awk '{ print tolower($1) }')"
+    [ "${#EXPECTED_SHA}" -eq 64 ] || fail "release checksum file is malformed"
+    [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || fail "DMG checksum mismatch"
+    log "DMG checksum verified"
 
-ATTACH_OUTPUT="$(diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "$MOUNT_DIR" "$DMG_PATH")"
-DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '$1 ~ /^\/dev\/disk/ { print $1; exit }')"
-[ -n "$DEVICE" ] || fail "could not determine mounted disk"
+    ATTACH_OUTPUT="$(diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "$MOUNT_DIR" "$DMG_PATH")"
+    DEVICE="$(printf '%s\n' "$ATTACH_OUTPUT" | awk '$1 ~ /^\/dev\/disk/ { print $1; exit }')"
+    [ -n "$DEVICE" ] || fail "could not determine mounted disk"
 
-SOURCE_APP="$MOUNT_DIR/Downright.app"
-[ -d "$SOURCE_APP" ] || fail "release DMG does not contain Downright.app"
+    SOURCE_APP="$MOUNT_DIR/Downright.app"
+    [ -d "$SOURCE_APP" ] || fail "release DMG does not contain Downright.app"
+fi
 codesign --verify --deep --strict "$SOURCE_APP" >/dev/null
 log "Application signature verified"
 
 ditto "$SOURCE_APP" "$STAGED_APP"
 codesign --verify --deep --strict "$STAGED_APP" >/dev/null
-
-move_into_app_parent() {
-    if [ -w "$DEST_PARENT" ]; then
-        mv "$@"
-    else
-        sudo mv "$@"
-    fi
-}
 
 if [ -e "$APP_DEST" ]; then
     log "Replacing $APP_DEST"
@@ -158,7 +187,12 @@ if [ -x "$APP_DEST/Contents/MacOS/down" ]; then
         ln -sfn "$APP_DEST/Contents/MacOS/down" "$destination"
     }
 
-    if mkdir -p "$BIN_DEST" && link_cli down && link_cli md; then
+    if mkdir -p "$BIN_DEST" && link_cli down; then
+        # Ship the `md` alias name only when the user has no `md` command of
+        # their own; always refresh our own symlink in BIN_DEST.
+        if ! command -v md >/dev/null 2>&1 || [ -L "$BIN_DEST/md" ]; then
+            link_cli md || true
+        fi
         log "CLI linked in $BIN_DEST"
     else
         printf 'warning: could not link the CLI in %s\n' "$BIN_DEST" >&2

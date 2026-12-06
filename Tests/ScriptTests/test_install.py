@@ -15,6 +15,9 @@ class InstallTests(unittest.TestCase):
         scripts.mkdir()
         repository = Path(__file__).resolve().parents[2]
         shutil.copy2(repository / "Scripts/install.sh", scripts / "install.sh")
+        shutil.copy2(
+            repository / "Scripts/install-release.sh", scripts / "install-release.sh"
+        )
         self.script = scripts / "install.sh"
         self.write_executable(scripts / "verify-bundle.sh", "exit 0\n")
         self.fake_bin = self.root / "fake-bin"
@@ -94,7 +97,7 @@ class InstallTests(unittest.TestCase):
     def test_failed_swap_restores_the_installed_app(self):
         self.write_executable(
             self.fake_bin / "mv",
-            'case "$1" in */.downright-install.*/Downright.app) exit 1;; esac\n'
+            'case "$1" in *downright-release-install.*/Downright.app) exit 1;; esac\n'
             'exec /bin/mv "$@"\n',
         )
         result = self.install()
