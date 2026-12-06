@@ -242,133 +242,32 @@ jobs:
           DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_BASE64 }}
           DEVELOPER_ID_APPLICATION_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
 
-      - name: Sign every nested executable (no --deep)
-        run: |
-          set -euo pipefail
-          APP="${{ env.APP }}"
-          IDENTITY="${DEVELOPER_ID_APPLICATION_IDENTITY:?missing imported Developer ID identity}"
-          KEYCHAIN="${KEYCHAIN:?missing ephemeral signing keychain}"
-          sign() { codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$1"; }
-          sign_preserving_entitlements() {
-            codesign --force --options runtime --timestamp \
-              --keychain "$KEYCHAIN" --preserve-metadata=entitlements --sign "$IDENTITY" "$1"
-          }
-          sign_quicklook() {
-            codesign --force --options runtime --timestamp \
-              --keychain "$KEYCHAIN" --entitlements Config/QuickLook.entitlements --sign "$IDENTITY" "$1"
-          }
-          # Sparkle's documented manual distribution order is inside-out.
-          # Downloader carries a required entitlement that re-signing must
-          # preserve; the other helpers still need our hardened-runtime seal.
-          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
-          SPARKLE_VERSION="$SPARKLE/Versions/B"
-          sign "$SPARKLE_VERSION/XPCServices/Installer.xpc"
-          sign_preserving_entitlements "$SPARKLE_VERSION/XPCServices/Downloader.xpc"
-          sign "$SPARKLE_VERSION/Autoupdate"
-          sign "$SPARKLE_VERSION/Updater.app"
-          sign "$SPARKLE"
-          # Spotlight importer: sign the Mach-O bundle first, then its
-          # containing .mdimporter bundle, before the host resource envelope.
-          SPOTLIGHT="$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter"
-          sign "$SPOTLIGHT/Contents/MacOS/DownrightSpotlight"
-          sign "$SPOTLIGHT"
-          # Quick Look extensions.
-          for appex in "$APP"/Contents/PlugIns/*.appex; do
-            sign_quicklook "$appex"
-          done
-          # The CLI lives in MacOS/ and is signed as part of the app bundle.
-          sign "$APP/Contents/MacOS/down"
-          # The host last.
-          sign "$APP"
-          # Verify each individually.
-          for item in "$APP" "$APP/Contents/Frameworks/Sparkle.framework" \
-              "$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter" \
-              "$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter/Contents/MacOS/DownrightSpotlight" \
-              "$APP"/Contents/Frameworks/Sparkle.framework/Versions/*/XPCServices/*.xpc \
-              "$APP"/Contents/Frameworks/Sparkle.framework/Versions/*/Autoupdate \
-              "$APP"/Contents/Frameworks/Sparkle.framework/Versions/*/Updater.app \
-              "$APP"/Contents/PlugIns/*.appex; do
-            [ -e "$item" ] || continue
-            codesign --verify --strict --verbose=2 "$item"
-          done
-
-      - name: Exercise the signed PlantUML worker
-        run: python3 Scripts/check-plantuml-worker.py "$APP/Contents/MacOS/down"
-
-      - name: Notarize, staple, and verify
+      - name: Sign, notarize, and package the app and DMG
+        # One implementation with the manual offline path: Scripts/sign-and-notarize.sh
+        # signs inside-out (never --deep), notarizes and staples the app, rebuilds
+        # the user-facing zip from the stapled app, then builds, signs, notarizes
+        # and staples the DMG. The workflow renames the outputs to the per-commit
+        # release asset names and adds the arch and bundle checks the script
+        # does not own.
         shell: bash
-        run: |
-          set -euo pipefail
-          APP="${{ env.APP }}"
-          # Submit a transport archive of the signed app. Apple creates the
-          # ticket only after this succeeds; stapling before submission can
-          # never work for a fresh build.
-          NOTARY_ZIP="$RUNNER_TEMP/Downright-$TAG-notarization.zip"
-          ditto -c -k --keepParent --sequesterRsrc "$APP" "$NOTARY_ZIP"
-          echo "$APPLE_API_PRIVATE_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
-          xcrun notarytool submit "$NOTARY_ZIP" \
-            --key "$RUNNER_TEMP/AuthKey.p8" \
-            --key-id "$APPLE_API_KEY_ID" \
-            --issuer "$APPLE_API_ISSUER_ID" \
-            --wait --timeout 20m
-          rm -f "$RUNNER_TEMP/AuthKey.p8"
-          xcrun stapler staple "$APP"
-          rm -f "$NOTARY_ZIP"
-          # Rebuild the user-facing archive from the stapled app so offline
-          # Gatekeeper verification does not depend on reaching Apple's CDN.
-          ditto -c -k --keepParent --sequesterRsrc "$APP" "Downright-$TAG.zip"
-          # Final verification battery.
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          spctl --assess --type execute --verbose=4 "$APP"
-          xcrun stapler validate "$APP"
-          lipo -info "$APP/Contents/MacOS/Downright" | grep -q "x86_64" || { echo "missing x86_64 slice"; exit 1; }
-          lipo -info "$APP/Contents/MacOS/Downright" | grep -q "arm64" || { echo "missing arm64 slice"; exit 1; }
-          Scripts/verify-bundle.sh "$APP" --production
         env:
+          IDENTITY: ${{ env.DEVELOPER_ID_APPLICATION_IDENTITY }}
+          KEYCHAIN: ${{ env.KEYCHAIN }}
+          MAKE_DMG: "1"
+          DOWNRIGHT_P8_BASE64: "1"
+          ZIP_PATH: "Downright-${{ env.TAG }}.zip"
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
           APPLE_API_PRIVATE_KEY_P8: ${{ secrets.APPLE_API_PRIVATE_KEY_P8 }}
-
-      - name: Package, sign, and notarise the DMG
-        # The DMG is a convenience for humans; Sparkle's update archive stays
-        # the zip. Build it from the already-stapled app, then sign, notarise,
-        # and staple the image itself.
-        shell: bash
         run: |
           set -euo pipefail
-          APP="${{ env.APP }}"
-          IDENTITY="${DEVELOPER_ID_APPLICATION_IDENTITY:?missing imported Developer ID identity}"
-          KEYCHAIN="${KEYCHAIN:?missing ephemeral signing keychain}"
-          TEAM_ID="$(codesign --display --verbose=4 "$APP" 2>&1 | sed -n 's/^TeamIdentifier=\([A-Z0-9]\{10\}\)$/\1/p')"
-          : "${TEAM_ID:?missing Developer ID team on signed app}"
-          DMG_IDENTIFIER=com.ezzy.downright.dmg
-          Scripts/make-dmg.sh "$APP"
-          # make-dmg.sh names the image from the human-facing app version.
-          # Rename it to the per-commit release asset name before signing so
-          # the versioned archive, stable alias, and checksum are identical.
-          SOURCE_DMG="dist/Downright-$MARKETING_VERSION.dmg"
-          VERSIONED_DMG="Downright-$TAG.dmg"
-          test -f "$SOURCE_DMG"
-          mv "$SOURCE_DMG" "$VERSIONED_DMG"
-          codesign --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp \
-            --identifier "$DMG_IDENTIFIER" "$VERSIONED_DMG"
-          echo "$APPLE_API_PRIVATE_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
-          xcrun notarytool submit "$VERSIONED_DMG" \
-            --key "$RUNNER_TEMP/AuthKey.p8" \
-            --key-id "$APPLE_API_KEY_ID" \
-            --issuer "$APPLE_API_ISSUER_ID" \
-            --wait --timeout 20m
-          rm -f "$RUNNER_TEMP/AuthKey.p8"
-          xcrun stapler staple "$VERSIONED_DMG"
-          codesign --verify --strict --verbose=2 \
-            -R="identifier \"$DMG_IDENTIFIER\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM_ID\"" \
-            "$VERSIONED_DMG"
-          xcrun stapler validate "$VERSIONED_DMG"
-          cp "$VERSIONED_DMG" Downright.dmg
-        env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-          APPLE_API_PRIVATE_KEY_P8: ${{ secrets.APPLE_API_PRIVATE_KEY_P8 }}
+          Scripts/sign-and-notarize.sh "${{ env.APP }}"
+          python3 Scripts/check-plantuml-worker.py "${{ env.APP }}/Contents/MacOS/down"
+          mv "dist/Downright-$MARKETING_VERSION.dmg" "Downright-$TAG.dmg"
+          cp "Downright-$TAG.dmg" Downright.dmg
+          lipo -info "${{ env.APP }}/Contents/MacOS/Downright" | grep -q "x86_64" || { echo "missing x86_64 slice"; exit 1; }
+          lipo -info "${{ env.APP }}/Contents/MacOS/Downright" | grep -q "arm64" || { echo "missing arm64 slice"; exit 1; }
+          Scripts/verify-bundle.sh "${{ env.APP }}" --production
 
       - name: Remove ephemeral signing keychain
         # The keychain holds the imported Developer ID identity; drop it as

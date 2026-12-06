@@ -24,6 +24,12 @@
 # Optional env:
 #   MAKE_DMG=1      also build, sign, notarize, and staple Downright-<version>.dmg
 #   NO_NOTARIZE=1   sign and verify the app only (real identity, no notary step)
+#   KEYCHAIN=<path> sign through this keychain (the release workflow's
+#                   ephemeral keychain); unset uses the default keychain
+#   DOWNRIGHT_P8_BASE64=1
+#                   APPLE_API_PRIVATE_KEY_P8 holds base64, not raw PEM
+#                   (the release workflow's secret encoding)
+#   ZIP_PATH=<path> final app archive path (default dist/Downright-<version>.zip)
 #
 # Example:
 #   IDENTITY="Developer ID Application: Jane Doe (TEAMID12345)" \
@@ -59,13 +65,19 @@ fi
 }
 APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
 
-sign() { codesign --force --options runtime --timestamp --sign "$IDENTITY" "$1"; }
+KEYCHAIN_ARGS=()
+if [ -n "${KEYCHAIN:-}" ]; then
+    KEYCHAIN_ARGS=(--keychain "$KEYCHAIN")
+fi
+sign() { codesign --force --options runtime --timestamp ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$1"; }
 sign_preserving_entitlements() {
     codesign --force --options runtime --timestamp \
+        ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} \
         --preserve-metadata=entitlements --sign "$IDENTITY" "$1"
 }
 sign_quicklook() {
     codesign --force --options runtime --timestamp \
+        ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} \
         --entitlements "$ROOT/Config/QuickLook.entitlements" --sign "$IDENTITY" "$1"
 }
 
@@ -105,7 +117,7 @@ if [ "$NO_NOTARIZE" = "1" ]; then
 fi
 
 echo "==> Notarizing"
-ZIP="$ROOT/dist/Downright-$MARKETING_VERSION.zip"
+ZIP="${ZIP_PATH:-$ROOT/dist/Downright-$MARKETING_VERSION.zip}"
 NOTARY_ZIP="$ROOT/dist/.Downright-$MARKETING_VERSION-notarization.zip"
 mkdir -p "$ROOT/dist"
 ditto -c -k --keepParent --sequesterRsrc "$APP" "$NOTARY_ZIP"
@@ -121,7 +133,11 @@ else
     # another local user can pre-create or symlink it. mktemp gives a fresh
     # 0600 file; the EXIT trap removes it after the last submit that uses it.
     AUTH_KEY="$(mktemp "${TMPDIR:-/tmp}/downright-AuthKey.XXXXXX")"
-    printf '%s' "${APPLE_API_PRIVATE_KEY_P8:-}" > "$AUTH_KEY"
+    if [ "${DOWNRIGHT_P8_BASE64:-0}" = "1" ]; then
+        printf '%s' "${APPLE_API_PRIVATE_KEY_P8:-}" | base64 --decode > "$AUTH_KEY"
+    else
+        printf '%s' "${APPLE_API_PRIVATE_KEY_P8:-}" > "$AUTH_KEY"
+    fi
     CLEANUP+=("$AUTH_KEY")
     NOTARY=(--key "$AUTH_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
 fi
@@ -136,6 +152,7 @@ xcrun stapler validate "$APP"
 # The archive submitted above necessarily predates stapling. Rebuild the
 # artifact users receive so the offline Gatekeeper ticket is inside the zip.
 rm -f "$ZIP"
+mkdir -p "$(dirname "$ZIP")"
 ditto -c -k --keepParent --sequesterRsrc "$APP" "$ZIP"
 
 if [ "${MAKE_DMG:-0}" = "1" ]; then
@@ -145,7 +162,7 @@ if [ "${MAKE_DMG:-0}" = "1" ]; then
     DMG_IDENTIFIER=com.ezzy.downright.dmg
     DMG="$ROOT/dist/Downright-$MARKETING_VERSION.dmg"
     OUT_DIR="$ROOT/dist" Scripts/make-dmg.sh "$APP"
-    codesign --sign "$IDENTITY" --timestamp --identifier "$DMG_IDENTIFIER" "$DMG"
+    codesign --sign "$IDENTITY" ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --timestamp --identifier "$DMG_IDENTIFIER" "$DMG"
     xcrun notarytool submit "$DMG" "${NOTARY[@]}" --wait --timeout 20m
     xcrun stapler staple "$DMG"
     codesign --verify --strict --verbose=2 \
