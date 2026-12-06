@@ -20,7 +20,7 @@ enum InspectorSection: Int, CaseIterable, Equatable {
 /// Owns the one trailing inspector surface. The toolbar chooses the section;
 /// this view owns only its header, close affordance, and content lifecycle.
 @MainActor
-final class InspectorHostView: NSView {
+final class InspectorHostView: NSView, PanelCloseHosting {
     private static let switcherSections: [InspectorSection] = [.tasks, .history, .context]
     var onClose: (() -> Void)?
     var onSelectionChange: ((InspectorSection?) -> Void)?
@@ -64,6 +64,7 @@ final class InspectorHostView: NSView {
 
     private(set) var selectedSection: InspectorSection?
     var closeButtonForTesting: NSButton { closeButton }
+    var panelCloseButton: NSButton { closeButton }
 
     override init(frame frameRect: NSRect) {
         closeButton = PanelButton.symbol(

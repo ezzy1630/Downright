@@ -35,8 +35,8 @@ final class ChromeGlass: Motion.SpringSurfaceView {
     let contentView = NSView()
 
     private let fallback: PanelBackdrop
-    private let rimGradient = CAGradientLayer()
-    private let rimMask = CAShapeLayer()
+    private let rimGradient: CAGradientLayer
+    private let rimMask: CAShapeLayer
     private let focusLayer = CAShapeLayer()
     private var focusOpacity = Motion.SpringScalar(
         value: 0,
@@ -64,6 +64,9 @@ final class ChromeGlass: Motion.SpringSurfaceView {
             material: tint == .band ? .titlebar : .headerView,
             blendingMode: .withinWindow
         )
+        let rim = Self.makeRimGradient()
+        rimGradient = rim.gradient
+        rimMask = rim.mask
         super.init(frame: .zero)
         finishInit()
     }
@@ -124,6 +127,22 @@ final class ChromeGlass: Motion.SpringSurfaceView {
         }
     }
 
+
+    /// The configured rim gradient + mask pair every glass surface installs.
+    /// Callers keep their own rim color tuning in `applyStyle`; this factory
+    /// owns only the layer configuration the two implementations shared.
+    static func makeRimGradient() -> (gradient: CAGradientLayer, mask: CAShapeLayer) {
+        let mask = CAShapeLayer()
+        mask.fillColor = NSColor.clear.cgColor
+        mask.strokeColor = NSColor.white.cgColor
+        mask.actions = ["path": NSNull(), "frame": NSNull(), "lineWidth": NSNull()]
+        let gradient = CAGradientLayer()
+        gradient.mask = mask
+        gradient.actions = ["frame": NSNull(), "colors": NSNull(), "isHidden": NSNull()]
+        gradient.zPosition = 100
+        return (gradient, mask)
+    }
+
     private func finishInit() {
         wantsLayer = true
         layer?.masksToBounds = false
@@ -136,12 +155,6 @@ final class ChromeGlass: Motion.SpringSurfaceView {
         contentView.autoresizingMask = [.width, .height]
         contentView.setAccessibilityRole(.group)
 
-        rimMask.fillColor = NSColor.clear.cgColor
-        rimMask.strokeColor = NSColor.white.cgColor
-        rimMask.actions = ["path": NSNull(), "frame": NSNull(), "lineWidth": NSNull()]
-        rimGradient.mask = rimMask
-        rimGradient.actions = ["frame": NSNull(), "colors": NSNull(), "isHidden": NSNull()]
-        rimGradient.zPosition = 100
         layer?.addSublayer(rimGradient)
 
         focusLayer.fillColor = NSColor.clear.cgColor

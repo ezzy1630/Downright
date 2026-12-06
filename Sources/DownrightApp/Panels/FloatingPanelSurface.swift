@@ -77,6 +77,14 @@ final class FloatingPanelWindow: NSPanel {
 /// That split is intentional: a floating Tasks panel and a floating History
 /// panel must not grow two competing title rows.
 @MainActor
+/// PanelCloseHosting is the one question the surface asks of its content
+/// host beyond being an NSView: where is the close button, for hit routing
+/// above the glass. InspectorHostView conforms; other content simply has
+/// no close affordance to route to.
+protocol PanelCloseHosting: AnyObject {
+    var panelCloseButton: NSButton { get }
+}
+
 final class FloatingPanelSurface: Motion.SpringSurfaceView {
     enum Top {
         /// The ceiling leaves a readable document margin below the toolbar.
@@ -105,8 +113,8 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     var onFrameSpringSettled: (() -> Void)?
 
     private let fallback: PanelBackdrop
-    private let rimGradient = CAGradientLayer()
-    private let rimMask = CAShapeLayer()
+    private let rimGradient: CAGradientLayer
+    private let rimMask: CAShapeLayer
     private let arrivalGlint = CAShapeLayer()
     private let revealMask = CAShapeLayer()
     private var glass: NSView?
@@ -140,6 +148,9 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         self.styleSheet = styleSheet
         self.content = content
         self.fallback = PanelBackdrop(styleSheet: styleSheet)
+        let rim = ChromeGlass.makeRimGradient()
+        rimGradient = rim.gradient
+        rimMask = rim.mask
         super.init(frame: .zero)
         finishInit()
     }
@@ -153,16 +164,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         layer?.shadowOffset = NSSize(width: 0, height: -8)
         layer?.shadowOpacity = Float(styleSheet.increaseContrast ? 0.34 : 0.22)
 
-        rimMask.fillColor = NSColor.clear.cgColor
-        rimMask.strokeColor = NSColor.white.cgColor
-        rimMask.actions = [
-            "path": NSNull(), "frame": NSNull(), "strokeColor": NSNull(),
-        ]
-        rimGradient.mask = rimMask
-        rimGradient.actions = [
-            "frame": NSNull(), "colors": NSNull(),
-        ]
-        rimGradient.zPosition = 100
         layer?.addSublayer(rimGradient)
 
         arrivalGlint.fillColor = NSColor.clear.cgColor
@@ -754,15 +755,15 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     var visibleBodyHeightForTesting: CGFloat { visibleBodyBoundsForHitTesting.height }
 
     func closeControlHitZoneContains(_ point: NSPoint) -> Bool {
-        guard let host = content as? InspectorHostView else { return false }
-        let button = host.closeButtonForTesting
+        guard let host = content as? PanelCloseHosting else { return false }
+        let button = host.panelCloseButton
         let buttonFrame = convert(button.bounds, from: button)
         return buttonFrame.insetBy(dx: -18, dy: -18).contains(point)
     }
 
     func closeControlHitZoneContainsWindowPoint(_ point: NSPoint) -> Bool {
-        guard let host = content as? InspectorHostView else { return false }
-        let button = host.closeButtonForTesting
+        guard let host = content as? PanelCloseHosting else { return false }
+        let button = host.panelCloseButton
         let buttonFrame = button.convert(button.bounds, to: nil)
         let hitZone = NSRect(
             x: buttonFrame.midX - 28,
@@ -808,8 +809,8 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         // by the margin and missed the panel's buttons (issue #56).
         let localPoint = superview.map { convert(point, from: $0) } ?? point
         guard visibleBodyBoundsForHitTesting.contains(localPoint) else { return nil }
-        if let host = content as? InspectorHostView {
-            if closeControlHitZoneContains(localPoint) { return host.closeButtonForTesting }
+        if let host = content as? PanelCloseHosting {
+            if closeControlHitZoneContains(localPoint) { return host.panelCloseButton }
         }
         // NSGlassEffectView may claim the event before its contentView walks
         // the embedded AppKit controls. Route through the semantic panel body
