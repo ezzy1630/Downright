@@ -525,6 +525,9 @@ public final class ParsedDocument: @unchecked Sendable {
     public let linkReferences: [String: LinkReference]
     /// Line start offsets, for `line:column` lookups.
     public let lineStarts: [Int]
+    /// Content end offset per line, terminator excluded. Shared with the
+    /// parser's `SourceMap` (copy-on-write), never recomputed here.
+    public let lineEnds: [Int]
 
     public init(
         text: String,
@@ -536,7 +539,8 @@ public final class ParsedDocument: @unchecked Sendable {
         pathTokens: [ResolvableToken],
         footnotes: [String: MDBlock],
         linkReferences: [String: LinkReference],
-        lineStarts: [Int]
+        lineStarts: [Int],
+        lineEnds: [Int]
     ) {
         self.text = text
         self.length = length
@@ -548,37 +552,28 @@ public final class ParsedDocument: @unchecked Sendable {
         self.footnotes = footnotes
         self.linkReferences = linkReferences
         self.lineStarts = lineStarts
+        self.lineEnds = lineEnds
     }
 
     public static let empty = ParsedDocument(
         text: "", length: 0,
         root: MDBlock(content: .document, range: NSRange(location: 0, length: 0), contentRange: NSRange(location: 0, length: 0)),
-        frontMatter: nil, headings: [], tasks: [], pathTokens: [], footnotes: [:], linkReferences: [:], lineStarts: [0]
+        frontMatter: nil, headings: [], tasks: [], pathTokens: [], footnotes: [:], linkReferences: [:], lineStarts: [0], lineEnds: [0]
     )
 
     /// 1-based line number containing `offset`.
     public func line(at offset: Int) -> Int {
-        var lo = 0, hi = lineStarts.count - 1, best = 0
-        while lo <= hi {
-            let mid = (lo + hi) / 2
-            if lineStarts[mid] <= offset { best = mid; lo = mid + 1 } else { hi = mid - 1 }
-        }
-        return best + 1
+        LineIndex.index(at: offset, in: lineStarts) + 1
     }
 
     /// Range of the 1-based line `line`, newline excluded.
     public func range(ofLine line: Int) -> NSRange {
         let idx = line - 1
-        guard idx >= 0 && idx < lineStarts.count else { return NSRange(location: 0, length: 0) }
-        let start = lineStarts[idx]
-        let end = idx + 1 < lineStarts.count ? lineStarts[idx + 1] : length
-        let ns = text as NSString
-        var e = end
-        while e > start, e - 1 < ns.length {
-            let ch = ns.character(at: e - 1)
-            if ch == 0x0A || ch == 0x0D { e -= 1 } else { break }
+        guard idx >= 0 && idx < lineStarts.count && idx < lineEnds.count else {
+            return NSRange(location: 0, length: 0)
         }
-        return NSRange(location: start, length: max(0, e - start))
+        let start = lineStarts[idx]
+        return NSRange(location: start, length: max(0, lineEnds[idx] - start))
     }
 
     public func substring(_ range: NSRange) -> String {

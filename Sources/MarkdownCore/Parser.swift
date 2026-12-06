@@ -82,7 +82,8 @@ public enum MarkdownParser {
             pathTokens: builder.inlines.pathTokens,
             footnotes: derived.footnotes,
             linkReferences: scan.linkReferences,
-            lineStarts: map.lineStarts
+            lineStarts: map.lineStarts,
+            lineEnds: map.lineEnds
         )
     }
 }

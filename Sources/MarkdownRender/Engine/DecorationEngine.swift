@@ -43,7 +43,7 @@ public final class DecorationEngine {
         didSet {
             styles = BlockStyleFactory(styleSheet: styleSheet)
             cachedSeparatorStyle = nil
-            programCache.removeAll(keepingCapacity: true)
+            programCache.removeAll()
             programSeen.removeAll(keepingCapacity: true)
             syntaxCache.removeAll()
         }
@@ -52,7 +52,7 @@ public final class DecorationEngine {
     public var policy: DecorationPolicy {
         didSet {
             guard policy != oldValue else { return }
-            programCache.removeAll(keepingCapacity: true)
+            programCache.removeAll()
             programSeen.removeAll(keepingCapacity: true)
         }
     }
@@ -62,7 +62,7 @@ public final class DecorationEngine {
     public var loadsRemoteImages = false {
         didSet {
             guard loadsRemoteImages != oldValue else { return }
-            programCache.removeAll(keepingCapacity: true)
+            programCache.removeAll()
             programSeen.removeAll(keepingCapacity: true)
         }
     }
@@ -137,13 +137,12 @@ public final class DecorationEngine {
         var plainTypography: Bool
     }
 
-    private var programCache: [ProgramKey: AttributeProgram] = [:]
+    private let programCache = StampedLRUCache<ProgramKey, AttributeProgram>(countLimit: 4096)
     /// Keys seen exactly once.  Recording a program costs a scratch pass, so a
     /// block is only worth caching the *second* time it appears — in a
     /// document of all-unique paragraphs the recorder would otherwise double
     /// the work of every wholesale pass and never pay it back.
     private var programSeen: Set<ProgramKey> = []
-    private let programCacheCapacity = 4096
 
     // MARK: - Decorate
 
@@ -224,11 +223,6 @@ public final class DecorationEngine {
             collapseSeparators(state: &state)
         }
         storage.endEditing()
-
-        if programCache.count > programCacheCapacity {
-            programCache.removeAll(keepingCapacity: true)
-            programSeen.removeAll(keepingCapacity: true)
-        }
 
         return DecorationResult(
             attributeRanges: state.attributeRanges,
@@ -1244,13 +1238,13 @@ public final class DecorationEngine {
                              listDepth: context.listDepth, quoteDepth: context.quoteDepth,
                              length: block.range.length, task: context.task,
                              plainTypography: discardsTypography)
-        if let hit = programCache[key] { return hit }
+        if let hit = programCache.value(for: key) { return hit }
         guard programSeen.contains(key) else {
             programSeen.insert(key)
             return nil
         }
         let program = recordProgram(for: block, context: context)
-        programCache[key] = program
+        programCache.store(program, for: key)
         return program
     }
 

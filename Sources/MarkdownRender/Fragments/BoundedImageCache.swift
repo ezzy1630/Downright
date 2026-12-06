@@ -8,53 +8,26 @@ import ImageIO
 /// both the count and estimated decoded-pixel budgets hold.  A value too large
 /// for the budget is returned to the caller but never retained.
 final class BoundedImageCache<Key: Hashable> {
-    private struct Entry {
-        var image: NSImage?
-        var cost: Int
-        var stamp: UInt64
-    }
-
-    private let countLimit: Int
-    private let totalCostLimit: Int
-    private var entries: [Key: Entry] = [:]
-    private var totalCost = 0
-    private var stamp: UInt64 = 0
-    private let lock = NSLock()
+    private let cache: StampedLRUCache<Key, NSImage>
 
     init(countLimit: Int, totalCostLimit: Int) {
-        self.countLimit = max(1, countLimit)
-        self.totalCostLimit = max(1, totalCostLimit)
+        cache = StampedLRUCache(
+            countLimit: countLimit, totalCostLimit: totalCostLimit,
+            cost: { Self.cost(of: $0) })
     }
 
     func image(for key: Key, keyCost: Int = 0, create: () -> NSImage?) -> NSImage? {
-        lock.lock()
-        if var hit = entries[key] {
-            stamp &+= 1
-            hit.stamp = stamp
-            entries[key] = hit
-            let image = hit.image
-            lock.unlock()
-            return image
+        if let hit = cache.value(for: key) {
+            return hit
         }
-        lock.unlock()
 
         let image = create()
         // A nil render (malformed formula, unparseable diagram) must not be
         // cached: it costs nothing to reproduce and would otherwise pin the
         // failure in memory while the document scrolls past it.
         guard let image else { return nil }
-        let cost = Self.cost(of: image) + max(1, keyCost)
-        guard cost <= totalCostLimit else { return image }
-
-        lock.lock()
-        stamp &+= 1
-        if let replaced = entries.updateValue(
-            Entry(image: image, cost: cost, stamp: stamp), forKey: key) {
-            totalCost -= replaced.cost
-        }
-        totalCost += cost
-        trimLocked()
-        lock.unlock()
+        // A value too large for the budget is returned but never retained.
+        cache.store(image, for: key, extraCost: max(1, keyCost))
         return image
     }
 
@@ -63,52 +36,21 @@ final class BoundedImageCache<Key: Hashable> {
     /// `create`, and doing that on the main thread is what stalled the app
     /// when an uncached image scrolled into view.
     func cached(_ key: Key) -> NSImage? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard var hit = entries[key] else { return nil }
-        stamp &+= 1
-        hit.stamp = stamp
-        entries[key] = hit
-        return hit.image
+        cache.value(for: key)
     }
 
     /// Records a value produced off the main thread (e.g. a background
     /// decode).  Mirrors the admission rules of `image(for:keyCost:create:)`:
     /// a value too large for the budget is not retained.
     func store(_ image: NSImage, for key: Key, keyCost: Int = 0) {
-        let cost = Self.cost(of: image) + max(1, keyCost)
-        guard cost <= totalCostLimit else { return }
-        lock.lock()
-        stamp &+= 1
-        if let replaced = entries.updateValue(
-            Entry(image: image, cost: cost, stamp: stamp), forKey: key) {
-            totalCost -= replaced.cost
-        }
-        totalCost += cost
-        trimLocked()
-        lock.unlock()
+        cache.store(image, for: key, extraCost: max(1, keyCost))
     }
 
     func removeAll() {
-        lock.lock()
-        entries.removeAll(keepingCapacity: true)
-        totalCost = 0
-        lock.unlock()
+        cache.removeAll()
     }
 
-    var countForTesting: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count
-    }
-
-    private func trimLocked() {
-        while entries.count > countLimit || totalCost > totalCostLimit {
-            guard let victim = entries.min(by: { $0.value.stamp < $1.value.stamp }) else { return }
-            entries.removeValue(forKey: victim.key)
-            totalCost -= victim.value.cost
-        }
-    }
+    var countForTesting: Int { cache.count }
 
     private static func cost(of image: NSImage?) -> Int {
         guard let image else { return 1 }

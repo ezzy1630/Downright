@@ -121,12 +121,7 @@ struct SourceMap {
 
     /// 0-based index of the line containing `offset`.
     func line(containing offset: Int) -> Int {
-        var lo = 0, hi = lineStarts.count - 1, best = 0
-        while lo <= hi {
-            let mid = (lo + hi) / 2
-            if lineStarts[mid] <= offset { best = mid; lo = mid + 1 } else { hi = mid - 1 }
-        }
-        return best
+        LineIndex.index(at: offset, in: lineStarts)
     }
 
     /// UTF-16 offset for a 1-based line and 1-based UTF-8 byte column.
@@ -263,4 +258,18 @@ extension String {
     }
 
     var isBlankLine: Bool { allSatisfy { $0 == " " || $0 == "\t" } }
+}
+
+/// The one binary search over line-start offsets, shared by `SourceMap`
+/// (0-based) and `ParsedDocument` (1-based). Returns the 0-based index of
+/// the last line starting at or before `offset`.
+enum LineIndex {
+    static func index(at offset: Int, in starts: [Int]) -> Int {
+        var lo = 0, hi = starts.count - 1, best = 0
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if starts[mid] <= offset { best = mid; lo = mid + 1 } else { hi = mid - 1 }
+        }
+        return best
+    }
 }
