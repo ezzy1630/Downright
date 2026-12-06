@@ -121,6 +121,10 @@ public struct MarkdownRenderConfiguration: Codable, Sendable, Equatable {
     /// the Markdown bytes. Kept as a renderer setting so dogfooding has an
     /// escape hatch if a document relies on physical line boundaries.
     public var reflowHardWrappedParagraphs: Bool
+    /// Leaves a table rendered when the caret enters it, instead of swapping
+    /// the block to its Markdown source. Typing inside it still reveals the
+    /// source, so the reader can see what they are changing.
+    public var keepTablesRendered: Bool
     public var largeFileThresholdMegabytes: Int {
         didSet { largeFileThresholdMegabytes = min(1024, max(1, largeFileThresholdMegabytes)) }
     }
@@ -134,6 +138,7 @@ public struct MarkdownRenderConfiguration: Codable, Sendable, Equatable {
         typographicSubstitution: Bool = false,
         typewriterScrolling: Bool = false,
         reflowHardWrappedParagraphs: Bool = true,
+        keepTablesRendered: Bool = false,
         codeCollapseThreshold: Int = RenderMetrics.codeCollapseLineCount,
         largeFileThresholdMegabytes: Int = 5
     ) {
@@ -142,6 +147,7 @@ public struct MarkdownRenderConfiguration: Codable, Sendable, Equatable {
         self.typographicSubstitution = typographicSubstitution
         self.typewriterScrolling = typewriterScrolling
         self.reflowHardWrappedParagraphs = reflowHardWrappedParagraphs
+        self.keepTablesRendered = keepTablesRendered
         self.codeCollapseThreshold = min(10_000, max(1, codeCollapseThreshold))
         self.largeFileThresholdMegabytes = min(1024, max(1, largeFileThresholdMegabytes))
     }

@@ -106,6 +106,13 @@ its destination. A plain click that opens an image keeps the caret on the
 image's leading edge, so the image stays drawn behind the lightbox;
 Option-click edits it.
 
+`MarkdownRenderConfiguration.keepTablesRendered` (Settings → Editor) keeps the
+table object when the caret enters it. Clicking and selecting are observation,
+not edit intent: the block stays rendered and only the first local character
+edit inside it sets `typedObjectReveal`, which ends when the caret leaves the
+block. Source Focus and the table sheet are untouched, so the preference
+changes what a click shows, never what the reader can do.
+
 Table cells typeset inline math with the same attachment prose uses.
 `TableCellPresentation` supplies it to both the column and stacked row
 drawing, and `TableLayout` measures widths and heights from that content, so a
