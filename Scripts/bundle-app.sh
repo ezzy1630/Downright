@@ -57,105 +57,37 @@ done
 
 printf 'APPL????' > "$CONTENTS/PkgInfo"
 
-# Document types.  §10 lists the UTIs; .txt is deliberately excluded from the
-# default set so we do not steal plain text from TextEdit — it is opt-in via
-# the Finder's "Open With → Always Open With".
-cat > "$CONTENTS/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key><string>$APP_NAME</string>
-    <key>CFBundleDisplayName</key><string>$APP_NAME</string>
-    <key>CFBundleExecutable</key><string>$APP_NAME</string>
-    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleVersion</key><string>$BUILD</string>
-    <key>CFBundleShortVersionString</key><string>$VERSION</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleURLName</key><string>com.ezzy.downright.cli-open</string>
-            <key>CFBundleTypeRole</key><string>Viewer</string>
-            <key>CFBundleURLSchemes</key><array><string>downright-cli</string></array>
-        </dict>
-    </array>
-    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>NSAppleEventsUsageDescription</key><string>Downright uses Terminal to open files in your \$EDITOR.</string>
-    <key>NSHumanReadableCopyright</key><string>MIT licensed.</string>
-    <key>NSServices</key>
-    <array>
-        <dict>
-            <key>NSMenuItem</key>
-            <dict><key>default</key><string>Open Markdown in Downright</string></dict>
-            <key>NSMessage</key><string>openMarkdownInDownright</string>
-            <key>NSSendTypes</key>
-            <array>
-                <string>public.file-url</string>
-                <string>public.utf8-plain-text</string>
-            </array>
-        </dict>
-    </array>
-    <key>CFBundleDocumentTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleTypeName</key><string>Markdown Document</string>
-            <key>CFBundleTypeRole</key><string>Editor</string>
-            <key>LSHandlerRank</key><string>Owner</string>
-            <key>LSItemContentTypes</key>
-            <array>
-                <string>net.daringfireball.markdown</string>
-                <string>com.ezzy.downright.markdown</string>
-            </array>
-            <key>CFBundleTypeExtensions</key>
-            <array>
-                <string>md</string><string>markdown</string><string>mdown</string>
-                <string>mkd</string><string>mdx</string><string>mdc</string>
-                <string>qmd</string><string>rmd</string>
-            </array>
-        </dict>
-        <dict>
-            <key>CFBundleTypeName</key><string>Plain Text</string>
-            <key>CFBundleTypeRole</key><string>Viewer</string>
-            <key>LSHandlerRank</key><string>Alternate</string>
-            <key>LSItemContentTypes</key><array><string>public.plain-text</string></array>
-        </dict>
-    </array>
-    <key>UTImportedTypeDeclarations</key>
-    <array>
-        <dict>
-            <key>UTTypeIdentifier</key><string>net.daringfireball.markdown</string>
-            <key>UTTypeDescription</key><string>Markdown Document</string>
-            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
-            <key>UTTypeTagSpecification</key>
-            <dict>
-                <key>public.filename-extension</key>
-                <array><string>md</string><string>markdown</string><string>mdown</string><string>mkd</string></array>
-                <key>public.mime-type</key><array><string>text/markdown</string></array>
-            </dict>
-        </dict>
-    </array>
-    <key>UTExportedTypeDeclarations</key>
-    <array>
-        <dict>
-            <key>UTTypeIdentifier</key><string>com.ezzy.downright.markdown</string>
-            <key>UTTypeDescription</key><string>Extended Markdown Document</string>
-            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
-            <key>UTTypeTagSpecification</key>
-            <dict>
-                <key>public.filename-extension</key>
-                <array><string>mdx</string><string>mdc</string><string>qmd</string><string>rmd</string></array>
-            </dict>
-        </dict>
-    </array>
-</dict>
-</plist>
-PLIST
+# Info.plist comes from the shared Config template the Xcode path uses, so
+# the two pipelines cannot drift on document types or keys. Xcode substitutes
+# its build settings; this path sets the same four values directly.
+cp "$ROOT/Config/Downright-Info.plist" "$CONTENTS/Info.plist"
+INFO_PLIST="$CONTENTS/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $APP_NAME" "$INFO_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$INFO_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$INFO_PLIST"
+if [ "$PRODUCTION" = "1" ]; then
+    [ -n "${SPARKLE_ED25519_PUBLIC_KEY:-}" ] || {
+        echo "PRODUCTION=1 requires SPARKLE_ED25519_PUBLIC_KEY" >&2
+        exit 1
+    }
+    /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $SPARKLE_ED25519_PUBLIC_KEY" "$INFO_PLIST"
+else
+    # A development bundle must never poll the public Sparkle channel. The
+    # template carries the production keys; remove every updater input, the
+    # same list bundle-xcode-app.sh strips.
+    for key in \
+        SUAutomaticallyUpdate \
+        SUEnableAutomaticChecks \
+        SUFeedURL \
+        SUPublicEDKey \
+        SURequireSignedFeed \
+        SUScheduledCheckInterval \
+        SUVerifyUpdateBeforeExtraction \
+        SUEnableSystemProfiling; do
+        /usr/libexec/PlistBuddy -c "Delete :$key" "$INFO_PLIST" 2>/dev/null || true
+    done
+fi
 
 cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 cp "$ROOT/Resources/AppIcon.png" "$RESOURCES/AppIcon.png"
@@ -185,23 +117,6 @@ if [ -d "$FRAMEWORKS/Sparkle.framework" ]; then
     # rpath is wrong, so add the bundle-relative one; the stale entry is
     # harmless.
     install_name_tool -add_rpath @executable_path/../Frameworks "$MACOS/$APP_NAME" 2>/dev/null || true
-fi
-
-if [ "$PRODUCTION" = "1" ]; then
-    [ -n "${SPARKLE_ED25519_PUBLIC_KEY:-}" ] || {
-        echo "PRODUCTION=1 requires SPARKLE_ED25519_PUBLIC_KEY" >&2
-        exit 1
-    }
-    /usr/libexec/PlistBuddy -c "Add :SUEnableAutomaticChecks bool true" "$CONTENTS/Info.plist"
-    /usr/libexec/PlistBuddy -c "Add :SUAutomaticallyUpdate bool true" "$CONTENTS/Info.plist"
-    /usr/libexec/PlistBuddy -c "Add :SUScheduledCheckInterval integer 86400" "$CONTENTS/Info.plist"
-    /usr/libexec/PlistBuddy -c "Add :SUVerifyUpdateBeforeExtraction bool true" "$CONTENTS/Info.plist"
-    /usr/libexec/PlistBuddy -c "Add :SURequireSignedFeed bool true" "$CONTENTS/Info.plist"
-    /usr/libexec/PlistBuddy -c "Add :SUEnableSystemProfiling bool false" "$CONTENTS/Info.plist"
-    /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://ezzy1630.github.io/Downright/appcast.xml" "$CONTENTS/Info.plist"
-    /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $SPARKLE_ED25519_PUBLIC_KEY" "$CONTENTS/Info.plist"
-else
-    echo "    updater disabled: no Sparkle Info.plist keys in this dev bundle"
 fi
 
 echo "==> Embedding Spotlight importer"

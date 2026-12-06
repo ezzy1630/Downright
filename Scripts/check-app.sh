@@ -101,7 +101,7 @@ APP="$ROOT/$APP_ACCEPTANCE_SCRATCH/Build/Products/$CONFIGURATION/Downright.app"
 # final bundle, so remove every updater input from that exact development app.
 if [ "$APP_ACCEPTANCE_PRODUCTION" = "0" ]; then
     APP_INFO="$APP/Contents/Info.plist"
-    for key in SUAutomaticallyUpdate SUEnableAutomaticChecks SUFeedURL SUPublicEDKey SURequireSignedFeed SUScheduledCheckInterval SUVerifyUpdateBeforeExtraction; do
+    for key in SUAutomaticallyUpdate SUEnableAutomaticChecks SUFeedURL SUPublicEDKey SURequireSignedFeed SUScheduledCheckInterval SUVerifyUpdateBeforeExtraction SUEnableSystemProfiling; do
         /usr/libexec/PlistBuddy -c "Delete :$key" "$APP_INFO" >/dev/null 2>&1 || true
     done
 fi

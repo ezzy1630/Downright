@@ -73,7 +73,8 @@ if [ "$PRODUCTION" != "1" ]; then
         SUPublicEDKey \
         SURequireSignedFeed \
         SUScheduledCheckInterval \
-        SUVerifyUpdateBeforeExtraction; do
+        SUVerifyUpdateBeforeExtraction \
+        SUEnableSystemProfiling; do
         /usr/libexec/PlistBuddy -c "Delete :$key" "$APP/Contents/Info.plist" 2>/dev/null || true
     done
 fi
