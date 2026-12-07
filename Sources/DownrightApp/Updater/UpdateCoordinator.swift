@@ -113,9 +113,6 @@ final class UpdateCoordinator: UpdateDriverHost {
     /// honoured owes the reader an explanation.
     private(set) var isExpeditedInstall = false
 
-    /// Test seam: how often the release watch asked Sparkle to look.
-    private(set) var releaseWatchTriggerCount = 0
-
     /// The update this cycle is about, kept past the phases that stop carrying
     /// it themselves.  `.downloading`, `.extracting`, and `.readyToRelaunch`
     /// have no metadata in them, and without this the pill's tooltip, its
@@ -135,15 +132,6 @@ final class UpdateCoordinator: UpdateDriverHost {
         set {
             guard let engine else { return }
             engine.automaticallyChecksForUpdates = newValue
-            // The watch is a second automatic check, so it answers to the same
-            // switch. A setting that stopped Sparkle's schedule and left this
-            // one polling would be a narrower promise than the one it makes.
-            if newValue {
-                startReleaseWatch()
-            } else {
-                releaseWatch?.stop()
-                releaseWatch = nil
-            }
             notifyStateChanged()
         }
     }
@@ -176,7 +164,6 @@ final class UpdateCoordinator: UpdateDriverHost {
     private var driver: DownrightUpdateDriver?
     private var panel: UpdateWindowController?
     private var startupFailure: UpdateFailure?
-    private var releaseWatch: ReleaseWatch?
 
     /// Whether this bundle carries the production Sparkle configuration.
     /// Dev/ad-hoc bundles omit `SUFeedURL` (and the whole Sparkle block) from
@@ -235,7 +222,6 @@ final class UpdateCoordinator: UpdateDriverHost {
             try engine.start()
             if startupFailure != nil { machine.reduce(.dismissed) }
             startupFailure = nil
-            startReleaseWatch()
             // MainMenu is built before Sparkle starts. Revalidate its command
             // now that the live updater can answer capability checks; without
             // this notification the menu can remain inert for the whole launch.
@@ -258,8 +244,6 @@ final class UpdateCoordinator: UpdateDriverHost {
     func tearDownForTesting() {
         discardAllCapabilities()
         engine?.onBackgroundDownloadCompleted = nil
-        releaseWatch?.stop()
-        releaseWatch = nil
         machine = UpdateStateMachine()
         downloadedUpdate = nil
         currentCycleUpdate = nil
@@ -270,39 +254,6 @@ final class UpdateCoordinator: UpdateDriverHost {
         isExpeditedInstall = false
         releaseNotes = .none
         notifyStateChanged()
-    }
-
-    // MARK: - Release watch
-
-    /// Starts watching the appcast so a build published while the app is open
-    /// reaches the pill in about a minute rather than on the next scheduled
-    /// check.  Only production bundles get here: `start()` has already refused
-    /// to build an engine for a bundle without the Sparkle configuration.
-    private func startReleaseWatch() {
-        guard releaseWatch == nil else { return }
-        guard engine?.automaticallyChecksForUpdates == true else { return }
-        guard let feedString = Bundle.main.infoDictionary?["SUFeedURL"] as? String,
-              let feed = URL(string: feedString)
-        else {
-            return
-        }
-        let watch = ReleaseWatch(feed: feed)
-        watch.onFeedChanged = { [weak self] in self?.releaseFeedDidChange() }
-        releaseWatch = watch
-        watch.start()
-    }
-
-    /// The appcast moved.  All this does is ask Sparkle to look — the watch
-    /// never parses the feed, so this is the full extent of its authority.
-    ///
-    /// A cycle already in flight is left alone: the reader is watching a
-    /// download or reading a prompt, and restarting underneath them would
-    /// replace what they are looking at with the same answer.
-    func releaseFeedDidChange() {
-        guard let engine, engine.isRunning, engine.automaticallyChecksForUpdates else { return }
-        guard case .idle = machine.phase, downloadedUpdate == nil else { return }
-        releaseWatchTriggerCount += 1
-        engine.checkForUpdatesInBackground()
     }
 
     // MARK: - User actions
