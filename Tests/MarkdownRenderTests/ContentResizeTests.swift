@@ -130,7 +130,12 @@ struct ContentResizeTests {
         let view = pane.textView
         view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
         view.resizeToFitContent()
-        let target = (text as NSString).range(of: "Paragraph 40").location + 180
+        // `.top` parks the target `RenderMetrics.verticalInset` (36pt, about
+        // two lines) below the clip top, so aim deep enough that the first
+        // visible line is strictly inside the paragraph — at +180 the
+        // visible top still falls on the paragraph's first line, where the
+        // paragraph start is the correct line-accurate answer.
+        let target = (text as NSString).range(of: "Paragraph 40").location + 400
         view.scroll(toOffset: target, position: .top, animated: false)
         view.prepareForDisplay()
         let laidOut = try #require(view.laidOutViewportAnchor())
