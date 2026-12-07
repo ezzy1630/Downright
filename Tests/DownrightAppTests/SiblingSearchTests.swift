@@ -515,7 +515,7 @@ struct SiblingSearchTests {
 
         let hits = MultiFileSearch.search(
             FindQuery(text: "needle"), sources: sources, limits: .sibling, context: .line
-        )
+        ).hits
 
         // Ten 3 MB sources fit the 32 MB total; the eleventh is skipped
         // before its text is ever loaded.
@@ -538,7 +538,7 @@ struct SiblingSearchTests {
 
         let hits = MultiFileSearch.search(
             FindQuery(text: "needle"), sources: [oversized, unknown], limits: .sibling, context: .line
-        )
+        ).hits
 
         #expect(hits.isEmpty)
     }
@@ -556,12 +556,48 @@ struct SiblingSearchTests {
 
         let hits = MultiFileSearch.search(
             FindQuery(text: "needle"), sources: [source], limits: .workspace(), context: .line
-        )
+        ).hits
 
         #expect(hits.count == 1)
         #expect(hits.first?.contextText == "First para needle")
         #expect(hits.first?.line == 3)
         #expect(hits.first?.heading == "Notes")
+    }
+
+    @Test
+    func timedOutFileContributesNoHitsInEitherContext() {
+        // Shorten the bound so the timeout is deterministic (see the
+        // Replace All outcome test); the suite is serialized and the
+        // duration is restored on exit.
+        let saved = FindEngine.maximumSearchDuration
+        FindEngine.maximumSearchDuration = 0.05
+        defer { FindEngine.maximumSearchDuration = saved }
+
+        let slowText = String(repeating: "foo ", count: 600_000)
+        func source(_ name: String, text: String) -> MultiFileSearch.Source {
+            MultiFileSearch.Source(
+                url: URL(fileURLWithPath: "/tmp/downright-\(name).md"),
+                fileID: name,
+                relativePath: "\(name).md",
+                displayName: name,
+                byteCount: Int64(text.utf8.count),
+                indexedHeadings: nil,
+                loadText: { text }
+            )
+        }
+        // Slow file first: its partial prefix must contribute nothing, and
+        // the scan must continue to the good file in both contexts (the
+        // sibling panel's block context and the workspace line context go
+        // through this same core).
+        let sources = [source("slow", text: slowText), source("good", text: "foo foo")]
+        for context in [MultiFileSearch.ContextStyle.blockOrLine, .line] {
+            let outcome = MultiFileSearch.search(
+                FindQuery(text: "foo"), sources: sources, limits: .sibling, context: context
+            )
+            #expect(outcome.timedOutFileCount == 1)
+            #expect(outcome.isPartial)
+            #expect(outcome.hits.map(\.fileID) == ["good", "good"])
+        }
     }
 
     @Test
@@ -898,7 +934,7 @@ private func siblingSearch(
         limits: .sibling,
         context: .blockOrLine,
         shouldCancel: shouldCancel
-    )
+    ).hits
 }
 
 @MainActor

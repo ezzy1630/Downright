@@ -68,7 +68,19 @@ enum FindEngine {
         query: FindQuery,
         shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> [NSRange] {
-        search(in: text, query: query, shouldCancel: shouldCancel)?.results.map(\.range) ?? []
+        outcomeMatches(in: text, query: query, shouldCancel: shouldCancel).ranges
+    }
+
+    /// Matches plus whether the bounded search stopped at the deadline and
+    /// `ranges` is therefore partial. Callers that would present the ranges
+    /// as exhaustive (multi-file search) must not discard this flag.
+    static func outcomeMatches(
+        in text: String,
+        query: FindQuery,
+        shouldCancel: @escaping @Sendable () -> Bool = { false }
+    ) -> (ranges: [NSRange], timedOut: Bool) {
+        let result = search(in: text, query: query, shouldCancel: shouldCancel)
+        return (result?.results.map(\.range) ?? [], result?.timedOut ?? false)
     }
 
     fileprivate struct SearchResult {
@@ -476,17 +488,32 @@ enum MultiFileSearch {
         let loadText: @Sendable () -> String?
     }
 
+    /// A scan whose per-file bounded search hit the deadline is partial:
+    /// that file contributes no hits at all, rather than the prefix found
+    /// before the deadline presented as its complete match set. Other files
+    /// are still searched, and `timedOutFileCount` says the scan is not
+    /// exhaustive — the outcome travels through this core (both the sibling
+    /// runner and `MultiFileSearchSession` unwrap `hits`) so neither
+    /// surface can publish partial per-file matches as complete.
+    struct SearchOutcome: Sendable {
+        let hits: [SearchHit]
+        let timedOutFileCount: Int
+
+        var isPartial: Bool { timedOutFileCount > 0 }
+    }
+
     static func search(
         _ query: FindQuery,
         sources: [Source],
         limits: Limits,
         context: ContextStyle,
         shouldCancel: @escaping @Sendable () -> Bool = { false }
-    ) -> [SearchHit] {
+    ) -> SearchOutcome {
         var hits: [SearchHit] = []
+        var timedOutFileCount = 0
         var bytesRead: Int64 = 0
         for source in sources {
-            guard !shouldCancel() else { return hits }
+            guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
             guard let byteCount = source.byteCount,
                   byteCount >= 0,
                   byteCount <= limits.maximumFileBytes,
@@ -494,16 +521,21 @@ enum MultiFileSearch {
             else { continue }
             bytesRead += byteCount
             guard let text = source.loadText(), !text.isEmpty else { continue }
-            guard !shouldCancel() else { return hits }
-            let ranges = FindEngine.matches(in: text, query: query, shouldCancel: shouldCancel)
+            guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
+            let outcome = FindEngine.outcomeMatches(in: text, query: query, shouldCancel: shouldCancel)
+            if outcome.timedOut {
+                timedOutFileCount += 1
+                continue
+            }
+            let ranges = outcome.ranges
             guard !ranges.isEmpty else { continue }
-            guard !shouldCancel() else { return hits }
+            guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
 
             switch context {
             case .blockOrLine:
                 let document = MarkdownParser.parse(text, options: .structureOnly)
                 for range in ranges.prefix(limits.limitPerFile) {
-                    guard !shouldCancel() else { return hits }
+                    guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
                     let contextRange = blockContextRange(for: range, in: document)
                     hits.append(SearchHit(
                         fileID: source.fileID,
@@ -521,7 +553,7 @@ enum MultiFileSearch {
                 let nsText = text as NSString
                 let lineStarts = lineStartOffsets(in: nsText)
                 for range in ranges.prefix(limits.limitPerFile) {
-                    guard !shouldCancel() else { return hits }
+                    guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
                     let line = lineNumber(at: range.location, starts: lineStarts)
                     let contextRange = rangeOfLine(line, starts: lineStarts, in: nsText)
                     hits.append(SearchHit(
@@ -538,7 +570,7 @@ enum MultiFileSearch {
                 }
             }
         }
-        return hits
+        return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount)
     }
 
     /// A sibling file: size from the filesystem for cap accounting, text
@@ -649,7 +681,7 @@ final class MultiFileSearchSession {
         let token = SiblingSearchCancellationToken()
         cancellationToken = token
         task = Task { [weak self] in
-            let results = await Task.detached(priority: .userInitiated) {
+            let outcome = await Task.detached(priority: .userInitiated) {
                 MultiFileSearch.search(
                     query, sources: sources, limits: limits, context: context,
                     shouldCancel: { token.isCancelled }
@@ -657,7 +689,9 @@ final class MultiFileSearchSession {
             }.value
             guard !Task.isCancelled else { return }
             guard let self, self.generation == issuedGeneration else { return }
-            self.onUpdate?(results)
+            // Timed-out files already contribute no hits in the core; the
+            // session signature stays hits-only for the workspace panel.
+            self.onUpdate?(outcome.hits)
         }
     }
 

@@ -89,13 +89,14 @@ final class DocumentWindowController: NSWindowController {
     )
     var siblingSearchCancellation: SiblingSearchCancellationToken?
     var siblingSearchRunner: SiblingSearchRunner = { query, urls, shouldCancel in
+        // Timed-out files contribute no hits (see MultiFileSearch.SearchOutcome).
         MultiFileSearch.search(
             query,
             sources: urls.map(MultiFileSearch.siblingSource),
             limits: .sibling,
             context: .blockOrLine,
             shouldCancel: shouldCancel
-        )
+        ).hits
     }
     var searchInspector: SearchInspectorView?
     var historyInspector: HistoryInspectorView?
