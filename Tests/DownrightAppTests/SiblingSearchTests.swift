@@ -658,6 +658,45 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func cacheHitRetiresPendingAsyncSearchForOlderSnapshot() async {
+        final class AppliedBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var stored: Bool?
+            var applied: Bool? { lock.withLock { stored } }
+            func store(_ applied: Bool) { lock.withLock { stored = applied } }
+        }
+
+        let session = FindSession()
+        let appliedText = "foo foo"
+        let appliedRanges = [
+            NSRange(location: 0, length: 3),
+            NSRange(location: 4, length: 3),
+        ]
+        session.update(query: FindQuery(text: "foo"), in: appliedText, caret: 0)
+        #expect(session.matches == appliedRanges)
+
+        // A pending search for a different snapshot must not apply after a
+        // cache-hit update for the already-applied snapshot: the cache hit
+        // retires the pending token and generation.
+        let box = AppliedBox()
+        let large = String(repeating: "foo ", count: 50_000)
+        session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0) { applied in
+            box.store(applied)
+        }
+        var cacheHitApplied: Bool?
+        session.updateAsync(
+            query: FindQuery(text: "foo"), in: appliedText, caret: 0,
+            preservingCurrentMatch: true
+        ) { applied in
+            cacheHitApplied = applied
+        }
+        #expect(await eventually { cacheHitApplied == true })
+        #expect(await eventually { box.applied == false })
+        #expect(session.query.text == "foo")
+        #expect(await eventually { session.matches == appliedRanges })
+    }
+
+    @Test
     func ordinaryFindDoesNotStartSiblingSearch() async throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n\nlocal needle\n",
