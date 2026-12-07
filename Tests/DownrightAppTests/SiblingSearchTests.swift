@@ -579,7 +579,7 @@ struct SiblingSearchTests {
 
         bar.setQueryText("needle")
 
-        #expect(await eventually { controller.currentFindQuery.text == "needle" })
+        #expect(await eventually { controller.currentFindQuery.text == "needle" && controller.findSession.count == 1 })
         #expect(controller.findSession.count == 1)
         #expect(!controller.siblingSearchActive)
         #expect(controller.searchResults == nil)
