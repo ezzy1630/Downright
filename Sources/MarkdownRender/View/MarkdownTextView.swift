@@ -812,6 +812,13 @@ public final class MarkdownTextView: NSTextView {
     /// callback per frame.
     private var scrollCoalesceWorkItem: DispatchWorkItem?
     private var scrollCoalesceGeneration: UInt = 0
+    /// Bumped only on input-driven scrolling — wheel, trackpad, scroller
+    /// drag, keyboard paging: every path that funnels through
+    /// `discardEditScrollTarget`. Programmatic restores, layout drift and
+    /// caret reveals never bump it, so a host awaiting a deferred restore
+    /// can tell "the reader moved" from "first layout settled" by comparing
+    /// generations instead of measuring pixels.
+    public private(set) var userScrollGeneration: UInt = 0
 
     private var effectivePolicy: DecorationPolicy {
         var policy = mode.policy
@@ -3856,6 +3863,7 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func discardEditScrollTarget() {
+        userScrollGeneration &+= 1
         mouseSelectionPresentation = nil
         interruptAnimatedScroll()
         // Parsing and resizing still have to finish. Their previous targets
