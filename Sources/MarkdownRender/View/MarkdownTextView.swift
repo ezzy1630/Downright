@@ -1376,7 +1376,6 @@ public final class MarkdownTextView: NSTextView {
     public func makeViewportRepair() -> () -> Void {
         let generation = documentPresentationGeneration
         let visible = enclosingScrollView?.documentVisibleRect ?? visibleRect
-        let viewportY = enclosingScrollView?.contentView.bounds.origin.y ?? 0
         let selectionOffset = sourceSelectedRange.location
         let anchor: ViewportAnchor
         if let selectionRect = rect(forOffset: selectionOffset),
@@ -1387,16 +1386,16 @@ public final class MarkdownTextView: NSTextView {
         }
         return { [weak self] in
             guard let self, self.documentPresentationGeneration == generation else { return }
-            // Transient chrome does not change source geometry. Re-anchor if
-            // TextKit relaid out first, then restore the exact clip position
-            // last so the repair cannot leave the reader at a new y.
+            // The source anchor is the only restore.  A raw-Y second restore
+            // overwrote it with the pre-chrome pixel offset, which is wrong
+            // whenever the chrome change reflowed content above the viewport
+            // (heading/checkbox/front-matter edits) and made the first
+            // restore a dead write.
             self.restoreViewport(to: anchor)
-            self.restoreViewport(y: viewportY)
             let repairGeneration = self.viewportRepairGeneration
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.viewportRepairGeneration == repairGeneration else { return }
                 self.restoreViewport(to: anchor)
-                self.restoreViewport(y: viewportY)
             }
         }
     }
@@ -1457,7 +1456,14 @@ public final class MarkdownTextView: NSTextView {
     }
 
     public func captureViewportAnchor() -> ViewportAnchor {
-        captureViewportAnchor(at: topVisibleOffset)
+        // Line-accurate first: the laid-out anchor names the first visible
+        // line, while `topVisibleOffset` names the containing paragraph's
+        // start and compensates with an uncapped pixel gap.  Any height
+        // change between paragraph start and top line (reflow, mode, zoom,
+        // image load) then shifts the restored line.  The paragraph-start
+        // capture remains as the fallback for a viewport TextKit has not
+        // laid out yet.
+        laidOutViewportAnchor() ?? captureViewportAnchor(at: topVisibleOffset)
     }
 
     /// Snapshot the visible glyph geometry before metadata queries resolve
@@ -1517,6 +1523,12 @@ public final class MarkdownTextView: NSTextView {
         let target = clip.convert(NSPoint(x: 0, y: rect.minY + anchor.gap), from: self)
         let y = min(max(0, target.y), maxY)
         guard abs(y - clip.bounds.origin.y) > 0.5 else { return }
+        // A restore that actually moves the clip supersedes any animated
+        // scroll in flight: without this the spring kept writing its stale
+        // pixel target over the restore on the next frame.  A no-op restore
+        // (already at the anchor, e.g. the scroll-settle coalesce
+        // re-asserting the current position) must not stop the spring.
+        interruptAnimatedScroll()
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         scrollView.reflectScrolledClipView(clip)
     }
