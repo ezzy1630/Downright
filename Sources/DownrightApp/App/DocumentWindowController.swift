@@ -151,6 +151,8 @@ final class DocumentWindowController: NSWindowController {
     var visualDebuggerThemeObservation: ThemeObservation?
     var reviewPanel: ReviewPanelView?
     lazy var reviewStore: ReviewSidecarStore = LocalReviewSidecarStore()
+    var healthPanel: DocumentHealthView?
+    var renderTargetsPanel: RenderTargetsView?
 
     // Layout containers
     private var rootView: NSView!
