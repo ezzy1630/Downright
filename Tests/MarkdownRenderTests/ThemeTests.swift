@@ -573,10 +573,7 @@ struct DirectoryWatcherRecoveryTests {
         #expect(!watcher.isRunning)
 
         try FileManager.default.createDirectory(at: watched, withIntermediateDirectories: true)
-        for _ in 0..<100 where !watcher.isRunning {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(watcher.isRunning)
+        #expect(await waitForRenderState { watcher.isRunning })
     }
 
     @Test func watcherOnExistingDirectoryRunsImmediately() throws {
