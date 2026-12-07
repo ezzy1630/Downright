@@ -144,6 +144,9 @@ final class DocumentWindowController: NSWindowController {
     /// command's stack frame takes its popover with it before the user can
     /// pick anything.
     var sharingPicker: NSSharingServicePicker?
+    var localAIPanel: LocalAIPanelView?
+    lazy var localAIProvider: LocalAIProvider = AppleOnDeviceAIProvider()
+    lazy var localAICoordinator = LocalAILatestWinsController(provider: localAIProvider)
 
     // Layout containers
     private var rootView: NSView!
