@@ -133,28 +133,32 @@ struct FindSessionAsyncTests {
         #expect(!session.isSearchTimedOut)
     }
 
-    @Test func asyncUpdateAppliesItsResult() async throws {
+    @Test func asyncUpdateAppliesItsResult() async {
         let session = FindSession()
         let text = String(repeating: "needle ", count: 20_000)
         session.updateAsync(query: FindQuery(text: "needle"), in: text, caret: 0)
-        for _ in 0..<500 where session.matches.count != 20_000 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(session.matches.count == 20_000)
+        #expect(await waitForAppKitState("async find result") {
+            session.matches.count == 20_000
+        })
         #expect(!session.isSearchTimedOut)
     }
 
-    @Test func cancelledAsyncResultCannotReplaceNewerResults() async throws {
+    @Test func cancelledAsyncResultCannotReplaceNewerResults() async {
+        final class CompletionBox { var applied: Bool? }
+
         let session = FindSession()
+        let box = CompletionBox()
         let large = String(repeating: "foo ", count: 50_000)
-        session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0)
+        session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0) { applied in
+            box.applied = applied
+        }
         session.cancelPendingSearch()
         session.update(query: FindQuery(text: "bar"), in: "bar bar", caret: 0)
         #expect(session.matches.count == 2)
 
-        // Give the abandoned worker ample time to land its completion;
-        // the generation check must discard it.
-        try await Task.sleep(for: .milliseconds(500))
+        // The abandoned worker's completion must land (as discarded)
+        // without replacing the newer synchronous result.
+        #expect(await waitForAppKitState("stale find completion") { box.applied == false })
         #expect(session.matches.count == 2)
         #expect(session.query.text == "bar")
     }
