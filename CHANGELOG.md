@@ -15,6 +15,7 @@ every release; Sparkle orders updates by it.
 ### Fixed
 
 - A complicated regular expression in Find can no longer freeze the app indefinitely: large searches now stop after a moment, say so in the find bar, and Replace All declines to act on a partial result instead of guessing.
+- Find and sibling search on a large document now search in the background while you type, instead of pausing the app until each pass finishes; the matches, counts, and "Search timed out" message are unchanged.
 - A Mermaid diagram too large to draw safely now shows the usual "diagram could not be rendered" placeholder with its source, instead of trying to allocate an enormous image.
 - If your settings file or reader profiles can't be read, Downright tells you and, where it can, keeps the original file under a `.bad` backup name — an unreadable original that couldn't be moved aside is left in place and protected from being overwritten, instead of quietly starting from defaults over the top of it.
 - Compare now says when a file couldn't be read instead of showing a blank side that looks like an empty document, and the History timeline does the same for a version it can't read.

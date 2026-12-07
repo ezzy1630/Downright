@@ -1220,20 +1220,24 @@ final class DocumentWindowController: NSWindowController {
             guard let self, let bar, self.visibleFindBar === bar else { return }
             self.findRefreshWorkItem = nil
             guard self.findQueryWorkItem == nil else { return }
-            self.updateFindSession(
+            self.updateFindSessionAsync(
                 self.currentFindQuery.resolvingScope(self.findSelectionScope),
-                preservingCurrentMatch: true
+                preservingCurrentMatch: true,
+                revealingMatches: false,
+                scrollToMatch: false,
+                refreshSiblings: false
             )
-            self.presentFindResults(revealingMatches: false)
         }
         findRefreshWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
     }
 
-    /// Find-as-you-type path.  Each keystroke currently re-runs a fresh
-    /// regular-expression match over the whole document synchronously on the
-    /// main thread; coalescing them into one run per idle tick makes typing in
-    /// the search field cheap instead of O(document) per character.
+    /// Find-as-you-type path.  Each keystroke re-runs a fresh
+    /// regular-expression match over the whole document; coalescing them into
+    /// one run per idle tick, off the main actor (`FindSession.updateAsync`),
+    /// makes typing in the search field cheap instead of O(document) per
+    /// character — and a large scope never waits on the search semaphore
+    /// on the main thread.
     func scheduleFindQuery(_ query: FindQuery, from bar: FindBarView) {
         guard visibleFindBar === bar else { return }
         cancelFindWork()
@@ -1246,9 +1250,13 @@ final class DocumentWindowController: NSWindowController {
         let work = DispatchWorkItem { [weak self, weak bar] in
             guard let self, let bar, self.visibleFindBar === bar else { return }
             self.findQueryWorkItem = nil
-            self.runFind(
+            let scrollToMatch = self.markdownDocument.revision == revision
+            self.updateFindSessionAsync(
                 query.resolvingScope(self.findSelectionScope),
-                scrollToMatch: self.markdownDocument.revision == revision
+                preservingCurrentMatch: !scrollToMatch,
+                revealingMatches: scrollToMatch,
+                scrollToMatch: scrollToMatch,
+                refreshSiblings: true
             )
         }
         findQueryWorkItem = work
@@ -1260,6 +1268,10 @@ final class DocumentWindowController: NSWindowController {
         findRefreshWorkItem = nil
         findQueryWorkItem?.cancel()
         findQueryWorkItem = nil
+        // Retire any debounced async search still in flight: its completion
+        // is generation-guarded in FindSession, and this bump makes sure a
+        // dismissed or superseded search can never paint results afterwards.
+        findSession.cancelPendingSearch()
     }
 
     // MARK: - Autosave
@@ -2573,6 +2585,37 @@ final class DocumentWindowController: NSWindowController {
             query: query, in: markdownDocument.text, caret: containerTextView.topVisibleOffset,
             preservingCurrentMatch: preservingCurrentMatch
         )
+    }
+
+    /// Debounced-path twin of `runFind`'s synchronous update: the search runs
+    /// off the main actor via `FindSession.updateAsync`, and only an applied
+    /// (latest-generation) result is presented or scrolled to.  Sibling
+    /// refresh starts immediately, as `runFind` did, without waiting for the
+    /// local search to land.  The "Search timed out" surface is unchanged:
+    /// it comes from the session's timed-out flag once the bounded search
+    /// reports back.
+    private func updateFindSessionAsync(
+        _ query: FindQuery,
+        preservingCurrentMatch: Bool,
+        revealingMatches: Bool,
+        scrollToMatch: Bool,
+        refreshSiblings: Bool
+    ) {
+        findSession.updateAsync(
+            query: query, in: markdownDocument.text, caret: containerTextView.topVisibleOffset,
+            preservingCurrentMatch: preservingCurrentMatch
+        ) { [weak self] applied in
+            guard let self, applied else { return }
+            if scrollToMatch || self.visibleFindBar != nil {
+                self.presentFindResults(revealingMatches: revealingMatches)
+            }
+            if scrollToMatch, let match = self.findSession.currentMatch {
+                self.revealFindMatch(match, animated: false)
+            }
+        }
+        if refreshSiblings {
+            refreshSiblingSearch(for: query)
+        }
     }
 
     private func presentFindResults(revealingMatches: Bool) {
