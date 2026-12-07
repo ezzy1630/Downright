@@ -76,6 +76,19 @@ struct ReaderProfileTests {
     }
 }
 
+/// Test double for `ReaderProfileStore`.  Lives with the tests that use
+/// it: production has exactly one store (`JSONReaderProfileStore`), and
+/// keeping an in-memory twin in the app target only invites it to be
+/// wired into a real picker by mistake.
+final class InMemoryReaderProfileStore: ReaderProfileStore {
+    var profiles: [ReaderProfile]
+
+    init(_ profiles: [ReaderProfile] = []) { self.profiles = profiles }
+
+    func loadCustomProfiles() -> [ReaderProfile] { profiles }
+    func saveCustomProfiles(_ profiles: [ReaderProfile]) { self.profiles = profiles }
+}
+
 @MainActor
 private final class ReaderProfileDelegateSpy: ReaderProfilePickerDelegate {
     var previewed: [ReaderProfile] = []
