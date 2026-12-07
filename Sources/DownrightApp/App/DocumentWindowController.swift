@@ -1153,7 +1153,15 @@ final class DocumentWindowController: NSWindowController {
         defer { isSynchronizingPanes = false }
 
         let sharedSelection = selection ? source.sourceSelectedRanges : nil
-        let sharedAnchor = viewport ? source.captureViewportAnchor() : nil
+        // An animated navigation has only just started its spring: the
+        // source clip still shows the origin, so capturing the current
+        // viewport would strand the sibling at the pre-navigation line.
+        // Share the trip's destination anchor while it is in flight; the
+        // sibling restores it (settling at the destination) as the source
+        // glides there.
+        let sharedAnchor = viewport
+            ? (source.inFlightScrollDestinationAnchor() ?? source.captureViewportAnchor())
+            : nil
         for pane in documentPanes where pane.textView !== source {
             let textView = pane.textView
             if textView.configuration != source.configuration { textView.configuration = source.configuration }

@@ -3703,6 +3703,12 @@ public final class MarkdownTextView: NSTextView {
     /// thrown out.
     private var scrollSpring = Motion.SpringScalar(perceptualDuration: Motion.springDeliberate)
     private var scrollSpringIsActive = false
+    /// Destination of the in-flight explicit trip as a shareable anchor.
+    /// While the spring is travelling the clip still shows the origin, so a
+    /// host synchronizing a split sibling from the current viewport would
+    /// strand the sibling at the pre-navigation line; the destination is
+    /// what the reader is actually heading to.
+    private var explicitScrollDestinationAnchor: ViewportAnchor?
     private weak var scrollSpringClip: NSClipView?
     /// What the tick resolved, for `apply` to write. The driver keeps the two
     /// phases apart, and the scroll position is drawn state like any other.
@@ -3722,6 +3728,7 @@ public final class MarkdownTextView: NSTextView {
     func interruptAnimatedScroll() {
         guard scrollSpringIsActive else { return }
         scrollSpringIsActive = false
+        explicitScrollDestinationAnchor = nil
         scrollSpringClip = nil
         pendingScrollY = nil
         if let clip = enclosingScrollView?.contentView {
@@ -3729,6 +3736,13 @@ public final class MarkdownTextView: NSTextView {
             // trip starts from the truth rather than from an abandoned target.
             scrollSpring.snap(to: clip.bounds.origin.y)
         }
+    }
+
+    /// The destination anchor while an animated trip is in flight, else nil
+    /// (a settled or interrupted trip has no destination distinct from the
+    /// current viewport, which `captureViewportAnchor()` then names).
+    public func inFlightScrollDestinationAnchor() -> ViewportAnchor? {
+        scrollSpringIsActive ? explicitScrollDestinationAnchor : nil
     }
 
     func startAnimatedScroll(to y: CGFloat, in clip: NSClipView) {
@@ -3961,11 +3975,16 @@ public final class MarkdownTextView: NSTextView {
         let measuredHeight = contentHeightForClamping(
             desiredClipY: y, clipHeight: height, fallback: frame.maxY)
         y = max(0, min(y, max(0, measuredHeight - height)))
+        // The landing as a source anchor: the gap carries the clamped
+        // destination relative to the target line, so a sibling restoring
+        // this anchor lands where this pane will land — including while an
+        // animated trip below has not moved the clip yet.
+        let documentTarget = convert(NSPoint(x: 0, y: y), from: clip)
+        let destinationAnchor = ViewportAnchor(offset: offset, gap: documentTarget.y - rect.minY)
         if pendingResizeRequest != nil {
             // Reflow can still move this line after the jump. Carry the new
             // destination through that work instead of retaining raw pixels.
-            let documentTarget = convert(NSPoint(x: 0, y: y), from: clip)
-            pendingResizeAnchor = ViewportAnchor(offset: offset, gap: documentTarget.y - rect.minY)
+            pendingResizeAnchor = destinationAnchor
         }
         let target = CGPoint(x: clip.bounds.origin.x, y: y)
         let distance = abs(y - clip.bounds.origin.y)
@@ -3990,6 +4009,9 @@ public final class MarkdownTextView: NSTextView {
             scrollView.reflectScrolledClipView(clip)
             synchronizeVisibleLayout()
         }
+        // Assigned after the branch: the immediate path interrupts any
+        // previous trip first, and that interrupt must not erase this one.
+        explicitScrollDestinationAnchor = destinationAnchor
     }
 
     // MARK: - Layout plumbing
