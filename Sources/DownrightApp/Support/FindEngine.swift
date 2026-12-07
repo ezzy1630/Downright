@@ -84,7 +84,7 @@ enum FindEngine {
     fileprivate static func search(
         in text: String,
         query: FindQuery,
-        shouldCancel: @Sendable () -> Bool = { false }
+        shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> SearchResult? {
         guard let pattern = query.pattern,
               let regex = try? NSRegularExpression(pattern: pattern, options: query.options)
