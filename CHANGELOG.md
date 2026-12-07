@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Tidy and Document Health fixes now check the text they expected to change before applying, so if the document changed while you were reviewing them the stale fixes are skipped instead of editing the wrong words. Copy, and bold or italic wrapping right after typing, can no longer act on an out-of-date view of the document either.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed
