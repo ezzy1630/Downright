@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists now opens with its words shown plainly instead of crashing.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed
