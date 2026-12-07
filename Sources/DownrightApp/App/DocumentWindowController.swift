@@ -14,7 +14,7 @@ private final class FloatingOverlayHostView: NSView {
 typealias SiblingSearchRunner = @Sendable (
     FindQuery,
     [URL],
-    @Sendable () -> Bool
+    @escaping @Sendable () -> Bool
 ) -> [SiblingSearch.Hit]
 
 /// A filesystem pass cannot be interrupted while Foundation is inside one
@@ -89,7 +89,7 @@ final class DocumentWindowController: NSWindowController {
     )
     var siblingSearchCancellation: SiblingSearchCancellationToken?
     var siblingSearchRunner: SiblingSearchRunner = { query, urls, shouldCancel in
-        SiblingSearch.search(query, in: urls, shouldCancel: { shouldCancel() })
+        SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
     }
     var searchInspector: SearchInspectorView?
     var historyInspector: HistoryInspectorView?
