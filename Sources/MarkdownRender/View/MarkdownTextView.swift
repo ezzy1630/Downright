@@ -1455,13 +1455,33 @@ public final class MarkdownTextView: NSTextView {
         }
     }
 
+    /// The content height a restore may clamp against.  Ordinarily the
+    /// frame height, which for a document over the eager-layout budget is
+    /// only an estimate (`paragraphs × lineHeight`, no fragment heights, no
+    /// paragraph spacing) and can sit well short of the true end.  When the
+    /// desired position would clamp against that estimate, measure the
+    /// laid-out end of the document first — one bounded range at EOF, not a
+    /// document-wide layout — and extend the clamp to the measured height.
+    /// Extend-only: a shorter measurement never shrinks the scroll range
+    /// out from under a settled viewport.
+    private func contentHeightForClamping(desiredClipY: CGFloat, clipHeight: CGFloat, fallback: CGFloat) -> CGFloat {
+        guard exceedsEagerLayoutBudget,
+              desiredClipY > max(0, fallback - clipHeight),
+              parsedDocument.length > 0,
+              let endRect = rect(forOffset: parsedDocument.length - 1)
+        else { return fallback }
+        return max(fallback, endRect.maxY + textContainerInset.height)
+    }
+
     private func restoreViewport(y: CGFloat) {
         guard let scrollView = enclosingScrollView else { return }
         let clip = scrollView.contentView
         // AppKit can briefly report the document view's old, undersized frame
         // while TextKit resolves a new viewport.  Clamping against that stale
         // zero-height estimate drops a reader at the top of the document.
-        let contentHeight = max(frame.maxY, clip.bounds.maxY)
+        let fallback = max(frame.maxY, clip.bounds.maxY)
+        let contentHeight = contentHeightForClamping(
+            desiredClipY: y, clipHeight: clip.bounds.height, fallback: fallback)
         let maxY = max(0, contentHeight - clip.bounds.height)
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY)))
         scrollView.reflectScrolledClipView(clip)
@@ -1548,12 +1568,14 @@ public final class MarkdownTextView: NSTextView {
         // Preserve the current clip extent when the document frame is
         // transiently stale; otherwise a chrome transition can clamp a valid
         // deep viewport to zero before the next layout pass repairs it.
-        let contentHeight = max(frame.maxY, clip.bounds.maxY)
-        let maxY = max(0, contentHeight - clip.bounds.height)
+        let fallbackHeight = max(frame.maxY, clip.bounds.maxY)
         // Anchors use document coordinates; scrolling uses clip coordinates.
         // AppKit can place the document at a fractional frame origin. Treating
         // the spaces as identical feeds that offset into every camera repair.
         let target = clip.convert(NSPoint(x: 0, y: rect.minY + anchor.gap), from: self)
+        let contentHeight = contentHeightForClamping(
+            desiredClipY: target.y, clipHeight: clip.bounds.height, fallback: fallbackHeight)
+        let maxY = max(0, contentHeight - clip.bounds.height)
         let y = min(max(0, target.y), maxY)
         guard abs(y - clip.bounds.origin.y) > 0.5 else { return }
         // A restore that actually moves the clip supersedes any animated
@@ -3852,7 +3874,9 @@ public final class MarkdownTextView: NSTextView {
         pendingResizeAnchor = nil
         pendingResizeViewportY = nil
         viewportRepairGeneration &+= 1
-        y = max(0, min(y, max(0, frame.maxY - height)))
+        let measuredHeight = contentHeightForClamping(
+            desiredClipY: y, clipHeight: height, fallback: frame.maxY)
+        y = max(0, min(y, max(0, measuredHeight - height)))
         if pendingResizeRequest != nil {
             // Reflow can still move this line after the jump. Carry the new
             // destination through that work instead of retaining raw pixels.
