@@ -115,3 +115,47 @@ struct FindSessionReplacementTests {
         #expect(edit.replacement == #"$1\tail"#)
     }
 }
+
+/// Large scopes take the bounded background path in `FindEngine.search`;
+/// these pin that it returns the same results as the inline path and that
+/// asynchronous session updates discard superseded generations.
+@MainActor
+struct FindSessionAsyncTests {
+    @Test func largeScopeSearchFindsEveryMatchOffTheInlinePath() {
+        let text = String(repeating: "foo ", count: 50_000)
+        let query = FindQuery(text: "foo")
+        #expect(text.utf16.count > FindEngine.inlineSearchLimit)
+        #expect(FindEngine.matches(in: text, query: query).count == 50_000)
+
+        let session = FindSession()
+        session.update(query: query, in: text, caret: 0)
+        #expect(session.matches.count == 50_000)
+        #expect(!session.isSearchTimedOut)
+    }
+
+    @Test func asyncUpdateAppliesItsResult() async throws {
+        let session = FindSession()
+        let text = String(repeating: "needle ", count: 20_000)
+        session.updateAsync(query: FindQuery(text: "needle"), in: text, caret: 0)
+        for _ in 0..<500 where session.matches.count != 20_000 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(session.matches.count == 20_000)
+        #expect(!session.isSearchTimedOut)
+    }
+
+    @Test func cancelledAsyncResultCannotReplaceNewerResults() async throws {
+        let session = FindSession()
+        let large = String(repeating: "foo ", count: 50_000)
+        session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0)
+        session.cancelPendingSearch()
+        session.update(query: FindQuery(text: "bar"), in: "bar bar", caret: 0)
+        #expect(session.matches.count == 2)
+
+        // Give the abandoned worker ample time to land its completion;
+        // the generation check must discard it.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(session.matches.count == 2)
+        #expect(session.query.text == "bar")
+    }
+}

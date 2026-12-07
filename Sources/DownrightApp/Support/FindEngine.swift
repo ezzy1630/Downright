@@ -45,31 +45,142 @@ struct FindQuery: Equatable, Sendable {
 }
 
 enum FindEngine {
+    /// Scopes up to this many UTF-16 units search inline on the calling
+    /// thread.  Above it the regex runs on a background queue bounded by
+    /// `maximumSearchDuration`: `matches(in:query:)` is called
+    /// synchronously from `@MainActor` find paths, and a pathological
+    /// pattern (catastrophic backtracking) must not be able to wedge the
+    /// main thread forever.  The inline path keeps small searches — the
+    /// common case, and every regression test — allocation- and hop-free.
+    static let inlineSearchLimit = 32_768
+    /// Longest a large-scope search may run before it is abandoned and its
+    /// partial result reported as timed out instead of exhaustive.
+    static let maximumSearchDuration: TimeInterval = 1.0
+
     /// All matches, ascending.  Returns empty rather than throwing on a
     /// half-typed regex — the user is still typing and an error dialog per
     /// keystroke would be intolerable.
-    static func matches(in text: String, query: FindQuery) -> [NSRange] {
-        search(in: text, query: query)?.results.map(\.range) ?? []
+    static func matches(
+        in text: String,
+        query: FindQuery,
+        shouldCancel: @Sendable () -> Bool = { false }
+    ) -> [NSRange] {
+        search(in: text, query: query, shouldCancel: shouldCancel)?.results.map(\.range) ?? []
     }
 
     fileprivate struct SearchResult {
         let text: String
         let regex: NSRegularExpression
         let results: [NSTextCheckingResult]
+        /// True when the deadline stopped the search early.  `results` is
+        /// then partial: hit highlighting may show what was found, but
+        /// Replace All must not act on it as if it were exhaustive.
+        var timedOut = false
     }
 
-    fileprivate static func search(in text: String, query: FindQuery) -> SearchResult? {
+    fileprivate static let searchQueue = DispatchQueue(
+        label: "com.downright.find-search", qos: .userInitiated, attributes: .concurrent)
+
+    fileprivate static func search(
+        in text: String,
+        query: FindQuery,
+        shouldCancel: @Sendable () -> Bool = { false }
+    ) -> SearchResult? {
         guard let pattern = query.pattern,
               let regex = try? NSRegularExpression(pattern: pattern, options: query.options)
         else { return nil }
         let full = NSRange(location: 0, length: (text as NSString).length)
         let scope = query.scope.map { NSIntersectionRange($0, full) } ?? full
         guard scope.length > 0 else { return nil }
-        return SearchResult(
-            text: text,
-            regex: regex,
-            results: regex.matches(in: text, options: [], range: scope).filter { $0.range.length > 0 }
-        )
+        if scope.length <= inlineSearchLimit {
+            return SearchResult(
+                text: text,
+                regex: regex,
+                results: regex.matches(in: text, options: [], range: scope).filter { $0.range.length > 0 }
+            )
+        }
+        return boundedSearch(regex: regex, in: text, scope: scope, shouldCancel: shouldCancel)
+    }
+
+    /// Runs the regex off the calling thread, waiting at most
+    /// `maximumSearchDuration` (plus a short grace for the worker to notice
+    /// the deadline between matches).  On timeout the worker is asked to
+    /// stop and whatever it found so far is returned flagged `timedOut`;
+    /// a worker stuck inside a single catastrophic match is simply
+    /// abandoned — its box is discarded, so no stale result can land.
+    fileprivate static func boundedSearch(
+        regex: NSRegularExpression,
+        in text: String,
+        scope: NSRange,
+        shouldCancel: @escaping @Sendable () -> Bool
+    ) -> SearchResult {
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock()
+            private var results: [NSTextCheckingResult] = []
+            private var timedOut = false
+            private var cancelled = false
+
+            func append(_ result: NSTextCheckingResult) {
+                lock.lock(); results.append(result); lock.unlock()
+            }
+            func markTimedOut() {
+                lock.lock(); timedOut = true; lock.unlock()
+            }
+            func cancel() {
+                lock.lock(); cancelled = true; lock.unlock()
+            }
+            var isCancelled: Bool {
+                lock.lock(); defer { lock.unlock() }; return cancelled
+            }
+            func snapshot() -> (results: [NSTextCheckingResult], timedOut: Bool) {
+                lock.lock(); defer { lock.unlock() }
+                return (results, timedOut)
+            }
+        }
+
+        let box = Box()
+        let deadline = Date().addingTimeInterval(maximumSearchDuration)
+        let finished = DispatchSemaphore(value: 0)
+        searchQueue.async {
+            var checkedMatches = 0
+            regex.enumerateMatches(in: text, options: [], range: scope) { result, _, stop in
+                checkedMatches += 1
+                if checkedMatches % 256 == 1 {
+                    let now = Date()
+                    if now > deadline {
+                        box.markTimedOut()
+                        stop.pointee = true
+                        return
+                    }
+                    if box.isCancelled || shouldCancel() {
+                        stop.pointee = true
+                        return
+                    }
+                }
+                guard let result, result.range.length > 0 else { return }
+                box.append(result)
+            }
+            finished.signal()
+        }
+        if finished.wait(timeout: .now() + maximumSearchDuration + 0.25) == .timedOut {
+            box.markTimedOut()
+            box.cancel()
+        }
+        let snapshot = box.snapshot()
+        return SearchResult(text: text, regex: regex, results: snapshot.results, timedOut: snapshot.timedOut)
+    }
+
+    /// Off-main search for callers that can adopt a result later instead of
+    /// blocking on it.  The completion always fires on the main queue.
+    fileprivate static func searchAsync(
+        in text: String,
+        query: FindQuery,
+        completion: @escaping (SearchResult?) -> Void
+    ) {
+        searchQueue.async {
+            let result = search(in: text, query: query)
+            DispatchQueue.main.async { completion(result) }
+        }
     }
 
     /// Whether a partially typed regex is currently valid, for the field's
@@ -92,7 +203,10 @@ enum FindEngine {
     }
 
     static func replaceAllEdits(in text: String, query: FindQuery, template: String) -> [TextEdit] {
-        guard let search = search(in: text, query: query) else { return [] }
+        // A timed-out search found only part of the document; replacing the
+        // partial set would silently leave the rest behind.  No edits is
+        // the honest answer there.
+        guard let search = search(in: text, query: query), !search.timedOut else { return [] }
         return search.results.map { result in
             TextEdit(
                 range: result.range,
@@ -111,6 +225,14 @@ final class FindSession {
     private(set) var query = FindQuery()
     private(set) var matches: [NSRange] = []
     private(set) var currentIndex: Int?
+    /// Monotonic token for asynchronous updates: every new search (and
+    /// every cancellation) bumps it, so a slow completion from an older
+    /// query is discarded instead of replacing newer results.
+    private(set) var generation = 0
+    /// True when the last search hit `FindEngine.maximumSearchDuration`;
+    /// its matches are partial and the next update retries the search
+    /// rather than trusting the cached snapshot.
+    private(set) var isSearchTimedOut = false
     private var searchResult: FindEngine.SearchResult?
 
     var isEmpty: Bool { matches.isEmpty }
@@ -118,6 +240,7 @@ final class FindSession {
 
     var statusText: String {
         guard !query.isEmpty else { return "" }
+        guard !isSearchTimedOut else { return L10n.tr("Search timed out") }
         guard !matches.isEmpty else { return L10n.tr("No matches") }
         guard let currentIndex else { return L10n.tr("%lld matches", matches.count) }
         return L10n.tr("%lld of %lld", currentIndex + 1, matches.count)
@@ -130,10 +253,51 @@ final class FindSession {
 
     func update(query: FindQuery, in text: String, caret: Int, preservingCurrentMatch: Bool = false) {
         if preservingCurrentMatch, query == self.query,
-           searchResult?.text.utf16.elementsEqual(text.utf16) == true { return }
+           searchResult?.text.utf16.elementsEqual(text.utf16) == true,
+           searchResult?.timedOut != true { return }
+        generation &+= 1
         self.query = query
-        searchResult = FindEngine.search(in: text, query: query)
-        matches = searchResult?.results.map(\.range) ?? []
+        apply(FindEngine.search(in: text, query: query), caret: caret)
+    }
+
+    /// Searches off the calling thread and applies the result on the main
+    /// queue only if no newer search (or cancellation) has superseded it.
+    /// `completion` receives whether this result was the one applied.
+    func updateAsync(
+        query: FindQuery,
+        in text: String,
+        caret: Int,
+        preservingCurrentMatch: Bool = false,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        if preservingCurrentMatch, query == self.query,
+           searchResult?.text.utf16.elementsEqual(text.utf16) == true,
+           searchResult?.timedOut != true {
+            completion?(true)
+            return
+        }
+        generation &+= 1
+        let issuedGeneration = generation
+        self.query = query
+        isSearchTimedOut = false
+        FindEngine.searchAsync(in: text, query: query) { [weak self] result in
+            guard let self else { completion?(false); return }
+            guard self.generation == issuedGeneration else { completion?(false); return }
+            self.apply(result, caret: caret)
+            completion?(true)
+        }
+    }
+
+    /// Invalidates any in-flight asynchronous search; its completion, when
+    /// it eventually lands, is discarded as stale.
+    func cancelPendingSearch() {
+        generation &+= 1
+    }
+
+    private func apply(_ result: FindEngine.SearchResult?, caret: Int) {
+        searchResult = result
+        isSearchTimedOut = result?.timedOut ?? false
+        matches = result?.results.map(\.range) ?? []
         currentIndex = matches.firstIndex { $0.location >= caret } ?? (matches.isEmpty ? nil : 0)
     }
 
@@ -167,10 +331,12 @@ final class FindSession {
     }
 
     func clear() {
+        generation &+= 1
         query = FindQuery()
         matches = []
         currentIndex = nil
         searchResult = nil
+        isSearchTimedOut = false
     }
 }
 
@@ -213,7 +379,7 @@ enum SiblingSearch {
             bytesRead += size
             guard let (text, _) = try? DocumentIO.read(contentsOf: url) else { continue }
             guard !shouldCancel() else { return hits }
-            let ranges = FindEngine.matches(in: text, query: query)
+            let ranges = FindEngine.matches(in: text, query: query, shouldCancel: shouldCancel)
             guard !ranges.isEmpty else { continue }
             guard !shouldCancel() else { return hits }
 
