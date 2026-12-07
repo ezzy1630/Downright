@@ -122,6 +122,9 @@ struct ReaderProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
 protocol ReaderProfileStore: AnyObject {
     func loadCustomProfiles() -> [ReaderProfile]
     func saveCustomProfiles(_ profiles: [ReaderProfile])
+    /// How the last load ended, so callers can tell the user when an
+    /// unreadable profiles file was moved aside (`recovered`).
+    var loadState: JSONReaderProfileStore.LoadState { get }
 }
 
 final class JSONReaderProfileStore: ReaderProfileStore {

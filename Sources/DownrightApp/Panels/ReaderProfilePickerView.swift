@@ -32,7 +32,13 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
     private let backdrop: PanelBackdrop
     private let titleLabel = NSTextField(labelWithString: Command.readerProfiles.panelTitle)
     private let detailLabel = NSTextField(labelWithString: L10n.tr("Presentation settings only"))
+    /// Shown only when the profiles file couldn't be read and was moved
+    /// aside: the picker is where the missing custom profiles are visible,
+    /// so it is where the reason belongs.
+    private let recoveryLabel = NSTextField(wrappingLabelWithString: "")
     private let profilePopup = NSPopUpButton()
+    private var profilePopupTopBelowDetail: NSLayoutConstraint?
+    private var profilePopupTopBelowRecovery: NSLayoutConstraint?
     private let nameField = NSTextField()
     private let saveButton = NSButton(title: L10n.tr("Save as Custom"), target: nil, action: nil)
     private let deleteButton = NSButton(title: L10n.tr("Delete Custom"), target: nil, action: nil)
@@ -60,6 +66,21 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Why custom profiles are missing, when the last load recovered a file
+    /// that couldn't be read.  Nil when profiles loaded (or were absent) —
+    /// the same `recovered` state `Preferences` reports at launch, surfaced
+    /// here because this panel is where the load happens.
+    var recoveryNotice: String? {
+        guard case .recovered(let backup) = store.loadState else { return nil }
+        return Self.recoveryMessage(backup: backup)
+    }
+
+    private static func recoveryMessage(backup: URL?) -> String {
+        let whereItWent = backup.map { L10n.tr("The old file is kept as %@.", $0.lastPathComponent) }
+            ?? L10n.tr("The old file couldn't be kept.")
+        return L10n.tr("Your custom reader profiles couldn't be read. Downright is using the built-in profiles. %@", whereItWent)
+    }
 
     func selectProfile(id: String) {
         guard let profile = profiles.first(where: { $0.id == id }) else { return }
@@ -90,6 +111,15 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
             field.translatesAutoresizingMaskIntoConstraints = false
             addSubview(field)
         }
+
+        recoveryLabel.font = PanelFont.secondary
+        recoveryLabel.translatesAutoresizingMaskIntoConstraints = false
+        recoveryLabel.isHidden = true
+        addSubview(recoveryLabel)
+        // The popup hangs below the recovery notice when it shows, below
+        // the detail line otherwise; `updateRecoveryNotice` swaps these.
+        profilePopupTopBelowDetail = profilePopup.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 12)
+        profilePopupTopBelowRecovery = profilePopup.topAnchor.constraint(equalTo: recoveryLabel.bottomAnchor, constant: 10)
 
         profilePopup.target = self
         profilePopup.action = #selector(profileChanged(_:))
@@ -157,9 +187,11 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            recoveryLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            recoveryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
+            recoveryLabel.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 6),
             profilePopup.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             profilePopup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
-            profilePopup.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 12),
             nameField.leadingAnchor.constraint(equalTo: profilePopup.leadingAnchor),
             nameField.trailingAnchor.constraint(equalTo: profilePopup.trailingAnchor),
             nameField.topAnchor.constraint(equalTo: profilePopup.bottomAnchor, constant: 8),
@@ -207,6 +239,25 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         profilePopup.selectItem(at: profiles.firstIndex(where: { $0.id == selectedProfile.id }) ?? 0)
         loadControls()
         isReloading = false
+        updateRecoveryNotice()
+    }
+
+    /// Reflects the store's load state in the panel: a recovered profiles
+    /// file gets its plain-language notice (and backup name) above the
+    /// profile list; a clean load — including a save, which rewrites the
+    /// file healthy — takes it away again.
+    private func updateRecoveryNotice() {
+        guard let notice = recoveryNotice else {
+            recoveryLabel.isHidden = true
+            recoveryLabel.stringValue = ""
+            profilePopupTopBelowRecovery?.isActive = false
+            profilePopupTopBelowDetail?.isActive = true
+            return
+        }
+        recoveryLabel.stringValue = notice
+        recoveryLabel.isHidden = false
+        profilePopupTopBelowDetail?.isActive = false
+        profilePopupTopBelowRecovery?.isActive = true
     }
 
     private func loadControls() {
@@ -289,6 +340,7 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
     private func applyStyle() {
         titleLabel.textColor = styleSheet.text
         detailLabel.textColor = styleSheet.textSecondary
+        recoveryLabel.textColor = styleSheet.text
     }
 }
 
