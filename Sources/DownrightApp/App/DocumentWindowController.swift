@@ -11,12 +11,6 @@ private final class FloatingOverlayHostView: NSView {
     }
 }
 
-typealias SiblingSearchRunner = @Sendable (
-    FindQuery,
-    [URL],
-    @escaping @Sendable () -> Bool
-) -> [SearchHit]
-
 /// A filesystem pass cannot be interrupted while Foundation is inside one
 /// read, but it can stop before parsing that file or opening the next one.
 /// The lock is the whole synchronization contract for this cross-queue flag.
@@ -81,22 +75,6 @@ final class DocumentWindowController: NSWindowController {
             && scanner != nil
             && inspectorHost?.selectedSection == .search
             && floatingSurface?.isDismissing == false
-    }
-    var siblingSearchGeneration = 0
-    let siblingSearchQueue = DispatchQueue(
-        label: "com.ezzy.downright.sibling-search",
-        qos: .userInitiated
-    )
-    var siblingSearchCancellation: SiblingSearchCancellationToken?
-    var siblingSearchRunner: SiblingSearchRunner = { query, urls, shouldCancel in
-        // Timed-out files contribute no hits (see MultiFileSearch.SearchOutcome).
-        MultiFileSearch.search(
-            query,
-            sources: urls.map(MultiFileSearch.siblingSource),
-            limits: .sibling,
-            context: .blockOrLine,
-            shouldCancel: shouldCancel
-        ).hits
     }
     var searchInspector: SearchInspectorView?
     var historyInspector: HistoryInspectorView?
