@@ -53,6 +53,9 @@ final class Preferences {
         var showInvisibles: Bool = false
         /// Source-wrapped prose reads as one paragraph while source bytes stay intact.
         var reflowHardWrappedParagraphs: Bool = true
+        /// Single newlines inside a paragraph render as line breaks (the
+        /// CommonMark "breaks" option) instead of joining with a space.
+        var preserveSoftLineBreaks: Bool = false
         /// Clicking or selecting inside a table leaves it rendered instead of
         /// swapping the block to its Markdown source. Editing in place still
         /// reveals the source. Defaults off so Live mode keeps its full
@@ -132,6 +135,7 @@ final class Preferences {
             typographicSubstitution = get(.typographicSubstitution, false)
             showInvisibles = get(.showInvisibles, false)
             reflowHardWrappedParagraphs = get(.reflowHardWrappedParagraphs, true)
+            preserveSoftLineBreaks = get(.preserveSoftLineBreaks, false)
             keepTablesRendered = get(.keepTablesRendered, false)
             typewriterScrolling = get(.typewriterScrolling, false)
             focusMode = get(.focusMode, false)

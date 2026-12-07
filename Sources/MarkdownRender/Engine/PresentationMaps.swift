@@ -24,6 +24,7 @@ enum PresentationMaps {
         policy: DecorationPolicy,
         excluding excludedRange: NSRange?,
         reflowHardWrappedParagraphs: Bool,
+        preserveSoftLineBreaks: Bool = false,
         text source: NSString,
         paragraphIndex: ParagraphIndex,
         inlineImages: InlineImageContext? = nil,
@@ -90,8 +91,12 @@ enum PresentationMaps {
             )
             : []
 
+        let softBreakSubstitutions = policy.rendersFragments && preserveSoftLineBreaks
+            ? Self.softLineBreakSubstitutions(in: document, excluding: excludedRange)
+            : []
         let plan: HardWrapReflow.Plan
         let reflowsMarkdown = policy.rendersFragments && reflowHardWrappedParagraphs
+            && !preserveSoftLineBreaks
             && Self.containsHardWrappedParagraph(in: document, text: source)
         // Safe HTML rows join for reading without changing physical source lines.
         let joinsHTML = joinsHTMLParagraphs && policy.rendersFragments
@@ -121,6 +126,7 @@ enum PresentationMaps {
                 + inlineImageSubstitutions
                 + footnoteSubstitutions
                 + lineBreakSubstitutions
+                + softBreakSubstitutions
                 + hardWrapSubstitutions
         )
         return BaseDisplayMaps(
@@ -166,6 +172,37 @@ enum PresentationMaps {
     /// copying continue to address the original tag bytes. Details gets its
     /// authored disclosure state at the opening tag; table rows get a line
     /// break at their closing tag so adjacent cells/rows cannot concatenate.
+    /// Soft breaks kept as line breaks. A line separator stays inside the
+    /// TextKit paragraph, so the block keeps its own spacing instead of
+    /// splitting into one paragraph per source line. Zero-width joiners pad
+    /// CRLF (two UTF-16 units) so selection and editing still map one-to-one.
+    static func softLineBreakSubstitutions(
+        in document: ParsedDocument,
+        excluding excludedRange: NSRange?
+    ) -> [DisplaySubstitution] {
+        var substitutions: [DisplaySubstitution] = []
+        document.root.walk { block in
+            guard case .paragraph = block.content else { return }
+            if let excludedRange,
+               NSIntersectionRange(block.range, excludedRange).length > 0 { return }
+            for inline in block.inlines {
+                inline.walk { span in
+                    guard case .softBreak = span.kind, span.range.length > 0 else { return }
+                    let text = span.range.length == 1
+                        ? "\u{2028}"
+                        : "\u{2028}" + String(repeating: "\u{200B}", count: span.range.length - 1)
+                    substitutions.append(DisplaySubstitution(
+                        sourceRange: span.range,
+                        displayLength: span.range.length,
+                        replacement: NSAttributedString(string: text),
+                        preservesSourceOffsets: true
+                    ))
+                }
+            }
+        }
+        return substitutions
+    }
+
     static func safeHTMLLineBreakSubstitutions(
         in document: ParsedDocument,
         excluding excludedRange: NSRange?

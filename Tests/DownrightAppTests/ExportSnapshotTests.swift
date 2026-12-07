@@ -16,6 +16,22 @@ struct ExportSnapshotTests {
         #expect(html.contains("max-width: \(expected)ch;"))
     }
 
+    @Test func softNewlinesBecomeBreaksInHTMLWhenEnabled() {
+        let document = MarkdownParser.parse("one\ntwo\nthree\n")
+        let theme = ThemeStore.shared.current
+        let on = HTMLExporter(
+            document: document, theme: theme, title: "Breaks",
+            baseDirectory: nil, imageProvider: nil, preserveSoftLineBreaks: true
+        ).html()
+        let off = HTMLExporter(
+            document: document, theme: theme, title: "Joined",
+            baseDirectory: nil, imageProvider: nil
+        ).html()
+
+        #expect(on.components(separatedBy: "<br>").count == 3, "two soft breaks, each a <br>")
+        #expect(!off.contains("<br>"))
+    }
+
     @Test func fullWidthExportHasNoCharacterCap() {
         var theme = ThemeStore.shared.current
         theme.typography.measureCharacters = TypographyConfig.fullWidthMeasure
