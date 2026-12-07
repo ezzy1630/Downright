@@ -63,7 +63,7 @@ enum FindEngine {
     static func matches(
         in text: String,
         query: FindQuery,
-        shouldCancel: @Sendable () -> Bool = { false }
+        shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> [NSRange] {
         search(in: text, query: query, shouldCancel: shouldCancel)?.results.map(\.range) ?? []
     }
@@ -365,7 +365,7 @@ enum SiblingSearch {
         _ query: FindQuery,
         in urls: [URL],
         limitPerFile: Int = 20,
-        shouldCancel: @Sendable () -> Bool = { false }
+        shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> [Hit] {
         var hits: [Hit] = []
         var bytesRead = 0
