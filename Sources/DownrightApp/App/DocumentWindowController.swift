@@ -364,6 +364,7 @@ final class DocumentWindowController: NSWindowController {
             typographicSubstitution: Preferences.shared.values.typographicSubstitution,
             typewriterScrolling: Preferences.shared.values.typewriterScrolling,
             reflowHardWrappedParagraphs: Preferences.shared.values.reflowHardWrappedParagraphs,
+            preserveSoftLineBreaks: Preferences.shared.values.preserveSoftLineBreaks,
             keepTablesRendered: Preferences.shared.values.keepTablesRendered,
             codeCollapseThreshold: Preferences.shared.values.codeBlockCollapseThreshold,
             largeFileThresholdMegabytes: Preferences.shared.values.largeFileThresholdMegabytes

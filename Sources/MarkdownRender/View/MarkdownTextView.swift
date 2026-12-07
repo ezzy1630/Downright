@@ -195,6 +195,7 @@ public final class MarkdownTextView: NSTextView {
                 && configuration.typographicSubstitution == oldValue.typographicSubstitution
                 && configuration.typewriterScrolling == oldValue.typewriterScrolling
                 && configuration.reflowHardWrappedParagraphs == oldValue.reflowHardWrappedParagraphs
+                && configuration.preserveSoftLineBreaks == oldValue.preserveSoftLineBreaks
                 && configuration.keepTablesRendered == oldValue.keepTablesRendered
                 && configuration.codeCollapseThreshold == oldValue.codeCollapseThreshold
                 && configuration.largeFileThresholdMegabytes == oldValue.largeFileThresholdMegabytes
@@ -2129,6 +2130,7 @@ public final class MarkdownTextView: NSTextView {
             policy: effectivePolicy,
             excluding: sourceFocus.range,
             reflowHardWrappedParagraphs: configuration.reflowHardWrappedParagraphs,
+            preserveSoftLineBreaks: configuration.preserveSoftLineBreaks,
             text: (textStorage?.string ?? "") as NSString,
             paragraphIndex: paragraphIndex,
             inlineImages: inlineImages,
