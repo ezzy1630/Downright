@@ -1094,6 +1094,9 @@ public final class MarkdownTextView: NSTextView {
         responsiveMeasureWorkItem?.cancel()
         responsiveMeasureWorkItem = nil
         pendingResponsiveAnchor = nil
+        scrollCoalesceGeneration &+= 1
+        scrollCoalesceWorkItem?.cancel()
+        scrollCoalesceWorkItem = nil
         inlineRefreshWorkItem?.cancel()
         inlineRefreshWorkItem = nil
         inlineRefreshPending = false
@@ -2414,10 +2417,6 @@ public final class MarkdownTextView: NSTextView {
         var hidden = baseHiddenRanges
         var revealedForAttributes: [NSRange] = []
         var requiresFullHiddenRefresh = false
-        /// True once `hidden` has been narrowed to the caret's paragraph and
-        /// the one it just left.  What is cleared below then has to be narrowed
-        /// to match, or the sweep erases markers it has no data to restore.
-        var hiddenIsParagraphScoped = false
         var logicalDisplayMap = baseDisplayMap
         let inlineMathSelection = effectivePolicy.revealsAtCaret && (selection?.length ?? 0) > 0
             ? mathPayload(for: selection, kind: .inlineMath)?.sourceRange : nil
@@ -2490,7 +2489,6 @@ public final class MarkdownTextView: NSTextView {
                     hidden = RangeSet.normalized(affected.flatMap {
                         baseDisplayMap.hiddenRanges(inParagraphContaining: $0.location)
                     })
-                    hiddenIsParagraphScoped = true
                 }
             } else if !revealedDisplayObjects.isEmpty {
                 hidden = subtract(revealed, from: hidden)
@@ -2548,14 +2546,13 @@ public final class MarkdownTextView: NSTextView {
             revealParagraph = current
             return
         }
-        let touched: [NSRange]
-        if hiddenIsParagraphScoped || paragraphs.count < 2 {
-            touched = paragraphs
-        } else {
-            // `hidden` is still the document-wide set, so a covering range can
-            // be repopulated in full and stays correct.
-            touched = [paragraphs[0].union(paragraphs[1])]
-        }
+        // Always the discrete paragraphs, never their union: the covering
+        // range invalidated layout for everything between the old and new
+        // caret paragraphs (the teleport failure described above), even
+        // though only the endpoints' substitutions changed.  When `hidden`
+        // is the document-wide set, `applyHiddenAttribute` intersects it
+        // with each scope, so per-paragraph scopes stay correct there too.
+        let touched = paragraphs
         revealParagraph = current
         let invalidatedScopes = RangeSet.normalized(additionalScopes + touched)
         let shiftedLayout: [NSRange] = shiftedLayoutStart.map { offset in
@@ -3866,6 +3863,13 @@ public final class MarkdownTextView: NSTextView {
 
     public override func swipe(with event: NSEvent) {
         interruptAnimatedScroll()
+        // Trackpad swipes delivered as `swipe:` events take the same gesture
+        // chain as precise wheel events instead of bypassing it for native
+        // behavior.  The chain decides on travel and modifier spelling; an
+        // event it does not claim falls through to AppKit as before.
+        if markdownDelegate?.markdownTextView(self, shouldClaimScrollGesture: event) == true {
+            return
+        }
         super.swipe(with: event)
     }
 
@@ -3901,6 +3905,9 @@ public final class MarkdownTextView: NSTextView {
         // responsive resize. A visible no-op above retains the pending repair.
         pendingResizeAnchor = nil
         pendingResizeViewportY = nil
+        scrollCoalesceGeneration &+= 1
+        scrollCoalesceWorkItem?.cancel()
+        scrollCoalesceWorkItem = nil
         viewportRepairGeneration &+= 1
         let measuredHeight = contentHeightForClamping(
             desiredClipY: y, clipHeight: height, fallback: frame.maxY)
@@ -4279,10 +4286,14 @@ public final class MarkdownTextView: NSTextView {
                     self.scrollCoalesceWorkItem = DispatchWorkItem { [weak self] in
                         guard let self, self.scrollCoalesceGeneration == generation else { return }
                         self.scrollCoalesceWorkItem = nil
+                        // Snapshot the laid-out line first (metadata queries
+                        // below resolve estimates), then lay the viewport out
+                        // once and let the delegate's own geometry queries
+                        // hit that layout instead of laying out ahead of it.
                         let anchor = self.laidOutViewportAnchor()
+                        self.synchronizeVisibleLayout()
                         self.markdownDelegate?.markdownTextViewDidScroll(self)
                         self.handleScroll()
-                        self.synchronizeVisibleLayout()
                         if let anchor { self.restoreViewport(to: anchor) }
                     }
                     // Cancel the previous work item first so only the latest
