@@ -459,8 +459,8 @@ struct SiblingSearchTests {
         #expect(hits.first?.contextText.contains("continued line.") == true)
         #expect(hits.first?.heading == "Notes")
         #expect(hits.first?.line == 3)
-        // Non-paragraph blocks fall back to the containing line.
-        #expect(hits.last?.contextText == "- list needle item")
+        // A list item's paragraph context is its content range, marker excluded.
+        #expect(hits.last?.contextText == "list needle item")
         #expect(hits.last?.line == 6)
     }
 
