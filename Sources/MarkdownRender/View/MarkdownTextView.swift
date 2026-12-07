@@ -236,6 +236,10 @@ public final class MarkdownTextView: NSTextView {
                 restyleAttributesPreservingGeometry()
             }
             requestContentResize(.viewport, anchor: anchor)
+            // Restore synchronously, like `configuration` does: the deferred
+            // resize alone left one wrong frame on screen for theme and
+            // text-size changes, then snapped to the anchor.
+            restoreViewport(to: anchor)
         }
     }
 
@@ -258,6 +262,11 @@ public final class MarkdownTextView: NSTextView {
         didSet {
             guard foldedHeadingSlugs != oldValue else { return }
             refreshElision()
+            // Folding/unfolding changes the document height above the
+            // viewport; settle the frame with the anchor `refreshElision`
+            // restored, instead of leaving a stale height until the next
+            // unrelated resize pass.
+            requestContentResize(.viewport, anchor: captureViewportAnchor())
         }
     }
 
@@ -2657,6 +2666,17 @@ public final class MarkdownTextView: NSTextView {
     // MARK: - Elision (§5.2, §7.1, §9.4)
 
     private func refreshElision(rebuildingMap: Bool = true) {
+        // Zoom, fold, and search-unfold reach this path directly (not through
+        // a parse commit, which captures its own anchor).  Capture before
+        // the elision plan changes what is visible above the viewport and
+        // restore the same line after, so folding a section overhead does
+        // not shift what the reader is looking at.  Internal callers that
+        // pass `rebuildingMap: false` restore around the whole commit
+        // themselves and must not be re-anchored mid-pass.
+        if rebuildingMap {
+            let anchor = captureViewportAnchor()
+            defer { restoreViewport(to: anchor) }
+        }
         // Selection is observation, not edit intent (§DESIGN "Surface model"),
         // so it must not force elided content back into view.  It used to be a
         // probe here while nothing refreshed elision on a selection change —
