@@ -471,9 +471,13 @@ final class DocumentWindowController: NSWindowController {
         guard let restored = pendingInitialRestoreOffset, window?.isVisible == true else { return }
         guard let clip = primaryContainer?.scrollView.contentView else { return }
         if let expected = initialRestoreViewportY,
-           abs(clip.bounds.origin.y - expected) > 0.5 {
+           abs(clip.bounds.origin.y - expected) > 24 {
             // A real scroll/edit happened before the deferred first frame.
-            // Do not put the saved camera back under the user's hands.
+            // Do not put the saved camera back under the user's hands.  The
+            // tolerance is a drift budget, not a hair: first-frame layout
+            // (fractional origins, the surface establishing its height)
+            // routinely moves the clip by a fraction of a line, and
+            // abandoning the restore for that opened files at the top.
             pendingInitialRestoreOffset = nil
             deferredInitialRestoreOffset = nil
             initialRestoreViewportY = nil
@@ -1134,7 +1138,7 @@ final class DocumentWindowController: NSWindowController {
         defer { isSynchronizingPanes = false }
 
         let sharedSelection = selection ? source.sourceSelectedRanges : nil
-        let sharedScrollOffset = viewport ? source.topVisibleOffset : nil
+        let sharedAnchor = viewport ? source.captureViewportAnchor() : nil
         for pane in documentPanes where pane.textView !== source {
             let textView = pane.textView
             if textView.configuration != source.configuration { textView.configuration = source.configuration }
@@ -1156,8 +1160,8 @@ final class DocumentWindowController: NSWindowController {
             if let sharedSelection {
                 textView.setSourceSelectedRanges(sharedSelection)
             }
-            if let sharedScrollOffset {
-                textView.scroll(toOffset: sharedScrollOffset, position: .top, animated: false)
+            if let sharedAnchor {
+                textView.restoreReadingPosition(sharedAnchor)
             }
         }
         markdownDocument.state.zoomLevel = source.zoomLevel
@@ -2636,7 +2640,7 @@ final class DocumentWindowController: NSWindowController {
             source.resizeToFitContent()
         }
         source.scroll(toOffset: match.location, position: .center, animated: animated)
-        synchronizePanes(from: source)
+        synchronizePanes(from: source, viewport: true)
     }
 
     // MARK: - Navigation
@@ -2694,7 +2698,7 @@ final class DocumentWindowController: NSWindowController {
         // brings them in, not a reframe.  Back/Forward keep `.center`: those
         // restore a *recorded* reading position, which is a deliberate reframe.
         source.scroll(toOffset: offset, position: .visible, animated: animated)
-        synchronizePanes(from: source)
+        synchronizePanes(from: source, viewport: true)
         refreshBreadcrumb()
     }
 
@@ -2721,7 +2725,7 @@ final class DocumentWindowController: NSWindowController {
             ?? entry.offset
         let source = containerTextView
         source.scroll(toOffset: offset, position: .top, animated: false)
-        synchronizePanes(from: source, viewport: changesDocument)
+        synchronizePanes(from: source, viewport: true)
     }
 
     func goBack() {
