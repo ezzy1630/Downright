@@ -109,8 +109,17 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
 
     private func applyDiagnosticEdits(_ edits: [TextEdit], actionName: String) {
         let length = markdownDocument.storage.length
+        // Fixes were captured when the panel last analysed the document;
+        // refuse any whose expected text no longer matches the live range
+        // (bounds first) instead of writing into whatever moved there.
+        // `MarkdownDocument.apply` re-checks on its validating path.
+        let liveText = markdownDocument.text as NSString
         let safe = edits
-            .filter { $0.range.location >= 0 && $0.range.upperBound <= length }
+            .filter { edit in
+                guard edit.range.location >= 0, edit.range.upperBound <= length else { return false }
+                guard let expectedOriginal = edit.expectedOriginal else { return true }
+                return liveText.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16)
+            }
             .sorted { $0.range.location > $1.range.location }
         guard !safe.isEmpty else { return }
 

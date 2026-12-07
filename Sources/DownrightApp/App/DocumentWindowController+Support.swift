@@ -21,6 +21,12 @@ extension DocumentWindowController {
     }
 
     func selectionRange() -> NSRange {
+        // The empty-selection path below reads block ranges from the parse,
+        // which lags storage while a reparse is in flight.  Acting on those
+        // ranges against live text wraps or converts the wrong span — or
+        // traps when a stale range runs past the new text — so converge the
+        // parse first, the way the restructuring handlers already do.
+        markdownDocument.ensureParsedCurrent()
         let selection = containerTextView.sourceSelectedRange
         guard selection.length == 0 else { return selection }
         // With no selection, commands act on the caret's block, which is what
@@ -39,6 +45,11 @@ extension DocumentWindowController {
     enum CopyFlavour { case markdown, richText, plain }
 
     func copy(flavour: CopyFlavour) {
+        // Copy-all takes its length from the parse and the plain flavour
+        // renders from it; a parse still in flight would truncate the copy
+        // at the old length (or read past the new text's end).  Converge
+        // first, as `selectionRange()` does for wrap/convert commands.
+        markdownDocument.ensureParsedCurrent()
         let range = containerTextView.sourceSelectedRange
         let effective = range.length > 0 ? range : NSRange(location: 0, length: markdownDocument.parsed.length)
         copy(range: effective, flavour: flavour)
