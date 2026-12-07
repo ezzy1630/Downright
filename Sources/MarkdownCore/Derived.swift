@@ -218,7 +218,11 @@ struct DerivedStructures {
         var headingBlocks: [MDBlock] = []
         var taskItems: [(MDBlock, Int)] = []
 
-        func walk(_ block: MDBlock, listDepth: Int) {
+        // Iterative pre-order with each node's inherited list depth —
+        // same visitation order as the recursion it replaces, without
+        // stack growth proportional to nesting depth.
+        var stack: [(MDBlock, Int)] = root.children.reversed().map { ($0, 0) }
+        while let (block, listDepth) = stack.popLast() {
             switch block.content {
             case .heading:
                 headingBlocks.append(block)
@@ -231,9 +235,8 @@ struct DerivedStructures {
             }
             let nextDepth: Int
             if case .list = block.content { nextDepth = listDepth + 1 } else { nextDepth = listDepth }
-            for child in block.children { walk(child, listDepth: nextDepth) }
+            for child in block.children.reversed() { stack.append((child, nextDepth)) }
         }
-        for child in root.children { walk(child, listDepth: 0) }
 
         headings = DerivedStructures.outline(headingBlocks, root: root, map: map)
         tasks = taskItems.map { block, indent in
