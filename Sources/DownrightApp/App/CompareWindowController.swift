@@ -171,19 +171,7 @@ final class CompareWindowController: NSWindowController {
 
     /// A pane standing in for a document that could not be read.
     private func errorPane(message: String) -> NSView {
-        let label = NSTextField(wrappingLabelWithString: message)
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .secondaryLabelColor
-        label.translatesAutoresizingMaskIntoConstraints = false
-
-        let pane = NSView()
-        pane.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 12),
-            label.topAnchor.constraint(equalTo: pane.topAnchor, constant: 6),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: pane.trailingAnchor, constant: -12),
-        ])
-        return pane
+        ErrorPaneView(message: message)
     }
 
     /// Scroll-locked by default: comparing two documents means reading the same
@@ -221,6 +209,42 @@ final class CompareWindowController: NSWindowController {
         for token in scrollObserverTokens {
             NotificationCenter.default.removeObserver(token)
         }
+    }
+}
+
+/// A pane standing in for a document that could not be read.  The wrapping
+/// label measures against an explicit width taken from the laid-out pane —
+/// without a `preferredMaxLayoutWidth` it reports a single long line, so a
+/// wrapped error message clips to one line instead of breaking at the pane
+/// edge.  Same pattern as the constrained labels in `TrustPromptView`.
+private final class ErrorPaneView: NSView {
+    private let label: NSTextField
+
+    init(message: String) {
+        label = NSTextField(wrappingLabelWithString: message)
+        super.init(frame: .zero)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    override func layout() {
+        // The pane's laid-out width minus its 12pt margins on both sides.
+        // Set before `super.layout()` so the label wraps (and sizes its
+        // height) at the width it will actually be given.
+        let width = max(0, bounds.width - 24)
+        if label.preferredMaxLayoutWidth != width {
+            label.preferredMaxLayoutWidth = width
+        }
+        super.layout()
     }
 }
 
