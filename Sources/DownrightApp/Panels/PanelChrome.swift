@@ -1382,96 +1382,6 @@ final class PanelSegmentedControl: NSView {
     }
 }
 
-// MARK: - Progress bar
-
-/// A thin, animated completion bar used by the task panel header.  Two quiet
-/// shapes — a faint track and an accent fill — make completed-fraction readable
-/// at a glance without a ring or a number, and the fill glides rather than
-/// jumps when the count changes (§8.5).
-@MainActor
-final class PanelProgressBar: NSView {
-    var styleSheet: StyleSheet { didSet { applyStyle() } }
-    var fraction: CGFloat = 0 {
-        didSet {
-            let clamped = min(max(fraction, 0), 1)
-            guard clamped != oldValue else { return }
-            fraction = clamped
-            placeFill(animated: window != nil)
-        }
-    }
-
-    private let trackLayer = CALayer()
-    private let fillLayer = CALayer()
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 4)
-    }
-
-    init(styleSheet: StyleSheet) {
-        self.styleSheet = styleSheet
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.addSublayer(trackLayer)
-        layer?.addSublayer(fillLayer)
-        applyStyle()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        trackLayer.frame = bounds
-        trackLayer.cornerRadius = bounds.height / 2
-        fillLayer.cornerRadius = bounds.height / 2
-        placeFill(animated: false)
-        CATransaction.commit()
-    }
-
-    private func placeFill(animated: Bool) {
-        // A fill narrower than its own corner radius draws as a smear, so the
-        // bar keeps a minimum stub as soon as anything is done and shows
-        // nothing at all at zero.  The stub is a full round cap, not a square
-        // sliver, which is why it is the bar's height rather than half of it.
-        let width = bounds.width * fraction
-        let minimum = fraction > 0 ? bounds.height : 0
-        let target = NSRect(x: 0, y: 0, width: max(minimum, width), height: bounds.height)
-        // A 0-wide layer with a capsule corner radius still rasterises its two
-        // semicircles as an hourglass sliver — nothing done must draw nothing.
-        fillLayer.isHidden = target.width == 0
-        guard animated, !styleSheet.reduceMotion, window != nil else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            fillLayer.frame = target
-            CATransaction.commit()
-            return
-        }
-        // Implicit animation of bounds/position gives a single smooth glide.
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(Motion.deliberate)
-        CATransaction.setAnimationTimingFunction(Motion.timing(.structural))
-        fillLayer.frame = target
-        CATransaction.commit()
-    }
-
-    private func applyStyle() {
-        let contrast = styleSheet.increaseContrast
-        // The unfinished part of a plan is information too.  At 0.08 the track
-        // vanished, so the bar read as a line that stopped in mid-air rather
-        // than as a fraction of a whole.
-        trackLayer.backgroundColor = styleSheet.text
-            .panelAlpha(0.13, increaseContrast: contrast).cgColor
-        fillLayer.backgroundColor = styleSheet.accent.cgColor
-        needsDisplay = true
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyStyle()
-    }
-}
-
 // MARK: - Checkbox
 
 /// The one checkbox in the app.
@@ -2170,18 +2080,5 @@ extension NSView {
         backdrop.autoresizingMask = [.width, .height]
         backdrop.frame = bounds
         addSubview(backdrop)
-    }
-
-    /// Swaps `area` for a fresh one covering the current bounds.  `bounds` moves
-    /// on every resize and a stale area keeps reporting the old rect, so every
-    /// hovering view rebuilds one the same way — once, here.
-    func refreshTrackingArea(
-        _ area: inout NSTrackingArea?,
-        options: NSTrackingArea.Options
-    ) {
-        if let area { removeTrackingArea(area) }
-        let replacement = NSTrackingArea(rect: bounds, options: options, owner: self)
-        addTrackingArea(replacement)
-        area = replacement
     }
 }

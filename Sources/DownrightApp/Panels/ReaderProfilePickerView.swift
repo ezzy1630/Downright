@@ -211,11 +211,11 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
 
     private func loadControls() {
         isReloading = true
-        controls[safe: 0]?.selectItem(at: ReaderTypographyScale.allCases.firstIndex(of: selectedProfile.typographyScale) ?? 0)
+        controls.element(at: 0)?.selectItem(at: ReaderTypographyScale.allCases.firstIndex(of: selectedProfile.typographyScale) ?? 0)
         let measure = measureChoices.firstIndex(of: Int(TypographyConfig.clampedMeasureCharacters(selectedProfile.measureCharacters))) ?? 10
-        controls[safe: 1]?.selectItem(at: measure)
-        controls[safe: 2]?.selectItem(at: ReaderChromeDensity.allCases.firstIndex(of: selectedProfile.chromeDensity) ?? 0)
-        controls[safe: 3]?.selectItem(at: ReaderMotionPreference.allCases.firstIndex(of: selectedProfile.motionPreference) ?? 0)
+        controls.element(at: 1)?.selectItem(at: measure)
+        controls.element(at: 2)?.selectItem(at: ReaderChromeDensity.allCases.firstIndex(of: selectedProfile.chromeDensity) ?? 0)
+        controls.element(at: 3)?.selectItem(at: ReaderMotionPreference.allCases.firstIndex(of: selectedProfile.motionPreference) ?? 0)
         nameField.stringValue = selectedProfile.isBuiltIn ? "" : selectedProfile.name
         deleteButton.isEnabled = !selectedProfile.isBuiltIn
         isReloading = false
@@ -290,8 +290,4 @@ final class ReaderProfilePickerView: NSView, PanelSurface {
         titleLabel.textColor = styleSheet.text
         detailLabel.textColor = styleSheet.textSecondary
     }
-}
-
-private extension Array {
-    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
