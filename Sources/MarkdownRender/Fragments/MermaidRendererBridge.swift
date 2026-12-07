@@ -40,7 +40,15 @@ public enum MermaidRendererBridge {
             styleToken: StyleToken.of(styleSheet),
             scale: Int((scale * 2).rounded()))
 
-        return MarkdownFragmentImageCaches.mermaid.image(for: key, keyCost: key.source.utf8.count) {
+        // `cachesNilResult` matters here: an oversized (or otherwise
+        // rejected) diagram returns nil, and the fragment asks again on
+        // every height query and draw.  Without retaining the rejection
+        // each ask would re-run the full parse and layout in `prepare`
+        // only to land at the same pixel limit.  The key — source, style,
+        // scale — fully determines the rejection, so caching it under the
+        // key until the bounded cache evicts it is safe.
+        return MarkdownFragmentImageCaches.mermaid.image(
+            for: key, keyCost: key.source.utf8.count, cachesNilResult: true) {
             // Render via `prepare(from:)` into our own bitmap context rather than
             // through `renderImage(from:scale:)`.  The latter's AppKit branch
             // (`_renderPrepared`) draws the diagram into a raw CGContext without
