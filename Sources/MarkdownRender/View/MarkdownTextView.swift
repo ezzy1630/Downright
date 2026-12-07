@@ -4188,6 +4188,17 @@ public final class MarkdownTextView: NSTextView {
         if let capturedClipY,
            let clipY = enclosingScrollView?.contentView.bounds.origin.y,
            abs(clipY - capturedClipY) > 0.5 {
+            // Re-capturing reads the fragment at the clip's current Y. That
+            // lookup is only as true as the layout behind it: a peer pane's
+            // flush redecorates the shared storage first, which invalidates
+            // this pane's fragments back to TextKit estimates, and the
+            // estimated frame at the true clip Y is a different paragraph
+            // (the accumulated spacing error over everything above the fold).
+            // Resolve the document layout before sampling so the recaptured
+            // offset names the line actually under the reader's eye.
+            if preparePresentationRefresh() {
+                resizeToFitContent()
+            }
             anchor = captureViewportAnchor()
         } else {
             anchor = pendingAnchor
@@ -4196,9 +4207,14 @@ public final class MarkdownTextView: NSTextView {
         // frame. Invalidate the old TextKit 2 layout before a saved deep
         // position asks it to paint lazily.
         refreshInlineImages()
+        // Restore before invalidating: the resize above just resolved true
+        // fragment geometry, and rect(forOffset:) after invalidation can
+        // fall back to estimates. The queued viewport pass re-resolves and
+        // restores again, so this synchronous restore only has to land the
+        // settled position for the current turn.
+        restoreViewport(to: anchor)
         invalidateAllFragments()
         requestContentResize(.viewport, anchor: anchor)
-        restoreViewport(to: anchor)
     }
 
     private func applyModeChrome() {
