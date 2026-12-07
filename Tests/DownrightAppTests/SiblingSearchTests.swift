@@ -496,7 +496,7 @@ struct SiblingSearchTests {
 
     @Test
     func multiFileSearchEnforcesTheTotalCapWithoutLoadingSkippedFiles() {
-        final class Counter { var loaded = 0 }
+        final class Counter: @unchecked Sendable { var loaded = 0 }
         let counter = Counter()
         let sources = (0..<11).map { index in
             MultiFileSearch.Source(
