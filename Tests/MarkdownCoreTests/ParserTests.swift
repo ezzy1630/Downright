@@ -109,6 +109,50 @@ import Testing
         }
     }
 
+    /// Nesting past the parser's depth cap degrades to a plain paragraph
+    /// covering the capped subtree: the walk stays shallow and the words at
+    /// the bottom survive instead of recursing until the stack gives out.
+    @Test func deeplyNestedQuotesDegradeToTextInsteadOfRecursing() {
+        let text = String(repeating: "> ", count: 300) + "deep text\n"
+        let doc = MarkdownParser.parse(text)
+        var quotes = 0
+        var deepest = 0
+        var sawDeepText = false
+        doc.root.walk { block in
+            if case .blockQuote = block.content { quotes += 1 }
+            deepest = max(deepest, block.depth)
+            if case .paragraph = block.content,
+               doc.substring(block.contentRange).contains("deep text") {
+                sawDeepText = true
+            }
+        }
+        #expect(quotes <= 128)
+        #expect(deepest <= 129)
+        #expect(sawDeepText)
+    }
+
+    @Test func deeplyNestedListsDegradeToTextInsteadOfRecursing() {
+        var text = ""
+        for level in 0..<200 {
+            text += String(repeating: " ", count: level * 2) + "- item\n"
+        }
+        text += String(repeating: " ", count: 400) + "- innermost\n"
+        let doc = MarkdownParser.parse(text)
+        var lists = 0
+        var deepest = 0
+        var sawInnermost = false
+        doc.root.walk { block in
+            if case .list = block.content { lists += 1 }
+            deepest = max(deepest, block.depth)
+            if doc.substring(block.range).contains("innermost") { sawInnermost = true }
+        }
+        // Each nested list costs two depth units (list + item), so the cap
+        // stops well below the 201 list levels the source asked for.
+        #expect(lists <= 64)
+        #expect(deepest <= 129)
+        #expect(sawInnermost)
+    }
+
     @Test func substringRoundTripsThroughBlockRanges() {
         let doc = MarkdownParser.parse(Corpus.kitchenSink)
         // Each block's range must actually name its own source text.
