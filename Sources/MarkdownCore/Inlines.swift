@@ -39,15 +39,21 @@ struct InlineBuilder {
 
     /// Inline spans for the children of a leaf text block, covering `bounds`.
     mutating func spans(for markup: Markup, bounds: NSRange) -> [InlineSpan] {
-        var built = markup.children.compactMap { span(for: $0) }
+        var built = markup.children.compactMap { span(for: $0, depth: 0) }
         fillBreaks(&built, bounds: bounds)
         return applyExtensions(to: built)
     }
 
     // MARK: swift-markdown → InlineSpan
 
-    private mutating func span(for markup: Markup) -> InlineSpan? {
+    private mutating func span(for markup: Markup, depth: Int) -> InlineSpan? {
         guard let range = map.range(markup.range, lineOffset: lineOffset) else { return nil }
+        if depth > ParserDepthLimit.maximumInlineDepth {
+            // Capped inline subtree: one literal text span over the
+            // whole range, so the words survive without recursing
+            // (or building a child tree later walks must recurse).
+            return InlineSpan(kind: .text, range: range, contentRange: range)
+        }
         // Leaves cannot contribute child markers or reconstructed breaks.
         // Avoid constructing a child iterator for every text/code token.
         if markup is Markdown.Text {
@@ -66,7 +72,7 @@ struct InlineBuilder {
                 children: codeSpanChildren(inner)
             )
         }
-        var children = markup.children.compactMap { span(for: $0) }
+        var children = markup.children.compactMap { span(for: $0, depth: depth + 1) }
         fillBreaks(&children, bounds: range)
         let content = contentRange(of: range, children: children)
 
@@ -85,7 +91,14 @@ struct InlineBuilder {
             return wrapped(.strikethrough, range: range, content: content, children: children)
 
         case let image as Markdown.Image:
-            let alt = image.plainText
+            // swift-markdown's `plainText` recurses through its own
+            // tree; use it only when that tree fits the depth budget
+            // left at this node, otherwise read the alt text from the
+            // already-capped spans built above.
+            let alt = depthExceedsLimit(
+                image, remaining: ParserDepthLimit.maximumInlineDepth - depth)
+                ? altText(from: children)
+                : image.plainText
             return wrapped(
                 .image(source: image.source ?? "", alt: alt),
                 range: range, content: content, children: children
@@ -131,6 +144,48 @@ struct InlineBuilder {
             .link(destination: link.destination ?? "", title: link.title),
             range: range, content: content, children: children
         )
+    }
+
+    /// Whether `markup`'s subtree is more than `remaining` levels deep,
+    /// measured iteratively so the measurement itself cannot recurse.
+    private func depthExceedsLimit(_ markup: Markup, remaining: Int) -> Bool {
+        var stack: [(Markup, Int)] = [(markup, 0)]
+        while let (node, depth) = stack.popLast() {
+            if depth > remaining { return true }
+            for child in node.children { stack.append((child, depth + 1)) }
+        }
+        return false
+    }
+
+    /// Alt text assembled from capped spans, mirroring swift-markdown's
+    /// `plainText` for the kinds `span(for:)` produces (breaks become
+    /// `" "`/`"\n"`, code loses its ticks, nested images contribute
+    /// their own alt). Used only when the swift-markdown tree is too
+    /// deep for its recursive `plainText`.
+    private func altText(from spans: [InlineSpan]) -> String {
+        var out = ""
+        var stack = [InlineSpan](spans.reversed())
+        while let span = stack.popLast() {
+            switch span.kind {
+            case .text, .pathToken:
+                out += text.substring(with: span.range)
+            case .inlineCode:
+                out += text.substring(with: span.contentRange)
+            case .softBreak:
+                out += " "
+            case .lineBreak:
+                out += "\n"
+            case .wikilink(let target, let label):
+                out += label ?? target
+            case .image(_, let alt):
+                out += alt
+            case .inlineHTML, .inlineMath:
+                continue
+            default:
+                stack.append(contentsOf: span.children.reversed())
+            }
+        }
+        return out
     }
 
     private func wrapped(
