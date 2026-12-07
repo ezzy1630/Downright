@@ -2678,9 +2678,15 @@ public final class MarkdownTextView: NSTextView {
         // not shift what the reader is looking at.  Internal callers that
         // pass `rebuildingMap: false` restore around the whole commit
         // themselves and must not be re-anchored mid-pass.
-        if rebuildingMap {
-            let anchor = captureViewportAnchor()
-            defer { restoreViewport(to: anchor) }
+        //
+        // The restore must be deferred at function scope: a `defer` inside
+        // the `if` block fires when that block exits — before the elision
+        // rebuild below — which restored the pre-fold camera into the
+        // pre-fold layout and left the post-rebuild viewport wherever the
+        // invalidation dropped it.
+        let anchor = rebuildingMap ? captureViewportAnchor() : nil
+        defer {
+            if let anchor { restoreViewport(to: anchor) }
         }
         // Selection is observation, not edit intent (§DESIGN "Surface model"),
         // so it must not force elided content back into view.  It used to be a
