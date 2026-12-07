@@ -601,7 +601,7 @@ struct SiblingSearchTests {
     }
 
     @Test
-    func startingANewSearchCancelsThePreviousSearchToken() async throws {
+    func startingANewSearchCancelsThePreviousSearchToken() async {
         final class Gate: @unchecked Sendable {
             private let proceed = DispatchSemaphore(value: 0)
             private let lock = NSLock()
@@ -663,10 +663,26 @@ struct SiblingSearchTests {
 
         #expect(await eventually { published.hits.count == 1 })
         #expect(published.hits.first?.fileID == "quick")
-        // Give the superseded search its chance to wrongly continue: it was
-        // unblocked above, so 300 ms is ample for it to load `counting`
-        // if its token were still live.
-        try await Task.sleep(for: .milliseconds(300))
+        // The superseded search was unblocked above; if its token were
+        // still live it would load `counting` within milliseconds. Wait
+        // for that observable load with a deadline (it exits as soon as a
+        // load happens) and assert it never came.
+        let countingLoaded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let deadline = ContinuousClock.now + .seconds(2)
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(5))
+            timer.setEventHandler {
+                MainActor.assumeIsolated {
+                    let loaded = secondLoads.value > 0
+                    if loaded || ContinuousClock.now >= deadline {
+                        timer.cancel()
+                        continuation.resume(returning: loaded)
+                    }
+                }
+            }
+            timer.resume()
+        }
+        #expect(!countingLoaded)
         #expect(secondLoads.value == 0)
     }
 
@@ -719,14 +735,14 @@ struct SiblingSearchTests {
         session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0) { applied in
             box.store(applied)
         }
-        var cacheHitApplied: Bool?
+        let cacheHitBox = AppliedBox()
         session.updateAsync(
             query: FindQuery(text: "foo"), in: appliedText, caret: 0,
             preservingCurrentMatch: true
         ) { applied in
-            cacheHitApplied = applied
+            cacheHitBox.store(applied)
         }
-        #expect(await eventually { cacheHitApplied == true })
+        #expect(await eventually { cacheHitBox.applied == true })
         #expect(await eventually { box.applied == false })
         #expect(session.query.text == "foo")
         #expect(await eventually { session.matches == appliedRanges })
