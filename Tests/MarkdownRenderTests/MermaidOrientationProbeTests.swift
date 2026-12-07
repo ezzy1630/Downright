@@ -212,3 +212,27 @@ private func dumpForInspection(_ image: NSImage, name: String) {
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try? png.write(to: url)
 }
+
+/// The bitmap cap: a layout extent that would allocate past the shared
+/// 2048px bound (or is not finite geometry at all) must be refused before
+/// any `CGContext` exists, so the fragment falls back to its
+/// failed-diagram placeholder instead of the app allocating unboundedly.
+struct MermaidPixelLimitTests {
+    @Test func ordinaryDiagramsAreWithinTheLimit() {
+        #expect(MermaidRendererBridge.isWithinPixelLimit(width: 800, height: 600, scale: 2))
+        #expect(MermaidRendererBridge.isWithinPixelLimit(width: 1024, height: 1024, scale: 2))
+    }
+
+    @Test func oversizedExtentsAreRefused() {
+        #expect(!MermaidRendererBridge.isWithinPixelLimit(width: 5000, height: 100, scale: 2))
+        #expect(!MermaidRendererBridge.isWithinPixelLimit(width: 100, height: 5000, scale: 2))
+        #expect(!MermaidRendererBridge.isWithinPixelLimit(width: 2000, height: 2000, scale: 2))
+    }
+
+    @Test func nonFiniteOrEmptyGeometryIsRefused() {
+        #expect(!MermaidRendererBridge.isWithinPixelLimit(width: .nan, height: 100, scale: 2))
+        #expect(!MermaidRendererBridge.isWithinPixelLimit(width: 100, height: .infinity, scale: 2))
+        #expect(!MermaidRendererBridge.isWithinPixelLimit(width: 0, height: 100, scale: 2))
+        #expect(!MermaidRendererBridge.isWithinPixelLimit(width: -10, height: 100, scale: 2))
+    }
+}
