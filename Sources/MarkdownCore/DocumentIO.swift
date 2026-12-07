@@ -40,6 +40,11 @@ public enum DocumentIOError: Error, LocalizedError {
 }
 
 public enum DocumentIO {
+    /// The file extensions Downright treats as Markdown — open panel,
+    /// Spotlight, CLI, workspace and sibling scans all read this one list so
+    /// they cannot drift apart. Order is the advertised order.
+    public static let markdownExtensions = ["md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd"]
+
     public static func read(contentsOf url: URL) throws -> (text: String, fidelity: ByteFidelity) {
         let snapshot = try readSnapshot(contentsOf: url)
         return (snapshot.text, snapshot.fidelity)
