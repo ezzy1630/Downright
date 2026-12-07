@@ -242,6 +242,8 @@
 "Copy diagnostics" = "复制诊断信息";
 "Copy visual debugger summary" = "拷贝可视化调试器摘要";
 "Correct Spelling Automatically" = "自动纠正拼写";
+"Could not read %@. %@" = "无法读取 %@。%@";
+"Could not read this version." = "无法读取此版本。";
 "Couldn't create %@" = "无法创建 %@";
 "Couldn't import that theme" = "无法导入该主题";
 "Couldn't open %@" = "无法打开 %@";
@@ -835,6 +837,7 @@
 "Search prefixes: greater-than for commands, at for symbols, hash for headings, hash task for tasks, file colon, link colon, asset colon" = "搜索前缀：大于号搜命令，@ 搜符号，# 搜标题，task: 搜任务，file: 搜文件，link: 搜链接，asset: 搜资源";
 "Search results" = "搜索结果";
 "Search settings" = "搜索设置";
+"Search timed out" = "搜索超时";
 "Search the workspace" = "搜索工作区";
 "Search workspace" = "搜索工作区";
 "Search workspace files" = "搜索工作区文件";
