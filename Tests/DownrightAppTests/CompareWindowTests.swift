@@ -18,6 +18,15 @@ struct CompareWindowTests {
         return texts
     }
 
+    private func textFields(in view: NSView?) -> [NSTextField] {
+        guard let view else { return [] }
+        var fields = (view as? NSTextField).map { [$0] } ?? []
+        for subview in view.subviews {
+            fields.append(contentsOf: textFields(in: subview))
+        }
+        return fields
+    }
+
     @Test func unreadableSideShowsTheErrorInsteadOfEmptyContent() throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-compare-\(UUID().uuidString)", isDirectory: true)
@@ -39,6 +48,34 @@ struct CompareWindowTests {
 
         let texts = labelTexts(in: controller.window?.contentView)
         #expect(texts.contains { $0.contains("Could not read missing.md") })
+    }
+
+    /// The error label wraps, so it must measure against the pane's laid-out
+    /// width: without a `preferredMaxLayoutWidth` from layout it reports one
+    /// long line and a long error clips instead of wrapping.
+    @Test func errorPaneLabelMeasuresAtPaneWidth() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-compare-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let present = directory.appendingPathComponent("present.md")
+        try Data("# Hello\n".utf8).write(to: present)
+        let missing = directory.appendingPathComponent("missing.md")
+
+        let controller = L10n.withLanguage("en") {
+            CompareWindowController(left: present, right: missing)
+        }
+        defer { controller.close() }
+
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        // The pane header also contains "missing.md" (the file title), so
+        // match the error wording the pane itself produced.
+        let errorLabels = textFields(in: controller.window?.contentView)
+            .filter { $0.stringValue.hasPrefix("Could not read") }
+        let label = try #require(errorLabels.first)
+        #expect(label.preferredMaxLayoutWidth > 0)
+        #expect(label.preferredMaxLayoutWidth < (label.superview?.bounds.width ?? 0))
     }
 
     @Test func readableSidesShowNoReadError() throws {
