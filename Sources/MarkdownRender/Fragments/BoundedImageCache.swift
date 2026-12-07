@@ -26,7 +26,16 @@ final class BoundedImageCache<Key: Hashable> {
         self.totalCostLimit = max(1, totalCostLimit)
     }
 
-    func image(for key: Key, keyCost: Int = 0, create: () -> NSImage?) -> NSImage? {
+    /// - Parameter cachesNilResult: retain a nil render as a rejection
+    ///   entry under `key`, so a later lookup returns nil without re-running
+    ///   `create`.  For most callers a nil render (malformed formula,
+    ///   unparseable diagram) is cheap to reproduce and must not be cached:
+    ///   it would pin the failure in memory while the document scrolls past
+    ///   it.  A caller whose nil is a deterministic, expensive rejection —
+    ///   a Mermaid diagram over the pixel limit, where reproducing it means
+    ///   a full parse and layout — opts in, and the rejection then competes
+    ///   for the same bounded LRU room as any image.
+    func image(for key: Key, keyCost: Int = 0, cachesNilResult: Bool = false, create: () -> NSImage?) -> NSImage? {
         lock.lock()
         if var hit = entries[key] {
             stamp &+= 1
@@ -39,10 +48,21 @@ final class BoundedImageCache<Key: Hashable> {
         lock.unlock()
 
         let image = create()
-        // A nil render (malformed formula, unparseable diagram) must not be
-        // cached: it costs nothing to reproduce and would otherwise pin the
-        // failure in memory while the document scrolls past it.
-        guard let image else { return nil }
+        guard let image else {
+            guard cachesNilResult else { return nil }
+            let cost = Self.cost(of: nil) + max(1, keyCost)
+            guard cost <= totalCostLimit else { return nil }
+            lock.lock()
+            stamp &+= 1
+            if let replaced = entries.updateValue(
+                Entry(image: nil, cost: cost, stamp: stamp), forKey: key) {
+                totalCost -= replaced.cost
+            }
+            totalCost += cost
+            trimLocked()
+            lock.unlock()
+            return nil
+        }
         let cost = Self.cost(of: image) + max(1, keyCost)
         guard cost <= totalCostLimit else { return image }
 
