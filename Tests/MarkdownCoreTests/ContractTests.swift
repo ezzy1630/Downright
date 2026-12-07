@@ -173,6 +173,54 @@ import Testing
         #expect(a.headings.map(\.slug) == b.headings.map(\.slug))
     }
 
+    @Test func textEditAppliesWhenExpectedOriginalMatches() {
+        let edit = TextEdit(
+            range: NSRange(location: 6, length: 5), replacement: "there",
+            summary: "Swap greeting", expectedOriginal: "world"
+        )
+        #expect([edit].applied(to: "hello world") == "hello there")
+    }
+
+    @Test func textEditRefusesStaleExpectedOriginal() {
+        let edit = TextEdit(
+            range: NSRange(location: 6, length: 5), replacement: "there",
+            summary: "Swap greeting", expectedOriginal: "world"
+        )
+        #expect([edit].applied(to: "hello swift") == "hello swift")
+    }
+
+    /// Immediate edits carry no expected text and keep the historical
+    /// range-only behaviour.
+    @Test func textEditWithoutExpectedOriginalAppliesByRange() {
+        let edit = TextEdit(
+            range: NSRange(location: 6, length: 5), replacement: "there",
+            summary: "Swap greeting"
+        )
+        #expect([edit].applied(to: "hello swift") == "hello there")
+    }
+
+    @Test func textEditOutOfBoundsIsSkippedBeforeExpectedCheck() {
+        let edit = TextEdit(
+            range: NSRange(location: 100, length: 5), replacement: "there",
+            summary: "Swap greeting", expectedOriginal: "world"
+        )
+        #expect([edit].applied(to: "hello world") == "hello world")
+    }
+
+    /// Refusing one stale edit must not take a still-valid edit at another
+    /// range down with it.
+    @Test func staleEditDoesNotBlockMatchingEditElsewhere() {
+        let stale = TextEdit(
+            range: NSRange(location: 0, length: 5), replacement: "HELLO",
+            summary: "Shout", expectedOriginal: "goodbye"
+        )
+        let matching = TextEdit(
+            range: NSRange(location: 6, length: 5), replacement: "there",
+            summary: "Swap greeting", expectedOriginal: "world"
+        )
+        #expect([stale, matching].applied(to: "hello world") == "hello there")
+    }
+
     @Test func degenerateInputsDoNotCrash() {
         for text in ["", "\n", "\n\n\n", " ", "\t", "#", "```", "|", "> ", "- ", "[", "$", "\u{FEFF}"] {
             let doc = MarkdownParser.parse(text)
