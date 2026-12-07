@@ -209,6 +209,28 @@ struct ContentResizeTests {
                 "the caret handler re-anchored the camera during an undo lock")
     }
 
+    @Test("a deep restore in an over-budget document is not clamped short of the end")
+    func largeDocumentRestoreMeasuresEndBeforeClamping() throws {
+        // Over the 4,000-paragraph eager-layout budget, so the frame height
+        // is the paragraph-count estimate with no paragraph spacing in it.
+        let text = (0..<5_000).map { "Paragraph \($0) with a little text." }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let last = (text as NSString).length - 2
+        view.scroll(toOffset: last, position: .top, animated: false)
+        let clip = container.scrollView.contentView
+        let lastRect = try #require(view.rect(forOffset: last))
+        #expect(lastRect.minY >= clip.bounds.minY - 1,
+                "the last line was clamped above the viewport")
+        #expect(lastRect.maxY <= clip.bounds.maxY + view.styleSheet.lineHeight * 2,
+                "the last line sits below the visible bottom (clamped short of the true end)")
+    }
+
     @Test("display repairs a native frame narrower than its text container")
     func displayRestoresContainerWidthAfterNativeShrink() throws {
         let text = "A paragraph with enough source text and a [link](https://example.com/longer/path) to use the full column.\n"
