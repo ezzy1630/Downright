@@ -159,6 +159,12 @@ final class DocumentWindowController: NSWindowController {
     var trustThemeObservation: ThemeObservation?
     var commandPaletteWindow: NSPanel?
     var quickOpenProviders: [any QuickOpenProvider] = []
+    lazy var speechCoordinator: SpeechCoordinator = {
+        let coordinator = SpeechCoordinator()
+        coordinator.delegate = self
+        return coordinator
+    }()
+    var speechSourceRange = NSRange(location: 0, length: 0)
 
     // Layout containers
     private var rootView: NSView!
