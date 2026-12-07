@@ -36,7 +36,7 @@ enum WorkspaceSearch {
             limits: .workspace(limitPerFile: limitPerFile),
             context: .line,
             shouldCancel: shouldCancel
-        )
+        ).hits
     }
 
     static func source(for entry: WorkspaceIndexEntry) -> MultiFileSearch.Source {
