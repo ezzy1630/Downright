@@ -1248,13 +1248,20 @@ public final class MarkdownTextView: NSTextView {
         // NSTextView can issue a late make-caret-visible scroll after storage
         // observers return. Repair it, but only while this is still the newest
         // local commit; later commits and real navigation cancel the work.
+        // The undo pixel lock gets the same deferred repair: it is exactly
+        // the commit AppKit's caret reveal follows, undo being the case that
+        // previously scheduled no repair and lost the camera to the caret.
         viewportRepairGeneration &+= 1
         let viewportGeneration = viewportRepairGeneration
-        if (explicitViewportAnchor != nil || followsLocalEdit), !followsCaret {
+        if explicitViewportAnchor != nil || followsLocalEdit || lockedViewportY != nil, !followsCaret {
             let repair = { [weak self] in
                 guard let self,
                       self.viewportRepairGeneration == viewportGeneration else { return }
-                self.restoreViewport(to: anchor)
+                if explicitViewportAnchor == nil, let lockedViewportY {
+                    self.restoreViewport(y: lockedViewportY)
+                } else {
+                    self.restoreViewport(to: anchor)
+                }
             }
             DispatchQueue.main.async(execute: repair)
             DispatchQueue.main.async { [weak self] in
@@ -3286,23 +3293,33 @@ public final class MarkdownTextView: NSTextView {
             viewportRepairGeneration &+= 1
             localEditViewportAnchor = nil
         }
+        // An undo/redo pixel lock owns the camera until its parse commit
+        // restores it.  AppKit's selection restore during the undo mutation
+        // must not re-anchor to the caret (or start a typewriter trip) and
+        // fight that lock; the caret presentation still refreshes, anchored
+        // to wherever the reader currently is.
+        let undoLockPending = requestedViewportAnchor == nil
+            && (nextDocumentUpdateViewportY != nil || pendingResizeViewportY != nil)
         // A caret/selection gesture is newer than any queued layout pass. The
         // pass may still repair height, but it must not restore an old viewport.
         pendingResizeAnchor = nil
         // Rewrapping the new or old caret paragraph can move content above
         // the viewport. Preserve the visible line in source coordinates.
-        let viewportAnchor = requestedViewportAnchor ?? sourceSelectedRanges.first.flatMap { selection -> ViewportAnchor? in
-            guard selection.length == 0 else { return nil }
-            return captureViewportAnchor(at: selection.location)
-        } ?? captureViewportAnchor()
+        let viewportAnchor = requestedViewportAnchor
+            ?? (undoLockPending ? nil : sourceSelectedRanges.first.flatMap { selection -> ViewportAnchor? in
+                guard selection.length == 0 else { return nil }
+                return captureViewportAnchor(at: selection.location)
+            })
+            ?? captureViewportAnchor()
         refreshCaretPresentation(currentCaretPresentation, preservingViewport: viewportAnchor)
-        // Carry the newer camera through any queued height repair.
-        if pendingResizeRequest != nil {
+        // Carry the newer camera through any queued height repair — unless an
+        // undo pixel lock is queued, which the repair must keep.
+        if pendingResizeRequest != nil, pendingResizeViewportY == nil || !undoLockPending {
             pendingResizeAnchor = viewportAnchor
             pendingResizeViewportY = nil
         }
         markdownDelegate?.markdownTextViewDidChangeSelection(self)
-        if allowTypewriterScrolling, !isTrackingMouseSelection,
+        if allowTypewriterScrolling, !undoLockPending, !isTrackingMouseSelection,
            configuration.typewriterScrolling, let caret = primarySourceCaret,
            sourceSelectedRange.length == 0 {
             scroll(toOffset: caret, position: .center, animated: true)

@@ -183,6 +183,32 @@ struct ContentResizeTests {
         #expect(view.string == text)
     }
 
+    @Test("an undo pixel lock suppresses caret re-anchoring")
+    func undoLockSuppressesCaretReanchoring() throws {
+        let text = (0..<80).map { "## Section \($0)\n\nParagraph \($0)" }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        container.textView.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        container.textView.resizeToFitContent()
+        var configuration = container.textView.configuration
+        configuration.typewriterScrolling = true
+        container.textView.configuration = configuration
+        let clip = container.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 703))
+        container.scrollView.reflectScrolledClipView(clip)
+        // Caret somewhere far from the viewport, as an undo restore leaves it.
+        let caret = (text as NSString).range(of: "Paragraph 70").location
+        container.textView.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
+        clip.scroll(to: NSPoint(x: 0, y: 703))
+        container.scrollView.reflectScrolledClipView(clip)
+        container.textView.preserveViewportAcrossUndoRedo()
+        container.textView.handleSelectionChanged()
+        #expect(abs(clip.bounds.origin.y - 703) < 0.5,
+                "the caret handler re-anchored the camera during an undo lock")
+    }
+
     @Test("display repairs a native frame narrower than its text container")
     func displayRestoresContainerWidthAfterNativeShrink() throws {
         let text = "A paragraph with enough source text and a [link](https://example.com/longer/path) to use the full column.\n"
