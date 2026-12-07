@@ -652,13 +652,19 @@ enum MultiFileSearch {
 }
 
 /// Async multi-file search coordinator: a new search cancels the old one
-/// and only the latest generation may call `onUpdate`.  This replaces the
-/// workspace-only session; the sibling panel keeps its own staging in the
-/// window controller because it also owns scanner identity and panel
-/// presentation state.
+/// and only the latest generation may call `onUpdate`.  Both the workspace
+/// sidebar and the sibling panel run through this session; callers keep only
+/// their presentation adapters (the sibling panel's immediate staging and
+/// scanner/query publish guards live in the window controller).
 @MainActor
 final class MultiFileSearchSession {
     var onUpdate: (([SearchHit]) -> Void)?
+
+    /// Test seam replacing the whole search; generation and cancellation
+    /// handling stay here.  `nil` (production) runs `MultiFileSearch.search`
+    /// with the limits and context passed to `start`.
+    var searchOverride: (@Sendable (FindQuery, [MultiFileSearch.Source], @escaping @Sendable () -> Bool) -> [SearchHit])?
+
     private var task: Task<Void, Never>?
     private var cancellationToken = SiblingSearchCancellationToken()
     private var generation = 0
@@ -680,18 +686,22 @@ final class MultiFileSearchSession {
         cancellationToken.cancel()
         let token = SiblingSearchCancellationToken()
         cancellationToken = token
-        task = Task { [weak self] in
-            let outcome = await Task.detached(priority: .userInitiated) {
+        let search: @Sendable (FindQuery, [MultiFileSearch.Source], @escaping @Sendable () -> Bool) -> [SearchHit] =
+            searchOverride ?? { searchQuery, searchSources, shouldCancel in
                 MultiFileSearch.search(
-                    query, sources: sources, limits: limits, context: context,
-                    shouldCancel: { token.isCancelled }
-                )
+                    searchQuery, sources: searchSources, limits: limits, context: context,
+                    shouldCancel: shouldCancel
+                ).hits
+            }
+        task = Task { [weak self] in
+            let hits = await Task.detached(priority: .userInitiated) {
+                search(query, sources) { token.isCancelled }
             }.value
             guard !Task.isCancelled else { return }
             guard let self, self.generation == issuedGeneration else { return }
             // Timed-out files already contribute no hits in the core; the
             // session signature stays hits-only for the workspace panel.
-            self.onUpdate?(outcome.hits)
+            self.onUpdate?(hits)
         }
     }
 
@@ -700,5 +710,11 @@ final class MultiFileSearchSession {
         cancellationToken.cancel()
         task?.cancel()
         task = nil
+    }
+
+    /// Lets tests wait until the in-flight task's completion (or discard) ran.
+    func waitForIdleForTesting() async {
+        guard let task else { return }
+        await task.value
     }
 }
