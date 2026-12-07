@@ -157,6 +157,8 @@ final class DocumentWindowController: NSWindowController {
     var trustPrompt: TrustPromptView?
     var pendingTrustAction: (() -> Void)?
     var trustThemeObservation: ThemeObservation?
+    var commandPaletteWindow: NSPanel?
+    var quickOpenProviders: [any QuickOpenProvider] = []
 
     // Layout containers
     private var rootView: NSView!
