@@ -153,6 +153,10 @@ final class DocumentWindowController: NSWindowController {
     lazy var reviewStore: ReviewSidecarStore = LocalReviewSidecarStore()
     var healthPanel: DocumentHealthView?
     var renderTargetsPanel: RenderTargetsView?
+    lazy var trustStore: TrustStore = TrustStore.shared
+    var trustPrompt: TrustPromptView?
+    var pendingTrustAction: (() -> Void)?
+    var trustThemeObservation: ThemeObservation?
 
     // Layout containers
     private var rootView: NSView!
