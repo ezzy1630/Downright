@@ -582,6 +582,10 @@ final class MultiFileSearchSession {
         generation &+= 1
         let issuedGeneration = generation
         task?.cancel()
+        // The detached search reads only its token, never the Task, so
+        // cancelling the task alone leaves it loading and matching files
+        // until it finishes. Cancel its token before replacing it.
+        cancellationToken.cancel()
         let token = SiblingSearchCancellationToken()
         cancellationToken = token
         task = Task { [weak self] in

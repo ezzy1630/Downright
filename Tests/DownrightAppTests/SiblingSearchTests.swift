@@ -565,6 +565,76 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func startingANewSearchCancelsThePreviousSearchToken() async throws {
+        final class Gate: @unchecked Sendable {
+            private let proceed = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var startedFlag = false
+            var hasStarted: Bool { lock.withLock { startedFlag } }
+            func block() {
+                lock.withLock { startedFlag = true }
+                _ = proceed.wait(timeout: .now() + 10)
+            }
+            func release() { _ = proceed.signal() }
+        }
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var loads = 0
+            var value: Int { lock.withLock { loads } }
+            func increment() { lock.withLock { loads += 1 } }
+        }
+
+        let gate = Gate()
+        let secondLoads = Counter()
+        func source(_ name: String, loadText: @escaping @Sendable () -> String?) -> MultiFileSearch.Source {
+            MultiFileSearch.Source(
+                url: URL(fileURLWithPath: "/tmp/downright-\(name).md"),
+                fileID: name,
+                relativePath: "\(name).md",
+                displayName: name,
+                byteCount: 10,
+                indexedHeadings: nil,
+                loadText: loadText
+            )
+        }
+        // The first search blocks inside its first file; its second file
+        // must never load once the restart cancels the first search's token
+        // (the detached search checks the token between files).
+        let blocking = source("blocking") {
+            gate.block()
+            return "needle"
+        }
+        let counting = source("counting") {
+            secondLoads.increment()
+            return "needle"
+        }
+        let quick = source("quick") { "needle" }
+
+        let session = MultiFileSearchSession()
+        let published = HitBox()
+        session.onUpdate = { hits in published.store(hits) }
+        session.start(
+            query: FindQuery(text: "needle"), sources: [blocking, counting],
+            limits: .sibling, context: .line
+        )
+        #expect(await eventually { gate.hasStarted })
+
+        session.start(
+            query: FindQuery(text: "needle"), sources: [quick],
+            limits: .sibling, context: .line
+        )
+        gate.release()
+
+        #expect(await eventually { published.hits.count == 1 })
+        #expect(published.hits.first?.fileID == "quick")
+        // Give the superseded search its chance to wrongly continue: it was
+        // unblocked above, so 300 ms is ample for it to load `counting`
+        // if its token were still live.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(secondLoads.value == 0)
+    }
+
+    @Test
     func ordinaryFindDoesNotStartSiblingSearch() async throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n\nlocal needle\n",
@@ -667,6 +737,17 @@ private final class BlockingSearch: @unchecked Sendable {
             return true
         }
         if shouldSignal { proceed.signal() }
+    }
+}
+
+private final class HitBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [SearchHit] = []
+
+    var hits: [SearchHit] { lock.withLock { stored } }
+
+    func store(_ hits: [SearchHit]) {
+        lock.withLock { stored = hits }
     }
 }
 
