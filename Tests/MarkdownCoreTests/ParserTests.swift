@@ -157,7 +157,10 @@ import Testing
         doc.root.walk { block in
             if case .list = block.content { lists += 1 }
             deepest = max(deepest, block.depth)
-            if doc.substring(block.range).contains("innermost") { sawInnermost = true }
+            if case .paragraph = block.content,
+               doc.substring(block.contentRange).contains("innermost") {
+                sawInnermost = true
+            }
         }
         // Each nested list costs two depth units (list + item), so the
         // vendor budget of 32 stops at 16 list levels, well below the 301
@@ -210,6 +213,44 @@ import Testing
         let heading = doc.root.children.last!
         #expect(doc.substring(heading.range) == "# after emph")
         #expect(heading.range.location == (text as NSString).range(of: "# after emph").location)
+    }
+
+    /// The depth-capped image alt fallback must mirror swift-markdown's
+    /// `plainText` for a mixed-kind alt: emphasis/strong/links contribute
+    /// only their children, strikethrough keeps its single `~`s, inline
+    /// code keeps its backticks, inline HTML is raw, breaks become
+    /// `" "`/`"\n"`, and a nested image contributes its own alt. The
+    /// vendor guard caps parsed trees far below the builder cap, so the
+    /// shallow fixture's stored alt comes from `plainText` itself;
+    /// feeding the same children through `altText` exercises the capped
+    /// path directly and must agree with it.
+    @Test func cappedImageAltTextMatchesPlainTextForMixedKinds() {
+        let text = "![*em* **strong** ~~gone~~ `code` <b>html</b> "
+            + "<https://example.com> ![inner](v) soft\nline hard  \nbreak](outer.png)\n"
+        let doc = MarkdownParser.parse(text)
+        var capturedAlt: String?
+        var capturedChildren: [InlineSpan] = []
+        doc.root.walk { block in
+            for inline in block.inlines {
+                inline.walk { span in
+                    if case .image(let source, let alt) = span.kind {
+                        if source == "outer.png" {
+                            capturedAlt = alt
+                            capturedChildren = span.children
+                        }
+                    }
+                }
+            }
+        }
+        #expect(capturedAlt != nil)
+        guard let capturedAlt else { return }
+        let builder = InlineBuilder(
+            map: SourceMap(text), lineOffset: 0, options: .default,
+            runExtensions: false, footnoteIdentifiers: [])
+        #expect(builder.altText(from: capturedChildren) == capturedAlt)
+        #expect(capturedAlt.contains("~gone~"))
+        #expect(capturedAlt.contains("`code`"))
+        #expect(capturedAlt.contains("<b>html</b>"))
     }
 
     @Test func substringRoundTripsThroughBlockRanges() {
