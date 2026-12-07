@@ -231,6 +231,32 @@ struct ContentResizeTests {
                 "the last line sits below the visible bottom (clamped short of the true end)")
     }
 
+    @Test("folding a section above the viewport keeps the reading line in place")
+    func foldAboveViewportPreservesReadingLine() throws {
+        let text = (0..<80).map {
+            "## Section \($0)\n\nParagraph \($0) has enough words to keep the document tall."
+        }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let clip = container.scrollView.contentView
+        let target = (text as NSString).range(of: "Paragraph 40").location
+        view.scroll(toOffset: target, position: .top, animated: false)
+        view.prepareForDisplay()
+        let before = try #require(view.rect(forOffset: target)).minY - clip.bounds.origin.y
+        // Fold the first section: everything the reader sees moves up by
+        // that section's height unless the elision path re-anchors.
+        view.foldedHeadingSlugs = ["section-0"]
+        #expect(view.pendingResizeRequestForTesting != nil)
+        let after = try #require(view.rect(forOffset: target)).minY - clip.bounds.origin.y
+        #expect(abs(after - before) < 1,
+                "folding overhead shifted the reading line by \(after - before) pt")
+    }
+
     @Test("display repairs a native frame narrower than its text container")
     func displayRestoresContainerWidthAfterNativeShrink() throws {
         let text = "A paragraph with enough source text and a [link](https://example.com/longer/path) to use the full column.\n"
