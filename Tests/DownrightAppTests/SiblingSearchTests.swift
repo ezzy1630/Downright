@@ -697,6 +697,34 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func asyncIssuanceNeverExposesThePreviousQueryMatches() async {
+        let session = FindSession()
+        let text = "foo bar foo"
+        session.update(query: FindQuery(text: "foo"), in: text, caret: 0)
+        #expect(session.matches.count == 2)
+
+        // Issuing the async search for a new query exposes the new query
+        // immediately; the old query's matches must already be gone, or a
+        // single Replace in this window reuses the cached "foo" hit.
+        session.updateAsync(query: FindQuery(text: "bar"), in: text, caret: 0)
+        #expect(session.query.text == "bar")
+        #expect(session.matches.isEmpty)
+
+        // Replace re-derives from the live query instead of the stale cache.
+        let edit = session.replacementEdit(in: text, template: "baz", caret: 0)
+        #expect(edit?.range == NSRange(location: 4, length: 3))
+        #expect(edit?.replacement == "baz")
+        #expect(session.matches == [NSRange(location: 4, length: 3)])
+
+        // And the async path on its own applies the new query's matches.
+        let fresh = FindSession()
+        let large = String(repeating: "needle ", count: 20_000)
+        fresh.updateAsync(query: FindQuery(text: "needle"), in: large, caret: 0)
+        #expect(fresh.matches.isEmpty)
+        #expect(await eventually { fresh.matches.count == 20_000 })
+    }
+
+    @Test
     func ordinaryFindDoesNotStartSiblingSearch() async throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n\nlocal needle\n",
