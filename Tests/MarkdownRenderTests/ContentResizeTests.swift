@@ -160,6 +160,13 @@ struct ContentResizeTests {
         container.scrollView.reflectScrolledClipView(clip)
         let anchor = view.captureViewportAnchor()
         view.startAnimatedScroll(to: 1_800, in: clip)
+        // Move the clip with the spring first. A restore that finds the
+        // clip already at the anchor is a no-op and deliberately does not
+        // stop the spring — the scroll-settle coalesce re-asserts the
+        // current position after layout and must not kill a trip in
+        // flight. The contract under test is the moving restore.
+        _ = view.documentMotionTick(dt: 1)
+        view.documentMotionApply()
         view.restoreViewport(to: anchor)
         let restoredY = clip.bounds.minY
         _ = view.documentMotionTick(dt: 1)
