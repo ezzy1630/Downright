@@ -28,7 +28,7 @@ enum WorkspaceSearch {
         _ query: FindQuery,
         in snapshot: WorkspaceIndexSnapshot,
         limitPerFile: Int = 100,
-        shouldCancel: @Sendable () -> Bool = { false }
+        shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> [SearchHit] {
         MultiFileSearch.search(
             query,

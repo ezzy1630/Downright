@@ -94,7 +94,7 @@ final class DocumentWindowController: NSWindowController {
             sources: urls.map(MultiFileSearch.siblingSource),
             limits: .sibling,
             context: .blockOrLine,
-            shouldCancel: shouldCancel
+            shouldCancel: { shouldCancel() }
         )
     }
     var searchInspector: SearchInspectorView?
