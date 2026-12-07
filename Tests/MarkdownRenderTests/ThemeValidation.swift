@@ -1,5 +1,9 @@
 import AppKit
+@testable import MarkdownRender
 
+// Test-only theme validation helpers. Production deliberately falls back to
+// `.labelColor` for a bad colour (§11.2); these assertions are how a broken
+// shipped theme still fails loudly, so they live with the tests that use them.
 public struct ThemeContrastFailure: Equatable, Sendable {
     public let path: String
     public let ratio: CGFloat
