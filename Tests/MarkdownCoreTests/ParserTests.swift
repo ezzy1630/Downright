@@ -113,7 +113,7 @@ import Testing
     /// covering the capped subtree: the walk stays shallow and the words at
     /// the bottom survive instead of recursing until the stack gives out.
     @Test func deeplyNestedQuotesDegradeToTextInsteadOfRecursing() {
-        let text = String(repeating: "> ", count: 300) + "deep text\n"
+        let text = String(repeating: "> ", count: 400) + "deep text\n\n# after quote\n"
         let doc = MarkdownParser.parse(text)
         var quotes = 0
         var deepest = 0
@@ -129,14 +129,20 @@ import Testing
         #expect(quotes <= 128)
         #expect(deepest <= 129)
         #expect(sawDeepText)
+        // Content after the deep line keeps its original offsets: the guard
+        // rewrites markers in a same-length copy, so a following heading's
+        // range must still name its own characters in the source text.
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after quote")
+        #expect(heading.range.location == (text as NSString).range(of: "# after quote").location)
     }
 
     @Test func deeplyNestedListsDegradeToTextInsteadOfRecursing() {
         var text = ""
-        for level in 0..<200 {
+        for level in 0..<300 {
             text += String(repeating: " ", count: level * 2) + "- item\n"
         }
-        text += String(repeating: " ", count: 400) + "- innermost\n"
+        text += String(repeating: " ", count: 600) + "- innermost\n\n# after list\n"
         let doc = MarkdownParser.parse(text)
         var lists = 0
         var deepest = 0
@@ -147,10 +153,55 @@ import Testing
             if doc.substring(block.range).contains("innermost") { sawInnermost = true }
         }
         // Each nested list costs two depth units (list + item), so the cap
-        // stops well below the 201 list levels the source asked for.
+        // stops well below the 301 list levels the source asked for.
         #expect(lists <= 64)
         #expect(deepest <= 129)
         #expect(sawInnermost)
+        // Following content keeps its original offsets, as in the quote case.
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after list")
+        #expect(heading.range.location == (text as NSString).range(of: "# after list").location)
+    }
+
+    /// Inline containers go through the same vendor tree as block ones, so
+    /// a few hundred nested images must degrade the same way instead of
+    /// recursing in the vendor parse.
+    @Test func deeplyNestedImagesDegradeToTextInsteadOfRecursing() {
+        let text = String(repeating: "![", count: 300) + "deep alt"
+            + String(repeating: "](u)", count: 300) + "\n\n# after inline\n"
+        let doc = MarkdownParser.parse(text)
+        let deepOffset = (text as NSString).range(of: "deep alt").location
+        var sawDeepAlt = false
+        doc.root.walk { block in
+            for inline in block.inlines {
+                inline.walk { span in
+                    if span.range.contains(offset: deepOffset) { sawDeepAlt = true }
+                }
+            }
+        }
+        #expect(sawDeepAlt)
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after inline")
+        #expect(heading.range.location == (text as NSString).range(of: "# after inline").location)
+    }
+
+    @Test func deeplyNestedEmphasisDegradesToTextInsteadOfRecursing() {
+        let text = String(repeating: "*a:", count: 300) + "deep emph"
+            + String(repeating: "*", count: 300) + "\n\n# after emph\n"
+        let doc = MarkdownParser.parse(text)
+        let deepOffset = (text as NSString).range(of: "deep emph").location
+        var sawDeepEmph = false
+        doc.root.walk { block in
+            for inline in block.inlines {
+                inline.walk { span in
+                    if span.range.contains(offset: deepOffset) { sawDeepEmph = true }
+                }
+            }
+        }
+        #expect(sawDeepEmph)
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after emph")
+        #expect(heading.range.location == (text as NSString).range(of: "# after emph").location)
     }
 
     @Test func substringRoundTripsThroughBlockRanges() {
