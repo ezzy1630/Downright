@@ -1,7 +1,10 @@
 import AppKit
 import MarkdownCore
 import MarkdownRender
+import ObjectiveC
 import UniformTypeIdentifiers
+
+private var siblingSearchSessionKey: UInt8 = 0
 
 /// Accessors, copy/export, and the sheets the command switch reaches for.
 extension DocumentWindowController {
@@ -285,6 +288,19 @@ extension DocumentWindowController {
         window.beginSheet(sheetWindow)
     }
 
+    /// The shared multi-file session running sibling searches.  Stored by
+    /// associated object (the +Workspace pattern) so the window controller's
+    /// stored properties stay untouched; internal rather than private so
+    /// tests can reach its search seam.
+    var siblingSearchSession: MultiFileSearchSession {
+        if let session = objc_getAssociatedObject(self, &siblingSearchSessionKey) as? MultiFileSearchSession {
+            return session
+        }
+        let session = MultiFileSearchSession()
+        objc_setAssociatedObject(self, &siblingSearchSessionKey, session, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return session
+    }
+
     func showSiblingSearch() {
         guard scanner != nil else { return }
         showFindInspector(replace: false)
@@ -317,9 +333,11 @@ extension DocumentWindowController {
     /// milliseconds later when the new pass starts.
     func stageSiblingSearch(for query: FindQuery) {
         guard siblingSearchActive else { return }
-        siblingSearchCancellation?.cancel()
-        siblingSearchCancellation = nil
-        siblingSearchGeneration &+= 1
+        // Thin adapter the shared session deliberately does not own: the
+        // panel must retire the old query's results on the keystroke, before
+        // the debounced pass starts.  Cancelling the session retires the
+        // in-flight pass exactly as the old token/generation pair did.
+        siblingSearchSession.cancel()
         searchResults?.query = query.text
         searchResults?.searchedFileCount = scanner?.siblings.count ?? 0
         searchResults?.hits = []
@@ -335,41 +353,41 @@ extension DocumentWindowController {
               let scanner
         else { return }
         stageSiblingSearch(for: query)
-        let generation = siblingSearchGeneration
         guard !query.isEmpty, FindEngine.isValid(query) else { return }
 
         let urls = scanner.siblings.map(\.url)
         let scannerID = ObjectIdentifier(scanner)
-        let runner = siblingSearchRunner
         // A selection range belongs to the open document. Applying it to
         // every sibling would search arbitrary offsets in unrelated files.
         let crossFileQuery = query.withoutScope
-        let cancellation = SiblingSearchCancellationToken()
-        siblingSearchCancellation = cancellation
 
-        siblingSearchQueue.async {
-            guard !cancellation.isCancelled else { return }
-            let hits = runner(crossFileQuery, urls) { cancellation.isCancelled }
-            guard !cancellation.isCancelled else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self,
-                      self.siblingSearchActive,
-                      self.siblingSearchGeneration == generation,
-                      self.siblingSearchCancellation === cancellation,
-                      self.scanner.map(ObjectIdentifier.init) == scannerID,
-                      self.currentFindQuery.withoutScope == crossFileQuery,
-                      self.findBar?.currentQuery.withoutScope == crossFileQuery
-                else { return }
-                self.searchResults?.hits = hits
-                self.searchResults?.isSearching = false
-            }
+        // The shared session owns generation and cancellation (the stage
+        // above already cancelled the superseded pass, so its token stops it
+        // at the next file boundary).  This adapter keeps only the publish
+        // guards the session cannot know: the panel is still the sibling
+        // surface, the scanner is still the one the pass started against,
+        // and both find authorities still hold this pass's query.
+        let session = siblingSearchSession
+        session.onUpdate = { [weak self] hits in
+            guard let self,
+                  self.siblingSearchActive,
+                  self.scanner.map(ObjectIdentifier.init) == scannerID,
+                  self.currentFindQuery.withoutScope == crossFileQuery,
+                  self.findBar?.currentQuery.withoutScope == crossFileQuery
+            else { return }
+            self.searchResults?.hits = hits
+            self.searchResults?.isSearching = false
         }
+        session.start(
+            query: crossFileQuery,
+            sources: urls.map(MultiFileSearch.siblingSource),
+            limits: .sibling,
+            context: .blockOrLine
+        )
     }
 
     func cancelSiblingSearch() {
-        siblingSearchCancellation?.cancel()
-        siblingSearchCancellation = nil
-        siblingSearchGeneration &+= 1
+        siblingSearchSession.cancel()
         searchResults?.isSearching = false
     }
 
@@ -377,9 +395,7 @@ extension DocumentWindowController {
     /// the old instance and rerun the visible query against the new file list.
     func siblingSearchScannerDidChange() {
         guard scanner != nil else {
-            siblingSearchCancellation?.cancel()
-            siblingSearchCancellation = nil
-            siblingSearchGeneration &+= 1
+            siblingSearchSession.cancel()
             searchResults?.searchedFileCount = 0
             searchResults?.hits = []
             searchResults?.isSearching = false

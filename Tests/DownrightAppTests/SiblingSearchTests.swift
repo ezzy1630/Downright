@@ -49,8 +49,8 @@ struct SiblingSearchTests {
         defer { controller.close() }
         let gate = BlockingSearch(query: "old")
         defer { gate.release() }
-        controller.siblingSearchRunner = { query, urls, shouldCancel in
-            gate.run(query, urls, shouldCancel)
+        controller.siblingSearchSession.searchOverride = { query, sources, shouldCancel in
+            gate.run(query, sources.map(\.url), shouldCancel)
         }
 
         controller.showSiblingSearch()
@@ -68,7 +68,7 @@ struct SiblingSearchTests {
         #expect(await eventually { controller.currentFindQuery.text == "new" })
 
         gate.release()
-        await drainSiblingSearchQueue(controller)
+        await drainSiblingSearchSession(controller)
         #expect(results.query == "new")
         #expect(!results.isSearching)
         #expect(results.hits.map(\.url.lastPathComponent) == ["NEW.md"])
@@ -86,8 +86,8 @@ struct SiblingSearchTests {
         defer { controller.close() }
         let gate = BlockingSearch(query: "blocked")
         defer { gate.release() }
-        controller.siblingSearchRunner = { query, urls, shouldCancel in
-            gate.run(query, urls, shouldCancel)
+        controller.siblingSearchSession.searchOverride = { query, sources, shouldCancel in
+            gate.run(query, sources.map(\.url), shouldCancel)
         }
 
         controller.showSiblingSearch()
@@ -101,7 +101,7 @@ struct SiblingSearchTests {
         #expect(!results.isSearching)
 
         gate.release()
-        await drainSiblingSearchQueue(controller)
+        await drainSiblingSearchSession(controller)
         #expect(results.hits.isEmpty)
     }
 
@@ -124,8 +124,8 @@ struct SiblingSearchTests {
         defer { controller.close() }
         let gate = BlockingSearch(query: "shared")
         defer { gate.release() }
-        controller.siblingSearchRunner = { query, urls, shouldCancel in
-            gate.run(query, urls, shouldCancel)
+        controller.siblingSearchSession.searchOverride = { query, sources, shouldCancel in
+            gate.run(query, sources.map(\.url), shouldCancel)
         }
 
         controller.showSiblingSearch()
@@ -143,7 +143,7 @@ struct SiblingSearchTests {
         #expect(results.isSearching)
 
         gate.release()
-        await drainSiblingSearchQueue(controller)
+        await drainSiblingSearchSession(controller)
         #expect(await eventually {
             !results.isSearching
                 && results.hits.map(\.url.lastPathComponent) == ["NEW.md"]
@@ -234,15 +234,15 @@ struct SiblingSearchTests {
         let controller = try fixture.openController()
         defer { controller.close() }
         let counter = CountingSearch()
-        controller.siblingSearchRunner = { query, urls, shouldCancel in
-            counter.run(query, urls, shouldCancel)
+        controller.siblingSearchSession.searchOverride = { query, sources, shouldCancel in
+            counter.run(query, sources.map(\.url), shouldCancel)
         }
         controller.showSiblingSearch()
         let bar = try #require(controller.findBar)
         let results = try #require(controller.searchResults)
         bar.setQueryText("needle")
         #expect(await eventually { !results.isSearching && counter.count > 0 })
-        await drainSiblingSearchQueue(controller)
+        await drainSiblingSearchSession(controller)
         let completedSearches = counter.count
 
         controller.toggleTaskPanel()
@@ -252,7 +252,7 @@ struct SiblingSearchTests {
         // Document edits eventually call this same Find refresh path. A hidden
         // sibling panel must not turn that local refresh into filesystem work.
         controller.runFind(controller.currentFindQuery, scrollToMatch: false)
-        await drainSiblingSearchQueue(controller)
+        await drainSiblingSearchSession(controller)
         #expect(counter.count == completedSearches)
     }
 
@@ -954,15 +954,8 @@ private func siblingSearch(
 }
 
 @MainActor
-private func drainSiblingSearchQueue(_ controller: DocumentWindowController) async {
-    let queue = controller.siblingSearchQueue
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-        queue.async {
-            DispatchQueue.main.async {
-                continuation.resume()
-            }
-        }
-    }
+private func drainSiblingSearchSession(_ controller: DocumentWindowController) async {
+    await controller.siblingSearchSession.waitForIdleForTesting()
 }
 
 @MainActor
