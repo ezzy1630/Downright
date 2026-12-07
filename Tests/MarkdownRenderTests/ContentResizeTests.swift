@@ -118,6 +118,51 @@ struct ContentResizeTests {
         }
     }
 
+    @Test("default capture is line-accurate, not the paragraph start")
+    func defaultCaptureUsesTopLine() throws {
+        let text = (0..<80).map {
+            "## Section \($0)\n\nParagraph \($0) "
+                + String(repeating: "Some **formatted** words wrap onto another line. ", count: 12)
+        }.joined(separator: "\n\n")
+        let pane = MarkdownContainerView(storage: NSTextStorage(string: text))
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let target = (text as NSString).range(of: "Paragraph 40").location + 180
+        view.scroll(toOffset: target, position: .top, animated: false)
+        view.prepareForDisplay()
+        let laidOut = try #require(view.laidOutViewportAnchor())
+        let captured = view.captureViewportAnchor()
+        #expect(captured.offset == laidOut.offset,
+                "default capture used \(captured.offset), laid-out top line is \(laidOut.offset)")
+        #expect(captured.offset > (text as NSString).range(of: "Paragraph 40").location,
+                "default capture fell back to the paragraph start")
+    }
+
+    @Test("a moving restore retires an in-flight scroll spring")
+    func restoreInterruptsScrollSpring() async throws {
+        let text = (0..<100).map { "Paragraph \($0) keeps the document tall." }.joined(separator: "\n\n")
+        let container = MarkdownContainerView(storage: NSTextStorage(string: text))
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let clip = container.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 900))
+        container.scrollView.reflectScrolledClipView(clip)
+        let anchor = view.captureViewportAnchor()
+        view.startAnimatedScroll(to: 1_800, in: clip)
+        view.restoreViewport(to: anchor)
+        let restoredY = clip.bounds.minY
+        _ = view.documentMotionTick(dt: 1)
+        view.documentMotionApply()
+        #expect(abs(clip.bounds.minY - restoredY) < 1,
+                "the spring kept writing its stale target over the restore")
+    }
+
     @Test("display repairs a native frame narrower than its text container")
     func displayRestoresContainerWidthAfterNativeShrink() throws {
         let text = "A paragraph with enough source text and a [link](https://example.com/longer/path) to use the full column.\n"

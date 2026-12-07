@@ -2783,7 +2783,7 @@ final class DocumentWindowController: NSWindowController {
         // document's storage, so an edit in one appears in the other with no
         // synchronisation code at all (§3.1 paying off).
         let source = containerTextView
-        let sourceViewportOffset = source.topVisibleOffset
+        let sourceAnchor = source.captureViewportAnchor()
         let second = MarkdownContainerView(
             storage: markdownDocument.storage,
             styleSheet: activeStyleSheet,
@@ -2822,7 +2822,7 @@ final class DocumentWindowController: NSWindowController {
         // position the user was at when they opened the split.
         split.layoutSubtreeIfNeeded()
         second.textView.resizeToFitContent()
-        second.textView.scroll(toOffset: sourceViewportOffset, position: .top, animated: false)
+        second.textView.restoreReadingPosition(sourceAnchor)
         splitViewContainer = split
         markdownDocument.state.splitViewEnabled = true
         if isFocusModeEnabled { installFocusDimmingView(in: second) }
