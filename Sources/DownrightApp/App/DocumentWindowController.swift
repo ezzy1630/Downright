@@ -139,6 +139,11 @@ final class DocumentWindowController: NSWindowController {
     lazy var readerProfileState = ReaderProfileControllerState()
     var documentLensPanel: DocumentLensView?
     var documentLensThemeObservation: ThemeObservation?
+    /// Held for as long as the share sheet is up.  `NSSharingServicePicker`
+    /// does not retain itself, and a picker released at the end of the
+    /// command's stack frame takes its popover with it before the user can
+    /// pick anything.
+    var sharingPicker: NSSharingServicePicker?
 
     // Layout containers
     private var rootView: NSView!

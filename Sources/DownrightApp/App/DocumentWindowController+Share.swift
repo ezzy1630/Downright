@@ -1,8 +1,5 @@
 import AppKit
 import MarkdownCore
-import ObjectiveC
-
-private var sharePickerKey: UInt8 = 0
 
 /// Share (§9.5's other half).
 ///
@@ -68,14 +65,6 @@ extension DocumentWindowController: @preconcurrency NSSharingServicePickerDelega
     }
 
     // MARK: - The picker
-
-    /// Held for as long as the sheet is up.  `NSSharingServicePicker` does not
-    /// retain itself, and a picker released at the end of the command's stack
-    /// frame takes its popover with it before the user can pick anything.
-    private var sharingPicker: NSSharingServicePicker? {
-        get { objc_getAssociatedObject(self, &sharePickerKey) as? NSSharingServicePicker }
-        set { objc_setAssociatedObject(self, &sharePickerKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
 
     private func presentSharingPicker(items: [Any]) {
         guard let (anchor, rect) = sharingAnchor() else { return }
