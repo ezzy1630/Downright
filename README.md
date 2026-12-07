@@ -123,9 +123,11 @@ npx --yes downright-installer
 Every installation path leaves automatic Sparkle updates enabled. The curl
 path needs no Node.js; the npm path is macOS-only and requires Node.js 18+.
 
-A build published while the app is open is offered within about a minute: the
-titlebar shows **Update Now**, one press installs it and relaunches, and
-resting on the button shows what changed before you commit to it.
+Downright checks for updates automatically on Sparkle's hourly schedule;
+choosing **Check for Updates** in the menu checks right away. When an update
+is waiting, the titlebar shows **Update Now** — one press installs it and
+relaunches, and resting on the button shows what changed before you commit
+to it.
 
 ## Why Downright
 

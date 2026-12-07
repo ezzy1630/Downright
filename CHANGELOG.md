@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Changed
+
+- Updates now arrive on Sparkle's automatic hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed on its own between checks, so a build published while Downright is open may wait until the next scheduled check instead of appearing within about a minute. The titlebar **Update Now** pill works as before.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed
