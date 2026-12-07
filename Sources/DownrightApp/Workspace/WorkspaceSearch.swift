@@ -1,11 +1,5 @@
 import Foundation
 
-/// Boundary names for `WorkspaceSidebarView`, which is outside this lane's
-/// ownership and still spells the query/result types the workspace way.
-/// The one query core is `FindQuery`; the one result core is `SearchHit`.
-public typealias WorkspaceSearchQuery = FindQuery
-public typealias WorkspaceSearchResult = SearchHit
-
 public struct WorkspaceSearchMention: Sendable, Hashable, Identifiable {
     public var id: String { "\(fileID):\(range.location):\(target)" }
     public let fileID: String

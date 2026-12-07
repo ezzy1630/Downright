@@ -5,7 +5,7 @@ import MarkdownRender
 @MainActor
 protocol WorkspaceSidebarViewDelegate: AnyObject {
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSelect url: URL, range: NSRange?, inNewWindow: Bool)
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery)
+    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery)
 }
 
 @MainActor
@@ -20,7 +20,7 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         didSet { hasScanned = true; reload() }
     }
 
-    var searchResults: [WorkspaceSearchResult] = [] {
+    var searchResults: [SearchHit] = [] {
         // Results arriving is what ends a search.  Until they do the panel must
         // not claim there are none (§11.4).
         didSet { isSearching = false; reload() }
@@ -257,7 +257,7 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         isSearching = !searchField.stringValue.isEmpty
         selectedTab = .search
         reload()
-        delegate?.workspaceSidebar(self, didSearch: WorkspaceSearchQuery(text: searchField.stringValue))
+        delegate?.workspaceSidebar(self, didSearch: FindQuery(text: searchField.stringValue))
     }
 
     private func activateSelection() {
