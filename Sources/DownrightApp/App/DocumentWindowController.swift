@@ -149,6 +149,8 @@ final class DocumentWindowController: NSWindowController {
     lazy var localAICoordinator = LocalAILatestWinsController(provider: localAIProvider)
     var visualDebuggerPanel: VisualDebuggerView?
     var visualDebuggerThemeObservation: ThemeObservation?
+    var reviewPanel: ReviewPanelView?
+    lazy var reviewStore: ReviewSidecarStore = LocalReviewSidecarStore()
 
     // Layout containers
     private var rootView: NSView!
