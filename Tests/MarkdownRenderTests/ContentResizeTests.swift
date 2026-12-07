@@ -163,6 +163,26 @@ struct ContentResizeTests {
                 "the spring kept writing its stale target over the restore")
     }
 
+    @Test("responsive measure changes coalesce instead of rebuilding per width tick")
+    func responsiveMeasureCoalescesUntilResizeEnds() throws {
+        let text = "A paragraph with enough words to wrap at the reading measure.\n"
+        let pane = MarkdownContainerView(storage: NSTextStorage(string: text))
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let width = try #require(view.textContainer).size.width
+        view.applyResponsiveMeasure(width + 120)
+        // The container takes the new width immediately, but the wholesale
+        // rebuild waits for the resize to end.
+        #expect(abs(try #require(view.textContainer).size.width - (width + 120)) < 0.5)
+        #expect(view.responsiveMeasurePendingForTesting)
+        view.flushResponsiveMeasure()
+        #expect(!view.responsiveMeasurePendingForTesting)
+        #expect(view.string == text)
+    }
+
     @Test("display repairs a native frame narrower than its text container")
     func displayRestoresContainerWidthAfterNativeShrink() throws {
         let text = "A paragraph with enough source text and a [link](https://example.com/longer/path) to use the full column.\n"

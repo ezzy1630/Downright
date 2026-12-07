@@ -422,8 +422,10 @@ public final class MarkdownTextView: NSTextView {
         }
         invalidateFragments(in: payload.sourceRange, includingRendering: true)
         // Layout invalidation alone can leave TextKit's placeholder rendering
-        // surface in place. Rebuild the visible surfaces at the coalesced pass.
-        requestContentResize(.viewport, anchor: anchor, preservingReadingPosition: true)
+        // surface in place. Rebuild the visible surfaces at the coalesced
+        // pass — scoped to the viewport and idle-debounced (`.semantic`),
+        // so each block-image arrival does not buy a full-document layout.
+        requestContentResize(.semantic, anchor: anchor, preservingReadingPosition: true)
     }
 
     private var installedRemoteImageLoader: RemoteImageLoading?
@@ -444,6 +446,15 @@ public final class MarkdownTextView: NSTextView {
     private var imagePlaybackIntent: Set<ImagePlaybackAnchor> = []
     private var imagePresentationGeneration = 0
     private var inlineRefreshPending = false
+    private var inlineRefreshWorkItem: DispatchWorkItem?
+    /// A responsive width change happened during a live resize; its wholesale
+    /// rebuild is coalesced to the end of the resize (see
+    /// `applyResponsiveMeasure`).  The anchor is captured at the first width
+    /// change of the burst, before any rewrap.
+    private var pendingResponsiveAnchor: ViewportAnchor?
+    private var responsiveMeasureWorkItem: DispatchWorkItem?
+    /// Test seam: a responsive rebuild is coalesced and has not flushed yet.
+    var responsiveMeasurePendingForTesting: Bool { pendingResponsiveAnchor != nil }
 
     /// Called after fragment drawing; view hierarchy mutations wait until drawing ends.
     nonisolated func showAnimation(_ image: NSImage, animation: AnimatedImageSource, anchor: ImagePlaybackAnchor, containerRect: CGRect, background: NSColor? = nil, cornerRadius: CGFloat = 0) {
@@ -583,13 +594,20 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func scheduleInlineImageRefresh() {
-        guard !inlineRefreshPending else { return }
+        // Debounce arrivals, not just same-turn ones: a document with many
+        // inline images pays one wholesale display-map rebuild per burst
+        // instead of one per arrival frame.  A later arrival reposts the
+        // work item, so the refresh always runs shortly after the last one.
         inlineRefreshPending = true
-        DispatchQueue.main.async { [weak self] in
+        inlineRefreshWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.inlineRefreshWorkItem = nil
             self.inlineRefreshPending = false
             self.refreshInlineImages()
         }
+        inlineRefreshWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: workItem)
     }
 
     /// Re-evaluate blocked local image fragments after an explicit trust grant.
@@ -918,6 +936,8 @@ public final class MarkdownTextView: NSTextView {
         if let resignKeyObserver { NotificationCenter.default.removeObserver(resignKeyObserver) }
         resizeWorkItem?.cancel()
         pendingShrinkRepairWorkItem?.cancel()
+        responsiveMeasureWorkItem?.cancel()
+        inlineRefreshWorkItem?.cancel()
         scrollCoalesceWorkItem?.cancel()
         copiedCodeFeedbackWorkItem?.cancel()
         // Repeating 60fps timers on the main run loop would otherwise keep
@@ -1062,6 +1082,12 @@ public final class MarkdownTextView: NSTextView {
         pendingShrinkRepairWorkItem?.cancel()
         pendingShrinkRepairWorkItem = nil
         pendingShrinkRepair = false
+        responsiveMeasureWorkItem?.cancel()
+        responsiveMeasureWorkItem = nil
+        pendingResponsiveAnchor = nil
+        inlineRefreshWorkItem?.cancel()
+        inlineRefreshWorkItem = nil
+        inlineRefreshPending = false
         localEditViewportAnchor = nil
         nextDocumentUpdateViewportY = nil
         shouldFollowCaretAfterLocalEdit = false
@@ -3746,6 +3772,11 @@ public final class MarkdownTextView: NSTextView {
         interruptAnimatedScroll()
     }
 
+    public override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        flushResponsiveMeasure()
+    }
+
     public override func magnify(with event: NSEvent) {
         interruptAnimatedScroll()
         if event.phase == .began { textMagnificationAccumulator = 0 }
@@ -3999,23 +4030,51 @@ public final class MarkdownTextView: NSTextView {
     func applyResponsiveMeasure(_ width: CGFloat) {
         guard width > 100 else { return }
         let previousWidth = textContainer?.size.width ?? 0
+        let widthChanged = abs(previousWidth - width) > 0.5
         // Capture before the container changes: a width change reflows every
         // wrap below the fold, so the reading position has to be re-derived
         // from the anchor line rather than left at a now-meaningless pixel.
-        let anchor = captureViewportAnchor()
+        // Only the first change of a burst captures — later ticks would
+        // capture an already-rewrapped line.
+        let anchor = widthChanged && pendingResponsiveAnchor == nil
+            ? captureViewportAnchor() : nil
+        if let anchor { pendingResponsiveAnchor = anchor }
         textContainer?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         fragmentContext.contentWidth = width
         minSize = NSSize(width: width, height: 0)
         maxSize = NSSize(width: width + RenderMetrics.revealSlack * 2,
                          height: CGFloat.greatestFiniteMagnitude)
-        if abs(previousWidth - width) > 0.5 {
-            // A responsive measure changes every fragment's wrapping and
-            // object frame. Invalidate the old TextKit 2 layout before a
-            // saved deep position asks it to paint lazily.
-            refreshInlineImages()
-            invalidateAllFragments()
-            requestContentResize(.viewport, anchor: anchor)
+        guard widthChanged else { return }
+        // The container size above takes effect immediately, so TextKit
+        // rewraps the visible fragments as the window moves.  The wholesale
+        // rebuild it used to trigger on every width tick — redecorate,
+        // rebuild both display maps, invalidate everything, full resize —
+        // is deferred to the end of the live resize (`viewDidEndLiveResize`)
+        // or a short idle debounce for drags AppKit does not report as a
+        // window live resize (the split divider).  Object frames keep their
+        // stale widths only for the duration of the drag.
+        responsiveMeasureWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.flushResponsiveMeasure()
         }
+        responsiveMeasureWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
+    }
+
+    /// Runs the coalesced responsive rebuild once, with the anchor captured
+    /// at the first width change of the burst.
+    func flushResponsiveMeasure() {
+        responsiveMeasureWorkItem?.cancel()
+        responsiveMeasureWorkItem = nil
+        guard let anchor = pendingResponsiveAnchor else { return }
+        pendingResponsiveAnchor = nil
+        // A responsive measure changes every fragment's wrapping and object
+        // frame. Invalidate the old TextKit 2 layout before a saved deep
+        // position asks it to paint lazily.
+        refreshInlineImages()
+        invalidateAllFragments()
+        requestContentResize(.viewport, anchor: anchor)
+        restoreViewport(to: anchor)
     }
 
     private func applyModeChrome() {
