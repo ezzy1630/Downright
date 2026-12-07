@@ -109,9 +109,11 @@ import Testing
         }
     }
 
-    /// Nesting past the parser's depth cap degrades to a plain paragraph
-    /// covering the capped subtree: the walk stays shallow and the words at
-    /// the bottom survive instead of recursing until the stack gives out.
+    /// Nesting past the vendor guard's depth budget degrades instead of
+    /// recursing until the stack gives out: the walk stays shallow and the
+    /// words at the bottom survive in a leaf block. (Blanked quote markers
+    /// leave indentation behind, so the leaf inside the innermost retained
+    /// quote may be an indented code block rather than a paragraph.)
     @Test func deeplyNestedQuotesDegradeToTextInsteadOfRecursing() {
         let text = String(repeating: "> ", count: 400) + "deep text\n\n# after quote\n"
         let doc = MarkdownParser.parse(text)
@@ -125,9 +127,14 @@ import Testing
                doc.substring(block.contentRange).contains("deep text") {
                 sawDeepText = true
             }
+            if case .codeBlock(_, _, let contentRange) = block.content,
+               doc.substring(contentRange).contains("deep text") {
+                sawDeepText = true
+            }
         }
-        #expect(quotes <= 128)
-        #expect(deepest <= 129)
+        // The vendor budget is 32; the 128 builder cap is the second layer.
+        #expect(quotes <= 32)
+        #expect(deepest <= 33)
         #expect(sawDeepText)
         // Content after the deep line keeps its original offsets: the guard
         // rewrites markers in a same-length copy, so a following heading's
@@ -152,10 +159,11 @@ import Testing
             deepest = max(deepest, block.depth)
             if doc.substring(block.range).contains("innermost") { sawInnermost = true }
         }
-        // Each nested list costs two depth units (list + item), so the cap
-        // stops well below the 301 list levels the source asked for.
-        #expect(lists <= 64)
-        #expect(deepest <= 129)
+        // Each nested list costs two depth units (list + item), so the
+        // vendor budget of 32 stops at 16 list levels, well below the 301
+        // list levels the source asked for.
+        #expect(lists <= 16)
+        #expect(deepest <= 33)
         #expect(sawInnermost)
         // Following content keeps its original offsets, as in the quote case.
         let heading = doc.root.children.last!

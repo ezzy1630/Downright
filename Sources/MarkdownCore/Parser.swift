@@ -155,11 +155,28 @@ enum ParserDepthLimit {
 /// Inline depth is estimated per chunk (a run of non-blank lines):
 /// unmatched `[` openers and unmatched emphasis/strikethrough delimiter
 /// runs are counted with the flanking rules that decide whether a run can
-/// open or close, and they share the same 128 budget with the deepest
-/// block prefix seen in the chunk. Sibling spans open and close without
-/// accumulating, so only genuinely nested runs are ever blanked.
+/// open or close, and they share the vendor inline budget below with the
+/// deepest block prefix seen in the chunk. Sibling spans open and close
+/// without accumulating, so only genuinely nested runs are ever blanked.
+///
+/// The vendor budgets are deliberately far below `ParserDepthLimit`:
+/// hosted CI still overflowed the vendor stack at 128 levels of quote
+/// nesting, so the danger zone begins at or below that, not above it.
+/// Presentation already saturates at quote depth 6 and list depth 8
+/// (`BlockStyle`), so a vendor budget of 32 loses nothing an honest
+/// document uses. The 128 builder/inline caps above stay as the second
+/// layer for anything the guard's per-line estimate misses.
 enum VendorTreeGuard {
-    private static let maximumDepth = ParserDepthLimit.maximumBlockDepth
+    private static let maximumBlockDepth = 32
+    private static let maximumInlineDepth = 32
+
+    /// Characters that can change guard state on a line: blockquote and
+    /// list markers (including ordered-list digits), bracket openers and
+    /// closers, emphasis/strikethrough delimiter runs, and the escape
+    /// character that can shield the next character from counting. A line
+    /// with none of these cannot affect depth, bracket or delimiter
+    /// state, so the per-character scans can skip it entirely.
+    private static let lineTriggerCharacters = CharacterSet(charactersIn: ">-*+0123456789[]\\_~")
 
     static func sanitizedBody(_ body: String, map: SourceMap, bodyStart: Int) -> String {
         guard bodyStart < map.length else { return body }
@@ -207,20 +224,32 @@ enum VendorTreeGuard {
                 continue
             }
 
+            // Fast path: a line with no trigger characters can neither
+            // open a container (the prefix scan would break on its first
+            // character) nor change bracket/delimiter state (the inline
+            // scan would only step over it). Its indentation column still
+            // counts towards the chunk's block depth, exactly as the
+            // prefix scan below would record it.
+            let lineRange = NSRange(location: lineStart, length: lineEnd - lineStart)
+            if text.rangeOfCharacter(from: Self.lineTriggerCharacters, range: lineRange).location == NSNotFound {
+                if column > chunkBlockDepth { chunkBlockDepth = column }
+                continue
+            }
+
             // Container prefix: quote and list markers, interleaved.
             var depth = column
             while index < lineEnd {
                 let unit = text.character(at: index)
                 if unit == 0x3E {
                     depth += 1
-                    if depth > maximumDepth { blanked.append(index) }
+                    if depth > maximumBlockDepth { blanked.append(index) }
                     index += 1
                 } else if unit == 0x2D || unit == 0x2A || unit == 0x2B {
                     let followsOK = index + 1 >= lineEnd
                         || isSpaceOrTab(text.character(at: index + 1))
                     if !followsOK { break }
                     depth += 2
-                    if depth > maximumDepth { blanked.append(index) }
+                    if depth > maximumBlockDepth { blanked.append(index) }
                     index += 1
                 } else if unit >= 0x30 && unit <= 0x39 {
                     var end = index
@@ -231,7 +260,7 @@ enum VendorTreeGuard {
                           end + 1 >= lineEnd || isSpaceOrTab(text.character(at: end + 1))
                     else { break }
                     depth += 2
-                    if depth > maximumDepth {
+                    if depth > maximumBlockDepth {
                         for position in index...end { blanked.append(position) }
                     }
                     index = end + 1
@@ -272,7 +301,7 @@ enum VendorTreeGuard {
                         i += 1
                     }
                 case 0x5B:
-                    if bracketDepth + delimiterLevels + chunkBlockDepth >= maximumDepth {
+                    if bracketDepth + delimiterLevels + chunkBlockDepth >= maximumInlineDepth {
                         blanked.append(i)
                     } else {
                         bracketDepth += 1
@@ -370,7 +399,7 @@ enum VendorTreeGuard {
         }
         guard canOpen, !matched || remaining > 0 else { return }
         let newLevels = unit == 0x7E ? 1 : (remaining + 1) / 2
-        if chunkBlockDepth + bracketDepth + levels + newLevels > maximumDepth {
+        if chunkBlockDepth + bracketDepth + levels + newLevels > maximumInlineDepth {
             for position in runStart..<runEnd { blanked.append(position) }
         } else {
             stack.append((unit: unit, length: remaining, levels: newLevels))
