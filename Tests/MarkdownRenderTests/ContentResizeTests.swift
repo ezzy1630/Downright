@@ -257,6 +257,40 @@ struct ContentResizeTests {
                 "folding overhead shifted the reading line by \(after - before) pt")
     }
 
+    @Test("typewriter scrolling retargets after the reparse commit")
+    func typewriterRetargetsAfterReparse() throws {
+        let text = (0..<80).map {
+            "## Section \($0)\n\nParagraph \($0) has enough words to keep the document tall."
+        }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        var configuration = view.configuration
+        configuration.typewriterScrolling = true
+        view.configuration = configuration
+        let caret = (text as NSString).range(of: "Paragraph 40").location + 20
+        view.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
+        view.scroll(toOffset: caret, position: .center, animated: false)
+        // Type a character: the edit path centers the caret against the
+        // pre-reparse geometry and marks the commit to follow the caret.
+        #expect(view.performSourceEdit(range: NSRange(location: caret, length: 0), replacement: "x"))
+        // The reparse commit lands with a whole new section inserted above
+        // the caret, reflowing everything above it.
+        let inserted = "## Inserted overhead\n\nInserted paragraph with enough words to reflow above the caret.\n\n"
+        storage.replaceCharacters(
+            in: NSRange(location: 0, length: 0), with: inserted)
+        view.update(document: MarkdownParser.parse(storage.string), dirty: DirtySet(
+            ranges: [NSRange(location: 0, length: (inserted as NSString).length + 1)], isWholesale: false))
+        let clip = container.scrollView.contentView
+        let caretRect = try #require(view.rect(forOffset: view.sourceSelectedRange.location))
+        #expect(abs(caretRect.midY - clip.bounds.midY) < view.styleSheet.lineHeight * 2,
+                "caret ended at \(caretRect.midY), clip center is \(clip.bounds.midY)")
+    }
+
     @Test("display repairs a native frame narrower than its text container")
     func displayRestoresContainerWidthAfterNativeShrink() throws {
         let text = "A paragraph with enough source text and a [link](https://example.com/longer/path) to use the full column.\n"
