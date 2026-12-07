@@ -188,7 +188,11 @@ private struct HealthPass {
                 let target = previousLevel + 1
                 let marker = markerRange(for: heading)
                 let fix: TextEdit? = marker.map {
-                    TextEdit(range: $0, replacement: String(repeating: "#", count: target) + " ", summary: "Lower heading level")
+                    TextEdit(
+                        range: $0, replacement: String(repeating: "#", count: target) + " ",
+                        summary: "Lower heading level",
+                        expectedOriginal: source.substring(with: $0)
+                    )
                 }
                 out.append(diagnostic(
                     id: "heading.skipped-level", severity: .warning, category: .structure,
