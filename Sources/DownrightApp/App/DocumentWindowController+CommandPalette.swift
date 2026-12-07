@@ -52,13 +52,7 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
                         }
                     ),
                 ] + quickOpenProviders
-            ),
-            providers: [
-                CurrentDocumentQuickOpenProvider(document: markdownDocument.parsed),
-                RecentFilesQuickOpenProvider(
-                    files: DocumentStateStore.shared.recents(limit: 30).map { URL(fileURLWithPath: $0.path) }
-                ),
-            ] + quickOpenProviders
+            )
         )
         palette.delegate = self
 

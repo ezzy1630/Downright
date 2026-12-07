@@ -14,9 +14,9 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         }
     }
 
-    private var reviewStore: ReviewSidecarStore {
+    private var reviewStore: LocalReviewSidecarStore {
         get {
-            if let store = objc_getAssociatedObject(self, &reviewStoreAssociationKey) as? ReviewSidecarStore {
+            if let store = objc_getAssociatedObject(self, &reviewStoreAssociationKey) as? LocalReviewSidecarStore {
                 return store
             }
             let store = LocalReviewSidecarStore()
