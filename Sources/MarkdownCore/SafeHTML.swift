@@ -72,8 +72,6 @@ public struct SafeHTMLDocument: Sendable, Equatable {
     public var tagRanges: [NSRange] {
         annotations.flatMap(\.tagRanges).sorted { $0.location < $1.location }
     }
-
-    public var hiddenTagRanges: [NSRange] { tagRanges }
 }
 
 /// A conservative, non-executing parser for README-style presentational HTML.
