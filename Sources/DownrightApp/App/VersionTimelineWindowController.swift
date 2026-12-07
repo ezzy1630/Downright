@@ -91,7 +91,17 @@ final class VersionTimelineWindowController: NSWindowController {
     /// immediately before it — so scrubbing shows changes *between steps*
     /// rather than against the current buffer.
     private func show(_ record: SnapshotStore.VersionRecord) {
-        guard let text = SnapshotStore.shared.text(for: record) else { return }
+        guard let text = SnapshotStore.shared.text(for: record) else {
+            // Say so in the preview instead of leaving the previous
+            // version on screen pretending to be this one.
+            let message = L10n.tr("Could not read this version.")
+            previewStorage.replaceCharacters(
+                in: NSRange(location: 0, length: previewStorage.length), with: message
+            )
+            preview.textView.changeMarks = []
+            preview.textView.update(document: MarkdownParser.parse(message), dirty: .wholesale)
+            return
+        }
         previewStorage.replaceCharacters(
             in: NSRange(location: 0, length: previewStorage.length), with: text
         )

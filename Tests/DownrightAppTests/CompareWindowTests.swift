@@ -1,0 +1,55 @@
+import AppKit
+import Foundation
+import Testing
+@testable import DownrightApp
+
+/// A compare side that cannot be read must say so in its pane.  The old
+/// behaviour substituted an empty string, so a missing file diffed as
+/// "the other side added everything".
+@MainActor
+@Suite(.serialized)
+struct CompareWindowTests {
+    private func labelTexts(in view: NSView?) -> [String] {
+        guard let view else { return [] }
+        var texts = (view as? NSTextField).map { [$0.stringValue] } ?? []
+        for subview in view.subviews {
+            texts.append(contentsOf: labelTexts(in: subview))
+        }
+        return texts
+    }
+
+    @Test func unreadableSideShowsTheErrorInsteadOfEmptyContent() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-compare-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let present = directory.appendingPathComponent("present.md")
+        try Data("# Hello\n".utf8).write(to: present)
+        let missing = directory.appendingPathComponent("missing.md")
+
+        let controller = CompareWindowController(left: present, right: missing)
+        defer { controller.close() }
+
+        let texts = labelTexts(in: controller.window?.contentView)
+        #expect(texts.contains { $0.contains("Could not read missing.md") })
+    }
+
+    @Test func readableSidesShowNoReadError() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-compare-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let left = directory.appendingPathComponent("left.md")
+        let right = directory.appendingPathComponent("right.md")
+        try Data("one\n".utf8).write(to: left)
+        try Data("two\n".utf8).write(to: right)
+
+        let controller = CompareWindowController(left: left, right: right)
+        defer { controller.close() }
+
+        let texts = labelTexts(in: controller.window?.contentView)
+        #expect(!texts.contains { $0.contains("Could not read") })
+    }
+}
