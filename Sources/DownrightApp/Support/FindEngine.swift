@@ -296,6 +296,16 @@ final class FindSession {
         pendingSearchToken = token
         self.query = query
         isSearchTimedOut = false
+        // The new query is already observable (callers read it to stage and
+        // publish sibling results), so the previous query's cached result
+        // must not remain observable beside it: single Replace trusts
+        // `searchResult` whenever its text still matches, which would reuse
+        // the old query's match ranges. Clearing here keeps the invariant
+        // that query, matches, and searchResult always describe the same
+        // search; readers that need a result re-search synchronously.
+        searchResult = nil
+        matches = []
+        currentIndex = nil
         FindEngine.searchAsync(
             in: text, query: query, shouldCancel: { token.isCancelled }
         ) { [weak self] result in
