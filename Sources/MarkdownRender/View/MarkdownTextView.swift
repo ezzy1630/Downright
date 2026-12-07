@@ -461,6 +461,11 @@ public final class MarkdownTextView: NSTextView {
     /// `applyResponsiveMeasure`).  The anchor is captured at the first width
     /// change of the burst, before any rewrap.
     private var pendingResponsiveAnchor: ViewportAnchor?
+    /// Clip y at the moment `pendingResponsiveAnchor` was captured.  The
+    /// flush compares against it: if the camera moved since the first
+    /// width change of the burst, the captured anchor is stale and must
+    /// not be restored over the newer position.
+    private var pendingResponsiveClipY: CGFloat?
     private var responsiveMeasureWorkItem: DispatchWorkItem?
     /// Test seam: a responsive rebuild is coalesced and has not flushed yet.
     var responsiveMeasurePendingForTesting: Bool { pendingResponsiveAnchor != nil }
@@ -1094,6 +1099,7 @@ public final class MarkdownTextView: NSTextView {
         responsiveMeasureWorkItem?.cancel()
         responsiveMeasureWorkItem = nil
         pendingResponsiveAnchor = nil
+        pendingResponsiveClipY = nil
         scrollCoalesceGeneration &+= 1
         scrollCoalesceWorkItem?.cancel()
         scrollCoalesceWorkItem = nil
@@ -4120,7 +4126,10 @@ public final class MarkdownTextView: NSTextView {
         // capture an already-rewrapped line.
         let anchor = widthChanged && pendingResponsiveAnchor == nil
             ? captureViewportAnchor() : nil
-        if let anchor { pendingResponsiveAnchor = anchor }
+        if let anchor {
+            pendingResponsiveAnchor = anchor
+            pendingResponsiveClipY = enclosingScrollView?.contentView.bounds.origin.y
+        }
         textContainer?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         fragmentContext.contentWidth = width
         minSize = NSSize(width: width, height: 0)
@@ -4144,12 +4153,26 @@ public final class MarkdownTextView: NSTextView {
     }
 
     /// Runs the coalesced responsive rebuild once, with the anchor captured
-    /// at the first width change of the burst.
+    /// at the first width change of the burst — unless the camera moved
+    /// after that capture (a scroll, a navigation, an edit landing during
+    /// the debounce), in which case the captured anchor is stale and the
+    /// flush re-captures the current reading line instead of putting the
+    /// reader back where the resize started.
     func flushResponsiveMeasure() {
         responsiveMeasureWorkItem?.cancel()
         responsiveMeasureWorkItem = nil
-        guard let anchor = pendingResponsiveAnchor else { return }
+        guard let pendingAnchor = pendingResponsiveAnchor else { return }
         pendingResponsiveAnchor = nil
+        let capturedClipY = pendingResponsiveClipY
+        pendingResponsiveClipY = nil
+        let anchor: ViewportAnchor
+        if let capturedClipY,
+           let clipY = enclosingScrollView?.contentView.bounds.origin.y,
+           abs(clipY - capturedClipY) > 0.5 {
+            anchor = captureViewportAnchor()
+        } else {
+            anchor = pendingAnchor
+        }
         // A responsive measure changes every fragment's wrapping and object
         // frame. Invalidate the old TextKit 2 layout before a saved deep
         // position asks it to paint lazily.
