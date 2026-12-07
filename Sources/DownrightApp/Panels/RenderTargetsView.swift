@@ -6,7 +6,8 @@ import MarkdownRender
 protocol RenderTargetsViewDelegate: AnyObject {
     func renderTargetsView(_ view: RenderTargetsView, didSelect profile: RenderTargetProfile)
     func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic)
-    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit])
+    /// Applies the fixes through the validating path; returns how many landed.
+    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) -> Int
     func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView)
 }
 
@@ -201,6 +202,8 @@ final class RenderTargetsView: NSView, PanelSurface {
 
     func applySafeFixesForTesting() { applySafeFixes() }
 
+    var actionStatusForTesting: String? { actionStatus }
+
     private func recomputeReport() {
         guard document.length > 0 || !document.text.isEmpty else { return }
         report = MarkdownCompatibility.diagnose(document, for: selectedProfile)
@@ -315,8 +318,18 @@ final class RenderTargetsView: NSView, PanelSurface {
         let length = (sourceText as NSString).length
         let edits = report.diagnostics.compactMap { diagnostic -> TextEdit? in
             guard let proposal = diagnostic.proposal,
-                  proposal.range.location >= 0, proposal.range.upperBound <= length else { return nil }
-            return TextEdit(range: proposal.range, replacement: proposal.replacement, summary: proposal.summary)
+                  proposal.range.location >= 0, proposal.range.upperBound <= length,
+                  proposal.range.upperBound <= document.length else { return nil }
+            // Stamp the text the range held in the parsed document this report
+            // was diagnosed from, so the validating apply can refuse the fix
+            // if the document changed underneath it (the same deferred-edit
+            // contract as health fixes). Stamping from live text instead would
+            // match by construction and protect nothing.
+            return TextEdit(
+                range: proposal.range, replacement: proposal.replacement,
+                summary: proposal.summary,
+                expectedOriginal: document.substring(proposal.range)
+            )
         }
         return nonOverlapping(edits)
     }
@@ -324,12 +337,15 @@ final class RenderTargetsView: NSView, PanelSurface {
     private func applySafeFixes() {
         let edits = safeEdits
         guard !edits.isEmpty else { return }
-        actionStatus = edits.count == 1
-            ? L10n.tr("Applied 1 safe fix.")
-            : L10n.tr("Applied %lld safe fixes.", edits.count)
         isApplyingFixes = true
         defer { isApplyingFixes = false }
-        delegate?.renderTargetsView(self, didApply: edits)
+        // Announce the count the validating apply accepted, not the count
+        // captured: fixes whose expected text no longer matches are refused
+        // there, and claiming them applied would overclaim.
+        let applied = delegate?.renderTargetsView(self, didApply: edits) ?? 0
+        actionStatus = applied == 1
+            ? L10n.tr("Applied 1 safe fix.")
+            : L10n.tr("Applied %lld safe fixes.", applied)
         reloadPreview()
     }
 
