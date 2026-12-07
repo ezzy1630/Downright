@@ -165,6 +165,10 @@ final class DocumentWindowController: NSWindowController {
         return coordinator
     }()
     var speechSourceRange = NSRange(location: 0, length: 0)
+    var workspaceIndex: WorkspaceIndex?
+    var workspaceSidebar: WorkspaceSidebarView?
+    var workspaceSearch: WorkspaceSearchSession?
+    var workspaceGraph: WorkspaceLinkGraph = .empty
 
     // Layout containers
     private var rootView: NSView!
