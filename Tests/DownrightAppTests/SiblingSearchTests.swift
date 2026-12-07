@@ -518,7 +518,7 @@ private final class BlockingSearch: @unchecked Sendable {
     func run(
         _ query: FindQuery,
         _ urls: [URL],
-        _ shouldCancel: @Sendable () -> Bool
+        _ shouldCancel: @escaping @Sendable () -> Bool
     ) -> [SiblingSearch.Hit] {
         let shouldBlock = stateLock.withLock {
             guard query.text == blockedQuery, !hasBlocked else { return false }
@@ -560,7 +560,7 @@ private final class CountingSearch: @unchecked Sendable {
     func run(
         _ query: FindQuery,
         _ urls: [URL],
-        _ shouldCancel: @Sendable () -> Bool
+        _ shouldCancel: @escaping @Sendable () -> Bool
     ) -> [SiblingSearch.Hit] {
         lock.withLock { searches += 1 }
         return SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
