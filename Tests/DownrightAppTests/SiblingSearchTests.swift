@@ -434,7 +434,7 @@ struct SiblingSearchTests {
         ])
         defer { fixture.remove() }
 
-        let hits = SiblingSearch.search(
+        let hits = siblingSearch(
             FindQuery(text: "needle"),
             in: [fixture.url(named: "FIRST.md"), fixture.url(named: "SECOND.md")],
             shouldCancel: { true }
@@ -451,20 +451,17 @@ struct SiblingSearchTests {
         ])
         defer { fixture.remove() }
 
-        let hits = SiblingSearch.search(
-            FindQuery(text: "needle"),
-            in: [fixture.url(named: "NOTES.md")]
-        )
+        let hits = siblingSearch(FindQuery(text: "needle"), in: [fixture.url(named: "NOTES.md")])
 
         #expect(hits.count == 2)
         // Paragraph hits carry the whole paragraph as context, not one line.
         #expect(hits.first?.contextText.contains("First para needle") == true)
         #expect(hits.first?.contextText.contains("continued line.") == true)
-        #expect(hits.first?.headingTitle == "Notes")
-        #expect(hits.first?.lineNumber == 3)
+        #expect(hits.first?.heading == "Notes")
+        #expect(hits.first?.line == 3)
         // Non-paragraph blocks fall back to the containing line.
         #expect(hits.last?.contextText == "- list needle item")
-        #expect(hits.last?.lineNumber == 6)
+        #expect(hits.last?.line == 6)
     }
 
     @Test
@@ -476,7 +473,7 @@ struct SiblingSearchTests {
         ])
         defer { fixture.remove() }
 
-        let hits = SiblingSearch.search(
+        let hits = siblingSearch(
             FindQuery(text: "needle"),
             in: [fixture.url(named: "HUGE.md"), fixture.url(named: "SMALL.md")]
         )
@@ -492,12 +489,79 @@ struct SiblingSearchTests {
         ])
         defer { fixture.remove() }
 
-        let hits = SiblingSearch.search(
-            FindQuery(text: "needle"),
-            in: [fixture.url(named: "MANY.md")]
-        )
+        let hits = siblingSearch(FindQuery(text: "needle"), in: [fixture.url(named: "MANY.md")])
 
         #expect(hits.count == 20)
+    }
+
+    @Test
+    func multiFileSearchEnforcesTheTotalCapWithoutLoadingSkippedFiles() {
+        final class Counter { var loaded = 0 }
+        let counter = Counter()
+        let sources = (0..<11).map { index in
+            MultiFileSearch.Source(
+                url: URL(fileURLWithPath: "/tmp/downright-core-\(index).md"),
+                fileID: "f\(index)",
+                relativePath: "f\(index).md",
+                displayName: "f\(index)",
+                byteCount: 3 * 1_024 * 1_024,
+                indexedHeadings: nil,
+                loadText: {
+                    counter.loaded += 1
+                    return "needle"
+                }
+            )
+        }
+
+        let hits = MultiFileSearch.search(
+            FindQuery(text: "needle"), sources: sources, limits: .sibling, context: .line
+        )
+
+        // Ten 3 MB sources fit the 32 MB total; the eleventh is skipped
+        // before its text is ever loaded.
+        #expect(hits.count == 10)
+        #expect(counter.loaded == 10)
+    }
+
+    @Test
+    func multiFileSearchSkipsOversizedAndUnknownSizeSources() {
+        let oversized = MultiFileSearch.Source(
+            url: URL(fileURLWithPath: "/tmp/downright-big.md"),
+            fileID: "big", relativePath: "big.md", displayName: "big",
+            byteCount: 5 * 1_024 * 1_024, indexedHeadings: nil, loadText: { "needle" }
+        )
+        let unknown = MultiFileSearch.Source(
+            url: URL(fileURLWithPath: "/tmp/downright-unknown.md"),
+            fileID: "unknown", relativePath: "unknown.md", displayName: "unknown",
+            byteCount: nil, indexedHeadings: nil, loadText: { "needle" }
+        )
+
+        let hits = MultiFileSearch.search(
+            FindQuery(text: "needle"), sources: [oversized, unknown], limits: .sibling, context: .line
+        )
+
+        #expect(hits.isEmpty)
+    }
+
+    @Test
+    func multiFileLineContextUsesIndexedHeadingsAndTheContainingLine() {
+        let text = "# Notes\n\nFirst para needle\ncontinued line.\n"
+        let source = MultiFileSearch.Source(
+            url: URL(fileURLWithPath: "/tmp/downright-notes.md"),
+            fileID: "notes", relativePath: "notes.md", displayName: "notes",
+            byteCount: Int64(text.utf8.count),
+            indexedHeadings: [WorkspaceHeading(title: "Notes", range: NSRange(location: 0, length: 7), level: 1)],
+            loadText: { text }
+        )
+
+        let hits = MultiFileSearch.search(
+            FindQuery(text: "needle"), sources: [source], limits: .workspace(), context: .line
+        )
+
+        #expect(hits.count == 1)
+        #expect(hits.first?.contextText == "First para needle")
+        #expect(hits.first?.line == 3)
+        #expect(hits.first?.heading == "Notes")
     }
 
     @Test
@@ -576,7 +640,7 @@ private final class BlockingSearch: @unchecked Sendable {
         _ query: FindQuery,
         _ urls: [URL],
         _ shouldCancel: @escaping @Sendable () -> Bool
-    ) -> [SiblingSearch.Hit] {
+    ) -> [SearchHit] {
         let shouldBlock = stateLock.withLock {
             guard query.text == blockedQuery, !hasBlocked else { return false }
             hasBlocked = true
@@ -586,7 +650,7 @@ private final class BlockingSearch: @unchecked Sendable {
         if shouldBlock {
             proceed.wait()
         }
-        return SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
+        return siblingSearch(query, in: urls, shouldCancel: shouldCancel)
     }
 
     @MainActor
@@ -618,10 +682,26 @@ private final class CountingSearch: @unchecked Sendable {
         _ query: FindQuery,
         _ urls: [URL],
         _ shouldCancel: @escaping @Sendable () -> Bool
-    ) -> [SiblingSearch.Hit] {
+    ) -> [SearchHit] {
         lock.withLock { searches += 1 }
-        return SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
+        return siblingSearch(query, in: urls, shouldCancel: shouldCancel)
     }
+}
+
+/// The production sibling wiring, shared by the tests above: sibling file
+/// sources through the one multi-file core with the sibling caps.
+private func siblingSearch(
+    _ query: FindQuery,
+    in urls: [URL],
+    shouldCancel: @Sendable () -> Bool = { false }
+) -> [SearchHit] {
+    MultiFileSearch.search(
+        query,
+        sources: urls.map(MultiFileSearch.siblingSource),
+        limits: .sibling,
+        context: .blockOrLine,
+        shouldCancel: shouldCancel
+    )
 }
 
 @MainActor

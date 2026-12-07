@@ -15,7 +15,7 @@ typealias SiblingSearchRunner = @Sendable (
     FindQuery,
     [URL],
     @escaping @Sendable () -> Bool
-) -> [SiblingSearch.Hit]
+) -> [SearchHit]
 
 /// A filesystem pass cannot be interrupted while Foundation is inside one
 /// read, but it can stop before parsing that file or opening the next one.
@@ -89,7 +89,13 @@ final class DocumentWindowController: NSWindowController {
     )
     var siblingSearchCancellation: SiblingSearchCancellationToken?
     var siblingSearchRunner: SiblingSearchRunner = { query, urls, shouldCancel in
-        SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
+        MultiFileSearch.search(
+            query,
+            sources: urls.map(MultiFileSearch.siblingSource),
+            limits: .sibling,
+            context: .blockOrLine,
+            shouldCancel: shouldCancel
+        )
     }
     var searchInspector: SearchInspectorView?
     var historyInspector: HistoryInspectorView?

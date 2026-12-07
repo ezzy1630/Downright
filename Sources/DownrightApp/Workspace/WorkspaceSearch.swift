@@ -1,56 +1,10 @@
 import Foundation
 
-public struct WorkspaceSearchQuery: Sendable, Equatable {
-    public var text: String
-    public var isRegex: Bool
-    public var caseSensitive: Bool
-    public var wholeWord: Bool
-
-    public init(text: String, isRegex: Bool = false, caseSensitive: Bool = false, wholeWord: Bool = false) {
-        self.text = text
-        self.isRegex = isRegex
-        self.caseSensitive = caseSensitive
-        self.wholeWord = wholeWord
-    }
-
-    var pattern: String? {
-        guard !text.isEmpty else { return nil }
-        let escaped = isRegex ? text : NSRegularExpression.escapedPattern(for: text)
-        return wholeWord ? "\\b\(escaped)\\b" : escaped
-    }
-}
-
-public struct WorkspaceSearchResult: Sendable, Hashable, Identifiable {
-    public var id: String { "\(fileID):\(range.location):\(range.length)" }
-    public let fileID: String
-    public let url: URL
-    public let relativePath: String
-    public let range: NSRange
-    public let contextRange: NSRange
-    public let contextText: String
-    public let line: Int
-    public let heading: String?
-
-    public init(
-        fileID: String,
-        url: URL,
-        relativePath: String,
-        range: NSRange,
-        contextRange: NSRange,
-        contextText: String,
-        line: Int,
-        heading: String?
-    ) {
-        self.fileID = fileID
-        self.url = url
-        self.relativePath = relativePath
-        self.range = range
-        self.contextRange = contextRange
-        self.contextText = contextText
-        self.line = line
-        self.heading = heading
-    }
-}
+/// Boundary names for `WorkspaceSidebarView`, which is outside this lane's
+/// ownership and still spells the query/result types the workspace way.
+/// The one query core is `FindQuery`; the one result core is `SearchHit`.
+public typealias WorkspaceSearchQuery = FindQuery
+public typealias WorkspaceSearchResult = SearchHit
 
 public struct WorkspaceSearchMention: Sendable, Hashable, Identifiable {
     public var id: String { "\(fileID):\(range.location):\(target)" }
@@ -65,41 +19,39 @@ public struct WorkspaceSearchMention: Sendable, Hashable, Identifiable {
     }
 }
 
+/// Workspace search over an index snapshot.  This is only the snapshot
+/// adapter: it turns entries into `MultiFileSearch.Source`s (indexed
+/// headings, text re-read within the indexed byte bound because the index
+/// stores no text) and lets the shared core do the searching.
 enum WorkspaceSearch {
     static func search(
-        _ query: WorkspaceSearchQuery,
+        _ query: FindQuery,
         in snapshot: WorkspaceIndexSnapshot,
-        limitPerFile: Int = 100
-    ) -> [WorkspaceSearchResult] {
-        guard let pattern = query.pattern,
-              let regex = try? NSRegularExpression(
-                pattern: pattern,
-                options: query.caseSensitive ? [] : [.caseInsensitive]
-              ) else { return [] }
-        return snapshot.entries.flatMap { entry -> [WorkspaceSearchResult] in
-            guard let text = resolvedText(for: entry), !text.isEmpty else { return [] }
-            let ns = text as NSString
-            let lineStarts = lineStartOffsets(in: ns)
-            let full = NSRange(location: 0, length: ns.length)
-            return Array(regex.matches(in: text, options: [], range: full)
-                .prefix(limitPerFile)
-                .map { match in
-                    let line = lineNumber(at: match.range.location, starts: lineStarts)
-                    let context = rangeOfLine(line, starts: lineStarts, in: ns)
-                    let heading = entry.headings.last { $0.range.location <= match.range.location }?.title
-                    return WorkspaceSearchResult(
-                        fileID: entry.id, url: entry.url, relativePath: entry.relativePath,
-                        range: match.range, contextRange: context,
-                        contextText: ns.substring(with: context),
-                        line: line, heading: heading
-                    )
-                })
-        }
+        limitPerFile: Int = 100,
+        shouldCancel: @Sendable () -> Bool = { false }
+    ) -> [SearchHit] {
+        MultiFileSearch.search(
+            query,
+            sources: snapshot.entries.map(source),
+            limits: .workspace(limitPerFile: limitPerFile),
+            context: .line,
+            shouldCancel: shouldCancel
+        )
     }
 
-    static func isValid(_ query: WorkspaceSearchQuery) -> Bool {
-        guard let pattern = query.pattern else { return true }
-        return (try? NSRegularExpression(pattern: pattern, options: query.caseSensitive ? [] : [.caseInsensitive])) != nil
+    static func source(for entry: WorkspaceIndexEntry) -> MultiFileSearch.Source {
+        MultiFileSearch.Source(
+            url: entry.url,
+            fileID: entry.id,
+            relativePath: entry.relativePath,
+            displayName: entry.url.deletingPathExtension().lastPathComponent,
+            byteCount: entry.byteCount,
+            indexedHeadings: entry.headings,
+            loadText: {
+                if !entry.text.isEmpty { return entry.text }
+                return WorkspaceIndex.readFile(entry.url, maximumBytes: entry.byteCount)?.text
+            }
+        )
     }
 
     static func unlinkedMentions(
@@ -118,98 +70,20 @@ enum WorkspaceSearch {
             stemToTargets[stem, default: []].append(target)
         }
         for (stem, targets) in stemToTargets {
-            let query = WorkspaceSearchQuery(text: stem, wholeWord: true)
-            for source in snapshot.entries {
-                for target in targets where source.id != target.id
-                    && !linkedPairs.contains("\(source.id)->\(target.id)") {
+            let query = FindQuery(text: stem, wholeWord: true)
+            for sourceEntry in snapshot.entries {
+                for target in targets where sourceEntry.id != target.id
+                    && !linkedPairs.contains("\(sourceEntry.id)->\(target.id)") {
                     for hit in search(query, in: WorkspaceIndexSnapshot(
-                        rootURL: snapshot.rootURL, revision: snapshot.revision, entries: [source]
+                        rootURL: snapshot.rootURL, revision: snapshot.revision, entries: [sourceEntry]
                     ), limitPerFile: 20) {
                         result[target.id, default: []].append(WorkspaceSearchMention(
-                            fileID: source.id, range: hit.range, target: stem
+                            fileID: sourceEntry.id, range: hit.range, target: stem
                         ))
                     }
                 }
             }
         }
         return result
-    }
-
-    private static func resolvedText(for entry: WorkspaceIndexEntry) -> String? {
-        if !entry.text.isEmpty { return entry.text }
-        return WorkspaceIndex.readFile(entry.url, maximumBytes: entry.byteCount)?.text
-    }
-
-    private static func lineStartOffsets(in text: NSString) -> [Int] {
-        var starts = [0]
-        let length = text.length
-        for index in 0..<length {
-            switch text.character(at: index) {
-            case 0x0D where index + 1 < length && text.character(at: index + 1) == 0x0A:
-                continue
-            case 0x0A, 0x0D:
-                starts.append(index + 1)
-            default:
-                break
-            }
-        }
-        return starts
-    }
-
-    private static func lineNumber(at offset: Int, starts: [Int]) -> Int {
-        var low = 0
-        var high = starts.count - 1
-        while low <= high {
-            let mid = (low + high) / 2
-            if starts[mid] <= offset {
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
-        }
-        return max(1, high + 1)
-    }
-
-    private static func rangeOfLine(_ line: Int, starts: [Int], in text: NSString) -> NSRange {
-        let index = line - 1
-        let start = starts[index]
-        var end = index + 1 < starts.count ? starts[index + 1] : text.length
-        while end > start {
-            let unit = text.character(at: end - 1)
-            guard unit == 0x0A || unit == 0x0D else { break }
-            end -= 1
-        }
-        return NSRange(location: start, length: end - start)
-    }
-}
-
-/// Async search coordinator.  A new query cancels the old one and only the
-/// latest revision may call `onUpdate`.
-@MainActor
-final class WorkspaceSearchSession {
-    var onUpdate: (([WorkspaceSearchResult]) -> Void)?
-    private var task: Task<Void, Never>?
-    private var revision = 0
-
-    deinit { task?.cancel() }
-
-    func start(query: WorkspaceSearchQuery, snapshot: WorkspaceIndexSnapshot) {
-        revision += 1
-        let currentRevision = revision
-        task?.cancel()
-        task = Task { [weak self] in
-            let results = await Task.detached(priority: .userInitiated) {
-                WorkspaceSearch.search(query, in: snapshot)
-            }.value
-            guard !Task.isCancelled else { return }
-            guard let self, self.revision == currentRevision else { return }
-            self.onUpdate?(results)
-        }
-    }
-
-    func cancel() {
-        revision += 1
-        task?.cancel()
-        task = nil
     }
 }
