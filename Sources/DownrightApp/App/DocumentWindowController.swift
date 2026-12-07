@@ -137,6 +137,8 @@ final class DocumentWindowController: NSWindowController {
     // extensions live in other files) so no extension needs associated-object
     // storage; initialization timing matches the former lazy getters.
     lazy var readerProfileState = ReaderProfileControllerState()
+    var documentLensPanel: DocumentLensView?
+    var documentLensThemeObservation: ThemeObservation?
 
     // Layout containers
     private var rootView: NSView!
