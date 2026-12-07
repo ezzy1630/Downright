@@ -200,10 +200,14 @@ final class Preferences {
 
     /// While true, `persist()` refuses to write: the settings file exists,
     /// could not be read, and could not be moved aside either, so writing
-    /// would destroy the only copy of the user's settings.  An explicit
-    /// `update` clears the hold, mirroring `KeybindingStore`: recording a
-    /// change is the user choosing new values over the unreadable file,
-    /// after `onLoadFault` has already told them what happened.
+    /// would destroy the only copy of the user's settings.  A change beyond
+    /// automatic bookkeeping clears the hold, mirroring `KeybindingStore`:
+    /// recording a settings change is the user choosing new values over the
+    /// unreadable file, after `onLoadFault` has already told them what
+    /// happened.  Bookkeeping alone never clears it — the launch-count
+    /// increment runs through `update` at startup, before `onLoadFault` is
+    /// even installed, so treating it as the user's choice would overwrite
+    /// the unreadable file with defaults before anyone could be told.
     private var preservesUnreadableFile = false
 
     private init() {
@@ -279,15 +283,34 @@ final class Preferences {
         }
     }
 
+    /// Whether replacing `old` with `new` is the user choosing new values
+    /// over an unreadable settings file, as opposed to automatic
+    /// bookkeeping the app records on its own behalf: the launch count, the
+    /// star-prompt usage counters, and where the bundle was last registered.
+    /// Only the first may clear `preservesUnreadableFile`; bookkeeping
+    /// updates stay in memory until a real settings change persists them
+    /// together with the user's choice.
+    static func clearsUnreadableFileHold(old: Values, new: Values) -> Bool {
+        var oldWithoutBookkeeping = old
+        oldWithoutBookkeeping.launchCount = new.launchCount
+        oldWithoutBookkeeping.starPrompt = new.starPrompt
+        oldWithoutBookkeeping.lastRegisteredBundlePath = new.lastRegisteredBundlePath
+        return oldWithoutBookkeeping != new
+    }
+
     /// Single mutation point, so persistence and the change notification can
     /// never be forgotten at a call site.
     func update(_ mutate: (inout Values) -> Void) {
         var copy = values
         mutate(&copy)
-        // Recording a change is an explicit instruction to write the file,
+        // A settings change is an explicit instruction to write the file,
         // so it clears a stale "do not touch this file" hold (see
-        // `preservesUnreadableFile`).
-        preservesUnreadableFile = false
+        // `preservesUnreadableFile`).  Bookkeeping-only changes do not:
+        // the launch-count increment at startup must never be the update
+        // that overwrites the one unreadable copy with defaults.
+        if Self.clearsUnreadableFileHold(old: values, new: copy) {
+            preservesUnreadableFile = false
+        }
         values = copy
         SnapshotStore.shared.maximumAge = TimeInterval(copy.historyMaximumDays) * 86_400
         SnapshotStore.shared.maximumBytes = copy.historyMaximumMegabytes * 1024 * 1024

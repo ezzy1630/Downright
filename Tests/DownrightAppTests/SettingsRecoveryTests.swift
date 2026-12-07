@@ -111,4 +111,43 @@ struct SettingsRecoveryTests {
         #expect(store.loadCustomProfiles().isEmpty)
         #expect(store.loadState == .absent)
     }
+
+    /// The launch-count increment at startup runs through the same `update`
+    /// entry point as a settings change, but it is bookkeeping the app
+    /// records for itself — before the load fault has even been reported —
+    /// so it must never clear the hold that protects an unreadable file
+    /// that could not be moved aside.
+    @Test func launchBookkeepingDoesNotClearTheUnreadableFileHold() {
+        let old = Preferences.Values()
+
+        var launched = old
+        launched.launchCount += 1
+        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: launched))
+
+        var prompted = old
+        prompted.starPrompt.recordOpen(origin: .user)
+        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: prompted))
+
+        var registered = old
+        registered.lastRegisteredBundlePath = "/Applications/Downright.app"
+        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: registered))
+
+        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: old))
+    }
+
+    /// A real settings change is the user choosing new values over the
+    /// unreadable file, so it clears the hold — including when the same
+    /// update also records launch bookkeeping.
+    @Test func settingsChangesClearTheUnreadableFileHold() {
+        let old = Preferences.Values()
+
+        var themed = old
+        themed.themeName = "Other Theme"
+        #expect(Preferences.clearsUnreadableFileHold(old: old, new: themed))
+
+        var launchedAndThemed = old
+        launchedAndThemed.launchCount += 1
+        launchedAndThemed.themeName = "Other Theme"
+        #expect(Preferences.clearsUnreadableFileHold(old: old, new: launchedAndThemed))
+    }
 }
