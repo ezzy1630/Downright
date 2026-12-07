@@ -3791,7 +3791,17 @@ public final class MarkdownTextView: NSTextView {
             // The document can grow or shrink under a trip — lazy TextKit
             // layout resolves above the viewport all the time — so the travel
             // is re-clamped every frame rather than only when it is planned.
-            let maxY = max(0, (clip.documentView?.frame.maxY ?? 0) - clip.bounds.height)
+            // The clamp must use the same measured height the trip was
+            // planned against (see `scroll(toOffset:)`): in an over-budget
+            // document the frame height is only an estimate, and clamping
+            // to it here discarded a measured destination past the estimate
+            // on the first tick that crossed it, snapping the spring dead
+            // at the stale frame's bottom instead of arriving.
+            let measuredHeight = contentHeightForClamping(
+                desiredClipY: scrollSpring.value,
+                clipHeight: clip.bounds.height,
+                fallback: max(frame.maxY, clip.bounds.maxY))
+            let maxY = max(0, measuredHeight - clip.bounds.height)
             var y = scrollSpring.value
             if y < 0 || y > maxY {
                 y = min(maxY, max(0, y))
