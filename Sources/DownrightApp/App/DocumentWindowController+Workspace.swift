@@ -103,7 +103,7 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
         index.reroot(to: documentURL.deletingLastPathComponent())
     }
 
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery) {
+    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) {
         guard let index = workspaceIndex else { return }
         view.selectedTab = .search
         workspaceSearch?.start(
