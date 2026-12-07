@@ -54,8 +54,11 @@ enum FindEngine {
     /// common case, and every regression test — allocation- and hop-free.
     static let inlineSearchLimit = 32_768
     /// Longest a large-scope search may run before it is abandoned and its
-    /// partial result reported as timed out instead of exhaustive.
-    static let maximumSearchDuration: TimeInterval = 1.0
+    /// partial result reported as timed out instead of exhaustive. A var
+    /// only so the serialized sibling-search suite can shorten it to
+    /// exercise the timeout paths without a pathological pattern; nothing
+    /// in production mutates it.
+    static var maximumSearchDuration: TimeInterval = 1.0
 
     /// All matches, ascending.  Returns empty rather than throwing on a
     /// half-typed regex — the user is still typing and an error dialog per
@@ -207,12 +210,19 @@ enum FindEngine {
         return search.regex.replacementString(for: result, in: text, offset: 0, template: template)
     }
 
-    static func replaceAllEdits(in text: String, query: FindQuery, template: String) -> [TextEdit] {
-        // A timed-out search found only part of the document; replacing the
-        // partial set would silently leave the rest behind.  No edits is
-        // the honest answer there.
-        guard let search = search(in: text, query: query), !search.timedOut else { return [] }
-        return search.results.map { result in
+    /// Outcome of a Replace All pass. A timed-out search found only part of
+    /// the document, so its partial set must never act as exhaustive — and
+    /// it must not look like "no matches" either, or the UI reports a
+    /// successful "Replaced 0" for a search that never finished.
+    enum ReplaceAllOutcome {
+        case edits([TextEdit])
+        case timedOut
+    }
+
+    static func replaceAllOutcome(in text: String, query: FindQuery, template: String) -> ReplaceAllOutcome {
+        guard let search = search(in: text, query: query) else { return .edits([]) }
+        guard !search.timedOut else { return .timedOut }
+        return .edits(search.results.map { result in
             TextEdit(
                 range: result.range,
                 replacement: query.isRegex
@@ -220,6 +230,13 @@ enum FindEngine {
                     : template,
                 summary: "Replace"
             )
+        })
+    }
+
+    static func replaceAllEdits(in text: String, query: FindQuery, template: String) -> [TextEdit] {
+        switch replaceAllOutcome(in: text, query: query, template: template) {
+        case .edits(let edits): return edits
+        case .timedOut: return []
         }
     }
 }
