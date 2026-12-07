@@ -702,10 +702,3 @@ final class MultiFileSearchSession {
         task = nil
     }
 }
-
-/// Boundary name for `DocumentWindowController+Delegates`, which is outside
-/// this lane's ownership and still spells the hit type the sibling way.
-/// The search itself lives only in `MultiFileSearch` above.
-enum SiblingSearch {
-    typealias Hit = SearchHit
-}

@@ -696,7 +696,7 @@ extension DocumentWindowController: TidySheetDelegate {
 }
 
 extension DocumentWindowController: SearchResultsDelegate {
-    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SiblingSearch.Hit) {
+    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SearchHit) {
         if hit.url.path == markdownDocument.url?.path {
             jump(to: hit.range.location, label: "Search hit")
         } else if let controller = (NSApp.delegate as? AppDelegate)?.open(hit.url) {
