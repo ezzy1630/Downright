@@ -519,8 +519,7 @@ public enum MarkdownCLI {
     }
 
     public static func isMarkdownPath(_ path: String) -> Bool {
-        let supported = Set(["md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd"])
-        return supported.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+        DocumentIO.markdownExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
     }
 
     /// Loads a hook settings object without ever treating damaged input as an

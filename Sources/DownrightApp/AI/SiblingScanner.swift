@@ -33,9 +33,7 @@ final class SiblingScanner {
     /// invalidated this scanner before rebuilding it.
     let extraDirectories: [String]
     private var watcher: FileWatcher?
-    private let markdownExtensions: Set<String> = [
-        "md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd",
-    ]
+    private let markdownExtensions: Set<String> = Set(DocumentIO.markdownExtensions)
     /// A directory full of agent output can be large; a hard cap keeps the
     /// sidebar a glance rather than a file browser.
     private let limit = 200

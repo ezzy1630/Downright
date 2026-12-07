@@ -41,7 +41,7 @@ public struct WorkspaceIndexPolicy: Sendable, Equatable {
     public var readConcurrency: Int
 
     public init(
-        markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd"],
+        markdownExtensions: Set<String> = Set(DocumentIO.markdownExtensions),
         ignoredDirectoryNames: Set<String> = [".git", ".build", "build", "vendor", "node_modules", "DerivedData", ".swiftpm", "Pods"],
         ignoresHiddenDirectories: Bool = true,
         maximumFiles: Int = 10_000,
