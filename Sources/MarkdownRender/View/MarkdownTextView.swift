@@ -1546,30 +1546,49 @@ public final class MarkdownTextView: NSTextView {
     }
 
     /// Snapshot the visible glyph geometry before metadata queries resolve
-    /// estimated positions. This must not itself request more layout.
+    /// estimated positions. Layout is resolved for the visible rect only —
+    /// the same bound `topVisibleOffset` uses — never the whole document:
+    /// a fragment at a freshly restored deep offset may still hold only
+    /// estimated layout until TextKit visits the viewport, and sampling
+    /// it first made this capture silently fall back to the paragraph
+    /// start (or miss the viewport's line entirely).
     func laidOutViewportAnchor() -> ViewportAnchor? {
         let visible = enclosingScrollView?.documentVisibleRect ?? visibleRect
         let origin = textContainerOrigin
+        let viewport = NSRect(
+            x: max(0, visible.minX - origin.x),
+            y: max(0, visible.minY - origin.y),
+            width: max(1, visible.width),
+            height: max(1, visible.height)
+        )
+        markdownLayoutManager.ensureLayout(for: viewport)
         let sampleY = max(0, visible.minY - origin.y) + 1
         guard let fragment = markdownLayoutManager.textLayoutFragment(for: NSPoint(x: 1, y: sampleY)),
-              fragment.state == .layoutAvailable,
-              let line = fragment.textLineFragments.first(where: {
-                  fragment.layoutFragmentFrame.minY + $0.typographicBounds.maxY > sampleY
-              }) else { return nil }
-        let start = markdownLayoutManager.offset(
+              fragment.state == .layoutAvailable else { return nil }
+        let fragmentStart = markdownLayoutManager.offset(
             from: markdownLayoutManager.documentRange.location,
             to: fragment.rangeInElement.location)
-        let offset = displayMap.sourceOffset(forTextKit: start + line.characterRange.location)
-        let textKitOffset = displayMap.textKitOffset(forSource: offset)
-        guard let location = contentStorage.location(
-            contentStorage.documentRange.location, offsetBy: textKitOffset),
-              let rect = laidOutRect(in: NSTextRange(location: location)) else { return nil }
-        // Native caret segments can differ from a line's typographic box by
-        // fractional points. Capture and restore must use the same geometry
-        // or each scroll callback feeds that difference back into the camera.
-        return ViewportAnchor(
-            offset: offset,
-            gap: visible.minY - rect.minY)
+        // The first line whose laid-out segment rect reaches below the
+        // viewport top is the first visible line. Segment rects are the
+        // same geometry `rect(forOffset:)` returns, so a capture/restore
+        // round trip cannot drift against a different ruler (native caret
+        // segments differ from a line's typographic box by fractional
+        // points, and each scroll callback would feed that difference
+        // back into the camera).
+        for line in fragment.textLineFragments {
+            let textKitOffset = fragmentStart + line.characterRange.location
+            let offset = displayMap.sourceOffset(forTextKit: textKitOffset)
+            let lineTextKitOffset = displayMap.textKitOffset(forSource: offset)
+            guard let location = contentStorage.location(
+                contentStorage.documentRange.location, offsetBy: lineTextKitOffset),
+                  let rect = laidOutRect(in: NSTextRange(location: location)) else { continue }
+            if rect.maxY > visible.minY {
+                return ViewportAnchor(
+                    offset: offset,
+                    gap: visible.minY - rect.minY)
+            }
+        }
+        return nil
     }
 
     func captureViewportAnchor(at offset: Int) -> ViewportAnchor {
