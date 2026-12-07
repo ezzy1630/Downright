@@ -1254,6 +1254,14 @@ public final class MarkdownTextView: NSTextView {
         } else if !followsCaret {
             restoreViewport(to: anchor)
         }
+        if followsCaret, let caret = primarySourceCaret {
+            // The typewriter spring was planned against pre-reparse geometry
+            // in `handleSelectionChanged`, and this commit suppressed the
+            // anchor corrections that would have fixed its target.  Retarget
+            // it now that the new display map is laid out — a spring already
+            // in flight keeps its velocity and just changes destination.
+            scroll(toOffset: caret, position: .center, animated: true)
+        }
         // NSTextView can issue a late make-caret-visible scroll after storage
         // observers return. Repair it, but only while this is still the newest
         // local commit; later commits and real navigation cancel the work.
