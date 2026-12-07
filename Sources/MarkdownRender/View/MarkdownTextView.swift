@@ -4206,14 +4206,32 @@ public final class MarkdownTextView: NSTextView {
         // A responsive measure changes every fragment's wrapping and object
         // frame. Invalidate the old TextKit 2 layout before a saved deep
         // position asks it to paint lazily.
-        refreshInlineImages()
-        // Restore before invalidating: the resize above just resolved true
-        // fragment geometry, and rect(forOffset:) after invalidation can
-        // fall back to estimates. The queued viewport pass re-resolves and
-        // restores again, so this synchronous restore only has to land the
-        // settled position for the current turn.
-        restoreViewport(to: anchor)
+        //
+        // The wholesale rebuild only refits inline-image attachments at the
+        // new width; with no inline-image items there is nothing for it to
+        // refit, and running it anyway redecorates the SHARED storage,
+        // which invalidates the split peer's fragments back to estimates
+        // after that peer already landed correctly. In split view the
+        // second pane's flush then sampled its viewport in estimated space
+        // (and the first pane's settled position was knocked back to
+        // estimates in turn), naming a paragraph ~25 short paragraphs past
+        // the reading line. Skipping the rebuild leaves the peer's resolved
+        // layout untouched; the invalidation below is this pane's own
+        // layout manager only.
+        if !inlineImages.items.isEmpty {
+            refreshInlineImages()
+        }
         invalidateAllFragments()
+        // Resolve true fragment geometry at the new width BEFORE restoring:
+        // rect(forOffset:) after invalidation alone falls back to TextKit
+        // estimates for everything above the anchor, leaving this pane's
+        // synchronous landing an estimated-space distance from the line it
+        // just named. The queued viewport pass re-resolves and restores
+        // again; this pass only has to land the settled position now.
+        if preparePresentationRefresh() {
+            resizeToFitContent()
+        }
+        restoreViewport(to: anchor)
         requestContentResize(.viewport, anchor: anchor)
     }
 
