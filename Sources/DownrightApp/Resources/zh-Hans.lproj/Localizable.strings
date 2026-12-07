@@ -1075,6 +1075,7 @@
 "You're on the latest version. Last check: %@" = "您使用的已是最新版本。上次检查：%@";
 "Your changes are in effect for now, but they won't survive a restart until Downright can write to its settings file. %@" = "当前更改已即时生效，但在 Downright 能够写入配置文件前，重启后将无法保留。%@";
 "Your changes will be lost if you don't save them." = "如果不保存，您的更改将会丢失。";
+"Your custom reader profiles couldn't be read. Downright is using the built-in profiles. %@" = "无法读取您的自定义阅读配置。Downright 已改用内置配置。%@";
 "Your files are safe. Nothing was changed on disk." = "您的文件安全无恙，磁盘上未做任何改动。";
 "Your keyboard shortcuts file couldn't be read" = "无法读取键盘快捷键配置文件";
 "Your settings file couldn't be read" = "无法读取设置文件";
