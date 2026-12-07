@@ -183,7 +183,14 @@ struct InlineBuilder {
                 switch span.kind {
                 case .text:
                     if span.children.isEmpty {
-                        out += text.substring(with: span.range)
+                        var piece = text.substring(with: span.range)
+                        // The vendor text node excludes the trailing spaces
+                        // that form a hard break; our span range includes them.
+                        if let next = stack.last, case .span(let nextSpan) = next,
+                           case .lineBreak = nextSpan.kind {
+                            while piece.last == " " || piece.last == "\t" { piece.removeLast() }
+                        }
+                        out += piece
                     } else {
                         stack.append(contentsOf: span.children.reversed().map(Item.span))
                     }
