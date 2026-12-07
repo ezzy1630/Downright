@@ -12,6 +12,14 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- A complicated regular expression in Find can no longer freeze the app indefinitely: large searches now stop after a moment, say so in the find bar, and Replace All declines to act on a partial result instead of guessing.
+- A Mermaid diagram too large to draw safely now shows the usual "diagram could not be rendered" placeholder with its source, instead of trying to allocate an enormous image.
+- If your settings file or reader profiles can't be read, Downright keeps the original file under a `.bad` backup name and tells you, instead of quietly starting from defaults and overwriting your settings on the next change.
+- Compare now says when a file couldn't be read instead of showing a blank side that looks like an empty document, and the History timeline does the same for a version it can't read.
+- Editing a theme in the Themes folder keeps hot-reloading even if the folder was briefly missing while your editor saved; the watcher now retries instead of giving up for good.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed
