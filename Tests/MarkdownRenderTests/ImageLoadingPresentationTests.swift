@@ -39,7 +39,7 @@ struct ImageLoadingPresentationTests {
         loader.image = NSImage(size: NSSize(width: 120, height: 80))
         loader.completions.forEach { $0(loader.image) }
         loader.completions.removeAll()
-        #expect(view.pendingResizeRequestForTesting == .viewport,
+        #expect(view.pendingResizeRequestForTesting == .semantic,
                 "a completed image must replace the native placeholder surface without requiring pointer input")
         #expect(storage.string == source)
     }
