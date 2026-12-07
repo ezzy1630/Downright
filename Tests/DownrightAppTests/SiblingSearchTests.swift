@@ -725,6 +725,32 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func replaceAllOutcomeDistinguishesTimedOutSearch() {
+        switch FindEngine.replaceAllOutcome(in: "foo foo", query: FindQuery(text: "foo"), template: "bar") {
+        case .edits(let edits):
+            #expect(edits.map(\.replacement) == ["bar", "bar"])
+        case .timedOut:
+            Issue.record("small search must not time out")
+        }
+        #expect(FindEngine.replaceAllEdits(in: "foo foo", query: FindQuery(text: "foo"), template: "bar").count == 2)
+
+        // Shorten the bound so the timeout path is deterministic: 600k
+        // matches cannot enumerate within 50 ms on any machine.
+        let saved = FindEngine.maximumSearchDuration
+        FindEngine.maximumSearchDuration = 0.05
+        defer { FindEngine.maximumSearchDuration = saved }
+        let text = String(repeating: "foo ", count: 600_000)
+        switch FindEngine.replaceAllOutcome(in: text, query: FindQuery(text: "foo"), template: "bar") {
+        case .timedOut:
+            break
+        case .edits(let edits):
+            Issue.record("timed-out search reported \(edits.count) edits")
+        }
+        // The legacy wrapper still maps the timeout to no edits.
+        #expect(FindEngine.replaceAllEdits(in: text, query: FindQuery(text: "foo"), template: "bar").isEmpty)
+    }
+
+    @Test
     func ordinaryFindDoesNotStartSiblingSearch() async throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n\nlocal needle\n",
