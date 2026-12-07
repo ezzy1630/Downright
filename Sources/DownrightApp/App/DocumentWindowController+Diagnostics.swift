@@ -49,9 +49,10 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         selectDiagnosticRange(diagnostic.range)
     }
 
-    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) {
-        applyDiagnosticEdits(fixes, actionName: "Apply health fixes")
+    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) -> Int {
+        let applied = applyDiagnosticEdits(fixes, actionName: "Apply health fixes")
         configureDocumentHealth(view)
+        return applied
     }
 
     func documentHealthViewWantsSourceMode(_ view: DocumentHealthView) {
@@ -66,9 +67,10 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         selectDiagnosticRange(diagnostic.range)
     }
 
-    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) {
-        applyDiagnosticEdits(fixes, actionName: "Apply render target fixes")
+    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) -> Int {
+        let applied = applyDiagnosticEdits(fixes, actionName: "Apply render target fixes")
         configureRenderTargets(view)
+        return applied
     }
 
     func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView) {
@@ -93,7 +95,11 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         window?.makeFirstResponder(containerTextView)
     }
 
-    private func applyDiagnosticEdits(_ edits: [TextEdit], actionName: String) {
+    /// Returns how many edits were handed to the validating apply.  The
+    /// filter below applies the same bounds, expected-text, and overlap rules
+    /// `MarkdownDocument.apply` re-checks against the same text in this
+    /// synchronous pass, so the count returned is the count that landed.
+    private func applyDiagnosticEdits(_ edits: [TextEdit], actionName: String) -> Int {
         let length = markdownDocument.storage.length
         // Fixes were captured when the panel last analysed the document;
         // refuse any whose expected text no longer matches the live range
@@ -107,7 +113,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
                 return liveText.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16)
             }
             .sorted { $0.range.location > $1.range.location }
-        guard !safe.isEmpty else { return }
+        guard !safe.isEmpty else { return 0 }
 
         var lastStart = Int.max
         let nonOverlapping = safe.filter {
@@ -115,10 +121,11 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
             lastStart = $0.range.location
             return true
         }
-        guard !nonOverlapping.isEmpty else { return }
+        guard !nonOverlapping.isEmpty else { return 0 }
         markdownDocument.apply(nonOverlapping, actionName: actionName)
         markdownDocument.reparseNow()
         refreshDerivedUI()
         refreshDiagnosticsPanels()
+        return nonOverlapping.count
     }
 }
