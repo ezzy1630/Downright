@@ -128,6 +128,18 @@ struct WorkspaceTests {
         #expect(result.heading == "Intro")
     }
 
+    @Test
+    func searchCapsHitsPerFileAtOneHundred() throws {
+        let text = String(repeating: "needle ", count: 105)
+        let entry = WorkspaceIndexEntry(
+            url: URL(fileURLWithPath: "/workspace/many.md"), relativePath: "many.md",
+            text: text, headings: [], frontMatter: [], links: [], byteCount: Int64(text.utf8.count)
+        )
+        let snapshot = WorkspaceIndexSnapshot(rootURL: URL(fileURLWithPath: "/workspace"), revision: 1, entries: [entry])
+        let results = WorkspaceSearch.search(WorkspaceSearchQuery(text: "needle"), in: snapshot)
+        #expect(results.count == 100)
+    }
+
     @Test(arguments: [
         ("\n", "\n", false),
         ("\r\n", "\r\n", false),

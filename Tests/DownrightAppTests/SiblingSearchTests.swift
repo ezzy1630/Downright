@@ -444,6 +444,63 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func siblingHitsCarryParagraphContextHeadingAndLine() throws {
+        let fixture = try Fixture(files: [
+            "CURRENT.md": "# Current\n",
+            "NOTES.md": "# Notes\n\nFirst para needle\ncontinued line.\n\n- list needle item\n",
+        ])
+        defer { fixture.remove() }
+
+        let hits = SiblingSearch.search(
+            FindQuery(text: "needle"),
+            in: [fixture.url(named: "NOTES.md")]
+        )
+
+        #expect(hits.count == 2)
+        // Paragraph hits carry the whole paragraph as context, not one line.
+        #expect(hits.first?.contextText.contains("First para needle") == true)
+        #expect(hits.first?.contextText.contains("continued line.") == true)
+        #expect(hits.first?.headingTitle == "Notes")
+        #expect(hits.first?.lineNumber == 3)
+        // Non-paragraph blocks fall back to the containing line.
+        #expect(hits.last?.contextText == "- list needle item")
+        #expect(hits.last?.lineNumber == 6)
+    }
+
+    @Test
+    func siblingSearchSkipsFilesOverThePerFileCap() throws {
+        let fixture = try Fixture(files: [
+            "CURRENT.md": "# Current\n",
+            "SMALL.md": "The needle is small.\n",
+            "HUGE.md": String(repeating: "needle ", count: 600_000),
+        ])
+        defer { fixture.remove() }
+
+        let hits = SiblingSearch.search(
+            FindQuery(text: "needle"),
+            in: [fixture.url(named: "HUGE.md"), fixture.url(named: "SMALL.md")]
+        )
+
+        #expect(hits.map(\.url.lastPathComponent) == ["SMALL.md"])
+    }
+
+    @Test
+    func siblingSearchCapsHitsPerFileAtTwenty() throws {
+        let fixture = try Fixture(files: [
+            "CURRENT.md": "# Current\n",
+            "MANY.md": String(repeating: "needle ", count: 25),
+        ])
+        defer { fixture.remove() }
+
+        let hits = SiblingSearch.search(
+            FindQuery(text: "needle"),
+            in: [fixture.url(named: "MANY.md")]
+        )
+
+        #expect(hits.count == 20)
+    }
+
+    @Test
     func ordinaryFindDoesNotStartSiblingSearch() async throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n\nlocal needle\n",
