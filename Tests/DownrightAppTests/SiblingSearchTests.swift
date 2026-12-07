@@ -693,7 +693,7 @@ private final class CountingSearch: @unchecked Sendable {
 private func siblingSearch(
     _ query: FindQuery,
     in urls: [URL],
-    shouldCancel: @Sendable () -> Bool = { false }
+    shouldCancel: @escaping @Sendable () -> Bool = { false }
 ) -> [SearchHit] {
     MultiFileSearch.search(
         query,
