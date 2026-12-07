@@ -193,6 +193,12 @@ final class DocumentWindowController: NSWindowController {
     /// user scrolls or edits before that async turn, their position owns the
     /// camera and the saved-document restore must stand down.
     private var initialRestoreViewportY: CGFloat?
+    /// The primary pane's input-scroll generation at scheduling time. A
+    /// changed generation means the reader scrolled (wheel, trackpad,
+    /// scroller, paging) between scheduling and the deferred turn — however
+    /// far — while an unchanged generation with a moved clip is first-layout
+    /// drift, which the restore is meant to absorb.
+    private var initialRestoreUserScrollGeneration: UInt?
     private var initialRestoreGeneration: UInt = 0
     var isFocusModeEnabled: Bool { Preferences.shared.values.focusMode }
     var pendingConflict: MarkdownDocument.Conflict?
@@ -424,6 +430,7 @@ final class DocumentWindowController: NSWindowController {
         initialRestoreGeneration &+= 1
         let restoreGeneration = initialRestoreGeneration
         initialRestoreViewportY = primaryContainer.scrollView.contentView.bounds.origin.y
+        initialRestoreUserScrollGeneration = primaryContainer.textView.userScrollGeneration
         pendingInitialRestoreOffset = 0
         deferredInitialRestoreOffset = markdownDocument.restoredOffset()
         DispatchQueue.main.async { [weak self] in
@@ -470,17 +477,25 @@ final class DocumentWindowController: NSWindowController {
     private func restoreInitialReadingPositionIfReady() {
         guard let restored = pendingInitialRestoreOffset, window?.isVisible == true else { return }
         guard let clip = primaryContainer?.scrollView.contentView else { return }
-        if let expected = initialRestoreViewportY,
-           abs(clip.bounds.origin.y - expected) > 24 {
-            // A real scroll/edit happened before the deferred first frame.
-            // Do not put the saved camera back under the user's hands.  The
-            // tolerance is a drift budget, not a hair: first-frame layout
+        let readerScrolled = initialRestoreUserScrollGeneration.map {
+            $0 != primaryContainer.textView.userScrollGeneration
+        } ?? false
+        if readerScrolled
+            || (initialRestoreViewportY.map { abs(clip.bounds.origin.y - $0) > 24 } ?? false) {
+            // The reader moved before the deferred first frame, or the clip
+            // moved too far for layout drift. Do not put the saved camera
+            // back under the user's hands. Input-driven movement is told
+            // apart by the pane's user-scroll generation, not by distance:
+            // a small wheel tick or trackpad nudge inside the 24 pt budget
+            // is still the reader choosing a position. The distance window
+            // now only covers non-input movement — first-frame layout
             // (fractional origins, the surface establishing its height)
             // routinely moves the clip by a fraction of a line, and
             // abandoning the restore for that opened files at the top.
             pendingInitialRestoreOffset = nil
             deferredInitialRestoreOffset = nil
             initialRestoreViewportY = nil
+            initialRestoreUserScrollGeneration = nil
             return
         }
         pendingInitialRestoreOffset = nil
@@ -2669,6 +2684,7 @@ final class DocumentWindowController: NSWindowController {
         pendingInitialRestoreOffset = nil
         deferredInitialRestoreOffset = nil
         initialRestoreViewportY = nil
+        initialRestoreUserScrollGeneration = nil
     }
 
     func prepareForExplicitNavigation() {
