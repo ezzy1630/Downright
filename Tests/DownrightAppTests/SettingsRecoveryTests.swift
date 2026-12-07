@@ -105,6 +105,47 @@ struct SettingsRecoveryTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
+    /// When the unreadable profiles file could not be moved aside it is
+    /// still the only copy, so a save must be held — not written over it —
+    /// even once the directory is writable again.  The hold reports through
+    /// the same edge-triggered persistence failure as a failed write.
+    @Test func saveIsHeldWhileTheUnmovedProfilesFileIsTheOnlyCopy() throws {
+        let url = tempURL("reader-profiles.json")
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try Data("garbage profiles".utf8).write(to: url)
+        let store = JSONReaderProfileStore(url: url)
+        var failureReports = 0
+        store.onPersistenceFailure = { _ in failureReports += 1 }
+
+        // A read-only directory makes the move-aside fail, leaving the
+        // original in place with no backup.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        #expect(store.loadCustomProfiles().isEmpty)
+        guard case .recovered(let backup) = store.loadState else {
+            Issue.record("expected recovered, got \(store.loadState)")
+            return
+        }
+        #expect(backup == nil)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+
+        // Restore writability so the save below *could* overwrite the file:
+        // only the hold should stop it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        let profile = ReaderProfile.custom(name: "Keep Me")
+        store.saveCustomProfiles([profile])
+        store.saveCustomProfiles([profile])
+
+        #expect((try? Data(contentsOf: url)) == Data("garbage profiles".utf8))
+        #expect(store.loadState == .recovered(backup: nil))
+        #expect(store.lastPersistenceError != nil)
+        #expect(failureReports == 1)
+    }
+
     @Test func missingReaderProfilesFileIsAbsent() {
         let url = tempURL("reader-profiles.json")
         let store = JSONReaderProfileStore(url: url)

@@ -180,10 +180,19 @@ final class JSONReaderProfileStore: ReaderProfileStore {
     }
 
     func saveCustomProfiles(_ profiles: [ReaderProfile]) {
-        // Saving is an explicit user action; if it succeeds the file on
-        // disk is healthy again, so the recovered state clears below.  A
-        // failed write leaves the recovered state (and the original,
-        // unmoved file) exactly as it was.
+        // While the original file could not be moved aside, it is still on
+        // disk and still the only copy of the user's profiles: writing over
+        // it would destroy exactly what the recovery preserved.  Hold the
+        // save (and report it as a persistence failure) until a later load
+        // manages to move the original aside.  Once it was moved aside, or
+        // the file loaded cleanly, saving is an explicit user action; if it
+        // succeeds the file on disk is healthy again, so the recovered
+        // state clears below.  A failed write leaves the recovered state
+        // (and the original, unmoved file) exactly as it was.
+        if case .recovered(let backup) = loadState, backup == nil {
+            recordPersistenceFailure(CocoaError(.fileWriteUnknown))
+            return
+        }
         let custom = profiles.filter { !$0.isBuiltIn }
         do {
             let data = try JSONEncoder().encode(custom)
@@ -192,10 +201,16 @@ final class JSONReaderProfileStore: ReaderProfileStore {
             lastPersistenceError = nil
             loadState = .loaded
         } catch {
-            let isFirstOfRun = lastPersistenceError == nil
-            lastPersistenceError = error
-            if isFirstOfRun { onPersistenceFailure?(error) }
+            recordPersistenceFailure(error)
         }
+    }
+
+    /// Edge-triggered failure reporting, mirroring `Preferences`: only the
+    /// first failure of a run is reported until a write succeeds again.
+    private func recordPersistenceFailure(_ error: Error) {
+        let isFirstOfRun = lastPersistenceError == nil
+        lastPersistenceError = error
+        if isFirstOfRun { onPersistenceFailure?(error) }
     }
 
     /// Moves an unreadable profiles file aside under the next free
