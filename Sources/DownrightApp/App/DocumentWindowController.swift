@@ -147,6 +147,8 @@ final class DocumentWindowController: NSWindowController {
     var localAIPanel: LocalAIPanelView?
     lazy var localAIProvider: LocalAIProvider = AppleOnDeviceAIProvider()
     lazy var localAICoordinator = LocalAILatestWinsController(provider: localAIProvider)
+    var visualDebuggerPanel: VisualDebuggerView?
+    var visualDebuggerThemeObservation: ThemeObservation?
 
     // Layout containers
     private var rootView: NSView!
