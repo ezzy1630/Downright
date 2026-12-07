@@ -1,32 +1,17 @@
 import AppKit
 import ObjectiveC
 
-private var commandPaletteAssociationKey: UInt8 = 0
-private var quickOpenProvidersAssociationKey: UInt8 = 0
+/// Retains the close handler on the panel itself: `NSPanel.delegate` is
+/// weak, so the handler must be owned by the panel it observes.  This is
+/// panel-scoped storage, not controller state (which is stored properties).
+private var commandPaletteCloseHandlerKey: UInt8 = 0
 
 /// Floating command palette presentation.  The palette asks this controller to
 /// run one `Command`; it never edits the document or dispatches actions itself.
 @MainActor
 extension DocumentWindowController: CommandPaletteViewDelegate {
-    private var quickOpenProviders: [any QuickOpenProvider] {
-        get { objc_getAssociatedObject(self, &quickOpenProvidersAssociationKey) as? [any QuickOpenProvider] ?? [] }
-        set { objc_setAssociatedObject(self, &quickOpenProvidersAssociationKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
     func setQuickOpenProviders(_ providers: [any QuickOpenProvider]) {
         quickOpenProviders = providers
-    }
-
-    private var commandPaletteWindow: NSPanel? {
-        get { objc_getAssociatedObject(self, &commandPaletteAssociationKey) as? NSPanel }
-        set {
-            objc_setAssociatedObject(
-                self,
-                &commandPaletteAssociationKey,
-                newValue,
-                .OBJC_ASSOCIATION_RETAIN_NONATOMIC
-            )
-        }
     }
 
     /// Show or focus the palette.  Add this method to the command switch and
@@ -88,7 +73,7 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
         panel.delegate = closeHandler
         objc_setAssociatedObject(
             panel,
-            &commandPaletteAssociationKey,
+            &commandPaletteCloseHandlerKey,
             closeHandler,
             .OBJC_ASSOCIATION_RETAIN_NONATOMIC
         )
