@@ -132,6 +132,12 @@ final class DocumentWindowController: NSWindowController {
     var tableEditorWindow: NSWindow?
     private var auxiliaryWindows: [NSWindowController] = []
 
+    // State owned by the sibling extension files.  Declared here as stored
+    // or lazy properties (internal, because `private` is file-scoped and the
+    // extensions live in other files) so no extension needs associated-object
+    // storage; initialization timing matches the former lazy getters.
+    lazy var readerProfileState = ReaderProfileControllerState()
+
     // Layout containers
     private var rootView: NSView!
     var barStack: NSStackView!
