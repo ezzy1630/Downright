@@ -172,13 +172,18 @@ enum FindEngine {
 
     /// Off-main search for callers that can adopt a result later instead of
     /// blocking on it.  The completion always fires on the main queue.
+    /// `shouldCancel` is threaded into the bounded search, which checks it
+    /// between matches, so a superseded search stops instead of running to
+    /// its deadline; the inline path is a single call it cannot interrupt,
+    /// but that path is bounded by `inlineSearchLimit`.
     fileprivate static func searchAsync(
         in text: String,
         query: FindQuery,
+        shouldCancel: @escaping @Sendable () -> Bool = { false },
         completion: @escaping (SearchResult?) -> Void
     ) {
         searchQueue.async {
-            let result = search(in: text, query: query)
+            let result = search(in: text, query: query, shouldCancel: shouldCancel)
             DispatchQueue.main.async { completion(result) }
         }
     }
@@ -234,6 +239,11 @@ final class FindSession {
     /// rather than trusting the cached snapshot.
     private(set) var isSearchTimedOut = false
     private var searchResult: FindEngine.SearchResult?
+    /// Cancellation for the in-flight async search, if any. Superseding or
+    /// cancelling a search cancels this token so the bounded regex stops at
+    /// its next match check instead of running to the deadline; the
+    /// generation guard still decides whether a result may be applied.
+    private var pendingSearchToken: SiblingSearchCancellationToken?
 
     var isEmpty: Bool { matches.isEmpty }
     var count: Int { matches.count }
@@ -254,8 +264,11 @@ final class FindSession {
     func update(query: FindQuery, in text: String, caret: Int, preservingCurrentMatch: Bool = false) {
         if preservingCurrentMatch, query == self.query,
            searchResult?.text.utf16.elementsEqual(text.utf16) == true,
-           searchResult?.timedOut != true { return }
-        generation &+= 1
+           searchResult?.timedOut != true {
+            retirePendingSearch()
+            return
+        }
+        retirePendingSearch()
         self.query = query
         apply(FindEngine.search(in: text, query: query), caret: caret)
     }
@@ -273,16 +286,25 @@ final class FindSession {
         if preservingCurrentMatch, query == self.query,
            searchResult?.text.utf16.elementsEqual(text.utf16) == true,
            searchResult?.timedOut != true {
+            retirePendingSearch()
             completion?(true)
             return
         }
-        generation &+= 1
+        retirePendingSearch()
         let issuedGeneration = generation
+        let token = SiblingSearchCancellationToken()
+        pendingSearchToken = token
         self.query = query
         isSearchTimedOut = false
-        FindEngine.searchAsync(in: text, query: query) { [weak self] result in
+        FindEngine.searchAsync(
+            in: text, query: query, shouldCancel: { token.isCancelled }
+        ) { [weak self] result in
             guard let self else { completion?(false); return }
-            guard self.generation == issuedGeneration else { completion?(false); return }
+            guard self.generation == issuedGeneration, !token.isCancelled else {
+                completion?(false)
+                return
+            }
+            if self.pendingSearchToken === token { self.pendingSearchToken = nil }
             self.apply(result, caret: caret)
             completion?(true)
         }
@@ -291,6 +313,17 @@ final class FindSession {
     /// Invalidates any in-flight asynchronous search; its completion, when
     /// it eventually lands, is discarded as stale.
     func cancelPendingSearch() {
+        retirePendingSearch()
+    }
+
+    /// Stops the in-flight async search's background work and bumps the
+    /// generation so its completion is discarded even if a partial result
+    /// comes back. Every path that supersedes a search — a newer update,
+    /// a cache hit that makes the pending snapshot irrelevant, an explicit
+    /// cancellation — goes through here so token and generation never drift.
+    private func retirePendingSearch() {
+        pendingSearchToken?.cancel()
+        pendingSearchToken = nil
         generation &+= 1
     }
 
@@ -331,7 +364,7 @@ final class FindSession {
     }
 
     func clear() {
-        generation &+= 1
+        retirePendingSearch()
         query = FindQuery()
         matches = []
         currentIndex = nil

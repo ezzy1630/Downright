@@ -635,6 +635,29 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func supersededAsyncSearchDoesNotPublish() async {
+        final class AppliedBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var stored: Bool?
+            var applied: Bool? { lock.withLock { stored } }
+            func store(_ applied: Bool) { lock.withLock { stored = applied } }
+        }
+
+        let session = FindSession()
+        let box = AppliedBox()
+        let large = String(repeating: "foo ", count: 50_000)
+        session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0) { applied in
+            box.store(applied)
+        }
+        // Superseding cancels the first search's token and retires its
+        // generation, so its completion reports not-applied and the newer
+        // result is the one that lands.
+        session.updateAsync(query: FindQuery(text: "bar"), in: "bar bar", caret: 0)
+        #expect(await eventually { box.applied == false })
+        #expect(await eventually { session.query.text == "bar" && session.matches.count == 2 })
+    }
+
+    @Test
     func ordinaryFindDoesNotStartSiblingSearch() async throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n\nlocal needle\n",
