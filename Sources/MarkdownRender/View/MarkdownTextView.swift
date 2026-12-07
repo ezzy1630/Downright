@@ -1015,6 +1015,18 @@ public final class MarkdownTextView: NSTextView {
         projectImagePlayback(across: NSRange(location: start, length: edited.length - delta), delta: delta)
         // A saved mode-switch anchor names a source offset; an edit can move it.
         modeSwitchAnchor = nil
+        // The queued responsive flush restores its burst-start anchor unless
+        // the camera moved; an edit during the debounce can shift the line
+        // that anchor names without moving the clip (hidden-syntax edits,
+        // same-height replacements above the viewport), leaving the flush
+        // to restore a stale offset. Carry the pending anchor through the
+        // edit with the same projection external edits already use.
+        if let pending = pendingResponsiveAnchor {
+            pendingResponsiveAnchor = projectViewportAnchor(
+                pending,
+                across: NSRange(location: start, length: max(0, edited.length - delta)),
+                insertedLength: edited.length)
+        }
     }
 
     public func adoptSharedPresentation(from source: MarkdownTextView) {
@@ -1161,6 +1173,19 @@ public final class MarkdownTextView: NSTextView {
         localEditViewportAnchor = nil
         let lockedViewportY = nextDocumentUpdateViewportY
         nextDocumentUpdateViewportY = nil
+        if pendingResponsiveAnchor != nil {
+            // The document commit wins over a responsive burst that started
+            // before it: this commit's anchor (explicitly projected for
+            // external edits, or captured from the live viewport) is the
+            // reading line now, so the queued flush must not restore the
+            // burst-start offset over it. Re-basing the pending anchor —
+            // and its clip-y sentinel — at the commit keeps the flush's
+            // camera-moved recapture armed for anything after the commit.
+            // A non-preserving open already discarded the pending anchor
+            // above, so this never resurrects the (0, 0) placeholder.
+            pendingResponsiveAnchor = anchor
+            pendingResponsiveClipY = enclosingScrollView?.contentView.bounds.origin.y
+        }
         let followsLocalEdit = shouldFollowCaretAfterLocalEdit
         let followsCaret = followsLocalEdit && configuration.typewriterScrolling
         shouldFollowCaretAfterLocalEdit = false
