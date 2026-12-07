@@ -162,7 +162,6 @@ extension VersionTimelineWindowController: VersionTimelineDelegate {
     private func reportUnreadableVersion() {
         let alert = NSAlert()
         alert.messageText = L10n.tr("Could not read this version.")
-        alert.informativeText = L10n.tr("This version was not restored.")
         alert.addButton(withTitle: L10n.tr("OK"))
         alert.alertStyle = .warning
         alert.runModal()
