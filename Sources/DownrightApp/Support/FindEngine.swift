@@ -8,7 +8,7 @@ import MarkdownCore
 /// range findable at all — the view's job is then to reveal whatever contains
 /// the hit, which it can only do if the engine reports hits it currently isn't
 /// showing.  A search over the rendered text would silently lose them.
-struct FindQuery: Equatable, Sendable {
+public struct FindQuery: Equatable, Sendable {
     static let unavailableScope = NSRange(location: 0, length: 0)
 
     var text: String = ""
@@ -342,66 +342,164 @@ final class FindSession {
 
 // MARK: - Cross-file search (§9.4, ⌘⇧F)
 
-/// Searches sibling files and returns enough context to render each hit.
-/// Still no index and no vault (§2): it reads the same shallow file list the
-/// sidebar already has, on demand.
-enum SiblingSearch {
-    static let maximumFileBytes = 4 * 1_024 * 1_024
-    static let maximumTotalBytes = 32 * 1_024 * 1_024
-    struct Hit: Identifiable, Sendable {
-        var id: String { "\(url.path):\(range.location)" }
-        var url: URL
-        var displayName: String
-        /// Range within that file's text.
-        var range: NSRange
-        /// The containing paragraph or heading line, for rendered context.
-        var contextRange: NSRange
-        var contextText: String
-        var headingTitle: String?
-        var lineNumber: Int
+/// One hit from a multi-file search, carrying enough context to render it in
+/// either the sibling-results panel or the workspace sidebar.
+public struct SearchHit: Sendable, Hashable, Identifiable {
+    public var id: String { "\(fileID):\(range.location):\(range.length)" }
+    public let fileID: String
+    public let url: URL
+    public let relativePath: String
+    public let displayName: String
+    /// Range within that file's text.
+    public let range: NSRange
+    /// The containing paragraph/heading (sibling search) or line (workspace
+    /// search), for rendered context.
+    public let contextRange: NSRange
+    public let contextText: String
+    public let line: Int
+    public let heading: String?
+}
+
+/// The one multi-file search.  Both cross-file surfaces build `Source`s —
+/// sibling files read on demand with byte caps, workspace entries carry
+/// indexed headings and re-read within their indexed bound — and this core
+/// owns matching, cap accounting, cancellation, and context derivation, so
+/// the surfaces cannot drift apart again.  Still no vault (§2): sources are
+/// exactly the files the caller already has.
+enum MultiFileSearch {
+    struct Limits: Sendable {
+        var maximumFileBytes: Int64
+        var maximumTotalBytes: Int64
+        var limitPerFile: Int
+
+        /// Sibling search (§9.4): shallow, on-demand reads of nearby files.
+        static let sibling = Limits(
+            maximumFileBytes: 4 * 1_024 * 1_024,
+            maximumTotalBytes: 32 * 1_024 * 1_024,
+            limitPerFile: 20
+        )
+
+        /// Workspace search: the index already enforced its own file and
+        /// total bounds at scan time (10 MB / 100 MB by default), so the
+        /// search itself is unbounded apart from the per-file hit cap.
+        static func workspace(limitPerFile: Int = 100) -> Limits {
+            Limits(
+                maximumFileBytes: Int64.max,
+                maximumTotalBytes: Int64.max,
+                limitPerFile: limitPerFile
+            )
+        }
+    }
+
+    enum ContextStyle: Sendable {
+        /// Paragraph/heading block context from a fresh parse, falling back
+        /// to the containing line (the sibling-results panel).
+        case blockOrLine
+        /// Containing-line context from line-start offsets, with headings
+        /// supplied by the caller's indexed entry (the workspace sidebar).
+        case line
+    }
+
+    struct Source: Sendable {
+        let url: URL
+        let fileID: String
+        let relativePath: String
+        let displayName: String
+        /// Expected size for cap accounting: `nil` (unknown) or negative
+        /// skips the source, as does a size over either cap.  The size counts
+        /// toward the total before the text is loaded, even if loading then
+        /// fails — the previous sibling behavior.
+        let byteCount: Int64?
+        /// Headings from an index, used by `.line` context; `nil` derives
+        /// headings from the parsed text instead.
+        let indexedHeadings: [WorkspaceHeading]?
+        let loadText: @Sendable () -> String?
     }
 
     static func search(
         _ query: FindQuery,
-        in urls: [URL],
-        limitPerFile: Int = 20,
+        sources: [Source],
+        limits: Limits,
+        context: ContextStyle,
         shouldCancel: @escaping @Sendable () -> Bool = { false }
-    ) -> [Hit] {
-        var hits: [Hit] = []
-        var bytesRead = 0
-        for url in urls {
+    ) -> [SearchHit] {
+        var hits: [SearchHit] = []
+        var bytesRead: Int64 = 0
+        for source in sources {
             guard !shouldCancel() else { return hits }
-            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size >= 0,
-                  size <= maximumFileBytes,
-                  bytesRead + size <= maximumTotalBytes
+            guard let byteCount = source.byteCount,
+                  byteCount >= 0,
+                  byteCount <= limits.maximumFileBytes,
+                  byteCount <= limits.maximumTotalBytes - bytesRead
             else { continue }
-            bytesRead += size
-            guard let (text, _) = try? DocumentIO.read(contentsOf: url) else { continue }
+            bytesRead += byteCount
+            guard let text = source.loadText(), !text.isEmpty else { continue }
             guard !shouldCancel() else { return hits }
             let ranges = FindEngine.matches(in: text, query: query, shouldCancel: shouldCancel)
             guard !ranges.isEmpty else { continue }
             guard !shouldCancel() else { return hits }
 
-            let document = MarkdownParser.parse(text, options: .structureOnly)
-            for range in ranges.prefix(limitPerFile) {
-                guard !shouldCancel() else { return hits }
-                let context = contextRange(for: range, in: document)
-                hits.append(Hit(
-                    url: url,
-                    displayName: url.deletingPathExtension().lastPathComponent,
-                    range: range,
-                    contextRange: context,
-                    contextText: document.substring(context),
-                    headingTitle: enclosingHeading(for: range, in: document)?.title,
-                    lineNumber: document.line(at: range.location)
-                ))
+            switch context {
+            case .blockOrLine:
+                let document = MarkdownParser.parse(text, options: .structureOnly)
+                for range in ranges.prefix(limits.limitPerFile) {
+                    guard !shouldCancel() else { return hits }
+                    let contextRange = blockContextRange(for: range, in: document)
+                    hits.append(SearchHit(
+                        fileID: source.fileID,
+                        url: source.url,
+                        relativePath: source.relativePath,
+                        displayName: source.displayName,
+                        range: range,
+                        contextRange: contextRange,
+                        contextText: document.substring(contextRange),
+                        line: document.line(at: range.location),
+                        heading: enclosingHeading(for: range, in: document)?.title
+                    ))
+                }
+            case .line:
+                let nsText = text as NSString
+                let lineStarts = lineStartOffsets(in: nsText)
+                for range in ranges.prefix(limits.limitPerFile) {
+                    guard !shouldCancel() else { return hits }
+                    let line = lineNumber(at: range.location, starts: lineStarts)
+                    let contextRange = rangeOfLine(line, starts: lineStarts, in: nsText)
+                    hits.append(SearchHit(
+                        fileID: source.fileID,
+                        url: source.url,
+                        relativePath: source.relativePath,
+                        displayName: source.displayName,
+                        range: range,
+                        contextRange: contextRange,
+                        contextText: nsText.substring(with: contextRange),
+                        line: line,
+                        heading: source.indexedHeadings?.last { $0.range.location <= range.location }?.title
+                    ))
+                }
             }
         }
         return hits
     }
 
-    private static func contextRange(for range: NSRange, in document: ParsedDocument) -> NSRange {
+    /// A sibling file: size from the filesystem for cap accounting, text
+    /// decoded with the editor's decoder on demand.
+    static func siblingSource(for url: URL) -> Source {
+        let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        return Source(
+            url: url,
+            fileID: url.standardizedFileURL.path,
+            relativePath: url.lastPathComponent,
+            displayName: url.deletingPathExtension().lastPathComponent,
+            byteCount: size.map(Int64.init),
+            indexedHeadings: nil,
+            loadText: {
+                guard let result = try? DocumentIO.read(contentsOf: url) else { return nil }
+                return result.text
+            }
+        )
+    }
+
+    private static func blockContextRange(for range: NSRange, in document: ParsedDocument) -> NSRange {
         guard let block = document.root.block(at: range.location) else {
             return document.range(ofLine: document.line(at: range.location))
         }
@@ -417,4 +515,99 @@ enum SiblingSearch {
     private static func enclosingHeading(for range: NSRange, in document: ParsedDocument) -> HeadingNode? {
         document.headings.last { $0.range.location <= range.location }
     }
+
+    private static func lineStartOffsets(in text: NSString) -> [Int] {
+        var starts = [0]
+        let length = text.length
+        for index in 0..<length {
+            switch text.character(at: index) {
+            case 0x0D where index + 1 < length && text.character(at: index + 1) == 0x0A:
+                continue
+            case 0x0A, 0x0D:
+                starts.append(index + 1)
+            default:
+                break
+            }
+        }
+        return starts
+    }
+
+    private static func lineNumber(at offset: Int, starts: [Int]) -> Int {
+        var low = 0
+        var high = starts.count - 1
+        while low <= high {
+            let mid = (low + high) / 2
+            if starts[mid] <= offset {
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return max(1, high + 1)
+    }
+
+    private static func rangeOfLine(_ line: Int, starts: [Int], in text: NSString) -> NSRange {
+        let index = line - 1
+        let start = starts[index]
+        var end = index + 1 < starts.count ? starts[index + 1] : text.length
+        while end > start {
+            let unit = text.character(at: end - 1)
+            guard unit == 0x0A || unit == 0x0D else { break }
+            end -= 1
+        }
+        return NSRange(location: start, length: end - start)
+    }
+}
+
+/// Async multi-file search coordinator: a new search cancels the old one
+/// and only the latest generation may call `onUpdate`.  This replaces the
+/// workspace-only session; the sibling panel keeps its own staging in the
+/// window controller because it also owns scanner identity and panel
+/// presentation state.
+@MainActor
+final class MultiFileSearchSession {
+    var onUpdate: (([SearchHit]) -> Void)?
+    private var task: Task<Void, Never>?
+    private var cancellationToken = SiblingSearchCancellationToken()
+    private var generation = 0
+
+    deinit { task?.cancel() }
+
+    func start(
+        query: FindQuery,
+        sources: [MultiFileSearch.Source],
+        limits: MultiFileSearch.Limits,
+        context: MultiFileSearch.ContextStyle
+    ) {
+        generation &+= 1
+        let issuedGeneration = generation
+        task?.cancel()
+        let token = SiblingSearchCancellationToken()
+        cancellationToken = token
+        task = Task { [weak self] in
+            let results = await Task.detached(priority: .userInitiated) {
+                MultiFileSearch.search(
+                    query, sources: sources, limits: limits, context: context,
+                    shouldCancel: { token.isCancelled }
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            guard let self, self.generation == issuedGeneration else { return }
+            self.onUpdate?(results)
+        }
+    }
+
+    func cancel() {
+        generation &+= 1
+        cancellationToken.cancel()
+        task?.cancel()
+        task = nil
+    }
+}
+
+/// Boundary name for `DocumentWindowController+Delegates`, which is outside
+/// this lane's ownership and still spells the hit type the sibling way.
+/// The search itself lives only in `MultiFileSearch` above.
+enum SiblingSearch {
+    typealias Hit = SearchHit
 }

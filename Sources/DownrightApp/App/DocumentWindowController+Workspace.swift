@@ -22,8 +22,8 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
         set { objc_setAssociatedObject(self, &workspaceSidebarKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
     }
 
-    private var workspaceSearch: WorkspaceSearchSession? {
-        get { objc_getAssociatedObject(self, &workspaceSearchKey) as? WorkspaceSearchSession }
+    private var workspaceSearch: MultiFileSearchSession? {
+        get { objc_getAssociatedObject(self, &workspaceSearchKey) as? MultiFileSearchSession }
         set { objc_setAssociatedObject(self, &workspaceSearchKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
     }
 
@@ -47,7 +47,7 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
         workspaceSidebar = panel
         let index = WorkspaceIndex()
         workspaceIndex = index
-        let search = WorkspaceSearchSession()
+        let search = MultiFileSearchSession()
         workspaceSearch = search
         index.onUpdate = { [weak self, weak panel] snapshot in
             guard let self, let panel else { return }
@@ -106,7 +106,12 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery) {
         guard let index = workspaceIndex else { return }
         view.selectedTab = .search
-        workspaceSearch?.start(query: query, snapshot: index.snapshot)
+        workspaceSearch?.start(
+            query: query,
+            sources: index.snapshot.entries.map(WorkspaceSearch.source),
+            limits: .workspace(),
+            context: .line
+        )
     }
 
     func workspaceSidebar(

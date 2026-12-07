@@ -122,7 +122,7 @@ struct OptimizationRegressionTests {
             frontMatter: [], links: [], byteCount: Int64(body.utf8.count)
         )
         let snapshot = WorkspaceIndexSnapshot(rootURL: root, revision: 1, entries: [entry])
-        let results = WorkspaceSearch.search(WorkspaceSearchQuery(text: "release"), in: snapshot)
+        let results = WorkspaceSearch.search(FindQuery(text: "release"), in: snapshot)
         let result = try #require(results.first)
         #expect(result.contextText == "Ship the release.")
         #expect(result.line == 3)
@@ -145,7 +145,7 @@ struct OptimizationRegressionTests {
         let snapshot = WorkspaceIndexSnapshot(rootURL: root, revision: 1, entries: [entry])
 
         #expect(WorkspaceSearch.search(
-            WorkspaceSearchQuery(text: "oversized"), in: snapshot
+            FindQuery(text: "oversized"), in: snapshot
         ).isEmpty)
     }
 
