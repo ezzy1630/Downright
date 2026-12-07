@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Scrolling is steadier: switching modes, themes, text size, zoom, folds, and images loading now keep the line you were reading instead of landing lines away. Resizing the window no longer rebuilds the whole document on every step of the drag, undo no longer jumps to the caret, and typewriter scrolling still centers the caret after the text updates.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed
