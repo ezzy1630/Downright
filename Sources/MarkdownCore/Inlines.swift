@@ -158,31 +158,70 @@ struct InlineBuilder {
     }
 
     /// Alt text assembled from capped spans, mirroring swift-markdown's
-    /// `plainText` for the kinds `span(for:)` produces (breaks become
-    /// `" "`/`"\n"`, code loses its ticks, nested images contribute
-    /// their own alt). Used only when the swift-markdown tree is too
-    /// deep for its recursive `plainText`.
-    private func altText(from spans: [InlineSpan]) -> String {
+    /// `plainText` for every kind `span(for:)` produces, walked
+    /// iteratively with enter/exit handling: emphasis, strong and links
+    /// contribute only their children; strikethrough wraps its children
+    /// in single `~`s; inline code keeps single backticks around its
+    /// content; inline HTML contributes its raw source; breaks become
+    /// `" "`/`"\n"`; a nested image contributes its own alt. Used only
+    /// when the swift-markdown tree is too deep for its recursive
+    /// `plainText`. Internal (not private) so tests can drive this
+    /// capped path directly — the vendor guard caps parsed trees far
+    /// below the builder cap, so the public parser cannot reach it.
+    func altText(from spans: [InlineSpan]) -> String {
+        enum Item {
+            case span(InlineSpan)
+            case exit(String)
+        }
         var out = ""
-        var stack = [InlineSpan](spans.reversed())
-        while let span = stack.popLast() {
-            switch span.kind {
-            case .text, .pathToken:
-                out += text.substring(with: span.range)
-            case .inlineCode:
-                out += text.substring(with: span.contentRange)
-            case .softBreak:
-                out += " "
-            case .lineBreak:
-                out += "\n"
-            case .wikilink(let target, let label):
-                out += label ?? target
-            case .image(_, let alt):
-                out += alt
-            case .inlineHTML, .inlineMath:
-                continue
-            default:
-                stack.append(contentsOf: span.children.reversed())
+        var stack: [Item] = spans.reversed().map(Item.span)
+        while let item = stack.popLast() {
+            switch item {
+            case .exit(let marker):
+                out += marker
+            case .span(let span):
+                switch span.kind {
+                case .text:
+                    if span.children.isEmpty {
+                        out += text.substring(with: span.range)
+                    } else {
+                        stack.append(contentsOf: span.children.reversed().map(Item.span))
+                    }
+                case .pathToken:
+                    out += text.substring(with: span.range)
+                case .inlineHTML, .inlineMath:
+                    out += text.substring(with: span.range)
+                case .inlineCode:
+                    out += "`"
+                    out += text.substring(with: span.contentRange)
+                    out += "`"
+                case .softBreak:
+                    out += " "
+                case .lineBreak:
+                    out += "\n"
+                case .wikilink(let target, let label):
+                    out += label ?? target
+                case .image(_, let alt):
+                    out += alt
+                case .strikethrough:
+                    out += "~"
+                    stack.append(.exit("~"))
+                    stack.append(contentsOf: span.children.reversed().map(Item.span))
+                case .emphasis, .strong, .link(_, _):
+                    stack.append(contentsOf: span.children.reversed().map(Item.span))
+                case .autolink(let destination):
+                    if span.children.isEmpty {
+                        out += destination
+                    } else {
+                        stack.append(contentsOf: span.children.reversed().map(Item.span))
+                    }
+                case .footnoteReference(let identifier):
+                    if span.children.isEmpty {
+                        out += "^\(identifier)"
+                    } else {
+                        stack.append(contentsOf: span.children.reversed().map(Item.span))
+                    }
+                }
             }
         }
         return out
