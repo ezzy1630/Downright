@@ -89,7 +89,7 @@ final class DocumentWindowController: NSWindowController {
     )
     var siblingSearchCancellation: SiblingSearchCancellationToken?
     var siblingSearchRunner: SiblingSearchRunner = { query, urls, shouldCancel in
-        SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
+        SiblingSearch.search(query, in: urls, shouldCancel: { shouldCancel() })
     }
     var searchInspector: SearchInspectorView?
     var historyInspector: HistoryInspectorView?
