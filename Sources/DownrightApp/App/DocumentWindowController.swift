@@ -2601,11 +2601,21 @@ final class DocumentWindowController: NSWindowController {
         scrollToMatch: Bool,
         refreshSiblings: Bool
     ) {
+        let searchedText = markdownDocument.text
         findSession.updateAsync(
-            query: query, in: markdownDocument.text, caret: containerTextView.topVisibleOffset,
+            query: query, in: searchedText, caret: containerTextView.topVisibleOffset,
             preservingCurrentMatch: preservingCurrentMatch
         ) { [weak self] applied in
             guard let self, applied else { return }
+            // An edit can land while the background search runs, before its
+            // debounced refresh (0.04 s) issues a newer search that would
+            // retire this generation. Presenting then would paint — and
+            // scroll to — matches for the older snapshot, so re-check the
+            // live text and let the refresh re-search the current one.
+            guard self.markdownDocument.text == searchedText else {
+                self.scheduleFindRefresh()
+                return
+            }
             if scrollToMatch || self.visibleFindBar != nil {
                 self.presentFindResults(revealingMatches: revealingMatches)
             }
