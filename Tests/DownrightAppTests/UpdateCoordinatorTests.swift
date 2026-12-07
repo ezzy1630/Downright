@@ -34,6 +34,41 @@ private let informationalMetadata = UpdateMetadata(
     minimumSystemVersion: nil
 )
 
+// MARK: - Test fake
+
+/// Deterministic stand-in for Sparkle, defined here in the test target —
+/// no fake implementation ships in the app.  Scripts emit the coordinator's
+/// driver callbacks exactly as the framework would, with no network.
+@MainActor
+final class FakeUpdateEngine: UpdateEngine {
+    private(set) var isRunning = false
+
+    var onBackgroundDownloadCompleted: ((UpdateMetadata) -> Void)?
+
+    var _canCheckForUpdates = true
+    var canCheckForUpdates: Bool { _canCheckForUpdates }
+
+    var automaticallyChecksForUpdates = true
+    var automaticallyDownloadsUpdates = true
+    var lastUpdateCheckDate: Date?
+
+    private(set) var foregroundCheckCount = 0
+
+    func start() throws {
+        isRunning = true
+    }
+
+    func checkForUpdates() {
+        guard isRunning else { return }
+        foregroundCheckCount += 1
+    }
+
+    // Test scripting helper.
+    func completeBackgroundDownload(_ update: UpdateMetadata) {
+        onBackgroundDownloadCompleted?(update)
+    }
+}
+
 // MARK: - State machine transitions
 
 @Suite(.serialized)
