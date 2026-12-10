@@ -1114,7 +1114,7 @@ enum PreferencesForms {
                     get: { Preferences.shared.values.reflowHardWrappedParagraphs },
                     set: { value in Preferences.shared.update { $0.reflowHardWrappedParagraphs = value } }),
             .toggle(L10n.tr("Keep single newlines as line breaks"),
-                    help: L10n.tr("Render each source line of a paragraph on its own line instead of joining them with spaces (CommonMark). Off follows CommonMark; the file is never changed."),
+                    help: L10n.tr("Show each line of a paragraph on its own line, here and in exports. Overrides reflow. The file never changes."),
                     get: { Preferences.shared.values.preserveSoftLineBreaks },
                     set: { value in Preferences.shared.update { $0.preserveSoftLineBreaks = value } }),
             .toggle(L10n.tr("Keep tables rendered"),

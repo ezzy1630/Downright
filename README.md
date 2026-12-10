@@ -174,8 +174,9 @@ themes or reopen it.
 
 In **Settings → Editor**, **Keep tables rendered** leaves a table as a table
 when you click into it or select text inside it; typing in the table still
-shows the Markdown so in-place edits stay visible. **Source** and **Edit
-Table…** are unaffected, so a locked-looking table is still fully editable.
+shows the Markdown so in-place edits stay visible. **Keep single newlines as
+line breaks** shows each line of a paragraph on its own line, on screen and in
+exports, without changing the file.
 
 In **Settings → General**, When the last document closes offers **Show start
 window**, **Quit Downright**, and **Do nothing**. The default remains Show start

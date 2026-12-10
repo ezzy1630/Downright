@@ -492,7 +492,7 @@
 "Jump to this section or an ancestor. Path: %@" = "跳转到此章节或上级章节。路径：%@";
 "Keep Mine" = "保留我的";
 "Keep single newlines as line breaks" = "将单个换行显示为换行";
-"Render each source line of a paragraph on its own line instead of joining them with spaces (CommonMark). Off follows CommonMark; the file is never changed." = "将段落中的每一行源码单独显示为一行，而不是用空格连接（CommonMark）。关闭时遵循 CommonMark；文件内容不会被修改。";
+"Show each line of a paragraph on its own line, here and in exports. Overrides reflow. The file never changes." = "在编辑器和导出内容中，将段落的每一行单独显示为一行。优先于自动重排。文件内容不会被修改。";
 "Keep tables rendered" = "表格保持渲染";
 "Clicking or selecting inside a table leaves it rendered. Typing in it still shows the source; Source and Edit Table… remain available." = "在表格内点击或选择文本时，表格保持渲染外观。在表格内输入时仍会显示源码；源码视图和“编辑表格…”仍可使用。";
 "Keep editing without writing anything" = "继续编辑，暂不写入磁盘";

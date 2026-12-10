@@ -61,4 +61,33 @@ struct SoftLineBreakTests {
         }
         #expect(separators.isEmpty, "a two-space hard break already renders as a break")
     }
+
+    private func lineOrigins(_ source: String, of words: [String]) throws -> [CGPoint] {
+        let pane = MarkdownContainerView(storage: NSTextStorage(string: source))
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        view.configuration = MarkdownRenderConfiguration(preserveSoftLineBreaks: true)
+        view.update(document: MarkdownParser.parse(source), dirty: .wholesale)
+        view.resizeToFitContent()
+        return try words.map { word in
+            try #require(view.rect(forOffset: (source as NSString).range(of: word).location)).origin
+        }
+    }
+
+    @Test(arguments: [
+        "alpha\nbeta\ngamma\n\nafter\n",
+        "alpha\r\nbeta\r\ngamma\r\n\r\nafter\r\n",
+        "- alpha\n  beta\n  gamma\n\nafter\n",
+        "> alpha\n> beta\n> gamma\n\nafter\n",
+        "1. one\n   - alpha\n     beta\n     gamma\n\nafter\n",
+    ])
+    func keptLinesStackEvenlyAndShareOneEdge(source: String) throws {
+        let lines = try lineOrigins(source, of: ["alpha", "beta", "gamma"])
+        #expect(lines[1].y > lines[0].y)
+        #expect(abs((lines[2].y - lines[1].y) - (lines[1].y - lines[0].y)) < 1)
+        #expect(lines[1].y - lines[0].y < StyleSheet.current.lineHeight * 1.5, "lines of one paragraph touch")
+        #expect(abs(lines[1].x - lines[0].x) < 1)
+        #expect(abs(lines[2].x - lines[0].x) < 1)
+    }
 }
