@@ -1940,6 +1940,9 @@ final class DocumentWindowController: NSWindowController {
         floatingSurface = nil
         floatingPresentationNeedsFocus = false
         floatingControlAnchorFrame = .zero
+        if let workspace = removeWorkspaceSidebar() {
+            inspectorHost?.removeContent(workspace, section: .context)
+        }
         viewportRepairs.forEach { $0() }
     }
 
@@ -2215,6 +2218,9 @@ final class DocumentWindowController: NSWindowController {
             prepareReaderProfilePicker()
         }
         let selectionChanged = host.selectedSection != section
+        if section == .context, let workspaceSidebar, workspaceSidebar !== view {
+            removeWorkspaceSidebar()
+        }
         host.setContent(view, section: section, title: title)
         if !selectionChanged { refreshInspectorContent(for: section) }
 

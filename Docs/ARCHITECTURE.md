@@ -428,11 +428,21 @@ Go to Line and the app's command-line line handler use the parsed source's
 one-based line index, which recognizes LF, CRLF, and lone CR even within the
 same document.
 
-The app can open one file or an optional folder workspace. Workspace mode scans
-the folder for sibling documents and shows them newest first. It does not build
-a global index. The workspace index and search decode bounded file reads using
-the editor's decoder. Result ranges use the editor's UTF-16 source offsets, and
-line numbers count LF, CRLF, and lone CR in mixed-ending files.
+The Workspace panel builds its Files tree from one index snapshot per scan.
+Only folders with indexed Markdown files appear. Sibling folders come before
+files and both use Finder sort order. The panel remembers expanded folders by
+relative path and reveals each new current file in the tree.
+
+The default workspace root follows the current document's folder when the
+document moves outside the root. Containment compares the standardized,
+symlink-resolved path components. Navigation inside the current root reuses
+the index and refreshes the current file and its backlinks. A folder chosen
+from the header stays the root until the reader chooses another or closes the
+panel. An untitled document can browse a chosen folder.
+
+The workspace index and search decode bounded file reads using the editor's
+decoder. Result ranges use the editor's UTF-16 source offsets, and line numbers
+count LF, CRLF, and lone CR in mixed-ending files.
 
 Path tokens resolve relative to the document directory and then the git root.
 Existing files open in the user's editor at the requested line. Missing paths
