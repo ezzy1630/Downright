@@ -138,14 +138,14 @@ struct AssetDoctor {
                 if let probe {
                     guard let metadata = probe.metadata(url) else {
                         diagnostics.append(AssetDiagnostic(
-                            code: .missing, message: "Image asset was not found.",
+                            code: .missing, message: "Image not found.",
                             range: reference.destinationRange, reference: reference
                         ))
                         continue
                     }
                     if !metadata.exists || metadata.isDirectory {
                         diagnostics.append(AssetDiagnostic(
-                            code: .missing, message: "Image asset was not found.",
+                            code: .missing, message: "Image not found.",
                             range: reference.destinationRange, reference: reference
                         ))
                     } else if let size = metadata.byteSize, size > context.maximumBytes {

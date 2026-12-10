@@ -331,7 +331,7 @@ final class InspectorHostView: NSView {
     }
 
     private func showsTitle(_ title: String, for section: InspectorSection) -> Bool {
-        !showsSectionSwitcher || title != section.tabTitle
+        !showsSectionSwitcher || (title != section.title && title != section.tabTitle)
     }
 
     private func updateHeaderChrome() {

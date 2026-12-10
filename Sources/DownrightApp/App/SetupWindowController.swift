@@ -10,7 +10,7 @@ import MarkdownRender
 /// panel, two checkboxes, one button — and the parts that need no decision
 /// (registering the extensions, resetting the icon cache) just happen.
 ///
-/// It is shown once.  "Not now" is an answer, and the panel does not come back
+/// It is shown once.  "Not Now" is an answer, and the panel does not come back
 /// uninvited; Settings → General keeps every step available afterwards.
 @MainActor
 final class SetupWindowController: NSWindowController {
@@ -22,7 +22,7 @@ final class SetupWindowController: NSWindowController {
         static let inset: CGFloat = 34
         /// Width available to a step's wrapped detail line, which hangs under
         /// the checkbox label rather than under its box.
-        static let detailWidth = windowWidth - inset * 2 - 20
+        static let detailWidth = windowWidth - inset * 2 - 22
     }
 
     /// A step the user can decline.  Quick Look is not one of these: it needs
@@ -57,7 +57,7 @@ final class SetupWindowController: NSWindowController {
             case .moveToApplications:
                 return L10n.tr("Downright is running from a temporary copy. Nothing below can stick until it lives in Applications.")
             case .defaultApplication:
-                return L10n.tr("Double-clicking a .md file opens it here. Other Markdown flavours are left to the apps that own them.")
+                return L10n.tr("Double-clicking a .md file opens it here. Other Markdown file types stay with the apps that own them.")
             case .commandLineTool:
                 return L10n.tr("Opens files from the terminal: down PLAN.md")
             case .agentIntegration:
@@ -207,7 +207,7 @@ final class SetupWindowController: NSWindowController {
             stack.addArrangedSubview(makeQuickLookRow())
         }
 
-        configure(secondaryButton, title: L10n.tr("Not now"), isDefault: false, action: #selector(declineSetup))
+        configure(secondaryButton, title: L10n.tr("Not Now"), isDefault: false, action: #selector(declineSetup))
         configure(primaryButton, title: L10n.tr("Continue"), isDefault: true, action: #selector(runSetup))
 
         spinner.style = .spinning
@@ -291,8 +291,8 @@ final class SetupWindowController: NSWindowController {
         column.translatesAutoresizingMaskIntoConstraints = false
 
         // The detail line hangs under the checkbox label, not under its box.
-        detail.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 20).isActive = true
-        status.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 20).isActive = true
+        detail.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 22).isActive = true
+        status.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 22).isActive = true
         detail.widthAnchor.constraint(equalToConstant: Layout.detailWidth).isActive = true
         status.widthAnchor.constraint(equalToConstant: Layout.detailWidth).isActive = true
         return column

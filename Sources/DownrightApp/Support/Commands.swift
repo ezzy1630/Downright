@@ -65,7 +65,7 @@ enum Command: String, CaseIterable, Codable {
     case speakDocument, stopSpeaking
 
     // App
-    case preferences, reloadTheme, showKeybindings, checkForUpdates
+    case preferences, reloadTheme, showKeybindings, checkForUpdates, whatsNew
     /// Toggles between the light and dark theme without opening Settings.
     case toggleLightDark
     /// Jumps to a line number in the document.
@@ -90,14 +90,14 @@ enum Command: String, CaseIterable, Codable {
         case .compareFiles: return "Compare Files…"
         case .frontMatterEditor: return "Front Matter"
         case .tableEditor: return "Edit Table…"
-        case .assetDoctor: return "Asset Doctor"
+        case .assetDoctor: return "Check Images"
         case .commandPalette: return "Command Palette…"
         case .documentLens: return "Contents / Outline"
         case .readerProfiles: return "Reader Profiles"
         case .loadRemoteImages: return "Load Remote Images"
         case .documentHealth: return "Document Health"
-        case .renderTargets: return "Render Targets"
-        case .visualDebugger: return "Visual Debugger"
+        case .renderTargets: return "Compatibility"
+        case .visualDebugger: return "Selection Details"
         case .reviewPanel: return "Review"
         case .workspace: return "Workspace"
         case .localAI: return "On-Device AI"
@@ -192,6 +192,7 @@ enum Command: String, CaseIterable, Codable {
         case .reloadTheme: return "Reload Themes"
         case .showKeybindings: return "Keyboard Shortcuts…"
         case .checkForUpdates: return "Check for Updates…"
+        case .whatsNew: return "What's New in Downright"
         case .toggleLightDark: return "Toggle Light/Dark Theme"
         case .goToLine: return "Go to Line…"
         }
@@ -265,6 +266,8 @@ enum Command: String, CaseIterable, Codable {
             return .application
         case .goToLine:
             return .navigate
+        case .whatsNew:
+            return .help
         }
     }
 
@@ -285,7 +288,7 @@ enum Command: String, CaseIterable, Codable {
     var requires: CommandPrecondition {
         switch self {
         case .newDocument, .open, .preferences, .showKeybindings,
-             .reloadTheme, .compareFiles, .toggleLightDark:
+             .reloadTheme, .compareFiles, .toggleLightDark, .whatsNew:
             return .always
         case .checkForUpdates:
             return .updateCheck

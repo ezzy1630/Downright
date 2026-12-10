@@ -10,7 +10,7 @@ struct AssetDoctorViewTests {
     @Test
     func groupsDiagnosticsAndReportsEmptyState() {
         let view = AssetDoctorView()
-        #expect(view.accessibilityLabel() == "Asset Doctor")
+        #expect(view.accessibilityLabel() == "Check Images")
         #expect(view.numberOfRows(in: NSTableView()) == 0)
 
         view.diagnostics = [

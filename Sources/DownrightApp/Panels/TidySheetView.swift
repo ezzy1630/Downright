@@ -55,8 +55,7 @@ final class TidySheetView: NSView {
     private var cachedWidth: CGFloat = 0
     private let emptyState = PanelEmptyStateView()
 
-    private let checkboxInset: CGFloat = 14
-    private let textInset: CGFloat = 38
+    private let textInset: CGFloat = 44
 
     // MARK: - Init
 
@@ -410,11 +409,11 @@ private final class TidyGroupRowView: NSView {
         addSubview(titleLabel)
 
         NSLayoutConstraint.activate([
-            checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             checkbox.centerYAnchor.constraint(equalTo: centerYAnchor),
             checkbox.widthAnchor.constraint(equalToConstant: RenderMetrics.taskBoxSide),
             checkbox.heightAnchor.constraint(equalToConstant: RenderMetrics.taskBoxSide),
-            titleLabel.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 8),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 44),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
         ])
@@ -457,7 +456,7 @@ private final class TidyProposalRowView: NSView {
     /// multi-line change behind nothing at all.
     private static let collapsedDiffHeight: CGFloat = 96
     private static let expandedDiffHeight: CGFloat = 320
-    private static let textInset: CGFloat = 38
+    private static let textInset: CGFloat = 44
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         expandButton = PanelButton.symbol("chevron.down", label: L10n.tr("Show the whole change"), action: ButtonAction {})

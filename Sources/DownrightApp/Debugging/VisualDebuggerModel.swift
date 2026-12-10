@@ -164,7 +164,7 @@ struct VisualDebuggerModel: Sendable {
 
     var summary: String {
         var lines = [
-            "Downright Visual Debugger",
+            "Downright Selection Details",
             "Source range: \(Self.rangeText(sourceSelection))",
             "Location: line \(line), column \(column), UTF-16 offset \(focusOffset)",
             "Mode: \(mode.title)",

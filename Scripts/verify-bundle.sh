@@ -111,6 +111,8 @@ check "$([ -f "$CONTENTS/Resources/Downright_MarkdownRender.bundle/Themes/paper-
       "host carries the MarkdownRender themes"
 check "$([ -f "$CONTENTS/Resources/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math.otf" ] && echo 1 || echo 0)" \
       "host carries the SwiftMath math fonts"
+check "$([ -s "$CONTENTS/Resources/CHANGELOG.md" ] && echo 1 || echo 0)" \
+      "host carries the changelog for What's New"
 check "$([ -f "$CONTENTS/Resources/en.lproj/InfoPlist.strings" ] && [ ! -f "$CONTENTS/Resources/en.lproj/Localizable.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/InfoPlist.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/Localizable.strings" ] && echo 1 || echo 0)" \
       "host carries English InfoPlist and Simplified Chinese localizations without duplicate en Localizable.strings"
 

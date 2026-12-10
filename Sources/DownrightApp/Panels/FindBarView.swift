@@ -353,6 +353,7 @@ final class FindBarView: NSView {
         } else {
             installBackdrop(backdrop)
             inspectorWell.wantsLayer = true
+            inspectorWell.translatesAutoresizingMaskIntoConstraints = false
             inspectorWell.layer?.cornerCurve = .continuous
             inspectorWell.layer?.cornerRadius = PanelMetrics.nestedSurfaceRadius
             addSubview(inspectorWell, positioned: .above, relativeTo: backdrop)
@@ -378,6 +379,14 @@ final class FindBarView: NSView {
             findRow.widthAnchor.constraint(equalTo: rows.widthAnchor),
             replaceRow.widthAnchor.constraint(equalTo: rows.widthAnchor),
         ])
+        if presentation == .inspector {
+            NSLayoutConstraint.activate([
+                inspectorWell.leadingAnchor.constraint(equalTo: findRow.leadingAnchor, constant: -2),
+                inspectorWell.trailingAnchor.constraint(equalTo: findRow.trailingAnchor, constant: 2),
+                inspectorWell.topAnchor.constraint(equalTo: findRow.topAnchor, constant: -3),
+                inspectorWell.bottomAnchor.constraint(equalTo: findRow.bottomAnchor, constant: 3),
+            ])
+        }
 
         // The toggles all mean "recompute the query", so they share one handler
         // rather than four near-identical ones.
@@ -407,10 +416,6 @@ final class FindBarView: NSView {
     override func layout() {
         super.layout()
         glass?.frame = bounds
-        if presentation == .inspector {
-            let rowFrame = convert(findRow.bounds, from: findRow)
-            inspectorWell.frame = rowFrame.insetBy(dx: -2, dy: -3)
-        }
     }
 
     private func buildFindRow() {

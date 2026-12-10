@@ -518,7 +518,7 @@ enum L10n {
         case .blankLines: return tr("Collapse blank line runs")
         case .codeFenceLanguages: return tr("Add code fence languages")
         case .orderedListNumbers: return tr("Renumber ordered lists")
-        case .listMarkers: return tr("Normalise list markers")
+        case .listMarkers: return tr("Normalize list markers")
         case .trailingWhitespace: return tr("Trim trailing whitespace")
         }
     }

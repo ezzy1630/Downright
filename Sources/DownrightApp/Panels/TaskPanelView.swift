@@ -205,7 +205,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
     private lazy var scroll = PanelList.makeScrollView(documentView: table)
     private let emptyState = PanelEmptyStateView()
     private let emptyAddButton = TaskImmediateActionButton(
-        title: L10n.tr("Add Markdown task"), target: nil, action: nil
+        title: L10n.tr("Add Markdown Task"), target: nil, action: nil
     )
     private let undoPill = TaskUndoPillView()
 
@@ -374,7 +374,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
         emptyAddButton.target = self
         emptyAddButton.action = #selector(addTaskFromEmptyState(_:))
         emptyAddButton.setAccessibilityRole(.button)
-        emptyAddButton.setAccessibilityLabel(L10n.tr("Add Markdown task"))
+        emptyAddButton.setAccessibilityLabel(L10n.tr("Add Markdown Task"))
         emptyAddButton.toolTip = L10n.tr("Insert a - [ ] checkbox into this document")
         emptyAddButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(emptyAddButton)

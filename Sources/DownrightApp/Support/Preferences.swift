@@ -109,9 +109,12 @@ final class Preferences {
         /// Set the first time the tour is opened, from anywhere.
         var hasTakenTour: Bool = false
         /// Set once the first-run setup panel has been answered, either way.
-        /// "Not now" is an answer: the panel does not come back uninvited.
+        /// "Not Now" is an answer: the panel does not come back uninvited.
         var hasAnsweredSetup: Bool = false
         var starPrompt = StarPromptUsage()
+        /// The version whose changes this person has been told about.  Empty
+        /// through 1.0.30, which kept no record.
+        var lastSeenVersion: String = ""
         /// Where the bundle was when LaunchServices and `pluginkit` were last
         /// told about it.  Both record an absolute path, so a moved or renamed
         /// app silently loses its Quick Look extensions until it re-registers.
@@ -164,6 +167,7 @@ final class Preferences {
             hasTakenTour = get(.hasTakenTour, false)
             hasAnsweredSetup = get(.hasAnsweredSetup, false)
             starPrompt = get(.starPrompt, StarPromptUsage())
+            lastSeenVersion = get(.lastSeenVersion, "")
             lastRegisteredBundlePath = get(.lastRegisteredBundlePath, "")
         }
     }
@@ -191,11 +195,12 @@ final class Preferences {
             if values.verticalTabs != oldValue.verticalTabs {
                 NotificationCenter.default.post(name: Preferences.verticalTabsDidChange, object: self)
             }
-            // Local engagement bookkeeping and the tab list must not
+            // Local bookkeeping and the tab list must not
             // redecorate every document.
             var previousSettings = oldValue
             previousSettings.starPrompt = values.starPrompt
             previousSettings.verticalTabs = values.verticalTabs
+            previousSettings.lastSeenVersion = values.lastSeenVersion
             guard values != previousSettings else { return }
             NotificationCenter.default.post(name: Preferences.didChange, object: self)
         }

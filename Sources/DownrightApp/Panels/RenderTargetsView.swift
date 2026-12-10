@@ -85,7 +85,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         self.styleSheet = styleSheet
         backdrop = PanelBackdrop(styleSheet: styleSheet)
         applyButton = PanelButton.text(L10n.tr("Apply safe fixes"), action: ButtonAction { })
-        sourceButton = PanelButton.text(L10n.tr("Open Source Focus"), action: ButtonAction { })
+        sourceButton = PanelButton.text(L10n.tr("Edit in Source"), action: ButtonAction { })
         super.init(frame: .zero)
 
         installBackdrop(backdrop)
@@ -101,7 +101,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         targetControl.font = PanelFont.secondary
         targetControl.target = self
         targetControl.action = #selector(targetChanged(_:))
-        targetControl.setAccessibilityLabel(L10n.tr("Render target"))
+        targetControl.setAccessibilityLabel(L10n.tr("Check against"))
         targetControl.translatesAutoresizingMaskIntoConstraints = false
         addSubview(targetControl)
 
@@ -110,7 +110,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         table.target = self
         table.action = #selector(rowClicked(_:))
         table.onActivate = { [weak self] in self?.activateSelection() }
-        table.setAccessibilityLabel(L10n.tr("Render target findings"))
+        table.setAccessibilityLabel(L10n.tr("Compatibility findings"))
         addSubview(scroll)
 
         previewLabel.font = PanelFont.secondary
@@ -121,7 +121,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         preview.isRichText = false
         preview.font = PanelFont.monospaced(10)
         preview.textContainerInset = NSSize(width: 6, height: 5)
-        preview.setAccessibilityLabel(L10n.tr("Render target source change preview"))
+        preview.setAccessibilityLabel(L10n.tr("Source change preview"))
         preview.translatesAutoresizingMaskIntoConstraints = false
         addSubview(preview)
 
@@ -129,7 +129,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         applyAction = apply
         applyButton.target = apply
         applyButton.action = #selector(ButtonAction.fire(_:))
-        applyButton.setAccessibilityLabel(L10n.tr("Apply all safe render target fixes"))
+        applyButton.setAccessibilityLabel(L10n.tr("Apply all safe compatibility fixes"))
         let source = ButtonAction { [weak self] in
             guard let self else { return }
             self.delegate?.renderTargetsViewWantsSourceMode(self)
@@ -137,7 +137,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         sourceAction = source
         sourceButton.target = source
         sourceButton.action = #selector(ButtonAction.fire(_:))
-        sourceButton.setAccessibilityLabel(L10n.tr("Open Source Focus"))
+        sourceButton.setAccessibilityLabel(L10n.tr("Edit in Source"))
         for button in [applyButton, sourceButton] {
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
@@ -180,7 +180,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         NSLayoutConstraint.activate(previewConstraints)
 
         setAccessibilityRole(.group)
-        setAccessibilityLabel(L10n.tr("Render targets"))
+        setAccessibilityLabel(Command.renderTargets.title)
         rebuildTargetControl()
         applyStyle()
         reload()

@@ -293,12 +293,18 @@ private final class ReviewRowView: NSTableCellView {
             ? L10n.tr("Replace %@ with %@", quoted(review.anchor.selectedText), quoted(review.replacement ?? ""))
             : displayBody
         bodyLabel.textColor = styleSheet.textSecondary
-        let state = review.state == .open ? status.rawValue.capitalized : review.state.rawValue.capitalized
-        statusLabel.stringValue = state
+        // Where a comment still points is only worth saying when it doesn't.
+        statusLabel.stringValue = switch (review.state, status) {
+        case (.resolved, _): L10n.tr("Resolved")
+        case (.rejected, _): L10n.tr("Rejected")
+        case (.open, .exact), (.open, .shifted): ""
+        case (.open, .stale): L10n.tr("Text changed")
+        case (.open, .orphan): L10n.tr("Text removed")
+        }
         statusLabel.textColor = styleSheet.textFaint
         toolTip = displayBody
         setAccessibilityLabel("\(review.title): \(displayBody)")
-        setAccessibilityValue(state)
+        setAccessibilityValue(statusLabel.stringValue)
     }
 
     private func quoted(_ value: String) -> String {

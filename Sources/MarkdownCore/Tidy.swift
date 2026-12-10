@@ -173,7 +173,7 @@ public enum TidyDocument {
                 edits.append(TextEdit(
                     range: NSRange(location: marker.location + indent.utf16.count, length: 1),
                     replacement: "-",
-                    summary: "Normalise bullet \(bullet) → -",
+                    summary: "Normalize bullet \(bullet) → -",
                     rule: .listMarkers
                 ))
             }

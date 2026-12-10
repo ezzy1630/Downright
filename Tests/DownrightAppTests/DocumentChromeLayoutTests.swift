@@ -75,7 +75,27 @@ struct DocumentChromeLayoutTests {
         let barRect = bar.convert(bar.bounds, to: root)
 
         #expect(abs(barRect.maxX - (root.bounds.maxX - 16)) < 0.5)
-        #expect(abs(barRect.maxY - (root.bounds.maxY - 14)) < 0.5)
+        // Below the toolbar, whose buttons would otherwise cover it.
+        #expect(root.safeAreaInsets.top > 0)
+        #expect(abs(barRect.maxY - (root.bounds.maxY - root.safeAreaInsets.top - 14)) < 0.5)
+    }
+
+    @Test("Clicking the change toast goes to the change")
+    func changeToastGoesToTheChange() throws {
+        let (file, cleanup) = try makeDocument()
+        defer { cleanup() }
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(file, mode: .live)
+        let change = (controller.markdownDocument.text as NSString).range(of: "Prose under")
+        controller.markdownDocument.changes.apply(hunks: [
+            ChangeHunk(kind: .modified, newRange: change, oldRange: change),
+        ])
+        controller.showChangeSummary()
+
+        #expect(try #require(controller.changeSummaryBar).accessibilityPerformPress())
+        #expect(controller.jumpHistory.current?.offset == change.location)
+        controller.dismissChangeSummary()
     }
 
     @Test("Breadcrumb visibility does not move the corner toast")

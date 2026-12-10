@@ -63,6 +63,10 @@ final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
     /// names the section in full and carries its count as well (§11.4).
     private let tabControl = NSPopUpButton()
     private let targetControl = NSPopUpButton()
+    /// The target only changes what Compatibility reports, so it only takes
+    /// up room there.
+    private var listBelowTabs: NSLayoutConstraint!
+    private var listBelowTarget: NSLayoutConstraint!
     private let emptyState = PanelEmptyStateView()
     private let table = PanelList.makeTableView(identifier: "documentLens")
     private lazy var scroll = PanelList.makeScrollView(documentView: table)
@@ -122,7 +126,7 @@ final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
         targetControl.target = self
         targetControl.action = #selector(targetChanged(_:))
         targetControl.font = PanelFont.secondary
-        targetControl.setAccessibilityLabel(L10n.tr("Render target"))
+        targetControl.setAccessibilityLabel(L10n.tr("Check against"))
         targetControl.translatesAutoresizingMaskIntoConstraints = false
         addSubview(targetControl)
 
@@ -153,19 +157,26 @@ final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
         table.setAccessibilityLabel(L10n.tr("Document Lens items"))
         addSubview(scroll)
         emptyState.install(in: self, over: scroll)
+        listBelowTabs = scroll.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 6)
+        listBelowTarget = scroll.topAnchor.constraint(equalTo: targetControl.bottomAnchor, constant: 6)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: targetControl.bottomAnchor, constant: 6),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
     func reload() {
         let section = model.section(selectedTab)
-        rows = section.groups.flatMap { group in
+        // An empty group is an empty list, which has its own words for that.
+        rows = section.groups.filter { !$0.items.isEmpty }.flatMap { group in
             [.group(group)] + group.items.map(Row.item)
         }
+        let choosesTarget = selectedTab == .renderTarget
+        targetControl.isHidden = !choosesTarget
+        listBelowTabs.isActive = false
+        listBelowTarget.isActive = false
+        (choosesTarget ? listBelowTarget : listBelowTabs).isActive = true
         countLabel.stringValue = section.count == 0 ? L10n.tr("None") : "\(section.count)"
         countLabel.setAccessibilityLabel(L10n.tr("%lld items", section.count))
         for (index, tab) in DocumentLensTab.allCases.enumerated() {
@@ -238,9 +249,9 @@ final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
         case .health: L10n.tr("Nothing in this document looks\nwrong from here.")
         case .links: L10n.tr("This document links nowhere yet.")
         case .assets: L10n.tr("This document has no image\nreferences.")
-        case .tasks: L10n.tr("Add `- [ ]` to start a worklist.")
+        case .tasks: L10n.tr("Type “- [ ]” to start a list of tasks.")
         case .changes: L10n.tr("Nothing has changed since\nyou last looked.")
-        case .renderTarget: L10n.tr("Everything here renders on\nthe selected target.")
+        case .renderTarget: L10n.tr("Everything in this document renders\non the selected target.")
         }
     }
 
@@ -386,6 +397,8 @@ private final class DocumentLensRowView: NSView {
             .compactMap { $0 }
             .joined(separator: "  ·  ")
         titleLabel.textColor = color(for: item.severity, styleSheet: styleSheet)
+        // Headings stand out from the writing between them.
+        titleLabel.font = item.kind == .block ? PanelFont.row : PanelFont.rowEmphasised
         detailLabel.textColor = styleSheet.textFaint
         toolTip = item.detail.isEmpty ? item.title : "\(item.title)\n\(item.detail)"
         let position = lineCaption ?? "Source range \(item.range.location)–\(item.range.upperBound)"
@@ -397,7 +410,7 @@ private final class DocumentLensRowView: NSView {
         switch severity {
         case .error: styleSheet.calloutColor(.danger)
         case .warning: styleSheet.calloutColor(.warning)
-        case .info, .none: styleSheet.textSecondary
+        case .info, .none: styleSheet.text
         }
     }
 }

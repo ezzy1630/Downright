@@ -14,7 +14,7 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         reviewPanel = panel
         reviewPanelLocalOnly = localOnly
         configureReviewPanel(panel)
-        installTrailing(panel, title: Command.reviewPanel.panelTitle)
+        installTrailing(panel)
     }
 
     /// Command-line review requests are idempotent: reopening an already
