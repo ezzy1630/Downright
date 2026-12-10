@@ -403,6 +403,28 @@ or accept the quit. The prompt disables the watchdog for the rest of that quit
 attempt, including synchronous saves. Approved quits save the window session
 through the same callback as Cmd-Q and Sparkle.
 
+## Vertical tabs
+
+AppKit owns the tabs. With **Vertical tabs** on, each `DocumentWindow` hides the
+tab bar AppKit mounts as a bottom titlebar accessory, and its
+`DocumentWindowController` shows a `VerticalTabsView` of the window’s tab group.
+Switching, reordering, moving between windows, full screen, and session restore
+stay with AppKit. Turning the setting off unhides the same accessory.
+
+`rootView.documentArea` is the part of the window the page, split view, status
+bar, and Find use. The list changes only that guide’s leading or trailing
+constant. `DocumentTabObserver` exists only while the setting is on and
+coalesces title, edited-state, and tab-group changes into one reload per turn.
+These settings post `Preferences.verticalTabsDidChange` instead of `didChange`,
+which would restyle every open document.
+
+The collapse button is inside `ToolbarDocumentIdentityView`. Toolbars sharing an
+identifier mirror inserts and removals by position, so a toolbar item for it
+would drop other windows’ items.
+
+Re-inserting a tab group’s selected window makes AppKit select and show another
+one. `DocumentTabs.move` steps the neighbours over a selected tab instead.
+
 ## Workspace and path resolution
 
 Local document links resolve URL encoding and heading fragments separately from

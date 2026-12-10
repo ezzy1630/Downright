@@ -36,7 +36,8 @@ extension DocumentWindowController: CommandResponder {
             isSpeaking: isSpeakingDocument,
             caretIsInTable: caretIsInTable,
             hasChangeMarks: !markdownDocument.changes.decoratedMarks.isEmpty,
-            hasQuickLookTarget: hasQuickLookTarget
+            hasQuickLookTarget: hasQuickLookTarget,
+            canCollapseTabs: canCollapseVerticalTabs
         )
     }
 
@@ -121,6 +122,11 @@ extension DocumentWindowController: CommandResponder {
             Preferences.shared.update { $0.typewriterScrolling.toggle() }
         case .statusBar:
             Preferences.shared.update { $0.showStatusBar.toggle() }
+        case .verticalTabs:
+            Preferences.shared.update { $0.verticalTabs.isOn.toggle() }
+        case .collapseVerticalTabs:
+            guard canCollapseVerticalTabs else { return false }
+            Preferences.shared.update { $0.verticalTabs.isCollapsed.toggle() }
 
         // MARK: Panels
         case .taskPanel: toggleTaskPanel()

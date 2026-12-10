@@ -10,7 +10,7 @@ import AppKit
 enum Command: String, CaseIterable, Codable {
     // Modes and views
     case sourceMode, splitView, pinWindow, focusMode, typewriterScrolling
-    case statusBar
+    case statusBar, verticalTabs, collapseVerticalTabs
     case taskPanel, versionTimeline, compareFiles
     case frontMatterEditor, tableEditor, assetDoctor
     case commandPalette, documentLens, readerProfiles, loadRemoteImages
@@ -83,6 +83,8 @@ enum Command: String, CaseIterable, Codable {
         case .focusMode: return "Focus Mode"
         case .typewriterScrolling: return "Typewriter Scrolling"
         case .statusBar: return "Status Bar"
+        case .verticalTabs: return "Vertical Tabs"
+        case .collapseVerticalTabs: return "Collapse Vertical Tabs"
         case .taskPanel: return "Tasks"
         case .versionTimeline: return "Version Timeline"
         case .compareFiles: return "Compare Files…"
@@ -237,7 +239,7 @@ enum Command: String, CaseIterable, Codable {
             return .format
         case .sourceMode, .zoomLevel1, .zoomLevel2, .zoomLevel3, .zoomLevel4,
              .zoomLevel5, .zoomIn, .zoomOut, .increaseTextSize, .decreaseTextSize, .resetTextSize,
-             .focusMode, .typewriterScrolling, .statusBar, .taskPanel,
+             .focusMode, .typewriterScrolling, .statusBar, .verticalTabs, .collapseVerticalTabs, .taskPanel,
              .reloadTheme, .commandPalette, .documentLens,
              .readerProfiles, .loadRemoteImages, .documentHealth, .renderTargets, .visualDebugger,
              .reviewPanel, .workspace, .localAI:
@@ -296,6 +298,8 @@ enum Command: String, CaseIterable, Codable {
             return .forwardHistory
         case .stopSpeaking:
             return .speaking
+        case .collapseVerticalTabs:
+            return .collapsibleTabs
         case .tableEditor:
             return .tableAtCaret
         case .revealInFinder, .openInEditor, .copyPath, .versionTimeline, .copySectionLink, .findInSiblings:
@@ -358,6 +362,8 @@ enum CommandPrecondition: String, CaseIterable {
     case changeMarks
     /// Needs the caret to be on something with a file behind it.
     case quickLookTarget
+    /// Needs vertical tabs on, in a window wide enough to show names.
+    case collapsibleTabs
 
     func isSatisfied(in context: CommandContext) -> Bool {
         switch self {
@@ -375,6 +381,7 @@ enum CommandPrecondition: String, CaseIterable {
         case .speaking: return context.hasDocument && context.isSpeaking
         case .tableAtCaret: return context.hasDocument && context.caretIsInTable
         case .quickLookTarget: return context.hasDocument && context.hasQuickLookTarget
+        case .collapsibleTabs: return context.hasDocument && context.canCollapseTabs
         }
     }
 }
@@ -396,6 +403,8 @@ struct CommandContext: Equatable {
     var hasChangeMarks: Bool
     /// The caret or selection is on a link, path token, or image.
     var hasQuickLookTarget: Bool
+    /// Vertical tabs are showing and the window has room for both widths.
+    var canCollapseTabs: Bool
 
     init(
         hasDocument: Bool = false,
@@ -409,7 +418,8 @@ struct CommandContext: Equatable {
         isSpeaking: Bool = false,
         caretIsInTable: Bool = false,
         hasChangeMarks: Bool = false,
-        hasQuickLookTarget: Bool = false
+        hasQuickLookTarget: Bool = false,
+        canCollapseTabs: Bool = false
     ) {
         self.hasDocument = hasDocument
         self.documentHasFile = documentHasFile
@@ -423,6 +433,7 @@ struct CommandContext: Equatable {
         self.caretIsInTable = caretIsInTable
         self.hasChangeMarks = hasChangeMarks
         self.hasQuickLookTarget = hasQuickLookTarget
+        self.canCollapseTabs = canCollapseTabs
     }
 
     /// No document anywhere — what the app menu sees while only the start

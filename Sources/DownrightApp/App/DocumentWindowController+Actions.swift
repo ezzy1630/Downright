@@ -380,6 +380,7 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             let item = NSToolbarItem(itemIdentifier: identifier)
             let identity = ToolbarDocumentIdentityView(window: window)
             identity.documentState = markdownDocument.presentationState
+            identity.leadingAccessory = verticalTabsButton
             item.view = identity
             toolbarDocumentIdentityView = identity
             item.isBordered = false
@@ -798,6 +799,8 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         case .pinWindow: return isWindowPinned
         case .typewriterScrolling: return Preferences.shared.values.typewriterScrolling
         case .statusBar: return Preferences.shared.values.showStatusBar
+        case .verticalTabs: return Preferences.shared.values.verticalTabs.isOn
+        case .collapseVerticalTabs: return Preferences.shared.values.verticalTabs.isCollapsed
         case .sourceMode:
             return primaryContainer.textView.sourceFocus != .none
                 || (splitContainer.map { $0.textView.sourceFocus != .none } ?? false)
