@@ -200,7 +200,8 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
     }
 
     func focusForPresentation() {
-        window?.makeFirstResponder(scroll.isHidden ? folderButton : scroll.documentView)
+        let emptyTarget: NSView = selectedTab == .search ? searchField : folderButton
+        window?.makeFirstResponder(scroll.isHidden ? emptyTarget : scroll.documentView)
     }
 
     private func syncTab() {
@@ -217,7 +218,7 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
     private var isBusy: Bool {
         switch selectedTab {
         case .files: return isScanning
-        case .search: return isSearching
+        case .search: return isSearching || (isScanning && !searchField.stringValue.isEmpty)
         case .backlinks: return false
         }
     }
@@ -288,6 +289,18 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         guard selectedTab == .search || !searchField.stringValue.isEmpty else { return }
         isSearching = !searchField.stringValue.isEmpty
         selectedTab = .search
+        reload()
+        delegate?.workspaceSidebar(self, didSearch: FindQuery(text: searchField.stringValue))
+    }
+
+    /// Runs the current query again after the files it covers change.
+    func refreshSearch() {
+        guard !searchField.stringValue.isEmpty else {
+            isSearchPartial = false
+            searchResults = []
+            return
+        }
+        isSearching = true
         reload()
         delegate?.workspaceSidebar(self, didSearch: FindQuery(text: searchField.stringValue))
     }

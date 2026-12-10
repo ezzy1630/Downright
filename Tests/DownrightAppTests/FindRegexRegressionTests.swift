@@ -134,6 +134,7 @@ struct FindSessionAsyncTests {
         let text = String(repeating: "foo ", count: 50_000)
         let query = FindQuery(text: "foo")
         #expect(FindEngine.matches(in: text, query: query).count == 50_000)
+        #expect(FindEngine.outcomeMatches(in: text, query: query, limit: 100).ranges.count == 100)
 
         let session = FindSession()
         session.update(query: query, in: text, caret: 0)

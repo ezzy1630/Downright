@@ -414,6 +414,8 @@ struct WorkspaceTests {
         view.selectedTab = .search
         view.setSearchTextForTesting("readme")
         #expect(delegate.queries.first?.text == "readme")
+        view.refreshSearch()
+        #expect(delegate.queries.map(\.text) == ["readme", "readme"])
         #expect(view.accessibilityLabel() == "Workspace")
     }
 

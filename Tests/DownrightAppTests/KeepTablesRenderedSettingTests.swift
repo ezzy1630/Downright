@@ -32,7 +32,7 @@ struct KeepTablesRenderedSettingTests {
         defer { Preferences.shared.update { $0 = previous } }
 
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("keep-tables-\(ProcessInfo.processInfo.processIdentifier)")
+            .appendingPathComponent("keep-tables-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("table.md")

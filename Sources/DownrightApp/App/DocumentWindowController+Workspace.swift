@@ -24,8 +24,7 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
             self.workspaceGraph = WorkspaceLinkGraphBuilder.build(snapshot: snapshot)
             panel.entries = snapshot.entries
             panel.isScanning = false
-            panel.isSearchPartial = false
-            panel.searchResults = []
+            panel.refreshSearch()
             self.refreshWorkspaceSelection(for: self.markdownDocument.url)
             let symbols = snapshot.entries.flatMap { entry in
                 entry.headings.map { heading in
@@ -119,7 +118,6 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
 
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) {
         guard let index = workspaceIndex else { return }
-        view.selectedTab = .search
         let entries = index.snapshot.entries
         workspaceSearch?.start(
             query: query,

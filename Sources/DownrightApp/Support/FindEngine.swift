@@ -69,9 +69,10 @@ enum FindEngine {
     static func outcomeMatches(
         in text: String,
         query: FindQuery,
+        limit: Int = .max,
         shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> (ranges: [NSRange], timedOut: Bool) {
-        let result = search(in: text, query: query, shouldCancel: shouldCancel)
+        let result = search(in: text, query: query, limit: limit, shouldCancel: shouldCancel)
         return (result?.results.map(\.range) ?? [], result?.timedOut ?? false)
     }
 
@@ -91,6 +92,7 @@ enum FindEngine {
     fileprivate static func search(
         in text: String,
         query: FindQuery,
+        limit: Int = .max,
         shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> SearchResult? {
         guard let pattern = query.pattern,
@@ -117,6 +119,7 @@ enum FindEngine {
             }
             guard let result, result.range.length > 0 else { return }
             results.append(result)
+            if results.count >= limit { stop.pointee = true }
         }
         return SearchResult(text: text, regex: regex, results: results, timedOut: timedOut)
     }
@@ -453,7 +456,9 @@ enum MultiFileSearch {
             bytesRead += byteCount
             guard let text = source.loadText(), !text.isEmpty else { continue }
             guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
-            let outcome = FindEngine.outcomeMatches(in: text, query: query, shouldCancel: shouldCancel)
+            let outcome = FindEngine.outcomeMatches(
+                in: text, query: query, limit: limits.limitPerFile, shouldCancel: shouldCancel
+            )
             if outcome.timedOut {
                 timedOutFileCount += 1
                 continue
@@ -465,7 +470,7 @@ enum MultiFileSearch {
             switch context {
             case .blockOrLine:
                 let document = MarkdownParser.parse(text, options: .structureOnly)
-                for range in ranges.prefix(limits.limitPerFile) {
+                for range in ranges {
                     guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
                     let contextRange = blockContextRange(for: range, in: document)
                     hits.append(SearchHit(
@@ -483,7 +488,7 @@ enum MultiFileSearch {
             case .line:
                 let nsText = text as NSString
                 let lineStarts = lineStartOffsets(in: nsText)
-                for range in ranges.prefix(limits.limitPerFile) {
+                for range in ranges {
                     guard !shouldCancel() else { return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount) }
                     let line = lineNumber(at: range.location, starts: lineStarts)
                     let contextRange = rangeOfLine(line, starts: lineStarts, in: nsText)
@@ -600,7 +605,10 @@ final class MultiFileSearchSession {
     private var cancellationToken = SiblingSearchCancellationToken()
     private var generation = 0
 
-    deinit { task?.cancel() }
+    deinit {
+        cancellationToken.cancel()
+        task?.cancel()
+    }
 
     func start(
         query: FindQuery,
