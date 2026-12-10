@@ -375,6 +375,50 @@ struct WorkspaceTests {
     }
 
     @Test
+    func chosenFolderOutlivesThePanel() throws {
+        _ = NSApplication.shared
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let docs = base.appendingPathComponent("docs", isDirectory: true)
+        let chosen = base.appendingPathComponent("chosen", isDirectory: true)
+        for folder in [docs, chosen] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = docs.appendingPathComponent("a.md")
+        try Data("# A\n".utf8).write(to: file)
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(file, mode: .live)
+
+        func reopenPanel() -> WorkspaceSidebarView {
+            controller.removeWorkspaceSidebar()
+            let panel = WorkspaceSidebarView()
+            controller.workspaceSidebar = panel
+            controller.workspaceIndex = WorkspaceIndex()
+            controller.resetWorkspaceState(for: file)
+            return panel
+        }
+        let first = reopenPanel()
+        #expect(first.root == WorkspaceRoot(url: docs))
+        controller.chooseWorkspaceFolder(chosen, in: first)
+        #expect(reopenPanel().root == WorkspaceRoot(url: chosen, isChosen: true))
+
+        try FileManager.default.removeItem(at: chosen)
+        #expect(reopenPanel().root == WorkspaceRoot(url: docs), "a deleted folder falls back to the document's own")
+        controller.removeWorkspaceSidebar()
+    }
+
+    @Test
+    func searchReportsNoMatchesOnlyAfterSearching() {
+        let view = WorkspaceSidebarView()
+        view.selectedTab = .search
+        #expect(view.accessibilityValue() as? String == "")
+        view.setSearchTextForTesting("missing")
+        view.searchResults = []
+        #expect(view.accessibilityValue() as? String == "No matches")
+    }
+
+    @Test
     func automaticRootUsesTheResolvedDirectoryForContainment() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let docs = base.appendingPathComponent("docs", isDirectory: true)

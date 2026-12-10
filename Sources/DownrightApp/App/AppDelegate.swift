@@ -805,7 +805,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleFollowSystemAppearance(_ sender: Any?) {
-        Preferences.shared.update { $0.followsSystemAppearance.toggle() }
+        Preferences.shared.update {
+            $0.setFollowsSystemAppearance(!$0.followsSystemAppearance, showingDark: Self.isShowingDarkTheme)
+        }
     }
 
     @objc func importTheme(_ sender: Any?) {
@@ -1023,22 +1025,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// opening Settings.  When following system appearance, it picks the
     /// opposite half of the pair and stops following.
     private func toggleLightDarkTheme() {
-        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let showsDark = !Self.isShowingDarkTheme
         Preferences.shared.update { values in
-            values.followsSystemAppearance = false
-            if isDark {
-                // Currently dark → switch to light.
-                if ThemeStore.shared.themes.first(where: { $0.name == values.themeName })?.appearance == .dark {
-                    values.themeName = "Paper Light"
-                }
-            } else {
-                // Currently light → switch to dark.
-                if ThemeStore.shared.themes.first(where: { $0.name == values.themeName })?.appearance != .dark {
-                    values.themeName = values.darkThemeName
-                }
+            values.showTheme(dark: showsDark) { name in
+                ThemeStore.shared.themes.first { $0.name == name }?.appearance == .dark
             }
         }
         // applySelectedTheme picks up the change from the notification.
+    }
+
+    /// What the reader is looking at now, which a fixed theme can make
+    /// different from what macOS is set to.
+    static var isShowingDarkTheme: Bool {
+        switch ThemeStore.shared.current.appearance {
+        case .light: return false
+        case .dark: return true
+        case .auto: return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        }
     }
 
     // MARK: - Dock menu
@@ -1155,13 +1158,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    /// The two files a choice in Compare Files… stands for: the two chosen, or
+    /// the one chosen beside the document that is open.
+    static func comparisonPair(chosen: [URL], open: URL?) -> (left: URL, right: URL)? {
+        switch chosen.count {
+        case 2:
+            return (chosen[0], chosen[1])
+        case 1:
+            func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+            guard let open, path(open) != path(chosen[0]) else { return nil }
+            return (open, chosen[0])
+        default:
+            return nil
+        }
+    }
+
     private func showComparePanel() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = DocumentTypes.contentTypes
-        panel.message = L10n.tr("Choose two files to compare")
-        guard panel.runModal() == .OK, panel.urls.count == 2 else { return }
-        let controller = CompareWindowController(left: panel.urls[0], right: panel.urls[1])
+        let open = (activeDocumentWindow?.windowController as? DocumentWindowController)?.markdownDocument.url
+        panel.message = open.map {
+            L10n.tr("Choose two files to compare, or one to compare with “%@”", $0.lastPathComponent)
+        } ?? L10n.tr("Choose two files to compare")
+        panel.prompt = L10n.tr("Compare")
+        guard panel.runModal() == .OK else { return }
+        guard let pair = Self.comparisonPair(chosen: panel.urls, open: open) else {
+            let alert = NSAlert()
+            alert.messageText = L10n.tr("Choose two files to compare")
+            alert.informativeText = L10n.tr("Hold ⌘ while clicking to choose the second file.")
+            alert.addButton(withTitle: L10n.tr("OK"))
+            alert.runModal()
+            return
+        }
+        let controller = CompareWindowController(left: pair.left, right: pair.right)
         controller.showWindow(nil)
         comparisonWindows.append(controller)
         // A Compare window is a temporary surface; drop its controller the moment

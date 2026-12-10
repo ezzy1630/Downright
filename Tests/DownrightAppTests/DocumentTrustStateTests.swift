@@ -506,6 +506,38 @@ struct DocumentTrustStateTests {
     }
 
     @Test @MainActor
+    func missingFileBarOffersOnlyWhatCanBeDone() throws {
+        _ = NSApplication.shared
+        let fixture = try Fixture(text: "mine\n")
+        defer { fixture.remove() }
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(fixture.url, mode: .live)
+        func shownButtons() -> [String] {
+            func buttons(in view: NSView) -> [String] {
+                if view.isHidden { return [] }
+                if let button = view as? NSButton { return button.imagePosition == .imageOnly ? [] : [button.title] }
+                return view.subviews.flatMap(buttons)
+            }
+            return controller.conflictBar.map(buttons) ?? []
+        }
+
+        controller.showConflictBar("Changed on disk")
+        #expect(shownButtons() == ["Review", "Keep Mine", "Take Theirs"])
+
+        try FileManager.default.removeItem(at: fixture.url)
+        controller.markdownDocument.handleWatchEvent(.removed)
+        #expect(shownButtons() == ["Save a Copy…", "Recreate File"])
+
+        // An unedited document still has to land on disk.
+        let bar = try #require(controller.conflictBar)
+        controller.conflictBarDidRequestRecreateFile(bar)
+        #expect(try String(contentsOf: fixture.url, encoding: .utf8) == "mine\n")
+        #expect(controller.conflictBar == nil)
+        #expect(controller.markdownDocument.presentationState.detail != "File missing")
+    }
+
+    @Test @MainActor
     func identicalRestoreClearsTheMissingFilePresentation() async throws {
         let fixture = try Fixture(text: "same\n")
         defer { fixture.remove() }

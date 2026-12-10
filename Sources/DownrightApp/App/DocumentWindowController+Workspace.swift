@@ -67,7 +67,11 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
 
     func resetWorkspaceState(for documentURL: URL) {
         guard let panel = workspaceSidebar else { return }
-        let root = panel.root?.following(documentURL) ?? WorkspaceRoot.forDocument(documentURL)
+        // A folder that has since gone away falls back to the document's own.
+        let remembered = chosenWorkspaceRoot.flatMap {
+            FileManager.default.isReadableFile(atPath: $0.url.path) ? $0 : nil
+        }
+        let root = panel.root?.following(documentURL) ?? remembered ?? WorkspaceRoot.forDocument(documentURL)
         if root != panel.root { setWorkspaceRoot(root, in: panel) }
         refreshWorkspaceSelection(for: documentURL)
     }
@@ -112,8 +116,14 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
         picker.beginSheetModal(for: window) { [weak self, weak view] response in
             guard response == .OK, let url = picker.url, let self, let view,
                   self.workspaceSidebar === view, self.floatingSurface?.isDismissing != true else { return }
-            self.setWorkspaceRoot(WorkspaceRoot(url: url, isChosen: true), in: view)
+            self.chooseWorkspaceFolder(url, in: view)
         }
+    }
+
+    func chooseWorkspaceFolder(_ url: URL, in panel: WorkspaceSidebarView) {
+        let root = WorkspaceRoot(url: url, isChosen: true)
+        chosenWorkspaceRoot = root
+        setWorkspaceRoot(root, in: panel)
     }
 
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) {
