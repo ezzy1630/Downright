@@ -1,19 +1,21 @@
 import AppKit
 import MarkdownRender
 
-enum InspectorSection: Int, CaseIterable, Equatable {
-    case tasks = 0
-    case history = 1
-    case context = 2
-    case search = 3
+enum InspectorSection: Int, CaseIterable {
+    case tasks, history, readerProfiles, context, search
 
     var title: String {
         switch self {
         case .search: L10n.tr("Search")
         case .tasks: L10n.tr("Tasks")
         case .history: L10n.tr("History")
+        case .readerProfiles: Command.readerProfiles.panelTitle
         case .context: L10n.tr("Document", context: "renderMode")
         }
+    }
+
+    var tabTitle: String {
+        self == .readerProfiles ? L10n.tr("Profiles") : title
     }
 }
 
@@ -21,9 +23,10 @@ enum InspectorSection: Int, CaseIterable, Equatable {
 /// this view owns only its header, close affordance, and content lifecycle.
 @MainActor
 final class InspectorHostView: NSView {
-    private static let switcherSections: [InspectorSection] = [.tasks, .history, .context]
+    private static let switcherSections: [InspectorSection] = [.tasks, .history, .readerProfiles, .context]
     var onClose: (() -> Void)?
     var onSelectionChange: ((InspectorSection?) -> Void)?
+    var contentProvider: ((InspectorSection) -> NSView?)?
 
     /// The header is chrome like any other panel's, so it follows the theme
     /// rather than the system label colours (§11.3).  A host may assign this;
@@ -43,12 +46,6 @@ final class InspectorHostView: NSView {
     /// the header reads as the panel's own cap rather than as part of the list
     /// that happens to start below it.
     private let rule = NSView()
-    /// The header is one row whose contents follow how much the host holds.
-    /// A single surface gets a slim title-plus-close row — a one-item tab
-    /// strip would be chrome saying nothing.  Two or more surfaces trade the
-    /// title for the switcher, which then *is* the title (and carries the
-    /// close button), unless a command renamed the surface and the name row
-    /// still earns its line.
     private var titleHeight: NSLayoutConstraint!
     private var switcherHeight: NSLayoutConstraint!
     /// The close button rides whichever row is on screen.
@@ -73,7 +70,7 @@ final class InspectorHostView: NSView {
             firesOnMouseDown: true
         )
         sectionControl = PanelSegmentedControl(
-            items: Self.switcherSections.map(\.title),
+            items: Self.switcherSections.map(\.tabTitle),
             styleSheet: .current
         )
         super.init(frame: frameRect)
@@ -107,9 +104,6 @@ final class InspectorHostView: NSView {
         }
         sectionControl.setAccessibilityLabel(L10n.tr("Inspector sections"))
         sectionControl.setAccessibilityHelp(L10n.tr("Choose which inspector panel is shown"))
-        for index in Self.switcherSections.indices {
-            sectionControl.setEnabled(false, forSegment: index)
-        }
         sectionControl.translatesAutoresizingMaskIntoConstraints = false
 
         // The floating surface owns the material. A second visual-effect view
@@ -145,6 +139,7 @@ final class InspectorHostView: NSView {
             titleHeight,
 
             sectionControl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.horizontalInset),
+            sectionControl.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -18),
             sectionControl.topAnchor.constraint(equalTo: titleLabel.bottomAnchor),
             switcherHeight,
 
@@ -220,7 +215,7 @@ final class InspectorHostView: NSView {
             } else {
                 window?.makeFirstResponder(self)
             }
-        case .history, .search, nil:
+        case .history, .readerProfiles, .search, nil:
             window?.makeFirstResponder(self)
         }
     }
@@ -235,19 +230,30 @@ final class InspectorHostView: NSView {
     /// `title` names the surface before the header is laid out, so a floating
     /// body measured right after this already counts a command-named row.
     func setContent(_ view: NSView, section: InspectorSection, title: String? = nil) {
-        if let old = views[section], old !== view { old.removeFromSuperview() }
-        views[section] = view
-        if let title { sectionTitles[section] = title }
-        if let index = Self.switcherSections.firstIndex(of: section) {
-            sectionControl.setEnabled(true, forSegment: index)
-        }
-        installIfNeeded(view)
+        install(view, section: section, title: title)
         select(section)
     }
 
+    private func install(_ view: NSView, section: InspectorSection, title: String? = nil) {
+        if views[section] !== view {
+            views[section]?.removeFromSuperview()
+            sectionTitles[section] = nil
+        }
+        views[section] = view
+        if let title { sectionTitles[section] = title }
+        installIfNeeded(view)
+    }
+
     func select(_ section: InspectorSection) {
+        if views[section] == nil, Self.switcherSections.contains(section),
+           let view = contentProvider?(section) {
+            install(view, section: section)
+        }
         guard views[section] != nil else { return }
         let selectionChanged = selectedSection != section
+        let focusWasInPreviousPanel = selectedSection.flatMap { views[$0] }.map { previous in
+            (window?.firstResponder as? NSView)?.isDescendant(of: previous) == true
+        } ?? false
         selectedSection = section
         updateHeaderChrome()
         if let index = Self.switcherSections.firstIndex(of: section) {
@@ -255,7 +261,10 @@ final class InspectorHostView: NSView {
         }
         for (candidate, view) in views { view.isHidden = candidate != section }
         setAccessibilityValue(L10n.tr("%@ section", section.title))
-        if selectionChanged { onSelectionChange?(section) }
+        if selectionChanged {
+            onSelectionChange?(section)
+            if focusWasInPreviousPanel { focusForPresentation() }
+        }
     }
 
     /// How many surfaces the host is holding — a caller closing one needs to
@@ -293,11 +302,9 @@ final class InspectorHostView: NSView {
 
     private var headerFittingHeight: CGFloat {
         guard let section = selectedSection else { return 0 }
-        let switcherVisible = Self.switcherSections.filter { views[$0] != nil }.count > 1
+        let switcherVisible = showsSectionSwitcher
         let title = sectionTitles[section] ?? section.title
-        let titleVisible = !switcherVisible
-            || title != section.title
-            || !Self.switcherSections.contains(section)
+        let titleVisible = showsTitle(title, for: section)
         let titleHeight = titleVisible ? Metrics.titleRowHeight : 0
         let rowHeight = switcherVisible
             ? PanelSegmentedControl.controlHeight + Metrics.topPadding
@@ -317,15 +324,14 @@ final class InspectorHostView: NSView {
         updateHeaderChrome()
     }
 
-    /// One header, three shapes:
-    ///
-    /// * one surface — a slim title-plus-close row.  A one-segment switcher
-    ///   would be a tab strip with nothing to switch to.
-    /// * several surfaces — the switcher carries the close button, and the
-    ///   title row collapses, because a header saying "Tasks" above a segment
-    ///   saying "Tasks" is the same line twice.
-    /// * several surfaces and a command-named one ("Review") — the title row
-    ///   stays, because it says something the switcher cannot.
+    private var showsSectionSwitcher: Bool {
+        selectedSection.map { Self.switcherSections.contains($0) } ?? false
+    }
+
+    private func showsTitle(_ title: String, for section: InspectorSection) -> Bool {
+        !showsSectionSwitcher || title != section.tabTitle
+    }
+
     private func updateHeaderChrome() {
         guard let section = selectedSection else {
             titleLabel.stringValue = ""
@@ -340,11 +346,9 @@ final class InspectorHostView: NSView {
             ruleBelowSwitcher.isActive = false
             return
         }
-        let switcherVisible = Self.switcherSections.filter { views[$0] != nil }.count > 1
+        let switcherVisible = showsSectionSwitcher
         let title = sectionTitles[section] ?? section.title
-        let titleVisible = !switcherVisible
-            || title != section.title
-            || !Self.switcherSections.contains(section)
+        let titleVisible = showsTitle(title, for: section)
 
         titleLabel.stringValue = title
         titleLabel.setAccessibilityLabel(L10n.tr("%@ inspector", title))
@@ -352,6 +356,9 @@ final class InspectorHostView: NSView {
         titleHeight.constant = titleVisible ? Metrics.titleRowHeight : 0
         sectionControl.isHidden = !switcherVisible
         switcherHeight.constant = switcherVisible ? PanelSegmentedControl.controlHeight : 0
+        for (index, section) in Self.switcherSections.enumerated() {
+            sectionControl.setEnabled(contentProvider != nil || views[section] != nil, forSegment: index)
+        }
         closeButton.isHidden = false
 
         // Close rides the switcher row when it is on screen, the title row
@@ -366,9 +373,6 @@ final class InspectorHostView: NSView {
     func removeContent(section: InspectorSection) {
         views.removeValue(forKey: section)?.removeFromSuperview()
         sectionTitles.removeValue(forKey: section)
-        if let index = Self.switcherSections.firstIndex(of: section) {
-            sectionControl.setEnabled(false, forSegment: index)
-        }
         guard selectedSection == section else { updateHeaderChrome(); return }
         if let fallback = views.keys.sorted(by: { $0.rawValue < $1.rawValue }).first {
             select(fallback)

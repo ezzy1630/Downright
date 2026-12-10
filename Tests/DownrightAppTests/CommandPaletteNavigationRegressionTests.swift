@@ -1,11 +1,56 @@
 import AppKit
 import Foundation
+import MarkdownRender
 import Testing
 @testable import DownrightApp
 
 @MainActor
 @Suite(.serialized)
 struct CommandPaletteNavigationRegressionTests {
+    @Test func sameDocumentHistoryKeepsTheOtherPaneAtItsOwnReadingPosition() async throws {
+        let source = (0..<120).map { "Paragraph \($0) has text." }.joined(separator: "\n\n")
+        let controller = DocumentWindowController(window: nil)
+        let document = controller.markdownDocument
+        document.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: source)
+        document.ensureParsedCurrent()
+        let primary = MarkdownContainerView(storage: document.storage)
+        primary.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        primary.layoutSubtreeIfNeeded()
+        let active = primary.textView
+        active.update(document: document.parsed, dirty: .wholesale)
+        let sibling = MarkdownContainerView(
+            storage: document.storage, styleSheet: active.styleSheet, sharingPresentationOf: active)
+        sibling.frame = primary.frame
+        sibling.layoutSubtreeIfNeeded()
+        sibling.textView.resizeToFitContent()
+        controller.primaryContainer = primary
+        controller.splitContainer = sibling
+
+        let destination = (source as NSString).range(of: "Paragraph 55 ").location
+        active.scroll(toOffset: (source as NSString).range(of: "Paragraph 25 ").location,
+                      position: .top, animated: false)
+        let original = active.topVisibleOffset
+        controller.recordJump(to: destination, label: "Destination")
+        active.scroll(toOffset: destination, position: .top, animated: false)
+        let forward = active.topVisibleOffset
+        sibling.textView.scroll(toOffset: (source as NSString).range(of: "Paragraph 85 ").location,
+                                 position: .top, animated: false)
+        let siblingLine = sibling.textView.topVisibleOffset
+        let siblingY = sibling.scrollView.contentView.bounds.minY
+
+        for (navigate, offset) in [(controller.goBack, original), (controller.goForward, forward)] {
+            navigate()
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            let clip = primary.scrollView.contentView
+            let rect = clip.convert(try #require(active.rect(forOffset: offset)), from: active)
+            #expect(abs(rect.minY - clip.bounds.minY - RenderMetrics.verticalInset) < 1)
+            #expect(sibling.textView.topVisibleOffset == siblingLine)
+            #expect(abs(sibling.scrollView.contentView.bounds.minY - siblingY) < 0.5)
+        }
+    }
+
     @Test func inPlaceLinkReusesOpenDocumentWithoutChangingOriginHistory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

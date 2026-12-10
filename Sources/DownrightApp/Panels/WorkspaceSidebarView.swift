@@ -26,6 +26,10 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         didSet { isSearching = false; reload() }
     }
 
+    /// True when a slow file was skipped, so the results are not the whole
+    /// answer. Set before `searchResults`, which triggers the reload.
+    var isSearchPartial = false
+
     var backlinks: [WorkspaceBacklink] = [] { didSet { reload() } }
     var selectedFileID: String? { didSet { reload() } }
     var selectedTab: WorkspaceSidebarTab = .files {
@@ -205,6 +209,8 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
             rows = searchResults.indices.map { .result($0) }
             countLabel.stringValue = isBusy
                 ? L10n.tr("Searching…")
+                : isSearchPartial
+                ? L10n.tr("Search timed out")
                 : (searchResults.isEmpty
                     ? L10n.tr("No matches")
                     : (searchResults.count == 1 ? L10n.tr("1 match") : L10n.tr("%lld matches", searchResults.count)))
@@ -239,6 +245,8 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
             state = ("magnifyingglass", L10n.tr("Searching"), L10n.tr("Looking through the workspace\nfiles for that text."))
         case (.search, false) where searchField.stringValue.isEmpty:
             state = ("magnifyingglass", L10n.tr("Search the workspace"), L10n.tr("Type above to search every\nMarkdown file in this folder."))
+        case (.search, false) where isSearchPartial:
+            state = ("magnifyingglass", L10n.tr("Search timed out"), L10n.tr("Try a simpler pattern."))
         case (.search, false):
             state = ("magnifyingglass", L10n.tr("No matches"), L10n.tr("Nothing in this workspace\ncontains “%@”.", searchField.stringValue))
         case (.backlinks, _):

@@ -58,31 +58,34 @@ extension DocumentWindowController {
         copy(range: effective, flavour: flavour)
     }
 
-    func copy(range: NSRange, flavour: CopyFlavour) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        let markdown = (markdownDocument.text as NSString).substring(with: range)
+    func copy(range: NSRange, flavour: CopyFlavour, to pasteboard: NSPasteboard = .general) {
+        let source = markdownDocument.text as NSString
+        guard range.location >= 0, range.location <= source.length,
+              range.length >= 0, range.length <= source.length - range.location else { return }
 
+        let item = NSPasteboardItem()
+        let text: String
         switch flavour {
         case .markdown:
-            pasteboard.setString(markdown, forType: .string)
+            text = source.substring(with: range)
         case .richText:
             let attributed = containerTextView.exportableAttributedString(range: range)
             if let rtf = attributed.rtf(from: NSRange(location: 0, length: attributed.length), documentAttributes: [:]) {
-                pasteboard.declareTypes([.rtf, .string], owner: nil)
-                pasteboard.setData(rtf, forType: .rtf)
-                pasteboard.setString(attributed.string, forType: .string)
-            } else {
-                pasteboard.setString(attributed.string, forType: .string)
+                item.setData(rtf, forType: .rtf)
             }
+            text = attributed.string
         case .plain:
-            pasteboard.setString(PlainTextRenderer.render(markdownDocument.parsed, range: range), forType: .string)
+            text = PlainTextRenderer.render(markdownDocument.parsed, range: range)
         }
+        guard item.setString(text, forType: .string) else { return }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
     }
 
-    func copyCurrentSection() {
+    func copyCurrentSection(to pasteboard: NSPasteboard = .general) {
+        markdownDocument.ensureParsedCurrent()
         guard let index = currentHeadingIndex() else { return }
-        copy(range: markdownDocument.parsed.headings[index].sectionRange, flavour: .markdown)
+        copy(range: markdownDocument.parsed.headings[index].sectionRange, flavour: .markdown, to: pasteboard)
     }
 
     /// Copies a link to a section.  `index` names the heading the user pointed
@@ -115,6 +118,15 @@ extension DocumentWindowController {
                 .priority: NSAccessibilityPriorityLevel.medium.rawValue,
             ]
         )
+    }
+
+    func copyDocumentLocation(_ component: KeyPath<URL, String>, status: String) -> Bool {
+        guard let url = markdownDocument.url else { return false }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.setString(url[keyPath: component], forType: .string) else { return false }
+        announceTransientStatus(status)
+        return true
     }
 
     // MARK: - Saving
@@ -351,6 +363,7 @@ extension DocumentWindowController {
         siblingSearchSession.cancel()
         searchResults?.query = query.text
         searchResults?.searchedFileCount = scanner?.siblings.count ?? 0
+        searchResults?.isPartial = false
         searchResults?.hits = []
         searchResults?.isSearching = !query.isEmpty && FindEngine.isValid(query)
     }
@@ -379,14 +392,15 @@ extension DocumentWindowController {
         // surface, the scanner is still the one the pass started against,
         // and both find authorities still hold this pass's query.
         let session = siblingSearchSession
-        session.onUpdate = { [weak self] hits in
+        session.onUpdate = { [weak self] outcome in
             guard let self,
                   self.siblingSearchActive,
                   self.scanner.map(ObjectIdentifier.init) == scannerID,
                   self.currentFindQuery.withoutScope == crossFileQuery,
                   self.findBar?.currentQuery.withoutScope == crossFileQuery
             else { return }
-            self.searchResults?.hits = hits
+            self.searchResults?.isPartial = outcome.isPartial
+            self.searchResults?.hits = outcome.hits
             self.searchResults?.isSearching = false
         }
         session.start(

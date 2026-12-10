@@ -25,6 +25,17 @@ struct ExportSnapshotTests {
         #expect(!html.contains("max-width: 1000ch;"))
     }
 
+    @Test func htmlExportEmitsOnlyRecognizedHTMLBreaks() {
+        let source = """
+            | Name | Text |
+            | --- | --- |
+            | A | x<Br />y<br>z `<br>` <br class="x"> <script> |
+            """
+        let html = HTMLExporter(document: MarkdownParser.parse(source), theme: .fallback,
+                                title: "Breaks", baseDirectory: nil, imageProvider: nil).html()
+        #expect(html.contains("x<br>y<br>z <code>&lt;br&gt;</code> &lt;br class=&quot;x&quot;&gt; &lt;script&gt;"))
+    }
+
     @Test(arguments: [false, true])
     func exportIncludesEditsBeforeAsyncParsingFinishes(forPrint: Bool) {
         let controller = DocumentWindowController()
@@ -38,5 +49,38 @@ struct ExportSnapshotTests {
         #expect(html.contains(">Current</h1>"))
         #expect(!html.contains(">Original</h1>"))
         #expect(document.text == "# Current\n")
+    }
+
+    @Test func copySectionIncludesEditsBeforeAsyncParsingFinishes() {
+        _ = NSApplication.shared
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let document = controller.markdownDocument
+        document.adopt(text: "# First\n\nBody.\n\n# Next\n", displayURL: nil)
+        document.storage.replaceCharacters(in: NSRange(location: 14, length: 0), with: " More.")
+        #expect(document.parsed.text != document.text)
+
+        controller.copyCurrentSection(to: pasteboard)
+
+        #expect(pasteboard.string(forType: .string) == "# First\n\nBody. More.\n\n")
+    }
+
+    @Test func copyingWithoutACurrentSectionPreservesClipboard() {
+        _ = NSApplication.shared
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("Keep this", forType: .string)
+        let document = controller.markdownDocument
+        document.adopt(text: "# Old heading\n\nBody.\n", displayURL: nil)
+        document.storage.replaceCharacters(in: NSRange(location: 0, length: 1), with: "A")
+        #expect(document.parsed.text != document.text)
+
+        controller.copyCurrentSection(to: pasteboard)
+
+        #expect(pasteboard.string(forType: .string) == "Keep this")
     }
 }

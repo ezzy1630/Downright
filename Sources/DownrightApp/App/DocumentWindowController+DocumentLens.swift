@@ -2,30 +2,24 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Document Lens is kept in an extension so the existing window controller
-/// stays focused on the document surface.  The transient panel's lifetime is
-/// the stored `documentLensPanel` property on the controller.
 @MainActor
 extension DocumentWindowController: DocumentLensViewDelegate {
+    private var documentLensPanel: DocumentLensView? {
+        inspectorHost?.content(for: .context) as? DocumentLensView
+    }
+
     func toggleDocumentLensPanel() {
-        if let panel = documentLensPanel {
+        if let panel = documentLensPanel, isInspectorShowing(.context) {
             dismissTrailing(panel)
-            documentLensPanel = nil
-            documentLensThemeObservation = nil
             return
         }
+        installTrailing(documentLensPanel ?? makeDocumentLensPanel(), title: Command.documentLens.panelTitle)
+    }
 
+    func makeDocumentLensPanel() -> DocumentLensView {
         let panel = DocumentLensView(styleSheet: activeStyleSheet)
         panel.delegate = self
-        documentLensPanel = panel
-        configureDocumentLens(panel)
-        installTrailing(panel, title: Command.documentLens.panelTitle)
-
-        let observation = ThemeStore.shared.observe { [weak self, weak panel] theme in
-            guard let self, let panel, let window = self.window else { return }
-            panel.styleSheet = StyleSheet(theme: theme, appearance: window.effectiveAppearance)
-        }
-        documentLensThemeObservation = observation
+        return panel
     }
 
     func configureDocumentLens(_ panel: DocumentLensView) {
@@ -65,7 +59,7 @@ extension DocumentWindowController: DocumentLensViewDelegate {
         window?.makeFirstResponder(containerTextView)
     }
 
-    func refreshDocumentLensIfVisible() {
+    func refreshDocumentLens() {
         guard let documentLensPanel else { return }
         configureDocumentLens(documentLensPanel)
     }

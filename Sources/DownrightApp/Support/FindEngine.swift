@@ -425,9 +425,7 @@ enum MultiFileSearch {
     /// that file contributes no hits at all, rather than the prefix found
     /// before the deadline presented as its complete match set. Other files
     /// are still searched, and `timedOutFileCount` says the scan is not
-    /// exhaustive — the outcome travels through this core (both the sibling
-    /// runner and `MultiFileSearchSession` unwrap `hits`) so neither
-    /// surface can publish partial per-file matches as complete.
+    /// exhaustive, which both panels show instead of claiming "No matches".
     struct SearchOutcome: Sendable {
         let hits: [SearchHit]
         let timedOutFileCount: Int
@@ -591,7 +589,7 @@ enum MultiFileSearch {
 /// scanner/query publish guards live in the window controller).
 @MainActor
 final class MultiFileSearchSession {
-    var onUpdate: (([SearchHit]) -> Void)?
+    var onUpdate: ((MultiFileSearch.SearchOutcome) -> Void)?
 
     /// Test seam replacing the whole search; generation and cancellation
     /// handling stay here.  `nil` (production) runs `MultiFileSearch.search`
@@ -606,7 +604,7 @@ final class MultiFileSearchSession {
 
     func start(
         query: FindQuery,
-        sources: [MultiFileSearch.Source],
+        sources: @autoclosure @escaping @Sendable () -> [MultiFileSearch.Source],
         limits: MultiFileSearch.Limits,
         context: MultiFileSearch.ContextStyle
     ) {
@@ -619,22 +617,26 @@ final class MultiFileSearchSession {
         cancellationToken.cancel()
         let token = SiblingSearchCancellationToken()
         cancellationToken = token
-        let search: @Sendable (FindQuery, [MultiFileSearch.Source], @escaping @Sendable () -> Bool) -> [SearchHit] =
-            searchOverride ?? { searchQuery, searchSources, shouldCancel in
-                MultiFileSearch.search(
-                    searchQuery, sources: searchSources, limits: limits, context: context,
-                    shouldCancel: shouldCancel
-                ).hits
-            }
+        let searchOverride = searchOverride
         task = Task { [weak self] in
-            let hits = await Task.detached(priority: .userInitiated) {
-                search(query, sources) { token.isCancelled }
+            let outcome = await Task.detached(priority: .userInitiated) {
+                // Building sources reads file sizes, so it belongs out here
+                // with the file reads rather than on the keystroke.
+                let sources = sources()
+                let shouldCancel: @Sendable () -> Bool = { token.isCancelled }
+                if let searchOverride {
+                    return MultiFileSearch.SearchOutcome(
+                        hits: searchOverride(query, sources, shouldCancel), timedOutFileCount: 0
+                    )
+                }
+                return MultiFileSearch.search(
+                    query, sources: sources, limits: limits, context: context,
+                    shouldCancel: shouldCancel
+                )
             }.value
             guard !Task.isCancelled else { return }
             guard let self, self.generation == issuedGeneration else { return }
-            // Timed-out files already contribute no hits in the core; the
-            // session signature stays hits-only for the workspace panel.
-            self.onUpdate?(hits)
+            self.onUpdate?(outcome)
         }
     }
 

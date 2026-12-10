@@ -496,6 +496,31 @@ public struct StyleSheet {
 
     public func codeColor(_ token: SyntaxToken) -> NSColor { codeColors[token] ?? text }
 
+    /// Keep the native glass visible while giving normal panel text a readable
+    /// background. Some themes reserve their strongest text contrast for paper.
+    public var floatingPanelWash: NSColor {
+        let baseOpacityPercent = 90
+        let baseOpacity = CGFloat(baseOpacityPercent) / 100
+        func isReadable(_ fill: NSColor, opacity: CGFloat) -> Bool {
+            [NSColor.black, .white].allSatisfy { backdrop in
+                let composited = ColorResolver.blend(backdrop, fill.withAlphaComponent(1), opacity)
+                return Self.contrastRatio(text, composited) >= 4.5
+                    && Self.contrastRatio(textSecondary, composited) >= 4.5
+            }
+        }
+
+        if isReadable(surface, opacity: baseOpacity) {
+            return surface.withAlphaComponent(baseOpacity)
+        }
+        for percent in baseOpacityPercent..<100 {
+            let opacity = CGFloat(percent) / 100
+            if isReadable(background, opacity: opacity) {
+                return background.withAlphaComponent(opacity)
+            }
+        }
+        return background.withAlphaComponent(1)
+    }
+
     /// What a mark drawn *on* the accent must be painted in — the tick inside a
     /// ticked checkbox, a glyph on an accent pill.
     ///

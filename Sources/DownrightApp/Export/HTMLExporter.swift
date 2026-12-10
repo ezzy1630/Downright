@@ -275,10 +275,10 @@ struct HTMLExporter {
         case .lineBreak:
             return "<br>\n"
         case .inlineHTML:
-            // Exported documents are standalone files opened outside the app.
-            // Treat inline HTML as source text so a heading like `<Tag>` keeps
-            // its content and an untrusted markdown file cannot inject script.
-            return escape(document.substring(span.range))
+            let tag = document.substring(span.range)
+            // Recreate recognized breaks with fixed markup. Escape all other
+            // inline HTML so exported documents cannot inject active content.
+            return MathScanner.isLineBreakTag(tag) ? "<br>" : escape(tag)
         }
     }
 

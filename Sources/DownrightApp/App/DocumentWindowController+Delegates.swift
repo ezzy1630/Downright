@@ -442,7 +442,24 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
             menu.addItem(.separator())
             add(.tidyDocument, to: menu)
         }
+        if markdownDocument.url != nil {
+            menu.addItem(.separator())
+            addFileCopyItems(to: menu)
+            switch target.kind {
+            case .pathToken, .image:
+                add(.revealInFinder, to: menu, title: L10n.tr("Reveal Document in Finder"))
+            default:
+                add(.revealInFinder, to: menu)
+            }
+        }
         return menu.items.isEmpty ? nil : menu
+    }
+
+    func addFileCopyItems(to menu: NSMenu) {
+        add(.copyPath, to: menu)
+        menu.addItem(actionItem(L10n.tr("Copy File Name")) { [weak self] in
+            _ = self?.copyDocumentLocation(\.lastPathComponent, status: L10n.tr("Copied file name"))
+        })
     }
 
     private func add(_ command: Command, to menu: NSMenu, title: String? = nil) {

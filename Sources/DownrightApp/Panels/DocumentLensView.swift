@@ -11,7 +11,7 @@ protocol DocumentLensViewDelegate: AnyObject {
 /// A compact source map for the current document.  The panel only owns view
 /// state.  The host owns parsing, diagnostics, and selection.
 @MainActor
-final class DocumentLensView: NSView, PanelSurface {
+final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
     weak var delegate: DocumentLensViewDelegate?
 
     var styleSheet: StyleSheet {
@@ -52,6 +52,8 @@ final class DocumentLensView: NSView, PanelSurface {
     }
 
     var preferredWidth: CGFloat { PanelMetrics.detailWidth }
+    var fittedContentHeight: CGFloat { 520 }
+    var minimumFloatingContentHeight: CGFloat { 320 }
 
     private let backdrop: PanelBackdrop
     private let titleLabel = NSTextField(labelWithString: Command.documentLens.panelTitle)

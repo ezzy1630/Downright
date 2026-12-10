@@ -94,7 +94,7 @@ copy takes to notice is Sparkle's automatic schedule and nothing else:
 scheduled checks), so a build published while the app is open is offered at
 the next scheduled check — or immediately when the reader chooses **Check
 for Updates**. There is no Downright-owned polling of the feed: the only
-autonomous request the app makes is Sparkle's own conditional appcast check,
+autonomous request the app makes is Sparkle's scheduled appcast check,
 and every signature check, ordering decision, and download stays inside
 Sparkle.
 
