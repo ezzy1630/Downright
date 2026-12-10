@@ -137,8 +137,8 @@ struct SettingsRecoveryTests {
         // only the hold should stop it.
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
         let profile = ReaderProfile.custom(name: "Keep Me")
-        store.saveCustomProfiles([profile])
-        store.saveCustomProfiles([profile])
+        #expect(!store.saveCustomProfiles([profile]))
+        #expect(!store.saveCustomProfiles([profile]))
 
         #expect((try? Data(contentsOf: url)) == Data("garbage profiles".utf8))
         #expect(store.loadState == .recovered(backup: nil))
@@ -153,42 +153,64 @@ struct SettingsRecoveryTests {
         #expect(store.loadState == .absent)
     }
 
-    /// The launch-count increment at startup runs through the same `update`
-    /// entry point as a settings change, but it is bookkeeping the app
-    /// records for itself — before the load fault has even been reported —
-    /// so it must never clear the hold that protects an unreadable file
-    /// that could not be moved aside.
-    @Test func launchBookkeepingDoesNotClearTheUnreadableFileHold() {
-        let old = Preferences.Values()
+    @Test func settingsChangePreservesTheUnmovedPreferencesFile() throws {
+        var original = Preferences.Values()
+        original.themeName = "Original theme"
+        let bytes = try JSONEncoder().encode(original)
+        try withBlockedDirectory(file: "preferences.json", contents: bytes) { url, restoreAccess in
+            var publishedPreview = false
+            let preferences = Preferences(fileURL: url) { _ in publishedPreview = true }
+            #expect(preferences.load == .recovered(backup: nil))
+            try restoreAccess()
+            preferences.update { $0.launchCount += 1 }
+            preferences.update { $0.showInvisibles = true }
+            #expect(try Data(contentsOf: url) == bytes)
+            #expect(preferences.values.showInvisibles)
+            #expect(!publishedPreview)
 
-        var launched = old
-        launched.launchCount += 1
-        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: launched))
-
-        var prompted = old
-        prompted.starPrompt.recordOpen(origin: .user)
-        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: prompted))
-
-        var registered = old
-        registered.lastRegisteredBundlePath = "/Applications/Downright.app"
-        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: registered))
-
-        #expect(!Preferences.clearsUnreadableFileHold(old: old, new: old))
+            let reopened = Preferences(fileURL: url)
+            #expect(reopened.values.themeName == original.themeName)
+            reopened.update { $0.showInvisibles = true }
+            #expect(Preferences.read(contentsOf: url).0?.showInvisibles == true)
+        }
     }
 
-    /// A real settings change is the user choosing new values over the
-    /// unreadable file, so it clears the hold — including when the same
-    /// update also records launch bookkeeping.
-    @Test func settingsChangesClearTheUnreadableFileHold() {
-        let old = Preferences.Values()
+    @Test func untraversableProfilesDirectoryDoesNotPermitReplacingItsFile() throws {
+        let original = ReaderProfile.custom(name: "Original")
+        let bytes = try JSONEncoder().encode([original])
+        try withBlockedDirectory(file: "reader-profiles.json", contents: bytes) { url, restoreAccess in
+            let store = JSONReaderProfileStore(url: url)
+            #expect(store.loadCustomProfiles().isEmpty)
+            #expect(store.loadState == .recovered(backup: nil))
 
-        var themed = old
-        themed.themeName = "Other Theme"
-        #expect(Preferences.clearsUnreadableFileHold(old: old, new: themed))
-
-        var launchedAndThemed = old
-        launchedAndThemed.launchCount += 1
-        launchedAndThemed.themeName = "Other Theme"
-        #expect(Preferences.clearsUnreadableFileHold(old: old, new: launchedAndThemed))
+            try restoreAccess()
+            let new = ReaderProfile.custom(name: "New")
+            #expect(!store.saveCustomProfiles([new]))
+            #expect(try Data(contentsOf: url) == bytes)
+            let loaded = store.loadCustomProfiles()
+            #expect(loaded == [original])
+            #expect(store.saveCustomProfiles(loaded + [new]))
+            #expect(store.loadCustomProfiles() == [original, new])
+        }
     }
+
+    private func withBlockedDirectory(
+        file: String, contents: Data, _ body: (URL, () throws -> Void) throws -> Void
+    ) throws {
+        let url = tempURL(file)
+        let directory = url.deletingLastPathComponent()
+        let manager = FileManager.default
+        func restoreAccess() throws {
+            try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        }
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            try? restoreAccess()
+            try? manager.removeItem(at: directory)
+        }
+        try contents.write(to: url)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: directory.path)
+        try body(url, restoreAccess)
+    }
+
 }

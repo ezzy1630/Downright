@@ -28,6 +28,7 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
             panel.isScanning = false
             self.workspaceGraph = WorkspaceLinkGraphBuilder.build(snapshot: snapshot)
             panel.entries = snapshot.entries
+            panel.isSearchPartial = false
             panel.searchResults = []
             let currentID = self.markdownDocument.url?.standardizedFileURL.path
             panel.selectedFileID = currentID
@@ -49,8 +50,9 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
                 )
             ])
         }
-        search.onUpdate = { [weak panel] results in
-            panel?.searchResults = results
+        search.onUpdate = { [weak panel] outcome in
+            panel?.isSearchPartial = outcome.isPartial
+            panel?.searchResults = outcome.hits
         }
         installTrailing(panel, title: Command.workspace.panelTitle)
         let root = markdownDocument.url?.deletingLastPathComponent() ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -71,6 +73,7 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
         guard let index = workspaceIndex else { return }
 
         workspaceSidebar?.entries = []
+        workspaceSidebar?.isSearchPartial = false
         workspaceSidebar?.searchResults = []
         workspaceSidebar?.backlinks = []
         workspaceSidebar?.selectedFileID = documentURL.standardizedFileURL.path
@@ -80,9 +83,10 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) {
         guard let index = workspaceIndex else { return }
         view.selectedTab = .search
+        let entries = index.snapshot.entries
         workspaceSearch?.start(
             query: query,
-            sources: index.snapshot.entries.map(WorkspaceSearch.source),
+            sources: entries.map(WorkspaceSearch.source),
             limits: .workspace(),
             context: .line
         )

@@ -562,18 +562,26 @@ extension ChangeKind {
 /// permanently: the failed `open` left no retry, and `ThemeStore` held the
 /// dead instance so no later reload ever created a live one.
 struct DirectoryWatcherRecoveryTests {
-    @Test func failedStartRetriesUntilTheDirectoryAppears() async throws {
+    @Test @MainActor func failedStartReloadsFilesAlreadyInTheRestoredDirectory() async throws {
         let parent = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-watch-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: parent) }
         let watched = parent.appendingPathComponent("Themes", isDirectory: true)
+        let staged = parent.appendingPathComponent("Staged", isDirectory: true)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        let themeName = "Restored.json"
+        try Data("theme".utf8).write(to: staged.appendingPathComponent(themeName))
 
-        let watcher = DirectoryWatcher(url: watched) {}
+        var reloadedThemes: [String] = []
+        let watcher = DirectoryWatcher(url: watched) {
+            reloadedThemes = (try? FileManager.default.contentsOfDirectory(atPath: watched.path)) ?? []
+        }
         #expect(!watcher.isRunning)
 
-        try FileManager.default.createDirectory(at: watched, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: staged, to: watched)
         #expect(await waitForRenderState { watcher.isRunning })
+        #expect(await waitForRenderState { reloadedThemes == [themeName] })
     }
 
     @Test func watcherOnExistingDirectoryRunsImmediately() throws {

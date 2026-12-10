@@ -1,9 +1,9 @@
 import AppKit
 import MarkdownCore
-import MarkdownRender
 import Testing
 
 @testable import DownrightApp
+@testable import MarkdownRender
 
 /// Chrome the window floats over the document has to coexist with chrome the
 /// document container reserves space for.  These are the collisions that only
@@ -325,6 +325,127 @@ struct FloatingTaskPanelTests {
         return parent.convertFromScreen(surfaceWindow.convertToScreen(surfaceInWindow))
     }
 
+    @Test(arguments: ["Paper Light", "Warm Dark", "Nord", "Solarized Light", "High Contrast"])
+    func floatingBodyKeepsTextReadableOverDocumentContent(themeName: String) throws {
+        let theme = try #require(ThemeStore.shared.themes.first { $0.name == themeName })
+        let appearance = try #require(NSAppearance(named: theme.appearance == .dark ? .darkAqua : .aqua))
+        let sheet = StyleSheet(theme: theme, appearance: appearance)
+        let body = NSView()
+        let surface = FloatingPanelSurface(styleSheet: sheet, content: body)
+        let material = surface.usesGlass ? body.superview : surface.subviews.first { $0 !== body }
+        let color = try #require(material?.layer?.backgroundColor.flatMap(NSColor.init(cgColor:)))
+        let alpha = color.alphaComponent
+        let base = color.withAlphaComponent(1)
+        func wash(over background: NSColor) -> NSColor {
+            ColorResolver.blend(background, base, alpha)
+        }
+
+        if surface.usesGlass {
+            #expect(alpha > 0 && alpha < 1)
+            let documentInk = wash(over: sheet.text)
+            let documentPaper = wash(over: sheet.background)
+            #expect(StyleSheet.contrastRatio(documentInk, documentPaper) <= 1.35)
+        } else {
+            #expect(alpha == 1)
+        }
+        for background in [NSColor.black, .white] {
+            let composited = wash(over: background)
+            #expect(StyleSheet.contrastRatio(sheet.text, composited) >= 4.5)
+            #expect(StyleSheet.contrastRatio(sheet.textSecondary, composited) >= 4.5)
+        }
+    }
+
+    @Test("A fresh Tasks inspector can open every tab directly")
+    func tasksShowsAllInspectorTabsOnFirstOpen() throws {
+        let (_, cleanup, controller) = try makeDocument()
+        defer { cleanup(); controller.close() }
+
+        controller.toggleTaskPanel()
+        let surface = try #require(controller.floatingSurface)
+        surface.settleForTesting()
+        let host = try #require(controller.inspectorHost)
+        let tabs = try #require(host.subviews.compactMap { $0 as? PanelSegmentedControl }.first)
+        #expect(!tabs.isHidden)
+
+        #expect(tabs.accessibilityPerformIncrement())
+        #expect(host.selectedSection == .history)
+        #expect(host.content(for: .history) is HistoryInspectorView)
+
+        #expect(tabs.accessibilityPerformIncrement())
+        #expect((tabs.accessibilityValue() as? String) == L10n.tr("Profiles"))
+        #expect(host.content(for: .context) == nil)
+        #expect((host.accessibilityValue() as? String) == L10n.tr("%@ section", Command.readerProfiles.panelTitle))
+
+        #expect(tabs.accessibilityPerformIncrement())
+        #expect(host.selectedSection == .context)
+        #expect(host.content(for: .context) is DocumentLensView)
+        #expect(controller.floatingSurface === surface)
+
+        let editor = NSView()
+        controller.installTrailing(editor, title: Command.frontMatterEditor.panelTitle)
+        #expect(tabs.accessibilityPerformDecrement())
+        #expect(tabs.accessibilityPerformIncrement())
+        #expect(host.content(for: .context) === editor)
+    }
+
+    @Test(arguments: [false, true])
+    func readerProfilesReopensAfterClose(whileDismissing: Bool) throws {
+        let (_, cleanup, controller) = try makeDocument()
+        defer { cleanup(); controller.close() }
+
+        controller.toggleTaskPanel()
+        let first = try #require(controller.floatingSurface)
+        first.settleForTesting()
+        controller.showReaderProfiles()
+        let host = try #require(controller.inspectorHost)
+        #expect((host.accessibilityValue() as? String) == L10n.tr("%@ section", Command.readerProfiles.panelTitle))
+        controller.toggleTaskPanel()
+        controller.showReaderProfiles()
+        #expect((host.accessibilityValue() as? String) == L10n.tr("%@ section", Command.readerProfiles.panelTitle))
+        #expect(controller.floatingSurface === first)
+        let close = host.closeButtonForTesting
+        #expect(close.sendAction(close.action, to: close.target))
+        if !whileDismissing { first.settleForTesting() }
+
+        controller.showReaderProfiles()
+        let reopened = try #require(controller.floatingSurface)
+        #expect(reopened !== first)
+        #expect(!reopened.isDismissing)
+        #expect((host.accessibilityValue() as? String) == L10n.tr("%@ section", Command.readerProfiles.panelTitle))
+        #expect(controller.inspectorHost?.content(for: .tasks) is TaskPanelView)
+    }
+
+    @Test(arguments: [360.0, 800.0])
+    func changingTabsRefitsOneSurfaceWithinTheWindow(windowHeight: Double) throws {
+        let (_, cleanup, controller) = try makeDocument(tasks: 0, windowHeight: windowHeight)
+        defer { cleanup(); controller.close() }
+
+        controller.toggleDocumentLensPanel()
+        controller.toggleTaskPanel()
+        let surface = try #require(controller.floatingSurface)
+        surface.settleForTesting()
+        let tasksFrame = surface.frame
+        let host = try #require(controller.inspectorHost)
+        let target = try #require(controller.window?.contentView)
+        let available = target.bounds.height - target.safeAreaInsets.top
+        let ceiling = available - 2 * PanelMetrics.floatingMargin
+
+        host.select(.context)
+        surface.settleForTesting()
+        #expect(controller.floatingSurface === surface)
+        #expect(surface.frame.height > tasksFrame.height + 40)
+        #expect(surface.frame.height <= ceiling + 0.5)
+        if windowHeight == 360 {
+            #expect(abs(surface.frame.height - ceiling) < 0.5)
+        } else {
+            #expect(surface.frame.height > available * 0.6 - 2 * PanelMetrics.floatingMargin)
+        }
+
+        host.select(.tasks)
+        surface.settleForTesting()
+        #expect(abs(surface.frame.height - tasksFrame.height) < 0.5)
+    }
+
     @Test("Attaching the floating panel keeps one continuous glass view")
     func attachmentDoesNotReplaceGlass() throws {
         let (_, cleanup, controller) = try makeDocument()
@@ -637,7 +758,7 @@ struct FloatingTaskPanelTests {
     }
 
     @Test("A plan taller than the ceiling scrolls instead of overflowing")
-    func surfaceCapsItsHeightAtSixtyPercent() throws {
+    func surfaceCapsItsHeightRelativeToTheWindow() throws {
         // Sixteen rows must not push the surface past the window's ceiling.
         let (_, cleanup, controller) = try makeDocument(tasks: 30, windowHeight: 360)
         defer { cleanup(); controller.close() }

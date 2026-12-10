@@ -20,10 +20,11 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func configureDocumentHealth(_ panel: DocumentHealthView) {
+        let parsed = markdownDocument.parsed
         panel.delegate = self
         panel.styleSheet = activeStyleSheet
-        panel.sourceText = markdownDocument.text
-        panel.diagnostics = DocumentHealth.analyze(markdownDocument.parsed)
+        panel.sourceText = parsed.text
+        panel.diagnostics = DocumentHealth.analyze(parsed)
     }
 
     func toggleRenderTargetsPanel() {
@@ -41,7 +42,6 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     func configureRenderTargets(_ panel: RenderTargetsView) {
         panel.delegate = self
         panel.styleSheet = activeStyleSheet
-        panel.sourceText = markdownDocument.text
         panel.document = markdownDocument.parsed
     }
 
@@ -50,7 +50,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) -> Int {
-        let applied = applyDiagnosticEdits(fixes, actionName: "Apply health fixes")
+        let applied = applyDiagnosticEdits(fixes, from: view.sourceText, actionName: "Apply health fixes")
         configureDocumentHealth(view)
         return applied
     }
@@ -68,7 +68,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) -> Int {
-        let applied = applyDiagnosticEdits(fixes, actionName: "Apply render target fixes")
+        let applied = applyDiagnosticEdits(fixes, from: view.document.text, actionName: "Apply render target fixes")
         configureRenderTargets(view)
         return applied
     }
@@ -99,16 +99,19 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     /// filter below applies the same bounds, expected-text, and overlap rules
     /// `MarkdownDocument.apply` re-checks against the same text in this
     /// synchronous pass, so the count returned is the count that landed.
-    private func applyDiagnosticEdits(_ edits: [TextEdit], actionName: String) -> Int {
-        let length = markdownDocument.storage.length
-        // Fixes were captured when the panel last analysed the document;
-        // refuse any whose expected text no longer matches the live range
-        // (bounds first) instead of writing into whatever moved there.
-        // `MarkdownDocument.apply` re-checks on its validating path.
-        let liveText = markdownDocument.text as NSString
+    private func applyDiagnosticEdits(_ edits: [TextEdit], from source: String, actionName: String) -> Int {
+        let text = markdownDocument.text
+        // Changes outside an edit's range can invalidate the finding. Compare
+        // the report's entire source because storage can change before the
+        // revision advances in the text storage delegate.
+        guard source.utf16.elementsEqual(text.utf16) else {
+            markdownDocument.ensureParsedCurrent()
+            return 0
+        }
+        let liveText = text as NSString
         let safe = edits
             .filter { edit in
-                guard edit.range.location >= 0, edit.range.upperBound <= length else { return false }
+                guard edit.range.location >= 0, edit.range.upperBound <= liveText.length else { return false }
                 guard let expectedOriginal = edit.expectedOriginal else { return true }
                 return liveText.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16)
             }

@@ -100,6 +100,47 @@ struct TableCellBreakTagTests {
         #expect(!layout.isStacked, "A fitting broken table stacked")
     }
 
+    @Test func addressRowsKeepTheirLastLines() throws {
+        let source = """
+            | Michael XXX | Ellen’s brother |
+            | --- | --- |
+            | Janet XXX | Ellen’s friend<br>111 Street<br>Somewhere, XX<br>Cell: 123-456=7890<br><xxxx@yyy.org> |
+            | Mary XXX | Ellen’s friend<br>111 St<br>Elsewhere, SS<br>Home: 987-654-3210<br>Cell: 321=456=7890<br><yyyy@yyy.com> |
+            """
+        let storage = NSAttributedString(string: source, attributes: [.font: Self.style.bodyFont()])
+        let block = try #require(MarkdownParser.parse(source).root.children.first)
+        guard case .table(let table) = block.content else { throw TableFixtureError(source: source) }
+        let layout = TableLayout.make(data: table, storage: storage, width: 600, style: Self.style)
+        try #require(!layout.isStacked)
+
+        for (index, row) in table.rows.enumerated() where !row.isHeader {
+            let address = TableCellPresentation.attributedContent(for: row.cells[1], in: storage)
+            let visible = address.clipped(
+                toHeight: layout.rowHeights[index] - RenderMetrics.tableRowPadding,
+                width: layout.columnWidths[1])
+            #expect(visible.string == address.string)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func stackedRowsKeepTheirLastLines(breaksInLabel: Bool) throws {
+        let lines = (1...12).map { "Line \($0)" }.joined(separator: "<br>")
+        let label = breaksInLabel ? lines : "A long label"
+        let value = breaksInLabel ? "Value" : lines
+        let source = "| \(label) | Another wide label |\n| --- | --- |\n| \(value) | |"
+        let storage = NSAttributedString(string: source, attributes: [.font: Self.style.bodyFont()])
+        let block = try #require(MarkdownParser.parse(source).root.children.first)
+        guard case .table(let table) = block.content else { throw TableFixtureError(source: source) }
+        let layout = TableLayout.make(data: table, storage: storage, width: 125, style: Self.style)
+        try #require(layout.isStacked)
+
+        let font = breaksInLabel
+            ? NSFont.systemFont(ofSize: max(10, Self.style.bodyFont().pointSize * 0.72), weight: .semibold)
+            : Self.style.bodyFont()
+        let minimumHeight = 12 * (font.ascender - font.descender)
+        #expect(layout.rowHeights[1] >= minimumHeight)
+    }
+
     private func bodyCell(_ source: String, row: Int, column: Int) throws -> (TableCell, NSAttributedString) {
         let document = MarkdownParser.parse(source)
         let block = try #require(document.root.children.first, "No block parsed")

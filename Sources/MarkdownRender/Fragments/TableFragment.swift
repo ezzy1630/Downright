@@ -334,6 +334,10 @@ struct TableLayout {
         let alignments = self.alignments(for: data, cellText: cellText, columns: columns)
 
         let stackedLabelWidth = min(150, max(72, width * 0.30))
+        let stackedLabelHeights: [CGFloat] = isStacked ? labels.map { label in
+            guard let label, label.contains("\n") else { return style.lineHeight }
+            return stackedLabelHeight(stackedLabel(label, style: style), width: stackedLabelWidth, style: style)
+        } : []
         let cellAttributes: [NSAttributedString.Key: Any] = [.font: bodyFont(style: style, scale: scale)]
         let headerAttributes = self.headerAttributes(style: style, scale: scale)
         var rowHeights: [CGFloat] = []
@@ -346,20 +350,17 @@ struct TableLayout {
                 }
                 let cellsHeight = cellText[rowIndex].enumerated()
                     .reduce(CGFloat.zero) { partial, entry in
-                        let hasLabel = entry.offset < labels.count && labels[entry.offset] != nil
-                        let valueWidth = stackedField(hasLabel: hasLabel,
+                        let valueWidth = stackedField(hasLabel: labels[entry.offset] != nil,
                                                       labelWidth: stackedLabelWidth,
                                                       in: width).valueWidth
-                        if let typeset = cellContent.content(rowIndex, entry.offset) {
-                            return partial + stackedCellHeight(typeset: typeset, width: valueWidth,
-                                                               font: style.bodyFont(), style: style)
-                        }
-                        return partial + stackedCellHeight(
-                            value: entry.element,
-                            width: valueWidth,
-                            font: style.bodyFont(),
-                            style: style
+                        let value = cellContent.content(rowIndex, entry.offset)
+                            ?? (entry.element.contains("\n")
+                                ? TableCellPresentation.attributedContent(for: row.cells[entry.offset], in: storage)
+                                : nil)
+                        let height = stackedCellHeight(
+                            value: entry.element, attributed: value, width: valueWidth, style: style
                         )
+                        return partial + max(height, stackedLabelHeights[entry.offset])
                     }
                 rowHeights.append(RenderMetrics.snap(
                     cellsHeight + RenderMetrics.tableRowPadding * 2,
@@ -367,16 +368,28 @@ struct TableLayout {
                 ))
                 continue
             }
-            var lines: CGFloat = 1
+            var height = style.lineHeight
             for index in cellText[rowIndex].indices where index < widths.count {
+                if cellText[rowIndex][index].contains("\n") {
+                    let source = cellContent.content(rowIndex, index)
+                        ?? TableCellPresentation.attributedContent(for: row.cells[index], in: storage)
+                    if source.string.contains("\n") {
+                        let text = TableRowFragment.wrappedCell(
+                            source, alignment: alignments[index], isHeader: row.isHeader, style: style, scale: scale
+                        )
+                        height = max(height, wrappedHeight(text, width: widths[index]))
+                        continue
+                    }
+                }
                 let rect = cellContent.boundingRect(
                     rowIndex, index,
                     size: CGSize(width: widths[index], height: style.lineHeight * 3),
                     attributes: row.isHeader ? headerAttributes : cellAttributes
                 )
-                lines = max(lines, min(3, ceil(rect.height / max(1, style.lineHeight))))
+                let lines = min(3, ceil(rect.height / max(1, style.lineHeight)))
+                height = max(height, lines * style.lineHeight)
             }
-            rowHeights.append(RenderMetrics.snap(style.lineHeight * lines + RenderMetrics.tableRowPadding * 2,
+            rowHeights.append(RenderMetrics.snap(height + RenderMetrics.tableRowPadding * 2,
                                                   grid: max(1, style.baselineGrid)))
         }
         return TableLayout(columnX: xs, columnWidths: widths, alignments: alignments,
@@ -536,12 +549,9 @@ struct TableLayout {
     /// each asked for, so a keystroke column stays narrow beside a prose one.
     /// Columns that would fall under the floor are pinned there and the rest
     /// cover their share, which is why this iterates.
-    /// True when every cell fits inside the three-line cap at these widths, so
-    /// keeping the columns costs no text.
-    ///
-    /// Measured against an unbounded height on purpose: the row-height pass caps
-    /// its measurement at three lines, which cannot tell a cell that fills them
-    /// from one that wanted five.
+    /// True when cells subject to the three-line cap fit at these widths.
+    /// Explicitly broken cells can grow, so they do not need a stacked layout
+    /// for extra height.
     /// Internal rather than private so the invariant it enforces is measurable
     /// from a test; nothing outside this file calls it.
     static func fitsWithoutClipping(
@@ -568,6 +578,8 @@ struct TableLayout {
         for (rowIndex, row) in rows.enumerated() where rowIndex < cells.text.count {
             for (index, value) in cells.text[rowIndex].enumerated()
             where index < widths.count && !value.isEmpty {
+                // Explicitly broken cells grow in the column layout.
+                if (cells.content(rowIndex, index)?.string ?? value).contains("\n") { continue }
                 let rect = cells.boundingRect(
                     rowIndex, index,
                     size: CGSize(width: widths[index], height: .greatestFiniteMagnitude),
@@ -655,34 +667,45 @@ struct TableLayout {
         }
     }
 
-    static func stackedCellHeight(
-        value: String,
-        width: CGFloat,
-        font: NSFont,
-        style: StyleSheet
-    ) -> CGFloat {
-        let rect = (value as NSString).boundingRect(
-            with: CGSize(width: width, height: style.lineHeight * 4),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font]
-        )
-        let lines = min(CGFloat(4), max(1, ceil(rect.height / max(1, style.lineHeight))))
-        return lines * style.lineHeight + style.baselineGrid
+    private static func wrappedHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
+        ceil(text.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        ).height)
     }
 
-    /// A math cell's height, from its typeset content under the cell font.
     static func stackedCellHeight(
-        typeset content: NSAttributedString,
-        width: CGFloat,
-        font: NSFont,
-        style: StyleSheet
+        value: String, attributed: NSAttributedString?, width: CGFloat, style: StyleSheet
     ) -> CGFloat {
-        let rect = measurable(content, attributes: [.font: font]).boundingRect(
+        if let attributed, attributed.string.contains("\n") {
+            let text = TableRowFragment.wrappedCell(attributed, style: style)
+            return max(style.lineHeight, wrappedHeight(text, width: width)) + style.baselineGrid
+        }
+        let attributes: [NSAttributedString.Key: Any] = [.font: style.bodyFont()]
+        let text = attributed.map { measurable($0, attributes: attributes) }
+            ?? NSAttributedString(string: value, attributes: attributes)
+        let rect = text.boundingRect(
             with: CGSize(width: width, height: style.lineHeight * 4),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
         let lines = min(CGFloat(4), max(1, ceil(rect.height / max(1, style.lineHeight))))
         return lines * style.lineHeight + style.baselineGrid
+    }
+
+    static func stackedLabel(_ label: String, style: StyleSheet) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = label.contains("\n") ? .byWordWrapping : .byTruncatingTail
+        return NSAttributedString(string: label, attributes: [
+            .font: NSFont.systemFont(ofSize: max(10, style.bodyFont().pointSize * 0.72), weight: .semibold),
+            .foregroundColor: style.textSecondary,
+            .kern: style.bodyFont().pointSize * 0.045,
+            .paragraphStyle: paragraph,
+        ])
+    }
+
+    static func stackedLabelHeight(_ label: NSAttributedString, width: CGFloat, style: StyleSheet) -> CGFloat {
+        guard label.string.contains("\n") else { return style.lineHeight }
+        return max(style.lineHeight, wrappedHeight(label, width: width)) + 1
     }
 
     private static func isNumeric(_ text: String) -> Bool {
@@ -795,33 +818,14 @@ final class TableRowFragment: DownrightFragment {
             // `pH` into `PH` and `macOS` into `MACOS`, and rebuilding the string
             // from the attributes at index 0 flattened every inline span in the
             // cell.  Kern + secondary + semibold already separate the row.
-            let text = NSMutableAttributedString(attributedString: source)
-            guard text.length > 0 else { continue }
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = layout.alignments[index]
-            paragraph.lineBreakMode = .byWordWrapping
-            paragraph.firstLineHeadIndent = 0
-            paragraph.headIndent = 0
-            let whole = NSRange(location: 0, length: text.length)
-            text.addAttribute(.paragraphStyle, value: paragraph, range: whole)
-            if row.isHeader {
-                Self.applyHeaderTreatment(to: text, style: style, scale: layout.bodyFontScale)
-            } else if layout.bodyFontScale < 1 {
-                Self.applyCellScale(layout.bodyFontScale, to: text, style: style)
-            }
+            let text = Self.wrappedCell(source, alignment: layout.alignments[index],
+                                        isHeader: row.isHeader, style: style, scale: layout.bodyFontScale)
             let cellRect = CGRect(x: frame.minX + layout.columnX[index],
                                   y: frame.minY + RenderMetrics.tableRowPadding,
                                   width: layout.columnWidths[index],
                                   height: frame.height - RenderMetrics.tableRowPadding)
-            // The row reserved at most three lines (§11.3).  Anything longer
-            // ends in an ellipsis, so a clipped cell reads as "there is more"
-            // rather than as a sentence that stops mid-word.
-            let visible = text.clipped(
-                // Match the actual draw rect. Subtracting both top and bottom
-                // padding here while drawing into a one-padding rect made every
-                // one-line cell look too tall and ellipsised its final glyph.
-                toHeight: cellRect.height,
-                width: layout.columnWidths[index])
+            let visible = text.string.contains("\n") ? text
+                : text.clipped(toHeight: cellRect.height, width: cellRect.width)
             cg.drawText(visible, in: cellRect, flipped: true)
         }
 
@@ -831,6 +835,25 @@ final class TableRowFragment: DownrightFragment {
                                width: frame.width, height: RenderMetrics.tableRuleWidth),
                         color: style.rule)
         }
+    }
+
+    static func wrappedCell(
+        _ source: NSAttributedString, alignment: NSTextAlignment = .natural, isHeader: Bool = false,
+        style: StyleSheet, scale: CGFloat = 1
+    ) -> NSAttributedString {
+        guard source.length > 0 else { return source }
+        let text = NSMutableAttributedString(attributedString: source)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment
+        paragraph.lineBreakMode = .byWordWrapping
+        let whole = NSRange(location: 0, length: text.length)
+        text.addAttribute(.paragraphStyle, value: paragraph, range: whole)
+        if isHeader {
+            applyHeaderTreatment(to: text, style: style, scale: scale)
+        } else if scale < 1 {
+            applyCellScale(scale, to: text, style: style)
+        }
+        return text
     }
 
     /// Label treatment for a header cell: smaller, tracked, secondary, and
@@ -902,50 +925,34 @@ final class TableRowFragment: DownrightFragment {
             )
             let valueX = frame.minX + field.valueOffset
             let valueWidth = field.valueWidth
-            let value = NSMutableAttributedString(
-                attributedString: TableCellPresentation.attributedContent(for: cell, in: storage, styleSheet: style)
+            let source = TableCellPresentation.attributedContent(for: cell, in: storage, styleSheet: style)
+            let value = Self.wrappedCell(source, style: style)
+            let attributed = value.string.contains("\n") || TableCellPresentation.containsMath(cell) ? source : nil
+            let valueHeight = TableLayout.stackedCellHeight(
+                value: value.string, attributed: attributed, width: valueWidth, style: style
             )
-            let cellHeight = TableCellPresentation.containsMath(cell)
-                ? TableLayout.stackedCellHeight(typeset: value, width: valueWidth,
-                                                font: style.bodyFont(), style: style)
-                : TableLayout.stackedCellHeight(value: value.string, width: valueWidth,
-                                                font: style.bodyFont(), style: style)
+            let labelText = label.map { TableLayout.stackedLabel($0, style: style) }
+            let labelHeight = labelText.map {
+                TableLayout.stackedLabelHeight($0, width: layout.stackedLabelWidth, style: style)
+            } ?? style.lineHeight
+            let cellHeight = max(valueHeight, labelHeight)
 
-            // Same rule as the wide layout: the author's casing is the label.
-            // A missing one is left out rather than filled in with `Column 3`,
-            // which named nothing and stole the width the value needed.
-            if let label {
-                let labelParagraph = NSMutableParagraphStyle()
-                labelParagraph.lineBreakMode = .byTruncatingTail
-                let labelText = NSAttributedString(string: label, attributes: [
-                    .font: NSFont.systemFont(ofSize: max(10, style.bodyFont().pointSize * 0.72), weight: .semibold),
-                    .foregroundColor: style.textSecondary,
-                    .kern: style.bodyFont().pointSize * 0.045,
-                    .paragraphStyle: labelParagraph,
-                ])
+            if let labelText {
                 cg.drawText(
                     labelText,
                     in: CGRect(x: frame.minX, y: y + 1,
-                               width: layout.stackedLabelWidth, height: style.lineHeight),
+                               width: layout.stackedLabelWidth, height: labelHeight),
                     flipped: true
                 )
             }
 
-            if value.length > 0 {
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.lineBreakMode = .byWordWrapping
-                value.addAttribute(.paragraphStyle, value: paragraph,
-                                   range: NSRange(location: 0, length: value.length))
-                // Stacked cells cap at four lines; anything longer ends in an
-                // ellipsis rather than being cut mid-word.
-                let visible = value.clipped(
-                    toHeight: cellHeight - style.baselineGrid, width: valueWidth)
-                cg.drawText(
-                    visible,
-                    in: CGRect(x: valueX, y: y, width: valueWidth, height: cellHeight),
-                    flipped: true
-                )
-            }
+            let visible = value.string.contains("\n") ? value
+                : value.clipped(toHeight: valueHeight - style.baselineGrid, width: valueWidth)
+            cg.drawText(
+                visible,
+                in: CGRect(x: valueX, y: y, width: valueWidth, height: valueHeight),
+                flipped: true
+            )
             y += cellHeight
         }
 

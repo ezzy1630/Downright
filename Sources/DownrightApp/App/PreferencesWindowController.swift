@@ -1150,7 +1150,7 @@ enum PreferencesForms {
             .section(L10n.tr("Updates")),
             .note(L10n.tr("Downright checks a signed update feed over HTTPS. A downloaded update installs when you quit, so an editing session is never interrupted.")),
             .toggle(L10n.tr("Automatically check for updates"),
-                    help: L10n.tr("Checks about every hour, and watches the release feed while the app is open. The menu command still works while this is off."),
+                    help: L10n.tr("Checks about once an hour while Downright is open. You can still choose Check for Updates from the menu when this is off."),
                     get: { UpdateCoordinator.shared.automaticallyChecksForUpdates },
                     set: { value in UpdateCoordinator.shared.automaticallyChecksForUpdates = value }),
             .toggle(L10n.tr("Automatically download and install updates"),

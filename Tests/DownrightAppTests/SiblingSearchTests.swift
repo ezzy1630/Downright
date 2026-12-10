@@ -601,6 +601,34 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func aSkippedSlowFileIsNotReportedAsNoMatches() async {
+        let saved = FindEngine.maximumSearchDuration
+        FindEngine.maximumSearchDuration = 0.05
+        defer { FindEngine.maximumSearchDuration = saved }
+
+        let text = String(repeating: "a", count: 30) + "!"
+        let session = MultiFileSearchSession()
+        var outcome: MultiFileSearch.SearchOutcome?
+        session.onUpdate = { outcome = $0 }
+        session.start(
+            query: FindQuery(text: "(a+)+$", isRegex: true),
+            sources: [MultiFileSearch.Source(
+                url: URL(fileURLWithPath: "/tmp/downright-slow.md"), fileID: "slow",
+                relativePath: "slow.md", displayName: "slow",
+                byteCount: Int64(text.utf8.count), indexedHeadings: nil, loadText: { text }
+            )],
+            limits: .sibling, context: .line
+        )
+        #expect(await eventually { outcome != nil })
+
+        let panel = SearchResultsPanelView()
+        panel.query = "(a+)+$"
+        panel.isPartial = outcome?.isPartial ?? false
+        panel.hits = outcome?.hits ?? []
+        #expect(panel.accessibilityValue() as? String == L10n.tr("Search timed out"))
+    }
+
+    @Test
     func startingANewSearchCancelsThePreviousSearchToken() async {
         final class Gate: @unchecked Sendable {
             private let proceed = DispatchSemaphore(value: 0)
@@ -648,7 +676,7 @@ struct SiblingSearchTests {
 
         let session = MultiFileSearchSession()
         let published = HitBox()
-        session.onUpdate = { hits in published.store(hits) }
+        session.onUpdate = { outcome in published.store(outcome.hits) }
         session.start(
             query: FindQuery(text: "needle"), sources: [blocking, counting],
             limits: .sibling, context: .line

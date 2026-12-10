@@ -588,6 +588,108 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertEqual(editor.value as? String, original)
     }
 
+    func testClickingTheDocumentNameOpensTheFilePathMenu() throws {
+        app.launch()
+        app.activate()
+        let proxy = app.windows.firstMatch.buttons["Document path"]
+        XCTAssertTrue(proxy.waitForExistence(timeout: 15))
+
+        // Click into the first line of the document title, beyond the proxy button.
+        proxy.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: 20, dy: -5)).click()
+        XCTAssertTrue(app.menuItems["Copy File Path"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.menuItems["Copy File Name"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testSIGTERMAsksAboutEditsAndRestoresTheOpenDocuments() throws {
+        let original = "Original paragraph.\n"
+        try Data(original.utf8).write(to: fixture, options: .atomic)
+        let sibling = root.appendingPathComponent("Second document.md")
+        try Data("# Second document\n".utf8).write(to: sibling, options: .atomic)
+        let support = root.appendingPathComponent("support", isDirectory: true)
+        let preferences = #"{"hasAnsweredSetup":true,"restoreSession":true,"defaultMode":"live","autosaveEnabled":false}"#
+        try Data(preferences.utf8).write(to: support.appendingPathComponent("preferences.json"), options: .atomic)
+        app.launchArguments.insert(sibling.path, at: 0)
+        // The layout dump raises every window it opens, which hides the restored tab selection.
+        app.launchEnvironment["DOWNRIGHT_DEBUG_LAYOUT"] = nil
+        app.launch()
+        app.activate()
+
+        let front = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", fixture.lastPathComponent)).firstMatch
+        XCTAssertTrue(front.waitForExistence(timeout: 15))
+        let source = app.radioButtons["Source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.click()
+        let editor = app.windows.firstMatch.textViews["Markdown source editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.click()
+        editor.typeText("!")
+        let edited = try XCTUnwrap(editor.value as? String)
+        XCTAssertNotEqual(edited, original)
+
+        try signalTestHostToQuit()
+        let cancel = app.dialogs.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), "SIGTERM must ask before discarding a dirty buffer")
+        cancel.click()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, edited)
+        XCTAssertEqual(try Data(contentsOf: fixture), Data(original.utf8))
+
+        try signalTestHostToQuit()
+        let save = app.dialogs.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+        XCTAssertEqual(try String(contentsOf: fixture, encoding: .utf8), edited)
+
+        struct RestoredWindow: Decodable {
+            let path: String
+            let frame: String
+            let tabGroup: Int?
+            let tabOrder: Int?
+            let selectedTab: Bool?
+        }
+        let session = try Data(contentsOf: support.appendingPathComponent("session.json"))
+        let records = try JSONDecoder().decode([RestoredWindow].self, from: session)
+        let fixtureRecord = try XCTUnwrap(records.first { $0.path == fixture.resolvingSymlinksInPath().path })
+        let siblingRecord = try XCTUnwrap(records.first { $0.path == sibling.resolvingSymlinksInPath().path })
+        XCTAssertFalse(NSRectFromString(fixtureRecord.frame).isEmpty)
+        XCTAssertNotNil(fixtureRecord.tabGroup)
+        XCTAssertEqual(fixtureRecord.tabGroup, siblingRecord.tabGroup)
+        XCTAssertNotEqual(fixtureRecord.tabOrder, siblingRecord.tabOrder)
+        XCTAssertEqual(fixtureRecord.selectedTab, true)
+
+        app.launchArguments.removeFirst(2)
+        app.launch()
+        app.activate()
+        let restored = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", fixture.lastPathComponent)).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 15))
+        let restoredTab = restored.tabGroups.firstMatch.descendants(matching: .any)
+            .matching(identifier: sibling.lastPathComponent).firstMatch
+        XCTAssertTrue(restoredTab.waitForExistence(timeout: 10))
+        source.click()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.click()
+        editor.typeText("discard me")
+        XCTAssertNotEqual(editor.value as? String, edited)
+        try signalTestHostToQuit()
+        let discard = app.dialogs.buttons["Discard"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        discard.click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+        XCTAssertEqual(try String(contentsOf: fixture, encoding: .utf8), edited)
+    }
+
+    private func signalTestHostToQuit() throws {
+        let path = try XCTUnwrap(Bundle(url: host)?.executableURL).resolvingSymlinksInPath()
+        let matches = NSWorkspace.shared.runningApplications.filter {
+            $0.executableURL?.resolvingSymlinksInPath() == path
+        }
+        let process = try XCTUnwrap(matches.count == 1 ? matches.first : nil, "Expected one exact test host")
+        XCTAssertEqual(kill(process.processIdentifier, SIGTERM), 0)
+    }
+
     func testActivatedBundleRendersAndKeepsSourceEditingLive() throws {
         app.launch()
         app.activate()

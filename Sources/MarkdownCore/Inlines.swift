@@ -165,9 +165,7 @@ struct InlineBuilder {
     /// content; inline HTML contributes its raw source; breaks become
     /// `" "`/`"\n"`; a nested image contributes its own alt. Used only
     /// when the swift-markdown tree is too deep for its recursive
-    /// `plainText`. Internal (not private) so tests can drive this
-    /// capped path directly — the vendor guard caps parsed trees far
-    /// below the builder cap, so the public parser cannot reach it.
+    /// `plainText`.
     func altText(from spans: [InlineSpan]) -> String {
         enum Item {
             case span(InlineSpan)

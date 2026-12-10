@@ -15,19 +15,14 @@ public enum MermaidRendererBridge {
     /// and `ImageFragment` clamp `maximumPixelDimension` to 2048, the SVG
     /// decoder refuses a larger raster, and PlantUML goes through it at
     /// 2048 — so a diagram follows the same rule instead of asking
-    /// `CGContext` for an unbounded bitmap.  Exceeding it returns nil and
-    /// the fragment draws its existing failed-diagram placeholder.
+    /// `CGContext` for an unbounded bitmap.
     static let maximumPixelDimension = 2048
 
-    /// Whether a `width`×`height` point bounds at `scale` stays within
-    /// `maximumPixelDimension` on both axes.  Non-finite or non-positive
-    /// geometry is out of bounds: converting it to `Int` pixels would trap
-    /// rather than fail soft.
-    static func isWithinPixelLimit(width: CGFloat, height: CGFloat, scale: CGFloat) -> Bool {
-        guard width.isFinite, height.isFinite, scale.isFinite,
-              width > 0, height > 0, scale > 0 else { return false }
-        let limit = CGFloat(maximumPixelDimension)
-        return width * scale <= limit && height * scale <= limit
+    /// Fits the padded drawing into the bitmap budget at a uniform scale.
+    static func rasterScale(width: CGFloat, height: CGFloat, requested: CGFloat) -> CGFloat? {
+        guard width.isFinite, height.isFinite, requested.isFinite,
+              width > 0, height > 0, requested > 0 else { return nil }
+        return min(requested, CGFloat(maximumPixelDimension) / max(width, height))
     }
 
     /// Render mermaid source, themed from the active `StyleSheet`.
@@ -81,18 +76,16 @@ public enum MermaidRendererBridge {
     ///
     /// Air around the diagram is deliberately *not* baked in here — the
     /// fragment adds it, so one place decides the spacing.
-    private static func render(_ prepared: PreparedDiagram, scale: CGFloat) -> NSImage? {
+    static func render(_ prepared: PreparedDiagram, scale requestedScale: CGFloat) -> NSImage? {
         let bounds = prepared.bounds
-        guard bounds.width.isFinite, bounds.height.isFinite,
-              bounds.width > 0, bounds.height > 0 else { return nil }
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
         // Slack only so a stroke, shadow, or overshooting label near the edge
         // is not clipped before it can be measured; the crop takes it back.
         let slack: CGFloat = 32
         let padded = bounds.insetBy(dx: -slack, dy: -slack)
-        // The padded size is what gets allocated, so it is what the cap
-        // judges — checked in CGFloat before any Int conversion can trap
-        // on an absurd (but finite) layout extent.
-        guard isWithinPixelLimit(width: padded.width, height: padded.height, scale: scale)
+        guard padded.minX.isFinite, padded.minY.isFinite,
+              padded.maxX.isFinite, padded.maxY.isFinite,
+              let scale = rasterScale(width: padded.width, height: padded.height, requested: requestedScale)
         else { return nil }
         let pixelWidth = Int((padded.width * scale).rounded())
         let pixelHeight = Int((padded.height * scale).rounded())

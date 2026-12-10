@@ -39,9 +39,51 @@ struct ImageLoadingPresentationTests {
         loader.image = NSImage(size: NSSize(width: 120, height: 80))
         loader.completions.forEach { $0(loader.image) }
         loader.completions.removeAll()
-        #expect(view.pendingResizeRequestForTesting == .semantic,
+        #expect(view.pendingResizeRequestForTesting == .image,
                 "a completed image must replace the native placeholder surface without requiring pointer input")
         #expect(storage.string == source)
+    }
+
+    @Test func smallBlockImageShrinksScrollRangeAndKeepsReadingLine() async throws {
+        let imageLine = "![Picture](https://example.com/picture.png)"
+        let source = ([imageLine] + (0..<50).map { "Paragraph \($0) has text." }).joined(separator: "\n\n")
+        let pane = MarkdownContainerView(storage: NSTextStorage(string: source))
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        let loader = PendingImages()
+        view.remoteImageLoader = loader
+        view.mode = .read
+        view.update(document: MarkdownParser.parse(source), dirty: .wholesale)
+        view.flushResponsiveMeasure()
+        try #require(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
+        let manager = try #require(view.textLayoutManager)
+        let fragment = try #require(manager.textLayoutFragment(for: manager.documentRange.location) as? ImageFragment)
+        let placeholderHeight = view.frame.height
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 640,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let graphics = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+        fragment.drawObject(at: .zero, in: graphics.cgContext)
+        let complete = try #require(loader.completions.first)
+
+        let clip = pane.scrollView.contentView
+        let target = (source as NSString).range(of: "Paragraph 20 ").location
+        view.scroll(toOffset: target, position: .top, animated: false)
+        let before = clip.convert(try #require(view.rect(forOffset: target)), from: view).minY - clip.bounds.minY
+        let anchor = view.captureViewportAnchor()
+        let image = NSImage(size: NSSize(width: 40, height: 20))
+        loader.image = image
+        complete(image)
+        try #require(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
+        let settledHeight = view.frame.height
+        let after = clip.convert(try #require(view.rect(forOffset: target)), from: view).minY - clip.bounds.minY
+        #expect(view.captureViewportAnchor().offset == anchor.offset)
+        #expect(abs(after - before) < 1)
+        #expect(settledHeight < placeholderHeight - 10)
+        view.resizeToFitContent()
+        #expect(abs(view.frame.height - settledHeight) < 1, "the resize must already reflect the true document end")
+        #expect(view.string == source)
     }
 
     private func writePNG(to url: URL, size: Int = 4) throws {

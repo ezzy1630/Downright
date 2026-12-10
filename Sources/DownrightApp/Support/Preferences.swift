@@ -17,7 +17,18 @@ enum LastDocumentCloseBehavior: String, Codable, CaseIterable {
 }
 
 final class Preferences {
-    static let shared = Preferences()
+    static let shared = Preferences(fileURL: AppPaths.preferencesFile) { values in
+        PreviewAppearanceStore.write(
+            appearance: values.previewAppearance,
+            lightThemeName: values.themeName,
+            darkThemeName: values.darkThemeName,
+            measureCharacters: values.typography.measureCharacters,
+            language: values.language.rawValue
+        )
+    }
+
+    private let fileURL: URL
+    private let publishPreviewAppearance: (Values) -> Void
 
     struct Values: Codable, Equatable {
         var themeName: String = "Paper Light"
@@ -171,7 +182,7 @@ final class Preferences {
     }
 
     /// What happened when the settings file was read.
-    private(set) var load: Load = .absent
+    let load: Load
 
     /// True when this launch found no settings file at all — the signal the
     /// app uses to decide whether to offer the welcome document.
@@ -198,25 +209,12 @@ final class Preferences {
 
     static let didChange = Notification.Name("com.ezzy.downright.preferencesDidChange")
 
-    /// While true, `persist()` refuses to write: the settings file exists,
-    /// could not be read, and could not be moved aside either, so writing
-    /// would destroy the only copy of the user's settings.  A change beyond
-    /// automatic bookkeeping clears the hold, mirroring `KeybindingStore`:
-    /// recording a settings change is the user choosing new values over the
-    /// unreadable file, after `onLoadFault` has already told them what
-    /// happened.  Bookkeeping alone never clears it — the launch-count
-    /// increment runs through `update` at startup, before `onLoadFault` is
-    /// even installed, so treating it as the user's choice would overwrite
-    /// the unreadable file with defaults before anyone could be told.
-    private var preservesUnreadableFile = false
-
-    private init() {
+    init(fileURL: URL, publishPreviewAppearance: @escaping (Values) -> Void = { _ in }) {
+        self.fileURL = fileURL
+        self.publishPreviewAppearance = publishPreviewAppearance
         lastPersistenceError = nil
-        let (loaded, load) = Preferences.read(contentsOf: AppPaths.preferencesFile)
+        let (loaded, load) = Preferences.read(contentsOf: fileURL)
         self.load = load
-        if case .recovered(let backup) = load, backup == nil {
-            preservesUnreadableFile = true
-        }
         if let loaded {
             values = loaded
         } else {
@@ -227,13 +225,9 @@ final class Preferences {
             values.externalEditor = ExternalEditor.bestAvailable
         }
         L10n.setPreferredLanguage(values.language)
-        PreviewAppearanceStore.write(
-            appearance: values.previewAppearance,
-            lightThemeName: values.themeName,
-            darkThemeName: values.darkThemeName,
-            measureCharacters: values.typography.measureCharacters,
-            language: values.language.rawValue
-        )
+        if load != .recovered(backup: nil) {
+            publishPreviewAppearance(values)
+        }
         SnapshotStore.shared.maximumAge = TimeInterval(values.historyMaximumDays) * 86_400
         SnapshotStore.shared.maximumBytes = values.historyMaximumMegabytes * 1024 * 1024
     }
@@ -265,8 +259,7 @@ final class Preferences {
     /// Moves an unreadable settings file to `preferences.json.bad` (or the
     /// next free `bad.N` name, so an earlier backup is never destroyed) so
     /// the next write does not destroy it.  Returns where it went, or nil
-    /// if even that failed — in which case `preservesUnreadableFile` keeps
-    /// `persist()` from overwriting the original.
+    /// if even that failed, in which case this instance leaves the file alone.
     private static func moveAside(_ url: URL) -> URL? {
         let manager = FileManager.default
         var backup = url.appendingPathExtension("bad")
@@ -283,54 +276,27 @@ final class Preferences {
         }
     }
 
-    /// Whether replacing `old` with `new` is the user choosing new values
-    /// over an unreadable settings file, as opposed to automatic
-    /// bookkeeping the app records on its own behalf: the launch count, the
-    /// star-prompt usage counters, and where the bundle was last registered.
-    /// Only the first may clear `preservesUnreadableFile`; bookkeeping
-    /// updates stay in memory until a real settings change persists them
-    /// together with the user's choice.
-    static func clearsUnreadableFileHold(old: Values, new: Values) -> Bool {
-        var oldWithoutBookkeeping = old
-        oldWithoutBookkeeping.launchCount = new.launchCount
-        oldWithoutBookkeeping.starPrompt = new.starPrompt
-        oldWithoutBookkeeping.lastRegisteredBundlePath = new.lastRegisteredBundlePath
-        return oldWithoutBookkeeping != new
-    }
-
     /// Single mutation point, so persistence and the change notification can
     /// never be forgotten at a call site.
     func update(_ mutate: (inout Values) -> Void) {
         var copy = values
         mutate(&copy)
-        // A settings change is an explicit instruction to write the file,
-        // so it clears a stale "do not touch this file" hold (see
-        // `preservesUnreadableFile`).  Bookkeeping-only changes do not:
-        // the launch-count increment at startup must never be the update
-        // that overwrites the one unreadable copy with defaults.
-        if Self.clearsUnreadableFileHold(old: values, new: copy) {
-            preservesUnreadableFile = false
-        }
         values = copy
         SnapshotStore.shared.maximumAge = TimeInterval(copy.historyMaximumDays) * 86_400
         SnapshotStore.shared.maximumBytes = copy.historyMaximumMegabytes * 1024 * 1024
     }
 
     private func persist() {
-        guard !preservesUnreadableFile else { return }
-        AppPaths.ensure(AppPaths.supportDirectory)
+        // Restored permissions alone do not make these in-memory defaults
+        // safe to write. The next launch reads or backs up the original.
+        guard load != .recovered(backup: nil) else { return }
+        AppPaths.ensure(fileURL.deletingLastPathComponent())
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             let data = try encoder.encode(values)
-            try data.write(to: AppPaths.preferencesFile, options: .atomic)
-            PreviewAppearanceStore.write(
-                appearance: values.previewAppearance,
-                lightThemeName: values.themeName,
-                darkThemeName: values.darkThemeName,
-                measureCharacters: values.typography.measureCharacters,
-                language: values.language.rawValue
-            )
+            try data.write(to: fileURL, options: .atomic)
+            publishPreviewAppearance(values)
             lastPersistenceError = nil
         } catch {
             // Edge-triggered: report the first failure of a run and stay quiet

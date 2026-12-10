@@ -80,7 +80,7 @@ final class FloatingPanelWindow: NSPanel {
 final class FloatingPanelSurface: Motion.SpringSurfaceView {
     enum Top {
         /// The ceiling leaves a readable document margin below the toolbar.
-        static let windowHeightFraction: CGFloat = 0.6
+        static let windowHeightFraction: CGFloat = 0.78
         static let minimumContentHeight: CGFloat = 132
         static let pourSliverHeight: CGFloat = 22
         static let cornerRadius: CGFloat = PanelMetrics.floatingSurfaceRadius
@@ -88,11 +88,8 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
 
     var styleSheet: StyleSheet {
         didSet {
-            fallback.styleSheet = styleSheet
-            fallback.opaqueSurfaceColor = Self.opaqueFallbackColor(styleSheet)
             if let host = content as? InspectorHostView { host.styleSheet = styleSheet }
             updateMaterial()
-            applySurfaceStyle()
         }
     }
 
@@ -104,7 +101,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     var onWindowFrameChange: ((NSRect) -> Void)?
     var onFrameSpringSettled: (() -> Void)?
 
-    private let fallback: PanelBackdrop
+    private let fallback = NSView()
     private let rimGradient = CAGradientLayer()
     private let rimMask = CAShapeLayer()
     private let arrivalGlint = CAShapeLayer()
@@ -139,7 +136,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     init(styleSheet: StyleSheet, content: NSView) {
         self.styleSheet = styleSheet
         self.content = content
-        self.fallback = PanelBackdrop(styleSheet: styleSheet)
         super.init(frame: .zero)
         finishInit()
     }
@@ -181,26 +177,11 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         revealMask.actions = ["path": NSNull(), "frame": NSNull()]
         layer?.mask = revealMask
 
-        fallback.blendsWithinWindow = false
-        // Reduce Transparency is an explicit user choice. The fallback stays
-        // opaque, but it must read as a panel surface rather than borrowing
-        // the document's paper colour and disappearing into the page.
-        fallback.usesSurfaceFill = true
-        fallback.opaqueSurfaceColor = Self.opaqueFallbackColor(styleSheet)
-        fallback.veilAlpha = 0
         fallback.autoresizingMask = [.width, .height]
-        fallback.frame = bounds
         // Native glass must be the first material the compositor ever sees.
-        // Installing the opaque fallback and removing it later still exposes
-        // one painted frame while NSGlassEffectView attaches to its window.
-        if !Self.supportsGlass(styleSheet) {
-            addSubview(fallback, positioned: .below, relativeTo: nil)
-        }
-        mountContentOnSelf()
+        updateMaterial()
         setAccessibilityRole(.group)
         setAccessibilityLabel(content.accessibilityLabel() ?? L10n.tr("Floating panel"))
-        updateMaterial()
-        applySurfaceStyle()
     }
 
     // MARK: - Geometry
@@ -618,22 +599,10 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         ChromeGlass.glassTint(styleSheet, tint: .panel)
     }
 
-    private static func opaqueFallbackColor(_ styleSheet: StyleSheet) -> NSColor {
-        ChromeGlass.opaqueFallbackColor(styleSheet, tint: .panel)
-    }
-
     private static func glassMaterialAlpha(_ styleSheet: StyleSheet) -> CGFloat {
         // Alpha scales the complete native effect, including its lensing and
         // specular response. Keep clear glass at full optical strength.
         1
-    }
-
-    private static func clearGlassDimmingColor(_: StyleSheet) -> NSColor {
-        // The child window already gives the native effect its optical
-        // boundary. Do not paint a veil above that effect: even a small fill
-        // suppresses the document's visible lensing and makes the panel read
-        // as a dark acrylic card.
-        .clear
     }
 
     private static func isDarkBackground(_ color: NSColor) -> Bool {
@@ -658,7 +627,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
                 glassEffect?.appearance = ChromeGlass.materialAppearance(styleSheet)
                 glassEffect?.tintColor = nil
                 glassEffect?.alphaValue = Self.glassMaterialAlpha(styleSheet)
-                glassLayoutContent?.layer?.backgroundColor = Self.clearGlassDimmingColor(styleSheet).cgColor
+                glassLayoutContent?.layer?.backgroundColor = styleSheet.floatingPanelWash.cgColor
             }
         }
         applySurfaceStyle()
@@ -673,11 +642,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         fallback.removeFromSuperview()
         glass?.removeFromSuperview()
         let material = NSGlassEffectView()
-        // The Tasks surface is intentionally the app's expressive glass
-        // moment. Full-strength clear glass preserves the native lensing and
-        // refraction that regular glass mutes into an opaque popover on this
-        // dark document canvas; the content remains platform-managed through
-        // `contentView`, and accessibility settings still select the fallback.
+        // Keep native refraction and mount the readable body inside the glass.
         material.style = .clear
         material.appearance = ChromeGlass.materialAppearance(styleSheet)
         material.tintColor = nil
@@ -694,7 +659,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         content.removeFromSuperview()
         let layoutContent = NSView(frame: bounds)
         layoutContent.wantsLayer = true
-        layoutContent.layer?.backgroundColor = Self.clearGlassDimmingColor(styleSheet).cgColor
+        layoutContent.layer?.backgroundColor = styleSheet.floatingPanelWash.cgColor
         layoutContent.clipsToBounds = true
         material.contentView = layoutContent
         layoutContent.addSubview(content)
@@ -714,7 +679,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         glassEffect?.appearance = ChromeGlass.materialAppearance(styleSheet)
         glassEffect?.tintColor = nil
         glassEffect?.alphaValue = Self.glassMaterialAlpha(styleSheet)
-        glassLayoutContent?.layer?.backgroundColor = Self.clearGlassDimmingColor(styleSheet).cgColor
+        glassLayoutContent?.layer?.backgroundColor = styleSheet.floatingPanelWash.cgColor
         applySurfaceStyle()
     }
 
@@ -870,6 +835,8 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         layer?.masksToBounds = false
         if !usesGlass {
             fallback.wantsLayer = true
+            fallback.layer?.backgroundColor = ChromeGlass.opaqueFallbackColor(styleSheet, tint: .panel)
+                .withAlphaComponent(1).cgColor
             fallback.layer?.cornerRadius = Top.cornerRadius
             fallback.layer?.cornerCurve = .continuous
             fallback.layer?.masksToBounds = true

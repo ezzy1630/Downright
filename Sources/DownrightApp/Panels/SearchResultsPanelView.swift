@@ -30,6 +30,9 @@ final class SearchResultsPanelView: NSView, PanelSurface {
     /// also say *where* it looked.  0 means the host has not told us yet.
     var searchedFileCount: Int = 0 { didSet { updateStatus() } }
 
+    /// True when a slow file was skipped, so `hits` is not the whole answer.
+    var isPartial: Bool = false { didSet { updateStatus() } }
+
     var isSearching: Bool = false {
         didSet {
             guard isSearching != oldValue else { return }
@@ -145,7 +148,9 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         } else {
             spinner.end()
             let files = Set(hits.map(\.url.path)).count
-            statusLabel.stringValue = hits.isEmpty
+            statusLabel.stringValue = isPartial
+                ? L10n.tr("Search timed out")
+                : hits.isEmpty
                 ? L10n.tr("No matches")
                 : (files == 1 ? L10n.tr("%lld in 1 file", hits.count) : L10n.tr("%lld in %lld files", hits.count, files))
         }
@@ -171,6 +176,7 @@ final class SearchResultsPanelView: NSView, PanelSurface {
     private var emptyStateTitle: String {
         if isSearching { return L10n.tr("Searching") }
         guard !query.isEmpty else { return L10n.tr("Type to search") }
+        if isPartial { return L10n.tr("Search timed out") }
         return L10n.tr("No matches for “%@”", Self.truncated(query))
     }
 
@@ -185,6 +191,7 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         guard !query.isEmpty else {
             return L10n.tr("Matches in this document’s sibling files appear here as you type.")
         }
+        if isPartial { return L10n.tr("Try a simpler pattern.") }
         return searchedFileCount > 0
             ? (searchedFileCount == 1
                 ? L10n.tr("Nothing in 1 nearby file contains it.")

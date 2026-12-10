@@ -121,7 +121,7 @@ struct ReaderProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
 
 protocol ReaderProfileStore: AnyObject {
     func loadCustomProfiles() -> [ReaderProfile]
-    func saveCustomProfiles(_ profiles: [ReaderProfile])
+    func saveCustomProfiles(_ profiles: [ReaderProfile]) -> Bool
     /// How the last load ended, so callers can tell the user when an
     /// unreadable profiles file was moved aside (`recovered`).
     var loadState: JSONReaderProfileStore.LoadState { get }
@@ -166,35 +166,34 @@ final class JSONReaderProfileStore: ReaderProfileStore {
     }
 
     func loadCustomProfiles() -> [ReaderProfile] {
-        guard fileManager.fileExists(atPath: url.path) else {
-            loadState = .absent
-            return []
-        }
+        let data: Data
         do {
-            let data = try Data(contentsOf: url)
-            let profiles = try JSONDecoder().decode([ReaderProfile].self, from: data)
-            loadState = .loaded
-            return profiles.filter { !$0.isBuiltIn }
-        } catch {
-            loadState = .recovered(backup: moveAside(url))
-            onLoadFault?(loadState)
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) {
+            if loadState != .recovered(backup: nil) { loadState = .absent }
             return []
+        } catch {
+            return recoverUnreadableFile()
         }
+        guard let profiles = try? JSONDecoder().decode([ReaderProfile].self, from: data) else {
+            return recoverUnreadableFile()
+        }
+        loadState = .loaded
+        return profiles.filter { !$0.isBuiltIn }
     }
 
-    func saveCustomProfiles(_ profiles: [ReaderProfile]) {
-        // While the original file could not be moved aside, it is still on
-        // disk and still the only copy of the user's profiles: writing over
-        // it would destroy exactly what the recovery preserved.  Hold the
-        // save (and report it as a persistence failure) until a later load
-        // manages to move the original aside.  Once it was moved aside, or
-        // the file loaded cleanly, saving is an explicit user action; if it
-        // succeeds the file on disk is healthy again, so the recovered
-        // state clears below.  A failed write leaves the recovered state
-        // (and the original, unmoved file) exactly as it was.
-        if case .recovered(let backup) = loadState, backup == nil {
+    private func recoverUnreadableFile() -> [ReaderProfile] {
+        loadState = .recovered(backup: moveAside(url))
+        onLoadFault?(loadState)
+        return []
+    }
+
+    func saveCustomProfiles(_ profiles: [ReaderProfile]) -> Bool {
+        // A fresh load must read or back up the original before a save
+        // can replace it. Restoring write access does not clear the hold.
+        guard loadState != .recovered(backup: nil) else {
             recordPersistenceFailure(CocoaError(.fileWriteUnknown))
-            return
+            return false
         }
         let custom = profiles.filter { !$0.isBuiltIn }
         do {
@@ -203,8 +202,10 @@ final class JSONReaderProfileStore: ReaderProfileStore {
             try data.write(to: url, options: .atomic)
             lastPersistenceError = nil
             loadState = .loaded
+            return true
         } catch {
             recordPersistenceFailure(error)
+            return false
         }
     }
 

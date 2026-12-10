@@ -390,8 +390,7 @@ final class DirectoryWatcher {
     private func restart() {
         stop()
         queue.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self else { return }
-            if !self.start() { self.scheduleStartRetry() }
+            self?.reattach()
         }
     }
 
@@ -404,8 +403,15 @@ final class DirectoryWatcher {
         retryDelay = min(retryDelay * 2, 10)
         stateLock.unlock()
         queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self else { return }
-            if !self.start() { self.scheduleStartRetry() }
+            self?.reattach()
+        }
+    }
+
+    private func reattach() {
+        if start() {
+            scheduleReload()
+        } else {
+            scheduleStartRetry()
         }
     }
 

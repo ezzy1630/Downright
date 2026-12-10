@@ -12,22 +12,34 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- Tables show a new line where a cell contains `<br>`, instead of showing the tag itself.
-- Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists now opens with its words shown plainly instead of crashing.
+- Copy the open file’s full path from the editor menu, document title, File menu, or Command Palette. Copy the file name from the editor or document title menu.
+
 ### Changed
 
-- Updates now arrive on Sparkle's automatic hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed on its own between checks, so a build published while Downright is open may wait until the next scheduled check instead of appearing within about a minute. The titlebar **Update Now** pill works as before.
-- Tidy and Document Health fixes now check the text they expected to change before applying, so if the document changed while you were reviewing them the stale fixes are skipped instead of editing the wrong words. Copy, and bold or italic wrapping right after typing, can no longer act on an out-of-date view of the document either.
-- Tidy and Document Health fixes now check the text they expected to change before applying, so if the document changed while you were reviewing them the stale fixes are skipped instead of editing the wrong words. Render Targets safe fixes check the same way, and the Document Health and Render Targets panels now report how many fixes actually applied. Copy, and bold or italic wrapping right after typing, can no longer act on an out-of-date view of the document either.
-- A complicated regular expression in Find can no longer freeze the app indefinitely: large searches now stop after a moment, say so in the find bar, and Replace All declines to act on a partial result instead of guessing.
-- Find and sibling search on a large document now search in the background while you type, instead of pausing the app until each pass finishes; the matches, counts, and "Search timed out" message are unchanged.
-- A Mermaid diagram too large to draw safely now shows the usual "diagram could not be rendered" placeholder with its source, instead of trying to allocate an enormous image.
-- If your settings file or reader profiles can't be read, Downright tells you and, where it can, keeps the original file under a `.bad` backup name — an unreadable original that couldn't be moved aside is left in place and protected from being overwritten, instead of quietly starting from defaults over the top of it.
-- Compare now says when a file couldn't be read instead of showing a blank side that looks like an empty document, and the History timeline does the same for a version it can't read.
-- Editing a theme in the Themes folder keeps hot-reloading even if the folder was briefly missing while your editor saved; the watcher now retries instead of giving up for good.
-- Scrolling is steadier: switching modes, themes, text size, zoom, folds, and images loading now keep the line you were reading instead of landing lines away. Resizing the window no longer rebuilds the whole document on every step of the drag, undo no longer jumps to the caret, and typewriter scrolling still centers the caret after the text updates.
+- Updates arrive on Sparkle's hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed between checks. The titlebar **Update Now** pill works as before.
+- When another process asks Downright to quit with SIGTERM, Downright asks about unsaved edits and saves the open windows for next time.
+
+### Fixed
+
+- Tables show a new line where a cell contains `<br>`, and every line stays visible. HTML exports keep the line breaks too.
+- Reader Profiles keep their width, type size, and motion settings when you switch themes, change appearance, or reopen a document.
+- Reader Profiles opens on the first click after closing. Its form scrolls in short windows so you can reach every control.
+- Reader profiles appear in or disappear from the picker only after the change saves.
+- Tasks, History, Profiles, and Document are available as soon as you open the inspector, which resizes to fit the selected tab. The Document tab starts with the outline.
+- Floating panels are easier to read over document text in light and dark appearances.
+- Scrolling is steadier: switching modes, themes, text size, zoom, folds, and images loading keep the line you were reading. Resizing the window no longer rebuilds the whole document on every step of the drag, and undo no longer jumps to the caret.
+- A complicated regular expression in Find can no longer freeze the app. A search that takes too long stops and says so, in Find, in sibling files, and in the workspace. Replace All won't act on a partial search.
+- Find searches in the background while you type.
+- If Downright can't read your settings or reader profiles, it keeps the original under a `.bad` backup name when possible. If it can't make a backup, it leaves the file alone. Once the file is accessible, reopen Downright or the reader profile picker to load it and resume saving.
+- Document Health and Render Targets refresh their findings if you edit the document before applying a fix. Both panels report how many fixes they applied. Tidy also checks that its proposed edits match the current text.
+- Copy Section includes your latest edits and keeps your clipboard intact if the section disappeared. Copying and bold or italic wrapping also use your latest edits.
+- Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists opens instead of crashing.
+- Large Mermaid diagrams render at a lower resolution when needed. Diagrams that can't be drawn safely still show their source.
+- Compare and History say when a file couldn't be read instead of showing a blank side that looks like an empty document.
+- Themes reload after the Themes folder is moved and restored.
+- With VoiceOver on, the Document and Source buttons no longer report a failure.
 
 ## [1.0.30] - 2026-12-02
 

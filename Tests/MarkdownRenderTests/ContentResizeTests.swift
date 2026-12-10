@@ -195,6 +195,40 @@ struct ContentResizeTests {
         #expect(view.string == text)
     }
 
+    @Test("a responsive resize settles at navigation's destination, even mid-spring")
+    func responsiveResizeKeepsNavigationDestination() async throws {
+        let text = (0..<160).map { "Paragraph \($0) has enough content to keep the document tall." }
+            .joined(separator: "\n\n")
+        let pane = MarkdownContainerView(storage: NSTextStorage(string: text))
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        let clip = pane.scrollView.contentView
+        let source = text as NSString
+        view.scroll(toOffset: source.range(of: "Paragraph 50 ").location, position: .top, animated: false)
+        let start = clip.bounds.minY
+        view.applyResponsiveMeasure(try #require(view.textContainer).size.width - 60)
+
+        let target = source.range(of: "Paragraph 100 ").location
+        view.scroll(toOffset: target, position: .center, animated: false)
+        let destination = clip.bounds.minY
+        // Offscreen navigation lands synchronously. Put the clip back at the
+        // spring's origin and drive the real spring without a display link.
+        clip.scroll(to: NSPoint(x: 0, y: start))
+        view.startAnimatedScroll(to: destination, in: clip)
+        _ = view.documentMotionTick(dt: 0.016)
+        view.documentMotionApply()
+        try #require(clip.bounds.minY > start && clip.bounds.minY < destination)
+
+        view.flushResponsiveMeasure()
+        try #require(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
+        _ = view.documentMotionTick(dt: 1)
+        view.documentMotionApply()
+        let rect = clip.convert(try #require(view.rect(forOffset: target)), from: view)
+        #expect(abs(rect.midY - clip.bounds.midY) < 1)
+    }
+
     @Test("an undo pixel lock suppresses caret re-anchoring")
     func undoLockSuppressesCaretReanchoring() throws {
         let text = (0..<80).map { "## Section \($0)\n\nParagraph \($0)" }.joined(separator: "\n\n")
@@ -778,6 +812,44 @@ struct ContentResizeTests {
         #expect(await waitForRenderState { abs(clip.bounds.origin.y - 703) < 0.5 })
     }
 
+    @Test("undo retires typewriter follow from the edit being reversed")
+    func undoRetiresPendingTypewriterFollow() async throws {
+        let text = (0..<120).map { "Paragraph \($0) has text." }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let pane = MarkdownContainerView(storage: storage)
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        view.configuration.typewriterScrolling = true
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.flushResponsiveMeasure()
+        try #require(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
+        let source = text as NSString
+        let caret = source.range(of: "Paragraph 90 ").upperBound
+        let clip = pane.scrollView.contentView
+        let readingOffset = source.range(of: "Paragraph 30 ").location
+        view.scroll(toOffset: readingOffset, position: .top, animated: false)
+        let readingRect = clip.convert(try #require(view.rect(forOffset: readingOffset)), from: view)
+        clip.scroll(to: NSPoint(x: 0, y: readingRect.minY + 2))
+        let before = clip.bounds.minY
+        let anchor = view.captureViewportAnchor()
+        try #require(view.performSourceEdit(range: NSRange(location: caret, length: 0), replacement: "x"))
+        // Stand in for the viewport at the undo boundary. Plain clip movement
+        // here deliberately leaves the uncommitted edit's follow flag set.
+        clip.scroll(to: NSPoint(x: 0, y: before))
+        pane.scrollView.reflectScrolledClipView(clip)
+        view.preserveViewportAcrossUndoRedo()
+        storage.replaceCharacters(in: NSRange(location: caret, length: 1), with: "")
+        view.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
+        view.update(document: MarkdownParser.parse(text), dirty: DirtySet(
+            ranges: [NSRange(location: caret, length: 1)], isWholesale: false))
+        // AppKit can reveal the restored caret again after the commit returns.
+        clip.scroll(to: NSPoint(x: 0, y: readingRect.minY + 420))
+        try #require(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
+        #expect(view.captureViewportAnchor().offset == anchor.offset)
+        #expect(abs(clip.bounds.minY - before) < 0.5)
+    }
+
     /// A stale over-tall frame (from an earlier estimate or a shrunk document)
     /// must not shrink while the viewport is pinned to the bottom, or the clip
     /// clamps and the whole page drops.  Once the user scrolls away from the
@@ -876,8 +948,9 @@ struct ContentResizeTests {
         #expect(abs(clip.bounds.minY) < 0.5)
     }
 
-    @Test("a deferred chrome repair respects later navigation in the same document")
-    func navigationSupersedesQueuedChromeRepair() async throws {
+    @Test("a deferred chrome repair respects later navigation in the same document",
+          arguments: [false, true], [false, true])
+    func navigationSupersedesQueuedChromeRepair(repairStarted: Bool, targeted: Bool) async throws {
         let text = (0..<100).map { "Paragraph \($0)." }.joined(separator: "\n\n")
         let container = MarkdownContainerView(storage: NSTextStorage(string: text))
         container.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
@@ -888,13 +961,18 @@ struct ContentResizeTests {
         view.scroll(toOffset: (text as NSString).range(of: "Paragraph 50.").location,
                     position: .center, animated: false)
         try #require(clip.bounds.minY > clip.bounds.height)
-        let repair = view.makeViewportRepair()
-        repair()
-        view.scroll(toOffset: 0, position: .top, animated: false)
+        let repair = targeted ? view.makeViewportRepair(at: view.topVisibleOffset) : view.makeViewportRepair()
+        if repairStarted { repair() }
+        let target = (text as NSString).range(of: "Paragraph 20.").location
+        view.scroll(toOffset: target, position: .top, animated: false)
+        let destination = clip.bounds.minY
+        let line = view.captureViewportAnchor().offset
+        if !repairStarted { repair() }
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
-        #expect(abs(clip.bounds.minY) < 0.5)
+        #expect(view.captureViewportAnchor().offset == line)
+        #expect(abs(clip.bounds.minY - destination) < 0.5)
     }
 
     @Test("already-visible navigation keeps the queued camera repair")

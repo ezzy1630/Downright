@@ -130,7 +130,7 @@ enum MainMenu {
                 .commands([.share, .shareAsPDF]),
                 // Quick Look sits with the other "look at this file" items and
                 // above them, the way Finder's File menu orders it.
-                .commands([.quickLook, .revealInFinder, .openInEditor, .compareFiles]),
+                .commands([.quickLook, .revealInFinder, .copyPath, .openInEditor, .compareFiles]),
                 .standard([StandardItem(
                     title: L10n.tr("Page Setup…"),
                     selector: #selector(NSApplication.runPageLayout(_:)),

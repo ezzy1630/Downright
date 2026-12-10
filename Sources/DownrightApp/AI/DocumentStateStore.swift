@@ -50,6 +50,7 @@ struct DocumentState: Codable, Equatable {
     var selectionLocation: Int
     var selectionLength: Int
     var splitViewEnabled: Bool
+    var readerProfile: ReaderProfile?
 
     init(path: String) {
         self.path = path
@@ -101,6 +102,7 @@ struct DocumentState: Codable, Equatable {
         selectionLocation = try c.decodeIfPresent(Int.self, forKey: .selectionLocation) ?? 0
         selectionLength = try c.decodeIfPresent(Int.self, forKey: .selectionLength) ?? 0
         splitViewEnabled = try c.decodeIfPresent(Bool.self, forKey: .splitViewEnabled) ?? false
+        readerProfile = try? c.decode(ReaderProfile.self, forKey: .readerProfile)
     }
 }
 

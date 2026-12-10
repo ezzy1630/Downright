@@ -101,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// app has installed its menus, preferences, and first-run surfaces rather
     /// than letting a cold "Open With" silently fall through.
     private var hasFinishedLaunching = false
+    private var terminationSignal: TerminationSignal?
+    private var isConfirmingTermination = false
     private var pendingOpenURLs: [URL] = []
     private var appearanceObservation: NSKeyValueObservation?
     private var warningWindowObserver: NSObjectProtocol?
@@ -196,6 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let showingSetup = presentSetupIfNeeded()
 
         defer {
+            terminationSignal = TerminationSignal { [weak self] in
+                guard let self, !self.isConfirmingTermination else { return }
+                NSApp.terminate(nil)
+            }
             flushWarnings()
             // Restored documents and the start window each order themselves
             // front as they appear, so the panel is re-raised once the rest of
@@ -262,6 +268,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isConfirmingTermination else { return .terminateCancel }
+        isConfirmingTermination = true
+        defer { isConfirmingTermination = false }
         // One policy for unsaved work: ask.  Quitting used to write every dirty
         // buffer to disk without a word while closing a window offered
         // Save / Discard / Cancel — the same intent with opposite consequences,
@@ -270,7 +279,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // process down after the alert and the buffer is lost.
         for controller in windowControllers where controller.markdownDocument.isDirty {
             controller.window?.makeKeyAndOrderFront(nil)
-            guard controller.confirmPendingChangesBeforeClose(markDiscardForWindowClose: true) else {
+            guard controller.confirmPendingChangesBeforeClose(
+                markDiscardForWindowClose: true,
+                promptVisibilityChanged: { [terminationSignal] in terminationSignal?.setAwaitingDecision($0) }
+            ) else {
                 // A Discard answered during this cancelled attempt keeps
                 // holding: the buffer it refused is still on screen, and only
                 // fresh work (the next edit) re-arms implicit saves.
@@ -1110,7 +1122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func reportSettingsRecovery(backup: URL?) {
         let whereItWent = backup.map { L10n.tr("The old file is kept as %@.", $0.lastPathComponent) }
-            ?? L10n.tr("The old file couldn't be kept.")
+            ?? L10n.tr("The original file is still in Downright's Application Support folder. Changes made in this session won't be saved. Reopen Downright once the file is accessible.")
         warn(
             L10n.tr("Your settings file couldn't be read"),
             L10n.tr("Downright has started from its defaults. %@", whereItWent)

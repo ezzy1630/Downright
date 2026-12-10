@@ -29,6 +29,7 @@ private final class FragmentAccessibilityElement: NSAccessibilityElement {
 /// forces a full TextKit layout on the main actor.
 enum ContentResizeRequest: Equatable, Hashable {
     case semantic
+    case image
     case lineCount
     case scrollRepair
     case viewport
@@ -43,14 +44,14 @@ enum ContentResizePolicy {
         -> ContentResizeRequest {
         guard let current else { return next }
         let rank: [ContentResizeRequest: Int] = [
-            .semantic: 0, .scrollRepair: 1, .lineCount: 2, .viewport: 3, .immediate: 4,
+            .semantic: 0, .image: 1, .scrollRepair: 2, .lineCount: 3, .viewport: 4, .immediate: 5,
         ]
         return rank[next, default: 0] >= rank[current, default: 0] ? next : current
     }
 
     static func idleDelay(for request: ContentResizeRequest) -> TimeInterval {
         switch request {
-        case .semantic: return semanticIdleDelay
+        case .semantic, .image: return semanticIdleDelay
         case .lineCount, .scrollRepair: return lineCountIdleDelay
         case .viewport, .immediate: return 0
         }
@@ -424,17 +425,15 @@ public final class MarkdownTextView: NSTextView {
     func imageLoadDidFinish(_ payload: FragmentPayload) {
         guard preparePresentationRefresh(),
               fragmentPayload(atSourceOffset: payload.sourceRange.location)?.payload === payload else { return }
-        let anchor = captureViewportAnchor()
+        let anchor = inFlightScrollDestinationAnchor() ?? captureViewportAnchor()
         contentStorage.performEditingTransaction {
             contentStorage.invalidateElements(in: payload.sourceRange)
             textStorage?.edited(.editedAttributes, range: payload.sourceRange, changeInLength: 0)
         }
         invalidateFragments(in: payload.sourceRange, includingRendering: true)
-        // Layout invalidation alone can leave TextKit's placeholder rendering
-        // surface in place. Rebuild the visible surfaces at the coalesced
-        // pass — scoped to the viewport and idle-debounced (`.semantic`),
-        // so each block-image arrival does not buy a full-document layout.
-        requestContentResize(.semantic, anchor: anchor, preservingReadingPosition: true)
+        // A loaded image can be shorter than its placeholder. Settle the
+        // measured document height once for the burst, within the layout budget.
+        requestContentResize(.image, anchor: anchor, preservingReadingPosition: true)
     }
 
     private var installedRemoteImageLoader: RemoteImageLoading?
@@ -459,16 +458,17 @@ public final class MarkdownTextView: NSTextView {
     /// A responsive width change happened during a live resize; its wholesale
     /// rebuild is coalesced to the end of the resize (see
     /// `applyResponsiveMeasure`).  The anchor is captured at the first width
-    /// change of the burst, before any rewrap.
+    /// change of the burst, before any rewrap, or replaced by navigation.
     private var pendingResponsiveAnchor: ViewportAnchor?
     /// Clip y at the moment `pendingResponsiveAnchor` was captured.  The
     /// flush compares against it: if the camera moved since the first
     /// width change of the burst, the captured anchor is stale and must
-    /// not be restored over the newer position.
+    /// not be restored over the newer position. A navigation destination has
+    /// no sampled clip y because the clip may still be travelling toward it.
     private var pendingResponsiveClipY: CGFloat?
     private var responsiveMeasureWorkItem: DispatchWorkItem?
     /// Test seam: a responsive rebuild is coalesced and has not flushed yet.
-    var responsiveMeasurePendingForTesting: Bool { pendingResponsiveAnchor != nil }
+    var responsiveMeasurePendingForTesting: Bool { responsiveMeasureWorkItem != nil }
 
     /// Called after fragment drawing; view hierarchy mutations wait until drawing ends.
     nonisolated func showAnimation(_ image: NSImage, animation: AnimatedImageSource, anchor: ImagePlaybackAnchor, containerRect: CGRect, background: NSColor? = nil, cornerRadius: CGFloat = 0) {
@@ -783,8 +783,9 @@ public final class MarkdownTextView: NSTextView {
     /// Cancels late AppKit caret-camera repairs when a newer parse commit or
     /// deliberate user navigation supersedes them.
     private var viewportRepairGeneration: UInt = 0
-    /// Chrome repairs may survive edits, but never a different source buffer.
-    private var documentPresentationGeneration: UInt = 0
+    /// Chrome repairs may survive their own edits, but not a newer reading
+    /// destination or a different source buffer.
+    private var navigationGeneration: UInt = 0
     private var pendingResizeAnchor: ViewportAnchor?
     /// The anchor the last mode switch restored, and where restoring it last
     /// left the camera.
@@ -1103,22 +1104,18 @@ public final class MarkdownTextView: NSTextView {
 
     private func discardPreviousDocumentCameraRepairs() {
         mouseSelectionPresentation = nil
-        documentPresentationGeneration &+= 1
+        retireNavigationRepairs()
         interruptAnimatedScroll()
         resizeGeneration &+= 1
         resizeWorkItem?.cancel()
         resizeWorkItem = nil
         pendingResizeRequest = nil
-        pendingResizeAnchor = nil
-        pendingResizeViewportY = nil
         resizeNeedsRepair = false
         pendingShrinkRepairWorkItem?.cancel()
         pendingShrinkRepairWorkItem = nil
         pendingShrinkRepair = false
         responsiveMeasureWorkItem?.cancel()
         responsiveMeasureWorkItem = nil
-        pendingResponsiveAnchor = nil
-        pendingResponsiveClipY = nil
         scrollCoalesceGeneration &+= 1
         scrollCoalesceWorkItem?.cancel()
         scrollCoalesceWorkItem = nil
@@ -1128,7 +1125,6 @@ public final class MarkdownTextView: NSTextView {
         localEditViewportAnchor = nil
         nextDocumentUpdateViewportY = nil
         shouldFollowCaretAfterLocalEdit = false
-        viewportRepairGeneration &+= 1
     }
 
     /// Capture before any peer decorates shared storage: its attribute changes
@@ -1173,7 +1169,7 @@ public final class MarkdownTextView: NSTextView {
         localEditViewportAnchor = nil
         let lockedViewportY = nextDocumentUpdateViewportY
         nextDocumentUpdateViewportY = nil
-        if pendingResponsiveAnchor != nil {
+        if responsiveMeasureWorkItem != nil {
             // The document commit wins over a responsive burst that started
             // before it: this commit's anchor (explicitly projected for
             // external edits, or captured from the live viewport) is the
@@ -1411,12 +1407,9 @@ public final class MarkdownTextView: NSTextView {
     /// A pane changed width. Both the current layout and any queued resize
     /// must keep the line that was visible in the active pane.
     public func restoreReadingPosition(_ anchor: ViewportAnchor) {
-        viewportRepairGeneration &+= 1
+        retireNavigationRepairs()
         interruptAnimatedScroll()
-        if pendingResizeRequest != nil {
-            pendingResizeAnchor = anchor
-            pendingResizeViewportY = nil
-        }
+        carryNavigationDestination(anchor)
         restoreViewport(to: anchor)
     }
 
@@ -1448,6 +1441,10 @@ public final class MarkdownTextView: NSTextView {
     /// finished making the restored caret visible.
     public func preserveViewportAcrossUndoRedo() {
         guard let viewportY = enclosingScrollView?.contentView.bounds.origin.y else { return }
+        retireNavigationRepairs()
+        interruptAnimatedScroll()
+        localEditViewportAnchor = nil
+        shouldFollowCaretAfterLocalEdit = false
         // Undo restores the exact same document position rather than a source
         // edit chosen by the user. Keep the raw clip coordinate as the primary
         // contract; a source anchor can resolve to the document top while
@@ -1465,7 +1462,7 @@ public final class MarkdownTextView: NSTextView {
     /// changes; a source anchor plus its screen-space gap survives that work,
     /// while preserving only the clip view's raw y-coordinate does not.
     public func makeViewportRepair() -> () -> Void {
-        let generation = documentPresentationGeneration
+        let generation = navigationGeneration
         let visible = enclosingScrollView?.documentVisibleRect ?? visibleRect
         let selectionOffset = sourceSelectedRange.location
         let anchor: ViewportAnchor
@@ -1476,7 +1473,7 @@ public final class MarkdownTextView: NSTextView {
             anchor = captureViewportAnchor()
         }
         return { [weak self] in
-            guard let self, self.documentPresentationGeneration == generation else { return }
+            guard let self, self.navigationGeneration == generation else { return }
             // The source anchor is the only restore.  A raw-Y second restore
             // overwrote it with the pre-chrome pixel offset, which is wrong
             // whenever the chrome change reflowed content above the viewport
@@ -1495,10 +1492,10 @@ public final class MarkdownTextView: NSTextView {
     /// move the insertion caret, so selection-based repair can anchor an
     /// unrelated off-screen line. Bind the repair to the control's heading.
     public func makeViewportRepair(at sourceOffset: Int) -> () -> Void {
-        let generation = documentPresentationGeneration
+        let generation = navigationGeneration
         let anchor = captureViewportAnchor(at: sourceOffset)
         return { [weak self] in
-            guard let self, self.documentPresentationGeneration == generation else { return }
+            guard let self, self.navigationGeneration == generation else { return }
             // A heading level changes font metrics. The new target can lie
             // outside the raw-y viewport while stale estimated fragments still
             // describe it, so viewport-only layout resolves the wrong
@@ -1506,7 +1503,7 @@ public final class MarkdownTextView: NSTextView {
             self.resizeToFitContent()
             self.restoreViewport(to: anchor)
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.documentPresentationGeneration == generation else { return }
+                guard let self, self.navigationGeneration == generation else { return }
                 self.resizeToFitContent()
                 self.restoreViewport(to: anchor)
             }
@@ -1996,9 +1993,15 @@ public final class MarkdownTextView: NSTextView {
             self.pendingResizeAnchor = nil
             let viewportY = self.pendingResizeViewportY
             self.pendingResizeViewportY = nil
-            self.resizeNeedsRepair = pending == .semantic
+            let usesViewportLayout = pending == .semantic || (pending == .image && self.exceedsEagerLayoutBudget)
+            self.resizeNeedsRepair = usesViewportLayout
+            if pending == .image {
+                // Replace the invalidated viewport surfaces before measuring
+                // the document extent with the loaded image.
+                self.synchronizeVisibleLayout()
+            }
             self.resizeToFitContent(
-                layoutScope: pending == .semantic ? .viewport : .document,
+                layoutScope: usesViewportLayout ? .viewport : .document,
                 preservingReadingPosition: preservingReadingPosition)
             if let anchor {
                 self.interruptAnimatedScroll()
@@ -3901,6 +3904,26 @@ public final class MarkdownTextView: NSTextView {
         discardEditScrollTarget()
     }
 
+    public override func scrollLineUp(_ sender: Any?) {
+        discardEditScrollTarget()
+        super.scrollLineUp(sender)
+    }
+
+    public override func scrollLineDown(_ sender: Any?) {
+        discardEditScrollTarget()
+        super.scrollLineDown(sender)
+    }
+
+    public override func scrollPageUp(_ sender: Any?) {
+        discardEditScrollTarget()
+        super.scrollPageUp(sender)
+    }
+
+    public override func scrollPageDown(_ sender: Any?) {
+        discardEditScrollTarget()
+        super.scrollPageDown(sender)
+    }
+
     private func discardEditScrollTarget() {
         userScrollGeneration &+= 1
         mouseSelectionPresentation = nil
@@ -3908,12 +3931,28 @@ public final class MarkdownTextView: NSTextView {
         // Parsing and resizing still have to finish. Their previous targets
         // belong to the viewport the user just left; the parse and height
         // pass can each capture the current reading position when they run.
-        viewportRepairGeneration &+= 1
+        retireNavigationRepairs()
         localEditViewportAnchor = nil
         nextDocumentUpdateViewportY = nil
         shouldFollowCaretAfterLocalEdit = false
+    }
+
+    private func retireNavigationRepairs() {
+        navigationGeneration &+= 1
+        viewportRepairGeneration &+= 1
         pendingResizeAnchor = nil
         pendingResizeViewportY = nil
+        pendingResponsiveAnchor = nil
+        pendingResponsiveClipY = nil
+    }
+
+    private func carryNavigationDestination(_ anchor: ViewportAnchor) {
+        if pendingResizeRequest != nil { pendingResizeAnchor = anchor }
+        if responsiveMeasureWorkItem != nil {
+            pendingResponsiveAnchor = anchor
+            // The spring's intermediate clip positions are not navigation.
+            pendingResponsiveClipY = nil
+        }
     }
 
     /// A live resize reflows the document under the viewport, so the y a trip
@@ -3991,12 +4030,10 @@ public final class MarkdownTextView: NSTextView {
         }
         // Explicit navigation supersedes the camera captured before a queued
         // responsive resize. A visible no-op above retains the pending repair.
-        pendingResizeAnchor = nil
-        pendingResizeViewportY = nil
+        retireNavigationRepairs()
         scrollCoalesceGeneration &+= 1
         scrollCoalesceWorkItem?.cancel()
         scrollCoalesceWorkItem = nil
-        viewportRepairGeneration &+= 1
         let measuredHeight = contentHeightForClamping(
             desiredClipY: y, clipHeight: height, fallback: frame.maxY)
         y = max(0, min(y, max(0, measuredHeight - height)))
@@ -4006,11 +4043,7 @@ public final class MarkdownTextView: NSTextView {
         // animated trip below has not moved the clip yet.
         let documentTarget = convert(NSPoint(x: 0, y: y), from: clip)
         let destinationAnchor = ViewportAnchor(offset: offset, gap: documentTarget.y - rect.minY)
-        if pendingResizeRequest != nil {
-            // Reflow can still move this line after the jump. Carry the new
-            // destination through that work instead of retaining raw pixels.
-            pendingResizeAnchor = destinationAnchor
-        }
+        carryNavigationDestination(destinationAnchor)
         let target = CGPoint(x: clip.bounds.origin.x, y: y)
         let distance = abs(y - clip.bounds.origin.y)
 
@@ -4033,6 +4066,11 @@ public final class MarkdownTextView: NSTextView {
             clip.scroll(to: target)
             scrollView.reflectScrolledClipView(clip)
             synchronizeVisibleLayout()
+            // The target came from estimated heights. Laying out the landing
+            // replaces them, so land again if that moved the target line.
+            if let settled = self.rect(forOffset: offset), abs(settled.minY - rect.minY) > 0.5 {
+                restoreViewport(to: destinationAnchor)
+            }
         }
         // Assigned after the branch: the immediate path interrupts any
         // previous trip first, and that interrupt must not erase this one.
@@ -4208,11 +4246,13 @@ public final class MarkdownTextView: NSTextView {
         // from the anchor line rather than left at a now-meaningless pixel.
         // Only the first change of a burst captures — later ticks would
         // capture an already-rewrapped line.
-        let anchor = widthChanged && pendingResponsiveAnchor == nil
-            ? captureViewportAnchor() : nil
-        if let anchor {
-            pendingResponsiveAnchor = anchor
-            pendingResponsiveClipY = enclosingScrollView?.contentView.bounds.origin.y
+        if widthChanged, responsiveMeasureWorkItem == nil {
+            if let destination = inFlightScrollDestinationAnchor() {
+                pendingResponsiveAnchor = destination
+            } else {
+                pendingResponsiveAnchor = captureViewportAnchor()
+                pendingResponsiveClipY = enclosingScrollView?.contentView.bounds.origin.y
+            }
         }
         textContainer?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         fragmentContext.contentWidth = width
@@ -4236,23 +4276,25 @@ public final class MarkdownTextView: NSTextView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
     }
 
-    /// Runs the coalesced responsive rebuild once, with the anchor captured
-    /// at the first width change of the burst — unless the camera moved
-    /// after that capture (a scroll, a navigation, an edit landing during
-    /// the debounce), in which case the captured anchor is stale and the
-    /// flush re-captures the current reading line instead of putting the
-    /// reader back where the resize started.
+    /// Runs the coalesced responsive rebuild at the navigation destination
+    /// or the reading line captured before reflow. A scroll supersedes the
+    /// saved position, so sample the viewport again before rebuilding.
     func flushResponsiveMeasure() {
+        guard responsiveMeasureWorkItem != nil else { return }
         responsiveMeasureWorkItem?.cancel()
         responsiveMeasureWorkItem = nil
-        guard let pendingAnchor = pendingResponsiveAnchor else { return }
+        let pendingAnchor = pendingResponsiveAnchor
         pendingResponsiveAnchor = nil
         let capturedClipY = pendingResponsiveClipY
         pendingResponsiveClipY = nil
         let anchor: ViewportAnchor
-        if let capturedClipY,
-           let clipY = enclosingScrollView?.contentView.bounds.origin.y,
-           abs(clipY - capturedClipY) > 0.5 {
+        let cameraMoved = capturedClipY.map { capturedY in
+            guard let clipY = enclosingScrollView?.contentView.bounds.origin.y else { return false }
+            return abs(clipY - capturedY) > 0.5
+        } ?? false
+        if let pendingAnchor, !cameraMoved {
+            anchor = pendingAnchor
+        } else {
             // Re-capturing reads the fragment at the clip's current Y. That
             // lookup is only as true as the layout behind it: a peer pane's
             // flush redecorates the shared storage first, which invalidates
@@ -4265,8 +4307,6 @@ public final class MarkdownTextView: NSTextView {
                 resizeToFitContent()
             }
             anchor = captureViewportAnchor()
-        } else {
-            anchor = pendingAnchor
         }
         // A responsive measure changes every fragment's wrapping and object
         // frame. Invalidate the old TextKit 2 layout before a saved deep
