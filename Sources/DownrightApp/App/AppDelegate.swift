@@ -271,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isConfirmingTermination else { return .terminateCancel }
         isConfirmingTermination = true
         defer { isConfirmingTermination = false }
+        let watchdog = terminationSignal?.watchdog
         // One policy for unsaved work: ask.  Quitting used to write every dirty
         // buffer to disk without a word while closing a window offered
         // Save / Discard / Cancel — the same intent with opposite consequences,
@@ -281,14 +282,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.window?.makeKeyAndOrderFront(nil)
             guard controller.confirmPendingChangesBeforeClose(
                 markDiscardForWindowClose: true,
-                promptVisibilityChanged: { [terminationSignal] in terminationSignal?.setAwaitingDecision($0) }
+                presentPrompt: { alert in
+                    watchdog?.withQuitPrompt { alert.runModal() } ?? alert.runModal()
+                }
             ) else {
                 // A Discard answered during this cancelled attempt keeps
                 // holding: the buffer it refused is still on screen, and only
                 // fresh work (the next edit) re-arms implicit saves.
+                watchdog?.quitWasCancelled()
                 return .terminateCancel
             }
         }
+        watchdog?.protectQuit()
         return .terminateNow
     }
 

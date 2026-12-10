@@ -86,8 +86,10 @@ sees everything they missed.
   resting on it unfurls `UpdateNotesPopover` with the notes the appcast already
   embedded. Unsaved work is *not* handled in the updater — Sparkle's install
   asks the app to terminate, which runs `applicationShouldTerminate` and the
-  app's one policy for dirty buffers. A cancelled quit lands the machine in
-  `.waitingForTermination`, which is what the "Restart to Update" pill reports.
+  app's one policy for dirty buffers. The "Restart to Update" pill retries the
+  quit while Sparkle is waiting for the app to exit. The retry remains available
+  after the user cancels the quit or closes the panel. For background updates,
+  the pill waits for Sparkle to stage the update and allow a new check.
 
 ## Update timing
 

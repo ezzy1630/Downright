@@ -3,7 +3,7 @@ import MarkdownRender
 
 @MainActor
 extension DocumentWindowController: ReaderProfilePickerDelegate {
-    private var readerProfilePicker: ReaderProfilePickerView? {
+    var readerProfilePicker: ReaderProfilePickerView? {
         inspectorHost?.content(for: .readerProfiles) as? ReaderProfilePickerView
     }
 

@@ -393,12 +393,15 @@ The active Reader Profile lives in per-document reading state. Each style-sheet
 rebuild starts with the selected theme and Typography settings, then applies the
 profile’s width, type scale, and motion preference to both panes. Revert in the
 profile picker restores the profile or Typography settings in use when it opened.
+Custom profile changes read the shared list from disk, apply the change by ID,
+and refresh the picker from the saved list.
 
 SIGTERM requests a normal AppKit quit on the main queue. The dirty-document
 prompt can wait for the reader, and Cancel or a failed save leaves the app open.
-The watchdog runs off the main queue and forces exit after 30 seconds of stalled
-quit work. An edit that has yet to be saved at that point can be lost. Approved
-quits save the window session through the same callback as Cmd-Q and Sparkle.
+The watchdog forces exit after 30 seconds if the app stalls before it can prompt
+or accept the quit. The prompt disables the watchdog for the rest of that quit
+attempt, including synchronous saves. Approved quits save the window session
+through the same callback as Cmd-Q and Sparkle.
 
 ## Workspace and path resolution
 

@@ -16,7 +16,7 @@ struct ReaderProfileTests {
         _ = store.loadCustomProfiles()
         _ = store.loadCustomProfiles()
         #expect(store.loadState == .recovered(backup: backup))
-        #expect(store.saveCustomProfiles([]))
+        #expect(store.save(.upsert(.custom(name: "Recovered"))) != nil)
         #expect(store.loadState == .loaded)
     }
 
@@ -39,7 +39,8 @@ struct ReaderProfileTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let store = JSONReaderProfileStore(url: url)
         let profile = ReaderProfile.custom(name: "My setup")
-        #expect(store.saveCustomProfiles([profile, ReaderProfile.builtIns[0]]))
+        #expect(store.save(.upsert(profile)) == [profile])
+        #expect(store.save(.upsert(ReaderProfile.builtIns[0])) == [profile])
         #expect(store.loadCustomProfiles() == [profile])
     }
 
@@ -60,7 +61,7 @@ struct ReaderProfileTests {
     @Test func pickerSupportsTheFullReadingMeasure() throws {
         let store = InMemoryReaderProfileStore()
         let profile = ReaderProfile(id: "wide", name: "Wide", measureCharacters: 83)
-        #expect(store.saveCustomProfiles([profile]))
+        #expect(store.save(.upsert(profile)) == [profile])
         let picker = ReaderProfilePickerView(store: store)
         picker.selectProfile(id: profile.id)
         let popup = try #require(descendants(of: picker).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Measure width" })
@@ -151,6 +152,46 @@ struct ReaderProfileTests {
         #expect(sizeChanges == 2)
         delete.sendAction(delete.action, to: delete.target)
         #expect(picker.customProfiles == [original])
+    }
+
+    @Test
+    func stalePickersKeepOtherWindowsProfileChanges() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("profiles-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = JSONReaderProfileStore(url: url)
+        let first = ReaderProfilePickerView(store: JSONReaderProfileStore(url: url))
+        let second = ReaderProfilePickerView(store: JSONReaderProfileStore(url: url))
+
+        second.saveCustomProfileForTesting(name: "From second")
+        first.saveCustomProfileForTesting(name: "From first")
+        #expect(store.loadCustomProfiles().map(\.name) == ["From second", "From first"])
+        #expect(first.customProfiles.map(\.name) == ["From second", "From first"])
+
+        let delete = try #require(descendants(of: second).compactMap { $0 as? NSButton }.first {
+            $0.accessibilityLabel() == L10n.tr("Delete custom reader profile")
+        })
+        delete.sendAction(delete.action, to: delete.target)
+        #expect(store.loadCustomProfiles().map(\.name) == ["From first"])
+        #expect(second.customProfiles.map(\.name) == ["From first"])
+
+        first.saveCustomProfileForTesting(name: "Another from first")
+        #expect(store.loadCustomProfiles().map(\.name) == ["From first", "Another from first"])
+    }
+
+    @Test func savingFromAnOpenPickerBacksUpNewlyUnreadableProfiles() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("profiles-\(UUID()).json")
+        let backup = url.appendingPathExtension("bad")
+        defer { [url, backup].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let store = JSONReaderProfileStore(url: url)
+        let picker = ReaderProfilePickerView(store: store)
+        let unreadable = Data("broken profiles".utf8)
+        try unreadable.write(to: url)
+
+        picker.saveCustomProfileForTesting(name: "Fresh")
+
+        #expect(try Data(contentsOf: backup) == unreadable)
+        #expect(picker.customProfiles.map(\.name) == ["Fresh"])
+        #expect(store.loadCustomProfiles() == picker.customProfiles)
     }
 
     @Test
@@ -290,9 +331,9 @@ final class InMemoryReaderProfileStore: ReaderProfileStore {
     init(_ profiles: [ReaderProfile] = []) { self.profiles = profiles }
 
     func loadCustomProfiles() -> [ReaderProfile] { profiles }
-    func saveCustomProfiles(_ profiles: [ReaderProfile]) -> Bool {
-        self.profiles = profiles
-        return true
+    func save(_ change: ReaderProfileChange) -> [ReaderProfile]? {
+        change.apply(to: &profiles)
+        return profiles
     }
 }
 

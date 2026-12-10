@@ -2255,7 +2255,9 @@ final class DocumentWindowController: NSWindowController {
             historyInspector?.versions = markdownDocument.versions()
         case .context:
             refreshDocumentLens()
-        case .readerProfiles, .search, nil:
+        case .readerProfiles:
+            readerProfilePicker?.reloadSavedProfiles()
+        case .search, nil:
             break
         }
     }
@@ -3044,7 +3046,7 @@ final class DocumentWindowController: NSWindowController {
     @discardableResult
     func confirmPendingChangesBeforeClose(
         markDiscardForWindowClose: Bool,
-        promptVisibilityChanged: (Bool) -> Void = { _ in }
+        presentPrompt: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
     ) -> Bool {
         discardChangesOnClose = false
         // The prompt runs a modal loop during which main-queue work items still
@@ -3059,10 +3061,7 @@ final class DocumentWindowController: NSWindowController {
         alert.addButton(withTitle: L10n.tr("Save"))
         alert.addButton(withTitle: L10n.tr("Discard"))
         alert.addButton(withTitle: L10n.tr("Cancel"))
-        promptVisibilityChanged(true)
-        let response = alert.runModal()
-        promptVisibilityChanged(false)
-        switch response {
+        switch presentPrompt(alert) {
         case .alertFirstButtonReturn:
             return saveDocument()
         case .alertSecondButtonReturn:

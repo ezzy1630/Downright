@@ -43,7 +43,7 @@ private let informationalMetadata = UpdateMetadata(
 final class FakeUpdateEngine: UpdateEngine {
     private(set) var isRunning = false
 
-    var onBackgroundDownloadCompleted: ((UpdateMetadata) -> Void)?
+    var onBackgroundUpdateStaged: ((UpdateMetadata) -> Void)?
 
     var _canCheckForUpdates = true
     var canCheckForUpdates: Bool { _canCheckForUpdates }
@@ -64,8 +64,8 @@ final class FakeUpdateEngine: UpdateEngine {
     }
 
     // Test scripting helper.
-    func completeBackgroundDownload(_ update: UpdateMetadata) {
-        onBackgroundDownloadCompleted?(update)
+    func stageBackgroundUpdate(_ update: UpdateMetadata) {
+        onBackgroundUpdateStaged?(update)
     }
 }
 
@@ -362,11 +362,12 @@ struct UpdateCoordinatorFlowTests {
         #expect(cancels == 1)
     }
 
-    @Test func retryTerminationIsExactlyOnce() {
+    @Test func retryTerminationEndsWhenTheApplicationQuits() {
         let (coordinator, _) = makeCoordinator()
         var retries = 0
         coordinator.driverDidBeginInstallation(applicationTerminated: false) { retries += 1 }
         coordinator.userDidRetryTermination()
+        coordinator.driverDidBeginInstallation(applicationTerminated: true) { retries += 1 }
         coordinator.userDidRetryTermination()
         #expect(retries == 1)
     }
@@ -518,7 +519,7 @@ struct UpdateCoordinatorFlowTests {
     @Test func backgroundDownloadDrivesUpdateNowPill() {
         let (coordinator, engine) = makeCoordinator()
         #expect(coordinator.pillModel == nil)
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         #expect(coordinator.pillModel == .updateNow(version: "1.1.0", isReady: true))
         #expect(coordinator.downloadedUpdate != nil)
         coordinator.driverDidDismiss()
@@ -530,7 +531,7 @@ struct UpdateCoordinatorFlowTests {
     /// the pill's hover notes read it: the appcast's notes must survive it.
     @Test func backgroundDownloadKeepsTheAppcastReleaseNotes() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         #expect(coordinator.pendingUpdate?.itemDescription == sampleMetadata.itemDescription)
         #expect(coordinator.pendingUpdate?.infoURL == sampleMetadata.infoURL)
     }
@@ -984,7 +985,7 @@ struct UpdateNowPressTests {
     /// re-enter Sparkle — and that cycle must stay as silent as the press.
     @Test func pressOnABackgroundDownloadReentersSparkleSilently() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         coordinator.userDidPressUpdateNow()
         #expect(engine.foregroundCheckCount == 1)
         #expect(coordinator.isExpeditedInstall)
@@ -1002,7 +1003,7 @@ struct UpdateNowPressTests {
 
     @Test func anExpeditedReadyToRelaunchInstallsImmediately() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         coordinator.userDidPressUpdateNow()
         coordinator.driverDidBeginUserCheck { }
         coordinator.driverDidFindUpdate(sampleMetadata, stage: .notDownloaded, userInitiated: true) { _ in }
@@ -1019,7 +1020,7 @@ struct UpdateNowPressTests {
     /// path deliberately drops back to the ordinary panel.
     @Test func anExpeditedFailureFallsBackToThePanel() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         coordinator.userDidPressUpdateNow()
         coordinator.driverDidBeginUserCheck { }
         coordinator.driverDidEncounterError(
@@ -1039,6 +1040,47 @@ struct UpdateNowPressTests {
         #expect(coordinator.pillModel == .restartToUpdate)
         coordinator.userDidPressUpdateNow()
         #expect(retries == 1)
+    }
+
+    @Test func restartCanRetryRepeatedlyAfterClosingThePanel() {
+        let (coordinator, _) = makeCoordinator()
+        var quitRequests = 0
+        coordinator.driverDidBeginInstallation(applicationTerminated: false) { quitRequests += 1 }
+
+        coordinator.userDidDismissPanel()
+        #expect(coordinator.pillModel == .restartToUpdate)
+        coordinator.userDidPressUpdateNow()
+        #expect(quitRequests == 1)
+
+        // Sparkle allows the same retry block to be called multiple times.
+        coordinator.userDidChooseLater()
+        coordinator.userDidDismissPanel()
+        coordinator.userDidPressUpdateNow()
+        #expect(quitRequests == 2)
+        coordinator.userDidRetryTermination()
+        #expect(quitRequests == 3)
+
+        coordinator.driverDidDismiss()
+        coordinator.userDidRetryTermination()
+        #expect(quitRequests == 3)
+    }
+
+    @Test func backgroundDownloadOffersUpdateNowWhenSparkleCanAct() {
+        let (coordinator, engine) = makeCoordinator()
+        engine._canCheckForUpdates = false
+        engine.stageBackgroundUpdate(sampleMetadata)
+        #expect(coordinator.pillModel?.offersInstall != true)
+
+        engine._canCheckForUpdates = true
+        #expect(coordinator.pillModel == .updateNow(version: "1.1.0", isReady: true))
+        coordinator.userDidPressUpdateNow()
+        #expect(engine.foregroundCheckCount == 1)
+
+        var replies: [UpdateUserChoice] = []
+        coordinator.driverDidFindUpdate(sampleMetadata, stage: .installing, userInitiated: true) {
+            replies.append($0)
+        }
+        #expect(replies == [.install])
     }
 
     /// The phases after `.available` carry no metadata of their own; without
