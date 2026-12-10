@@ -337,19 +337,18 @@ public enum TableEditing {
             while prior >= 0, ns.character(at: prior) == 92 { slashes += 1; prior -= 1 }
             if slashes.isMultiple(of: 2) { pipes.append(index) }
         }
-        guard !pipes.isEmpty else { return [] }
+        guard let firstPipe = pipes.first, let lastPipe = pipes.last else { return [] }
         var segments: [NSRange] = []
-        if pipes[0] > 0 {
-            let prefix = ns.substring(with: NSRange(location: 0, length: pipes[0]))
-            if !prefix.allSatisfy({ $0 == " " || $0 == "\t" || $0 == ">" }) {
-                segments.append(NSRange(location: 0, length: pipes[0]))
-            }
+        let prefixLength = indentation(line).utf16.count
+        if firstPipe > prefixLength {
+            segments.append(NSRange(location: prefixLength, length: firstPipe - prefixLength))
         }
         for (left, right) in zip(pipes, pipes.dropFirst()) {
-            segments.append(NSRange(location: left + 1, length: max(0, right - left - 1)))
+            segments.append(NSRange(location: left + 1, length: right - left - 1))
         }
-        if pipes.last! < ns.length - 1 {
-            segments.append(NSRange(location: pipes.last! + 1, length: ns.length - pipes.last! - 1))
+        let tail = NSRange(location: lastPipe + 1, length: ns.length - lastPipe - 1)
+        if !ns.substring(with: tail).allSatisfy({ $0 == " " || $0 == "\t" }) {
+            segments.append(tail)
         }
         return segments
     }
@@ -377,15 +376,11 @@ public enum TableEditing {
 
     private static func renderRawRow(parts: [String], template: String) -> String {
         let source = template as NSString
-        guard let firstPipe = (0..<source.length).first(where: { source.character(at: $0) == 124 }) else {
-            return template
-        }
-        let prefix = source.substring(with: NSRange(location: 0, length: firstPipe))
-        let hasLeadingPipe = prefix.allSatisfy { $0 == " " || $0 == "\t" || $0 == ">" }
-        let lastNonWhitespace = template.lastIndex { !$0.isWhitespace }
-        let hasTrailingPipe = lastNonWhitespace.map { template[$0] == "|" } ?? false
-        return (hasLeadingPipe ? prefix + "|" : "")
-            + parts.joined(separator: "|") + (hasTrailingPipe ? "|" : "")
+        let segments = cellSegments(template)
+        guard let first = segments.first, let last = segments.last else { return template }
+        return source.substring(to: first.location)
+            + parts.joined(separator: "|")
+            + source.substring(from: last.upperBound)
     }
 
     /// A single inserted row has no column-width context, so alignment is not

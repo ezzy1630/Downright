@@ -73,7 +73,8 @@ enum TableFormatter {
         }
 
         var lines: [String] = []
-        lines.append(renderRow(model.rows[0], widths: widths, alignments: model.alignments, indent: model.indent))
+        // The source range starts at the first cell line, after any container prefix.
+        lines.append(renderRow(model.rows[0], widths: widths, alignments: model.alignments, indent: ""))
         lines.append(renderDelimiter(widths: widths, alignments: model.alignments, indent: model.indent))
         for row in model.rows.dropFirst() {
             lines.append(renderRow(row, widths: widths, alignments: model.alignments, indent: model.indent))
