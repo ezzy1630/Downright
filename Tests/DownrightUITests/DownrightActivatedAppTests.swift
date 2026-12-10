@@ -298,6 +298,40 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertEqual(window.tabGroups.count, 1)
     }
 
+    func testPublicDocumentLinkReopensTheExistingTabAtTheRequestedLine() throws {
+        try writeCLIReviewFixture(to: fixture)
+        app.launchArguments += ["--mode", "source"]
+        app.launch()
+        let documentWindows = app.windows.matching(NSPredicate(
+            format: "title BEGINSWITH %@", fixture.lastPathComponent
+        ))
+        let window = documentWindows.firstMatch
+        XCTAssertTrue(window.textViews["Markdown source editor"].waitForExistence(timeout: 10))
+        _ = try waitForScrollPosition(in: window) { $0 < 0.01 }
+
+        var components = URLComponents()
+        components.scheme = "downright"
+        components.host = "open"
+        components.queryItems = [
+            URLQueryItem(name: "path", value: fixture.path),
+            URLQueryItem(name: "line", value: "100"),
+            URLQueryItem(name: "review", value: "1"),
+        ]
+        let link = try XCTUnwrap(components.url)
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.allowsRunningApplicationSubstitution = false
+        let delivered = XCTestExpectation(description: "Launch Services delivered the Downright link")
+        NSWorkspace.shared.open([link], withApplicationAt: host, configuration: configuration) { running, error in
+            XCTAssertNil(error)
+            XCTAssertNotNil(running)
+            delivered.fulfill()
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 20), .completed)
+
+        try assertCLIReview(in: window)
+        XCTAssertEqual(documentWindows.count, 1)
+    }
+
     private func writeCLIReviewFixture(to url: URL) throws {
         // Put the target at EOF, far below the initial viewport. The blank
         // lines keep it scrollable even with Document reflow enabled.

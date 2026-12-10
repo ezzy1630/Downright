@@ -7,7 +7,7 @@ struct StarPromptUsage: Codable, Equatable {
     static let requiredForegroundSeconds: TimeInterval = 10 * 60
 
     enum OpenOrigin {
-        case user, restoration, tour
+        case user, restoration, tour, externalLink
     }
 
     private(set) var documentOpens = 0

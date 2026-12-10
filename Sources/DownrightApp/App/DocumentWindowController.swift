@@ -133,6 +133,7 @@ final class DocumentWindowController: NSWindowController {
     var visualDebuggerPanel: VisualDebuggerView?
     var visualDebuggerThemeObservation: ThemeObservation?
     var reviewPanel: ReviewPanelView?
+    var reviewPanelLocalOnly = false
     lazy var reviewStore: LocalReviewSidecarStore = LocalReviewSidecarStore()
     var healthPanel: DocumentHealthView?
     var renderTargetsPanel: RenderTargetsView?
@@ -419,7 +420,7 @@ final class DocumentWindowController: NSWindowController {
 
     // MARK: - Opening
 
-    func open(_ url: URL, mode: RenderMode) throws {
+    func open(_ url: URL, mode: RenderMode, linkData: Data? = nil) throws {
         isOpeningDocument = true
         defer { isOpeningDocument = false }
         resetTransientChrome()
@@ -428,7 +429,8 @@ final class DocumentWindowController: NSWindowController {
         implicitSaveSuppressed = false
         setSplitView(false)
         let previousProfile = markdownDocument.state.readerProfile
-        try markdownDocument.open(url)
+        try markdownDocument.open(url, linkData: linkData)
+        reviewPanelLocalOnly = linkData != nil
         if markdownDocument.state.readerProfile != previousProfile {
             refreshReaderProfilePresentation()
         }

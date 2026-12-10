@@ -359,18 +359,24 @@ final class MarkdownDocument: NSObject {
 
     // MARK: - Opening and saving
 
-    func open(_ fileURL: URL) throws {
+    func open(_ fileURL: URL, linkData: Data? = nil) throws {
         // Canonicalise once, up front.  A `.atomic` write renames a new file
         // over the destination, which would *replace a symlink with a regular
         // file* while the link's target kept its stale content.  Resolving here
         // makes the identity, the watcher, and the write path agree, so saving
         // a file opened through a symlink edits the target it points at rather
         // than clobbering the link itself (§8.1).
-        let canonical = fileURL.resolvingSymlinksInPath()
+        let canonical = linkData == nil ? fileURL.resolvingSymlinksInPath() : fileURL
         // Read before touching any state: a file that vanishes between the
         // link-follow and the read must leave the document exactly as the
         // caller's `close()` left it, not half-torn-down.
-        let snapshot = try DocumentIO.readSnapshot(contentsOf: canonical)
+        let snapshot: (text: String, fidelity: ByteFidelity, data: Data)
+        if let linkData {
+            let decoded = try DocumentIO.decodeSnapshot(linkData, sourceURL: canonical)
+            snapshot = (decoded.text, decoded.fidelity, linkData)
+        } else {
+            snapshot = try DocumentIO.readSnapshot(contentsOf: canonical)
+        }
         let (text, fidelity) = (snapshot.text, snapshot.fidelity)
 
         isClosed = false

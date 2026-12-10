@@ -1,4 +1,5 @@
 import AppKit
+import drdownright
 import MarkdownCore
 import MarkdownRender
 import ObjectiveC
@@ -126,6 +127,21 @@ extension DocumentWindowController {
         pasteboard.clearContents()
         guard pasteboard.setString(url[keyPath: component], forType: .string) else { return false }
         announceTransientStatus(status)
+        return true
+    }
+
+    func copyDocumentLink(to pasteboard: NSPasteboard = .general) -> Bool {
+        guard let url = markdownDocument.url else { return false }
+        markdownDocument.ensureParsedCurrent()
+        let line = markdownDocument.parsed.line(at: caretOffset())
+        guard let file = LocalLinkFile.open(url.path, requiresMarkdown: true),
+              let link = DocumentLink.url(path: file.url.path, line: line > 1 ? line : nil) else {
+            announceTransientStatus(L10n.tr("Couldn’t copy document link"))
+            return false
+        }
+        pasteboard.clearContents()
+        guard pasteboard.setString(link.absoluteString, forType: .string) else { return false }
+        announceTransientStatus(L10n.tr("Copied link to document"))
         return true
     }
 

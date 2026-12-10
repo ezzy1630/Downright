@@ -453,7 +453,11 @@ handoff file does nothing. When `down` itself runs inside an App Sandbox
 (spawned by a sandboxed app or agent), its temporary directory is its
 container's `Data/tmp`. The URL then also names that container ID, and the app
 looks only in `~/Library/Containers/<id>/Data/tmp`, with the same checks.
-Go to Line and the app's command-line line handler use the parsed source's
+The public `downright://` handler validates the URL and opens the local file
+through the same registry. The initial document read uses the validated
+descriptor, and Review reads a sidecar only after the same local-file checks.
+See [Integration contracts](INTEGRATIONS.md) for the public URL rules.
+Go to Line and both handoff handlers use the parsed source's
 one-based line index, which recognizes LF, CRLF, and lone CR even within the
 same document.
 
