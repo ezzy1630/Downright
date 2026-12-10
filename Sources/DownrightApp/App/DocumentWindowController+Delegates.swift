@@ -748,6 +748,15 @@ extension DocumentWindowController: ChangeSummaryBarDelegate {
         perform(forward ? .nextChange : .previousChange)
     }
 
+    func changeSummaryBar(_ bar: ChangeSummaryBarView, didSelectChange id: UUID) {
+        guard let mark = markdownDocument.changes.decoratedMarks.first(where: { $0.id == id }) else { return }
+        jump(to: mark.range.location, label: "Change")
+    }
+
+    func changeSummaryBar(_ bar: ChangeSummaryBarView, isHovered: Bool) {
+        if isHovered { changeSummaryDismissWorkItem?.cancel() } else { scheduleChangeSummaryDismissal() }
+    }
+
     func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView) {
         markdownDocument.changes.clear()
         dismissChangeSummary()

@@ -234,6 +234,7 @@ enum PreferenceRow {
     case section(String)
     case note(String)
     case themePreview
+    case updateStatus
 
     /// What a popup should show.
     ///
@@ -271,6 +272,8 @@ enum PreferenceRow {
             return text
         case .themePreview:
             return L10n.tr("theme preview colors typography sample")
+        case .updateStatus:
+            return L10n.tr("version update status check now what's new")
         }
     }
 }
@@ -356,7 +359,7 @@ private final class FlippedStackView: NSStackView {
 @MainActor
 private final class ThemePreviewView: NSView {
     private let heading = NSTextField(labelWithString: L10n.tr("A clear document"))
-    private let body = NSTextField(labelWithString: L10n.tr("Readable prose, a link, and `inline code`."))
+    private let body = NSTextField(labelWithString: L10n.tr("Readable prose, a link, and inline code."))
     private let accent = NSTextField(labelWithString: "downright.md")
     private var observer: NSObjectProtocol?
 
@@ -505,7 +508,13 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
             stack.addArrangedSubview(emptyLabel)
             return
         }
-        for row in rows { stack.addArrangedSubview(control(for: row)) }
+        for row in rows {
+            // More room above a heading than below it.
+            if row.isSection, let above = stack.arrangedSubviews.last {
+                stack.setCustomSpacing(22, after: above)
+            }
+            stack.addArrangedSubview(control(for: row))
+        }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -528,13 +537,13 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
         case .section(let title):
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: 12, weight: .semibold)
-            label.textColor = .secondaryLabelColor
+            label.textColor = .labelColor
             return label
 
         case .note(let text):
             let label = NSTextField(wrappingLabelWithString: text)
             label.font = .systemFont(ofSize: 11)
-            label.textColor = .tertiaryLabelColor
+            label.textColor = .secondaryLabelColor
             label.preferredMaxLayoutWidth = 520
             return label
 
@@ -547,6 +556,12 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
             ])
             return preview
 
+        case .updateStatus:
+            let status = UpdateStatusView()
+            status.translatesAutoresizingMaskIntoConstraints = false
+            status.widthAnchor.constraint(equalToConstant: 520).isActive = true
+            return status
+
         case .toggle(let title, let help, let get, let set):
             let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
             button.state = get() ? .on : .off
@@ -554,7 +569,7 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
             button.target = handler
             button.action = #selector(ActionHandler.run)
             objc_setAssociatedObject(button, &PreferencesPane.handlerKey, handler, .OBJC_ASSOCIATION_RETAIN)
-            return labelled(button, help: help)
+            return labelled(button, help: help, indent: 22)
 
         case .stepper(let title, let help, let range, let step, let get, let set):
             // The formatter comes from the row's own step, so a fractional
@@ -690,16 +705,19 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
         return formatter
     }
 
-    private func labelled(_ control: NSView, help: String?) -> NSView {
+    /// Help sits under the control it explains: past the checkbox, or past
+    /// the form's label column.
+    private func labelled(_ control: NSView, help: String?, indent: CGFloat = 184) -> NSView {
         guard let help else { return control }
         let hint = NSTextField(wrappingLabelWithString: help)
         hint.font = .systemFont(ofSize: 11)
-        hint.textColor = .tertiaryLabelColor
-        hint.preferredMaxLayoutWidth = 520
+        hint.textColor = .secondaryLabelColor
+        hint.preferredMaxLayoutWidth = indent > 100 ? 380 : 500
         let stack = NSStackView(views: [control, hint])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 2
+        stack.spacing = 3
+        hint.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: indent).isActive = true
         return stack
     }
 
@@ -1067,18 +1085,6 @@ enum PreferencesForms {
         let light = ThemeStore.shared.themes.filter { $0.appearance != .dark }.map(\.name)
         let dark = ThemeStore.shared.themes.filter { $0.appearance != .light }.map(\.name)
         return [
-            .choice(L10n.tr("Quick Look appearance"),
-                    help: L10n.tr("Preview files in System appearance by default, or keep a fixed Light or Dark surface."),
-                    options: PreviewAppearance.allCases.map(L10n.previewAppearanceTitle),
-                    get: {
-                        .index(PreviewAppearance.allCases.firstIndex(of: Preferences.shared.values.previewAppearance) ?? 0)
-                    },
-                    set: { index in
-                        guard PreviewAppearance.allCases.indices.contains(index) else { return }
-                        Preferences.shared.update {
-                            $0.previewAppearance = PreviewAppearance.allCases[index]
-                        }
-                    }),
             .section(L10n.tr("Themes")),
             .choice(L10n.tr("Light theme"), help: L10n.tr("Used when macOS is in Light appearance."),
                     options: light.map(L10n.themeDisplayName),
@@ -1110,6 +1116,19 @@ enum PreferencesForms {
                     }),
             .themePreview,
             .note(L10n.tr("Themes live in the Downright folder in Application Support. Import Theme and Reload Themes are on the View menu.")),
+            .section(L10n.tr("Quick Look")),
+            .choice(L10n.tr("Quick Look appearance"),
+                    help: L10n.tr("Preview files in System appearance by default, or keep a fixed Light or Dark surface."),
+                    options: PreviewAppearance.allCases.map(L10n.previewAppearanceTitle),
+                    get: {
+                        .index(PreviewAppearance.allCases.firstIndex(of: Preferences.shared.values.previewAppearance) ?? 0)
+                    },
+                    set: { index in
+                        guard PreviewAppearance.allCases.indices.contains(index) else { return }
+                        Preferences.shared.update {
+                            $0.previewAppearance = PreviewAppearance.allCases[index]
+                        }
+                    }),
         ]
     }
 
@@ -1163,7 +1182,7 @@ enum PreferencesForms {
                     }),
             .section(L10n.tr("Performance")),
             .stepper(L10n.tr("Large-file threshold"),
-                     help: L10n.tr("Megabytes. Above this, Downright estimates the layout from line counts instead of laying out the whole file before showing you anything."),
+                     help: L10n.tr("Above this size, Downright estimates the layout from line counts instead of laying out the whole file before showing you anything."),
                      range: 1...1024, step: 1,
                      get: { Double(Preferences.shared.values.largeFileThresholdMegabytes) },
                      set: { value in Preferences.shared.update { $0.largeFileThresholdMegabytes = Int(value) } }),
@@ -1175,11 +1194,13 @@ enum PreferencesForms {
         let coordinator = UpdateCoordinator.shared
         guard coordinator.isUpdateConfigurationPresent else {
             return [
+                .updateStatus,
                 .note(L10n.tr("This build carries no update configuration, so automatic updates are off. Install a release build to see update settings here.")),
             ]
         }
         return [
-            .section(L10n.tr("Updates")),
+            .updateStatus,
+            .section(L10n.tr("Automatic updates")),
             .note(L10n.tr("Downright checks a signed update feed over HTTPS. A downloaded update installs when you quit, so an editing session is never interrupted.")),
             .toggle(L10n.tr("Automatically check for updates"),
                     help: L10n.tr("Checks about once an hour while Downright is open. You can still choose Check for Updates from the menu when this is off."),
@@ -1189,9 +1210,6 @@ enum PreferencesForms {
                     help: L10n.tr("Downloads in the background and installs on the next normal quit. Turn it off to review each update first."),
                     get: { UpdateCoordinator.shared.automaticallyDownloadsUpdates },
                     set: { value in UpdateCoordinator.shared.automaticallyDownloadsUpdates = value }),
-            .button(L10n.tr("Check Now")) { UpdateCoordinator.shared.checkForUpdates() },
-            .section(L10n.tr("Status")),
-            .note(UpdateCoordinator.shared.statusLine()),
         ]
     }
 
@@ -1205,10 +1223,10 @@ enum PreferencesForms {
                 "Downright keeps a copy of the document every time something else writes to it, stored locally and deduplicated, so nothing is kept twice. That is where Version Timeline%@ gets the versions it shows you.",
                 timeline
             )),
-            .stepper(L10n.tr("Keep versions for"), help: L10n.tr("Days."), range: 1...365, step: 1,
+            .stepper(L10n.tr("Keep versions for"), help: nil, range: 1...365, step: 1,
                      get: { Double(Preferences.shared.values.historyMaximumDays) },
                      set: { value in Preferences.shared.update { $0.historyMaximumDays = Int(value) } }),
-            .stepper(L10n.tr("Maximum size"), help: L10n.tr("Megabytes."), range: 50...5000, step: 50,
+            .stepper(L10n.tr("Maximum size"), help: nil, range: 50...5000, step: 50,
                      get: { Double(Preferences.shared.values.historyMaximumMegabytes) },
                      set: { value in Preferences.shared.update { $0.historyMaximumMegabytes = Int(value) } }),
             .note(L10n.tr("Currently using %@.", used)),

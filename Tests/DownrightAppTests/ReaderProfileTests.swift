@@ -77,7 +77,7 @@ struct ReaderProfileTests {
         #expect(store.save(.upsert(profile)) == [profile])
         let picker = ReaderProfilePickerView(store: store)
         picker.selectProfile(id: profile.id)
-        let popup = try #require(descendants(of: picker).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Measure width" })
+        let popup = try #require(descendants(of: picker).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Line width" })
         #expect(popup.titleOfSelectedItem == "83 characters")
         #expect(popup.itemTitles.contains("60 characters"))
         #expect(popup.itemTitles.contains("110 characters"))
@@ -230,7 +230,7 @@ struct ReaderProfileTests {
 
         let rowLabels = [
             "Reader profile", "Custom profile name", "Save reader profile as custom",
-            "Typography scale", "Measure width", "Chrome density", "Motion", "Close the reader profile picker",
+            "Text size", "Line width", "Interface density", "Motion", "Close the reader profile picker",
         ]
         let controls = descendants(of: form)
         let rows = try rowLabels.map { label in

@@ -77,7 +77,7 @@ final class DocumentHealthView: NSView, PanelSurface {
         backdrop = PanelBackdrop(styleSheet: styleSheet)
         applyButton = PanelButton.text(L10n.tr("Apply safe fixes"), action: ButtonAction { })
         ignoreButton = PanelButton.text(L10n.tr("Ignore"), action: ButtonAction { })
-        sourceButton = PanelButton.text(L10n.tr("Open Source Focus"), action: ButtonAction { })
+        sourceButton = PanelButton.text(L10n.tr("Edit in Source"), action: ButtonAction { })
         super.init(frame: .zero)
 
         installBackdrop(backdrop)
@@ -130,7 +130,7 @@ final class DocumentHealthView: NSView, PanelSurface {
         sourceAction = source
         sourceButton.target = source
         sourceButton.action = #selector(ButtonAction.fire(_:))
-        sourceButton.setAccessibilityLabel(L10n.tr("Open Source Focus"))
+        sourceButton.setAccessibilityLabel(L10n.tr("Edit in Source"))
 
         // Two short rows rather than one 305pt row: the inspector can be
         // narrower than three buttons side by side, and a control that runs off

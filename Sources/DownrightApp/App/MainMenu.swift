@@ -334,6 +334,7 @@ enum MainMenu {
                     ),
                     .link(L10n.tr("Markdown Reference"), "https://commonmark.org/help/"),
                 ]),
+                .commands([.whatsNew]),
                 .standard([
                     .link(L10n.tr("Report an Issue"), "https://github.com/ezzy1630/Downright/issues/new"),
                     StandardItem(

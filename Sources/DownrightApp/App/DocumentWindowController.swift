@@ -63,7 +63,7 @@ final class DocumentWindowController: NSWindowController {
     var changeSummaryBar: ChangeSummaryBarView?
     /// Held for layout tests and the transient toast's fixed corner inset.
     var changeSummaryTopConstraint: NSLayoutConstraint?
-    private var changeSummaryDismissWorkItem: DispatchWorkItem?
+    var changeSummaryDismissWorkItem: DispatchWorkItem?
     var searchResults: SearchResultsPanelView?
     /// Sibling search is a presentation state, not a mode to keep in sync.
     /// Deriving it from the visible inspector also lets an in-place document
@@ -1617,7 +1617,7 @@ final class DocumentWindowController: NSWindowController {
             bar.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(bar, positioned: .above, relativeTo: nil)
             let top = bar.topAnchor.constraint(
-                equalTo: rootView.topAnchor,
+                equalTo: rootView.safeAreaLayoutGuide.topAnchor,
                 constant: changeSummaryTopInset
             )
             changeSummaryTopConstraint = top
@@ -1675,7 +1675,8 @@ final class DocumentWindowController: NSWindowController {
         rootView.needsLayout = true
     }
 
-    private func scheduleChangeSummaryDismissal() {
+    func scheduleChangeSummaryDismissal() {
+        changeSummaryDismissWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.animateChangeSummaryOut() }
         changeSummaryDismissWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)

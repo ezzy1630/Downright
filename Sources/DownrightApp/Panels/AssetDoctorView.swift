@@ -73,7 +73,7 @@ final class AssetDoctorView: NSView, PanelSurface {
         table.target = self
         table.action = #selector(rowClicked(_:))
         table.onActivate = { [weak self] in self?.activateSelection() }
-        table.setAccessibilityLabel(L10n.tr("Asset diagnostics"))
+        table.setAccessibilityLabel(L10n.tr("Image problems"))
         addSubview(scroll)
         emptyState.install(in: self, over: scroll)
 
@@ -90,7 +90,7 @@ final class AssetDoctorView: NSView, PanelSurface {
         ])
 
         setAccessibilityRole(.group)
-        setAccessibilityLabel(L10n.tr("Asset Doctor"))
+        setAccessibilityLabel(Command.assetDoctor.title)
         applyStyle()
         reload()
     }
@@ -263,10 +263,10 @@ extension AssetDoctorView: NSTableViewDataSource, NSTableViewDelegate {
 
     private func label(for code: AssetDiagnosticCode) -> String {
         switch code {
-        case .missing: L10n.tr("Missing assets")
+        case .missing: L10n.tr("Missing images")
         case .outsideWorkspace: L10n.tr("Outside workspace")
         case .absolutePath: L10n.tr("Absolute paths")
-        case .duplicate: L10n.tr("Duplicate assets")
+        case .duplicate: L10n.tr("Duplicate images")
         case .unsupportedFormat: L10n.tr("Unsupported formats")
         case .largeFile: L10n.tr("Large files")
         case .missingAlt: L10n.tr("Missing alt text")
@@ -309,7 +309,7 @@ private final class AssetDiagnosticRowView: NSView {
     }
 
     init(identifier: NSUserInterfaceItemIdentifier) {
-        actionsButton = PanelButton.symbol("ellipsis.circle", label: L10n.tr("Asset actions"), action: ButtonAction {})
+        actionsButton = PanelButton.symbol("ellipsis.circle", label: L10n.tr("Image actions"), action: ButtonAction {})
         super.init(frame: .zero)
         self.identifier = identifier
 
@@ -349,7 +349,7 @@ private final class AssetDiagnosticRowView: NSView {
             lineLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             lineLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 38),
             actionsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            actionsButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionsButton.centerYAnchor.constraint(equalTo: lineLabel.centerYAnchor),
             actionsButton.widthAnchor.constraint(equalToConstant: 24),
         ])
     }
@@ -371,8 +371,19 @@ private final class AssetDiagnosticRowView: NSView {
         case .warning: styleSheet.calloutColor(.warning)
         case .info: styleSheet.textFaint
         }
-        messageLabel.stringValue = diagnostic.message
-        messageLabel.textColor = styleSheet.textSecondary
+        // Which image, not just what's wrong with it.
+        let message = NSMutableAttributedString(string: diagnostic.message, attributes: [
+            .font: PanelFont.row, .foregroundColor: styleSheet.text,
+        ])
+        if !diagnostic.reference.source.isEmpty {
+            // The file name is the end of the path, so a long one gives up its middle.
+            let oneLine = NSMutableParagraphStyle()
+            oneLine.lineBreakMode = .byTruncatingMiddle
+            message.append(NSAttributedString(string: "\n\(diagnostic.reference.source)", attributes: [
+                .font: PanelFont.secondary, .foregroundColor: styleSheet.textSecondary, .paragraphStyle: oneLine,
+            ]))
+        }
+        messageLabel.attributedStringValue = message
         lineLabel.stringValue = L10n.tr("Line %lld", diagnostic.reference.line)
         lineLabel.textColor = styleSheet.textFaint
         actionsButton.contentTintColor = styleSheet.textFaint
@@ -382,7 +393,7 @@ private final class AssetDiagnosticRowView: NSView {
 
         let destination = diagnostic.reference.source
         let severity = diagnostic.severity == .error ? L10n.tr("Error") : L10n.tr("Warning")
-        setAccessibilityLabel(L10n.tr("%@, line %lld: %@. Asset %@", severity, diagnostic.reference.line, diagnostic.message, destination))
+        setAccessibilityLabel(L10n.tr("%@, line %lld: %@. Image %@", severity, diagnostic.reference.line, diagnostic.message, destination))
         toolTip = destination
     }
 

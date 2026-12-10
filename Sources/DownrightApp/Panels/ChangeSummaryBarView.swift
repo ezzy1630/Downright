@@ -5,6 +5,9 @@ import MarkdownRender
 @MainActor
 protocol ChangeSummaryBarDelegate: AnyObject {
     func changeSummaryBar(_ bar: ChangeSummaryBarView, didRequestJump forward: Bool)
+    func changeSummaryBar(_ bar: ChangeSummaryBarView, didSelectChange id: UUID)
+    /// The notice goes away by itself, but not from under the pointer.
+    func changeSummaryBar(_ bar: ChangeSummaryBarView, isHovered: Bool)
     func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView)
     func changeSummaryBarDidRequestDismiss(_ bar: ChangeSummaryBarView)
 }
@@ -91,8 +94,8 @@ final class ChangeSummaryBarView: MessageBarView {
             guard let first = parts.first else { return L10n.tr("Updated on disk") }
             guard parts.count > 1 else {
                 return first.0 == 1
-                    ? L10n.tr("1 change %@", first.1)
-                    : L10n.tr("%lld changes %@", first.0, first.1)
+                    ? L10n.tr("1 passage %@", first.1)
+                    : L10n.tr("%lld passages %@", first.0, first.1)
             }
             return parts.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
         }
@@ -128,6 +131,17 @@ final class ChangeSummaryBarView: MessageBarView {
     private weak var previousButton: NSButton?
     private weak var nextButton: NSButton?
     private weak var reviewedButton: NSButton?
+    /// How many changes a click has walked to.  Each click shows the next.
+    private var shownChanges = 0
+    private var isHovered = false {
+        didSet {
+            guard isHovered != oldValue else { return }
+            needsDisplay = true
+            delegate?.changeSummaryBar(self, isHovered: isHovered)
+        }
+    }
+    private let chevron = NSImageView()
+    private var showsChangesOnClick: Bool { !summary.positions.isEmpty }
 
     /// Hosts build panels before they have a theme in hand and assign
     /// `styleSheet` immediately afterwards.
@@ -179,6 +193,19 @@ final class ChangeSummaryBarView: MessageBarView {
         // available from the Navigate menu and keyboard commands; keeping its
         // controls here made a brief disk-update cue read like permanent UI.
         hideButtons(in: self)
+        chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.isHidden = true
+        addSubview(chevron)
+        NSLayoutConstraint.activate([
+            chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self, userInfo: nil
+        ))
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.cornerRadius = Self.cornerRadius
@@ -223,6 +250,7 @@ final class ChangeSummaryBarView: MessageBarView {
     /// what their own event was.
     func configure(message: String? = nil, summary: Summary) {
         self.summary = summary
+        updateClickTarget()
         self.message = message ?? summary.headline
         currentPosition = nil
         updatePositionStatus()
@@ -238,6 +266,7 @@ final class ChangeSummaryBarView: MessageBarView {
     /// Count-only entry point, kept for callers with no marks to hand.
     func configure(message: String, changeCount: Int) {
         summary = Summary(changeCount: changeCount)
+        updateClickTarget()
         self.message = message
         currentPosition = nil
         updatePositionStatus()
@@ -245,6 +274,51 @@ final class ChangeSummaryBarView: MessageBarView {
         invalidateIntrinsicContentSize()
         setAccessibilityLabel(L10n.tr("%@. %lld unread changes", message, changeCount))
         needsDisplay = true
+    }
+
+    private func updateClickTarget() {
+        shownChanges = 0
+        chevron.isHidden = !showsChangesOnClick
+        toolTip = showsChangesOnClick ? L10n.tr("Show what changed") : nil
+        setAccessibilityRole(showsChangesOnClick ? .button : .group)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    private func showNextChange() {
+        guard showsChangesOnClick else { return }
+        let change = summary.positions[shownChanges % summary.positions.count]
+        shownChanges += 1
+        delegate?.changeSummaryBar(self, didSelectChange: change.id)
+    }
+
+    /// The whole notice is one target, its text included.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit != nil && showsChangesOnClick ? self : hit
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { showsChangesOnClick }
+
+    override func mouseDown(with event: NSEvent) {
+        // Claimed here, or the click lands in the document underneath.
+        if !showsChangesOnClick { super.mouseDown(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard showsChangesOnClick else { return super.mouseUp(with: event) }
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { showNextChange() }
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func resetCursorRects() {
+        if showsChangesOnClick { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showNextChange()
+        return showsChangesOnClick
     }
 
     /// Walking is only offered when there is something to walk.  Enabled
@@ -287,6 +361,7 @@ final class ChangeSummaryBarView: MessageBarView {
         previousButton?.contentTintColor = styleSheet.textSecondary
         nextButton?.contentTintColor = styleSheet.textSecondary
         reviewedButton?.contentTintColor = styleSheet.changeColor(.inserted)
+        chevron.contentTintColor = styleSheet.textSecondary
         layer?.cornerRadius = Self.cornerRadius
     }
 
@@ -295,7 +370,8 @@ final class ChangeSummaryBarView: MessageBarView {
         let shape = NSBezierPath(roundedRect: bounds, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
         styleSheet.background.setFill()
         shape.fill()
-        styleSheet.text.withAlphaComponent(styleSheet.increaseContrast ? 0.10 : 0.055).setFill()
+        let tint = (styleSheet.increaseContrast ? 0.10 : 0.055) + (isHovered && showsChangesOnClick ? 0.04 : 0)
+        styleSheet.text.withAlphaComponent(tint).setFill()
         shape.fill()
 
         styleSheet.rule.withAlphaComponent(0.7).setStroke()

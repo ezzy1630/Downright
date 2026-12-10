@@ -86,6 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         },
         openRepository: { [weak self] in self?.openProjectPage(nil) }
     )
+    private var whatsNewWindow: WhatsNewWindowController?
+    private lazy var whatsNew = WhatsNewCoordinator(
+        preferences: .shared,
+        window: { [weak self] in self?.windowForWhatsNewNotice },
+        showChanges: { [weak self] previous in self?.showWhatsNew(since: previous) }
+    )
     private let servicesProvider = DownrightServicesProvider()
     /// Set by `down --edit`; applies to the documents opened in this launch only.
     private var launchMode: RenderMode?
@@ -192,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hasFinishedLaunching = true
         starPrompt.start()
+        whatsNew.start()
 
         let launchedForDocumentLink = !pendingOpenURLs.isEmpty
             && pendingOpenURLs.allSatisfy { $0.scheme?.lowercased() == DocumentLink.scheme }
@@ -260,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         starPrompt.stop()
+        whatsNew.stop()
         if let warningWindowObserver {
             NotificationCenter.default.removeObserver(warningWindowObserver)
             self.warningWindowObserver = nil
@@ -606,6 +614,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             startWindow?.window?.makeKeyAndOrderFront(nil)
             flushWarnings()
         }
+    }
+
+    /// Help → What's New, and the notice after an update.  Without a version
+    /// to count from, it shows what the running one changed.
+    private func showWhatsNew(since previous: String?) {
+        guard let notes = WhatsNew.bundled else { return }
+        whatsNewWindow?.close()
+        let controller = WhatsNewWindowController(
+            notes: notes, running: WhatsNew.runningVersion, since: previous
+        )
+        whatsNewWindow = controller
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window the notice may appear over: the start window, or a document
+    /// with nothing else asking for attention in the same corner.
+    private var windowForWhatsNewNotice: NSWindow? {
+        if let window = startWindow?.window, window.isKeyWindow { return window }
+        guard let controller = windowControllers.first(where: { $0.window?.isKeyWindow == true }),
+              !controller.isFocusModeEnabled, controller.findBar == nil, controller.conflictBar == nil,
+              controller.changeSummaryBar == nil, controller.inspectorHost?.selectedSection == nil,
+              controller.documentPanes.allSatisfy({ !$0.textView.hasMarkedText() })
+        else { return nil }
+        return controller.window
     }
 
     // MARK: - System integration (§10)
@@ -1022,6 +1055,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard UpdateCoordinator.shared.canCheckForUpdates else { return true }
             UpdateCoordinator.shared.checkForUpdates()
             return true
+        case .whatsNew: showWhatsNew(since: nil); return true
         case .toggleLightDark:
             toggleLightDarkTheme()
             return true

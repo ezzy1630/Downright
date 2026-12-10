@@ -316,3 +316,11 @@ public enum Metrics {
         return count
     }
 }
+
+extension ParsedDocument {
+    /// What a block reads as, without its Markdown.  Empty for code, math,
+    /// raw HTML and front matter, which aren't prose.
+    public func plainText(of block: MDBlock) -> String {
+        PlainText.of(block, in: text as NSString)
+    }
+}

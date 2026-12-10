@@ -92,8 +92,8 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
     init(styleSheet: StyleSheet) {
         self.styleSheet = styleSheet
         backdrop = PanelBackdrop(styleSheet: styleSheet)
-        addButton = PanelButton.text(L10n.tr("Add field"), action: ButtonAction { })
-        sourceButton = PanelButton.text(L10n.tr("Open Source Focus"), action: ButtonAction { })
+        addButton = PanelButton.text(L10n.tr("Add Field"), action: ButtonAction { })
+        sourceButton = PanelButton.text(L10n.tr("Edit in Source"), action: ButtonAction { })
         super.init(frame: .zero)
 
         installBackdrop(backdrop)
@@ -206,7 +206,7 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
         sourceAction = source
         sourceButton.target = source
         sourceButton.action = #selector(ButtonAction.fire(_:))
-        sourceButton.setAccessibilityLabel(L10n.tr("Open Source Focus to edit front matter"))
+        sourceButton.setAccessibilityLabel(L10n.tr("Edit front matter in Source"))
 
         // Two short lines rather than one long one: a single row of name,
         // value, type, and button needs about 313pt and the inspector can be
@@ -269,7 +269,7 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
             showEmptyState(
                 symbol: "text.alignleft",
                 title: L10n.tr("No front matter"),
-                subtitle: L10n.tr("Add a `---` YAML block at the top of\nthe document in Source Focus.")
+                subtitle: L10n.tr("Add a --- block at the top of\nthe document in Source Focus.")
             )
             return
         }

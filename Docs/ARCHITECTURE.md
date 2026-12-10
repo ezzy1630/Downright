@@ -329,7 +329,7 @@ applies no edits, and cross-file search skips that file.
 Tidy binds its preview to the document revision. If the source changes, Apply
 refreshes the preview and waits for a second Apply.
 
-Document Health and Render Targets apply fixes only to the source used for the
+Document Health and Compatibility apply fixes only to the source used for the
 displayed report. If the source changes, Apply refreshes the report. Apply the
 new fixes after reviewing the refreshed report.
 

@@ -264,7 +264,7 @@ extension DocumentWindowController: CommandResponder {
 
         // MARK: Application-level
         case .newDocument, .open, .preferences, .showKeybindings, .reloadTheme,
-             .compareFiles, .checkForUpdates, .toggleLightDark:
+             .compareFiles, .checkForUpdates, .toggleLightDark, .whatsNew:
             return (NSApp.delegate as? AppDelegate)?.handleApplicationCommand(command) ?? false
         }
         return true

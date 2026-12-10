@@ -1953,11 +1953,11 @@ final class PanelEmptyStateView: NSView {
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         NSLayoutConstraint.activate([
-            symbolView.topAnchor.constraint(equalTo: topAnchor),
+            symbolView.topAnchor.constraint(equalTo: topAnchor, constant: 5),
             symbolView.centerXAnchor.constraint(equalTo: centerXAnchor),
             symbolView.widthAnchor.constraint(equalToConstant: 36),
             symbolView.heightAnchor.constraint(equalToConstant: 36),
-            titleLabel.topAnchor.constraint(equalTo: symbolView.bottomAnchor, constant: 10),
+            titleLabel.topAnchor.constraint(equalTo: symbolView.bottomAnchor, constant: 14),
             titleLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
@@ -1977,7 +1977,10 @@ final class PanelEmptyStateView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        discLayer.frame = symbolView.frame.insetBy(dx: -5, dy: -5)
+        // The symbol's frame carries its alignment insets, so a well sized to
+        // it came out oval and ran under the title.
+        let symbol = symbolView.alignmentRect(forFrame: symbolView.frame)
+        discLayer.frame = NSRect(x: symbol.midX - 23, y: symbol.midY - 23, width: 46, height: 46)
         discLayer.cornerRadius = discLayer.bounds.width / 2
         CATransaction.commit()
     }

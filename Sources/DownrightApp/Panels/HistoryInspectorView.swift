@@ -33,12 +33,13 @@ final class HistoryInspectorView: NSView {
     private let caption = NSTextField(wrappingLabelWithString: "")
     private let openButton: NSButton
     private var openAction: ButtonAction?
+    private let emptyState = PanelEmptyStateView()
 
     init(styleSheet: StyleSheet = .current) {
         self.styleSheet = styleSheet
         backdrop = PanelBackdrop(styleSheet: styleSheet)
         timeline = VersionTimelineView(styleSheet: styleSheet)
-        openButton = PanelButton.text(L10n.tr("Open comparison…"), action: ButtonAction({}))
+        openButton = PanelButton.text(L10n.tr("Open Comparison…"), action: ButtonAction({}))
         super.init(frame: .zero)
 
         installBackdrop(backdrop)
@@ -61,6 +62,7 @@ final class HistoryInspectorView: NSView {
         openButton.action = #selector(ButtonAction.fire(_:))
         openButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(openButton)
+        emptyState.install(in: self, over: self)
 
         NSLayoutConstraint.activate([
             timeline.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -82,17 +84,21 @@ final class HistoryInspectorView: NSView {
     required init?(coder: NSCoder) { nil }
 
     private func updateCaption() {
-        guard let selected = timeline.selectedRecord else {
-            caption.stringValue = L10n.tr("No saved versions yet. Downright records local snapshots when this file changes.")
-            openButton.isEnabled = false
-            return
-        }
+        let selected = timeline.selectedRecord
+        emptyState.isHidden = selected != nil
+        for view in [timeline, caption, openButton] { view.isHidden = selected == nil }
+        guard let selected else { return }
         caption.stringValue = L10n.tr("Selected %@. Open comparison to review it beside the current document.", RelativeTime.long(selected.date))
-        openButton.isEnabled = true
     }
 
     private func applyStyle() {
         caption.textColor = styleSheet.textSecondary
+        emptyState.configure(
+            symbol: "clock.arrow.circlepath",
+            title: L10n.tr("No saved versions yet"),
+            subtitle: L10n.tr("Downright keeps a version each time\nthis file changes."),
+            styleSheet: styleSheet
+        )
     }
 }
 

@@ -18,7 +18,7 @@ extension DocumentWindowController: FrontMatterEditorDelegate {
             editor = created
         }
         editor.document = markdownDocument.parsed
-        installTrailing(editor, title: Command.frontMatterEditor.panelTitle)
+        installTrailing(editor)
         viewportRepairs.forEach { $0() }
         DispatchQueue.main.async { [weak editor] in
             viewportRepairs.forEach { $0() }

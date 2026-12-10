@@ -254,13 +254,13 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
     private static func consequence(for effect: TrustEffect) -> String {
         switch effect {
         case .openExternalLink:
-            return L10n.tr("Allowing hands the address below to your default browser. Downright does not load it.")
+            return L10n.tr("Allowing hands this address to your default browser. Downright does not load it.")
         case .loadRemoteAsset:
-            return L10n.tr("Allowing contacts the server below and displays its image. The server can observe your IP address.")
+            return L10n.tr("Allowing contacts this server and displays its image. The server can observe your IP address.")
         case .readLocalAsset:
-            return L10n.tr("Allowing lets this document display the file below. Downright reads it; it never writes to it.")
+            return L10n.tr("Allowing lets this document display the file. Downright reads it; it never writes to it.")
         case .launchPathOrEditor:
-            return L10n.tr("Allowing asks macOS to open the path below in the application registered for it.")
+            return L10n.tr("Allowing asks macOS to open this path in the application registered for it.")
         case .automationAppIntent:
             return L10n.tr("Allowing lets this document ask another application to act on your behalf.")
         }

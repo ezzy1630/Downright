@@ -23,7 +23,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Keep first-run registration UI out of this acceptance case. The app
         // still launches normally; only its state is isolated to this fixture.
-        let preferences = #"{"hasAnsweredSetup":true,"restoreSession":false,"defaultMode":"live"}"#
+        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":false,"defaultMode":"live"}"#
         try Data(preferences.utf8).write(
             to: support.appendingPathComponent("preferences.json"),
             options: .atomic
@@ -276,7 +276,7 @@ final class DownrightActivatedAppTests: XCTestCase {
             try Data(verticalTabSource(file.lastPathComponent).utf8).write(to: file, options: .atomic)
         }
         let preferences = """
-        {"hasAnsweredSetup":true,"restoreSession":true,"defaultMode":"source","autosaveEnabled":false,
+        {"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":true,"defaultMode":"source","autosaveEnabled":false,
          "appearancePreferenceVersion":1,"followsSystemAppearance":false,"themeName":"Paper Light",
          "verticalTabs":{"isOn":true,"side":"left","isCollapsed":false}}
         """
@@ -674,7 +674,7 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     func testLastDocumentClosePreferences() throws {
         for behavior in ["showStartWindow", "doNothing", "quit"] {
-            let preferences = "{\"hasAnsweredSetup\":true,\"restoreSession\":false,\"lastDocumentCloseBehavior\":\"\(behavior)\"}"
+            let preferences = "{\"hasAnsweredSetup\":true,\"lastSeenVersion\":\"999.0.0\",\"restoreSession\":false,\"lastDocumentCloseBehavior\":\"\(behavior)\"}"
             try Data(preferences.utf8).write(to: root.appendingPathComponent("support/preferences.json"))
             app.launch()
             app.activate()
@@ -857,7 +857,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         let sibling = root.appendingPathComponent("Second document.md")
         try Data("# Second document\n".utf8).write(to: sibling, options: .atomic)
         let support = root.appendingPathComponent("support", isDirectory: true)
-        let preferences = #"{"hasAnsweredSetup":true,"restoreSession":true,"defaultMode":"live","autosaveEnabled":false}"#
+        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":true,"defaultMode":"live","autosaveEnabled":false}"#
         try Data(preferences.utf8).write(to: support.appendingPathComponent("preferences.json"), options: .atomic)
         app.launchArguments.insert(sibling.path, at: 0)
         // The layout dump raises every window it opens, which hides the restored tab selection.

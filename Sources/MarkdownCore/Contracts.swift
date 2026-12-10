@@ -121,7 +121,7 @@ public enum TidyRule: String, Sendable, CaseIterable {
         case .blankLines: return "Collapse blank line runs"
         case .codeFenceLanguages: return "Add code fence languages"
         case .orderedListNumbers: return "Renumber ordered lists"
-        case .listMarkers: return "Normalise list markers"
+        case .listMarkers: return "Normalize list markers"
         case .trailingWhitespace: return "Trim trailing whitespace"
         }
     }
