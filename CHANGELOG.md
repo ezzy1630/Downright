@@ -35,6 +35,7 @@ every release; Sparkle orders updates by it.
 - Undo and redo keep your reading line when text above it is added or removed, in both split panes.
 - When an open file is moved or deleted, the bar offers **Save a Copy…** and **Recreate File** in place of buttons that did nothing.
 - **Toggle Light/Dark Theme** keeps the light and dark themes you picked, and picking a theme shows it when Downright isn't following the system.
+- Hovering the section rail shows its preview at every text size and window width. It used to show nothing when the margin was narrow.
 - Workspace search no longer says "No matches" before you type.
 - The Command Palette's search icon lines up with its text.
 - Tables show a new line where a cell contains `<br>`, and every line stays visible. HTML exports keep the line breaks too.
