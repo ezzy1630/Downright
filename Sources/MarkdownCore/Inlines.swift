@@ -39,15 +39,21 @@ struct InlineBuilder {
 
     /// Inline spans for the children of a leaf text block, covering `bounds`.
     mutating func spans(for markup: Markup, bounds: NSRange) -> [InlineSpan] {
-        var built = markup.children.compactMap { span(for: $0) }
+        var built = markup.children.compactMap { span(for: $0, depth: 0) }
         fillBreaks(&built, bounds: bounds)
         return applyExtensions(to: built)
     }
 
     // MARK: swift-markdown → InlineSpan
 
-    private mutating func span(for markup: Markup) -> InlineSpan? {
+    private mutating func span(for markup: Markup, depth: Int) -> InlineSpan? {
         guard let range = map.range(markup.range, lineOffset: lineOffset) else { return nil }
+        if depth > ParserDepthLimit.maximumInlineDepth {
+            // Capped inline subtree: one literal text span over the
+            // whole range, so the words survive without recursing
+            // (or building a child tree later walks must recurse).
+            return InlineSpan(kind: .text, range: range, contentRange: range)
+        }
         // Leaves cannot contribute child markers or reconstructed breaks.
         // Avoid constructing a child iterator for every text/code token.
         if markup is Markdown.Text {
@@ -66,7 +72,7 @@ struct InlineBuilder {
                 children: codeSpanChildren(inner)
             )
         }
-        var children = markup.children.compactMap { span(for: $0) }
+        var children = markup.children.compactMap { span(for: $0, depth: depth + 1) }
         fillBreaks(&children, bounds: range)
         let content = contentRange(of: range, children: children)
 
@@ -85,7 +91,14 @@ struct InlineBuilder {
             return wrapped(.strikethrough, range: range, content: content, children: children)
 
         case let image as Markdown.Image:
-            let alt = image.plainText
+            // swift-markdown's `plainText` recurses through its own
+            // tree; use it only when that tree fits the depth budget
+            // left at this node, otherwise read the alt text from the
+            // already-capped spans built above.
+            let alt = depthExceedsLimit(
+                image, remaining: ParserDepthLimit.maximumInlineDepth - depth)
+                ? altText(from: children)
+                : image.plainText
             return wrapped(
                 .image(source: image.source ?? "", alt: alt),
                 range: range, content: content, children: children
@@ -131,6 +144,92 @@ struct InlineBuilder {
             .link(destination: link.destination ?? "", title: link.title),
             range: range, content: content, children: children
         )
+    }
+
+    /// Whether `markup`'s subtree is more than `remaining` levels deep,
+    /// measured iteratively so the measurement itself cannot recurse.
+    private func depthExceedsLimit(_ markup: Markup, remaining: Int) -> Bool {
+        var stack: [(Markup, Int)] = [(markup, 0)]
+        while let (node, depth) = stack.popLast() {
+            if depth > remaining { return true }
+            for child in node.children { stack.append((child, depth + 1)) }
+        }
+        return false
+    }
+
+    /// Alt text assembled from capped spans, mirroring swift-markdown's
+    /// `plainText` for every kind `span(for:)` produces, walked
+    /// iteratively with enter/exit handling: emphasis, strong and links
+    /// contribute only their children; strikethrough wraps its children
+    /// in single `~`s; inline code keeps single backticks around its
+    /// content; inline HTML contributes its raw source; breaks become
+    /// `" "`/`"\n"`; a nested image contributes its own alt. Used only
+    /// when the swift-markdown tree is too deep for its recursive
+    /// `plainText`.
+    func altText(from spans: [InlineSpan]) -> String {
+        enum Item {
+            case span(InlineSpan)
+            case exit(String)
+        }
+        var out = ""
+        var stack: [Item] = spans.reversed().map(Item.span)
+        while let item = stack.popLast() {
+            switch item {
+            case .exit(let marker):
+                out += marker
+            case .span(let span):
+                switch span.kind {
+                case .text:
+                    if span.children.isEmpty {
+                        var piece = text.substring(with: span.range)
+                        // The vendor text node excludes the trailing spaces
+                        // that form a hard break; our span range includes them.
+                        if let next = stack.last, case .span(let nextSpan) = next,
+                           case .lineBreak = nextSpan.kind {
+                            while piece.last == " " || piece.last == "\t" { piece.removeLast() }
+                        }
+                        out += piece
+                    } else {
+                        stack.append(contentsOf: span.children.reversed().map(Item.span))
+                    }
+                case .pathToken:
+                    out += text.substring(with: span.range)
+                case .inlineHTML, .inlineMath:
+                    out += text.substring(with: span.range)
+                case .inlineCode:
+                    out += "`"
+                    out += text.substring(with: span.contentRange)
+                    out += "`"
+                case .softBreak:
+                    out += " "
+                case .lineBreak:
+                    out += "\n"
+                case .wikilink(let target, let label):
+                    out += label ?? target
+                case .image(_, let alt):
+                    out += alt
+                case .strikethrough:
+                    out += "~"
+                    stack.append(.exit("~"))
+                    stack.append(contentsOf: span.children.reversed().map(Item.span))
+                case .emphasis, .strong, .link(_, _):
+                    stack.append(contentsOf: span.children.reversed().map(Item.span))
+                case .autolink(let destination):
+                    if span.children.isEmpty {
+                        out += destination
+                    } else {
+                        stack.append(contentsOf: span.children.reversed().map(Item.span))
+                    }
+                case .footnoteReference(let identifier):
+                    if span.children.isEmpty {
+                        out += "^\(identifier)"
+                    } else {
+                        stack.append(contentsOf: span.children.reversed().map(Item.span))
+                    }
+                }
+            }
+        }
+        return out
     }
 
     private func wrapped(

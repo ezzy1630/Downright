@@ -1,9 +1,10 @@
+import MarkdownCore
 import UniformTypeIdentifiers
 
 /// The UTIs from §10, in one place so the open panel, the drag destination, and
 /// the Quick Look extension can never disagree about what this app opens.
 enum DocumentTypes {
-    static let fileExtensions = ["md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd"]
+    static let fileExtensions = DocumentIO.markdownExtensions
 
     static var contentTypes: [UTType] {
         var types: [UTType] = []

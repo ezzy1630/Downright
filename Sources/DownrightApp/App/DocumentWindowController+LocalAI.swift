@@ -1,35 +1,7 @@
 import AppKit
-import ObjectiveC
-
-private var localAIPanelKey: UInt8 = 0
-private var localAIProviderKey: UInt8 = 0
-private var localAICoordinatorKey: UInt8 = 0
 
 @MainActor
 extension DocumentWindowController: LocalAIPanelViewDelegate {
-    private var localAIPanel: LocalAIPanelView? {
-        get { objc_getAssociatedObject(self, &localAIPanelKey) as? LocalAIPanelView }
-        set { objc_setAssociatedObject(self, &localAIPanelKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
-    private var localAIProvider: LocalAIProvider {
-        get {
-            if let provider = objc_getAssociatedObject(self, &localAIProviderKey) as? LocalAIProvider { return provider }
-            let provider = AppleOnDeviceAIProvider()
-            objc_setAssociatedObject(self, &localAIProviderKey, provider, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            return provider
-        }
-    }
-
-    private var localAICoordinator: LocalAILatestWinsController {
-        get {
-            if let coordinator = objc_getAssociatedObject(self, &localAICoordinatorKey) as? LocalAILatestWinsController { return coordinator }
-            let coordinator = LocalAILatestWinsController(provider: localAIProvider)
-            objc_setAssociatedObject(self, &localAICoordinatorKey, coordinator, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            return coordinator
-        }
-    }
-
     func showLocalAIPanel() {
         if let localAIPanel {
             dismissTrailing(localAIPanel)

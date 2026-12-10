@@ -32,9 +32,19 @@ public enum TidyDocument {
         if rules.contains(.trailingWhitespace) { edits += trailingWhitespace(context) }
         if rules.contains(.blankLines) { edits += blankLines(context) }
 
+        // Stamp every planned edit with the text its range holds in the
+        // document it was planned from.  The Tidy sheet applies the plan
+        // after the reader has reviewed it, by which time the document may
+        // have changed; `expectedOriginal` is what lets the apply site
+        // refuse a stale edit instead of writing into the wrong span.
         return edits
             .filter { $0.range.length > 0 || !$0.replacement.isEmpty }
             .sorted { $0.range.location < $1.range.location }
+            .map { edit in
+                var edit = edit
+                edit.expectedOriginal = context.text.substring(with: edit.range)
+                return edit
+            }
     }
 
     // MARK: Rule: heading levels

@@ -121,12 +121,44 @@ struct ReaderProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
 
 protocol ReaderProfileStore: AnyObject {
     func loadCustomProfiles() -> [ReaderProfile]
-    func saveCustomProfiles(_ profiles: [ReaderProfile])
+    func saveCustomProfiles(_ profiles: [ReaderProfile]) -> Bool
+    /// How the last load ended, so callers can tell the user when an
+    /// unreadable profiles file was moved aside (`recovered`).
+    var loadState: JSONReaderProfileStore.LoadState { get }
 }
 
 final class JSONReaderProfileStore: ReaderProfileStore {
+    /// How the profiles file was read.  "Missing" and "unreadable" are
+    /// different events and must not share a code path: the first is the
+    /// ordinary first run, the second is a file that still holds the
+    /// user's custom profiles and must never be quietly overwritten by
+    /// the next save — mirroring `Preferences.Load`.
+    enum LoadState: Equatable {
+        case absent
+        case loaded
+        /// The file existed but could not be read or decoded.  The original
+        /// was moved aside (`reader-profiles.json.bad`); a nil backup means
+        /// even that failed and the file is still in place.
+        case recovered(backup: URL?)
+    }
+
     private let url: URL
     private let fileManager: FileManager
+
+    private(set) var loadState: LoadState = .absent
+
+    /// Installed by the app so a recovery reaches the user; assigning it
+    /// after the fact reports immediately, mirroring `Preferences`.
+    var onLoadFault: ((LoadState) -> Void)? {
+        didSet {
+            if case .recovered = loadState { onLoadFault?(loadState) }
+        }
+    }
+
+    /// Last save failure, if any; edge-triggered through
+    /// `onPersistenceFailure`, like `Preferences`.
+    private(set) var lastPersistenceError: Error?
+    var onPersistenceFailure: ((Error) -> Void)?
 
     init(url: URL, fileManager: FileManager = .default) {
         self.url = url
@@ -134,25 +166,74 @@ final class JSONReaderProfileStore: ReaderProfileStore {
     }
 
     func loadCustomProfiles() -> [ReaderProfile] {
-        guard let data = try? Data(contentsOf: url),
-              let profiles = try? JSONDecoder().decode([ReaderProfile].self, from: data)
-        else { return [] }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) {
+            // A file moved aside stays reported until a save replaces it.
+            if case .recovered = loadState { return [] }
+            loadState = .absent
+            return []
+        } catch {
+            return recoverUnreadableFile()
+        }
+        guard let profiles = try? JSONDecoder().decode([ReaderProfile].self, from: data) else {
+            return recoverUnreadableFile()
+        }
+        loadState = .loaded
         return profiles.filter { !$0.isBuiltIn }
     }
 
-    func saveCustomProfiles(_ profiles: [ReaderProfile]) {
-        let custom = profiles.filter { !$0.isBuiltIn }
-        guard let data = try? JSONEncoder().encode(custom) else { return }
-        try? fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+    private func recoverUnreadableFile() -> [ReaderProfile] {
+        loadState = .recovered(backup: moveAside(url))
+        onLoadFault?(loadState)
+        return []
     }
-}
 
-final class InMemoryReaderProfileStore: ReaderProfileStore {
-    var profiles: [ReaderProfile]
+    func saveCustomProfiles(_ profiles: [ReaderProfile]) -> Bool {
+        // A fresh load must read or back up the original before a save
+        // can replace it. Restoring write access does not clear the hold.
+        guard loadState != .recovered(backup: nil) else {
+            recordPersistenceFailure(CocoaError(.fileWriteUnknown))
+            return false
+        }
+        let custom = profiles.filter { !$0.isBuiltIn }
+        do {
+            let data = try JSONEncoder().encode(custom)
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            lastPersistenceError = nil
+            loadState = .loaded
+            return true
+        } catch {
+            recordPersistenceFailure(error)
+            return false
+        }
+    }
 
-    init(_ profiles: [ReaderProfile] = []) { self.profiles = profiles }
+    /// Edge-triggered failure reporting, mirroring `Preferences`: only the
+    /// first failure of a run is reported until a write succeeds again.
+    private func recordPersistenceFailure(_ error: Error) {
+        let isFirstOfRun = lastPersistenceError == nil
+        lastPersistenceError = error
+        if isFirstOfRun { onPersistenceFailure?(error) }
+    }
 
-    func loadCustomProfiles() -> [ReaderProfile] { profiles }
-    func saveCustomProfiles(_ profiles: [ReaderProfile]) { self.profiles = profiles }
+    /// Moves an unreadable profiles file aside under the next free
+    /// `bad`/`bad.N` name so an earlier backup is never destroyed.
+    /// Returns where it went, or nil if even that failed.
+    private func moveAside(_ url: URL) -> URL? {
+        var backup = url.appendingPathExtension("bad")
+        var counter = 1
+        while fileManager.fileExists(atPath: backup.path) {
+            backup = url.appendingPathExtension("bad.\(counter)")
+            counter += 1
+        }
+        do {
+            try fileManager.moveItem(at: url, to: backup)
+            return backup
+        } catch {
+            return nil
+        }
+    }
 }

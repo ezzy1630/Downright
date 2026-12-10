@@ -10,6 +10,21 @@ import BeautifulMermaid
 /// The single cached path — fragments and export both come through here.
 public enum MermaidRendererBridge {
 
+    /// Largest bitmap dimension, in pixels, a diagram may allocate.  Every
+    /// neighbouring image path caps at the same bound — `InlineImageDisplay`
+    /// and `ImageFragment` clamp `maximumPixelDimension` to 2048, the SVG
+    /// decoder refuses a larger raster, and PlantUML goes through it at
+    /// 2048 — so a diagram follows the same rule instead of asking
+    /// `CGContext` for an unbounded bitmap.
+    static let maximumPixelDimension = 2048
+
+    /// Fits the padded drawing into the bitmap budget at a uniform scale.
+    static func rasterScale(width: CGFloat, height: CGFloat, requested: CGFloat) -> CGFloat? {
+        guard width.isFinite, height.isFinite, requested.isFinite,
+              width > 0, height > 0, requested > 0 else { return nil }
+        return min(requested, CGFloat(maximumPixelDimension) / max(width, height))
+    }
+
     /// Render mermaid source, themed from the active `StyleSheet`.
     public static func image(source: String, styleSheet: StyleSheet) -> NSImage? {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -20,7 +35,15 @@ public enum MermaidRendererBridge {
             styleToken: StyleToken.of(styleSheet),
             scale: Int((scale * 2).rounded()))
 
-        return MarkdownFragmentImageCaches.mermaid.image(for: key, keyCost: key.source.utf8.count) {
+        // `cachesNilResult` matters here: an oversized (or otherwise
+        // rejected) diagram returns nil, and the fragment asks again on
+        // every height query and draw.  Without retaining the rejection
+        // each ask would re-run the full parse and layout in `prepare`
+        // only to land at the same pixel limit.  The key — source, style,
+        // scale — fully determines the rejection, so caching it under the
+        // key until the bounded cache evicts it is safe.
+        return MarkdownFragmentImageCaches.mermaid.image(
+            for: key, keyCost: key.source.utf8.count, cachesNilResult: true) {
             // Render via `prepare(from:)` into our own bitmap context rather than
             // through `renderImage(from:scale:)`.  The latter's AppKit branch
             // (`_renderPrepared`) draws the diagram into a raw CGContext without
@@ -53,16 +76,21 @@ public enum MermaidRendererBridge {
     ///
     /// Air around the diagram is deliberately *not* baked in here — the
     /// fragment adds it, so one place decides the spacing.
-    private static func render(_ prepared: PreparedDiagram, scale: CGFloat) -> NSImage? {
+    static func render(_ prepared: PreparedDiagram, scale requestedScale: CGFloat) -> NSImage? {
         let bounds = prepared.bounds
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         // Slack only so a stroke, shadow, or overshooting label near the edge
         // is not clipped before it can be measured; the crop takes it back.
         let slack: CGFloat = 32
         let padded = bounds.insetBy(dx: -slack, dy: -slack)
+        guard padded.minX.isFinite, padded.minY.isFinite,
+              padded.maxX.isFinite, padded.maxY.isFinite,
+              let scale = rasterScale(width: padded.width, height: padded.height, requested: requestedScale)
+        else { return nil }
         let pixelWidth = Int((padded.width * scale).rounded())
         let pixelHeight = Int((padded.height * scale).rounded())
         guard pixelWidth > 0, pixelHeight > 0,
+              pixelWidth <= maximumPixelDimension, pixelHeight <= maximumPixelDimension,
               let ctx = CGContext(
                   data: nil, width: pixelWidth, height: pixelHeight,
                   bitsPerComponent: 8, bytesPerRow: 0,

@@ -24,6 +24,8 @@ struct HTMLExporter {
     var title: String
     var baseDirectory: URL?
     var imageProvider: FragmentImageProvider?
+    /// Render a single source newline as `<br>` instead of HTML's space.
+    var preserveSoftLineBreaks: Bool = false
     /// Print-oriented stylesheet: a document set for paper, not a screenshot of
     /// the screen theme (§9.5).
     var forPrint: Bool = false
@@ -271,14 +273,14 @@ struct HTMLExporter {
         case .footnoteReference(let identifier):
             return "<sup><a href=\"#fn-\(escape(identifier))\">\(escape(identifier))</a></sup>"
         case .softBreak:
-            return "\n"
+            return preserveSoftLineBreaks ? "<br>\n" : "\n"
         case .lineBreak:
             return "<br>\n"
         case .inlineHTML:
-            // Exported documents are standalone files opened outside the app.
-            // Treat inline HTML as source text so a heading like `<Tag>` keeps
-            // its content and an untrusted markdown file cannot inject script.
-            return escape(document.substring(span.range))
+            let tag = document.substring(span.range)
+            // Recreate recognized breaks with fixed markup. Escape all other
+            // inline HTML so exported documents cannot inject active content.
+            return MathScanner.isLineBreakTag(tag) ? "<br>" : escape(tag)
         }
     }
 

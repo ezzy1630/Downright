@@ -260,16 +260,24 @@ public struct BlockIdentity: Hashable, Sendable {
 }
 
 extension MDBlock {
-    /// Depth-first walk, self first.
+    /// Depth-first walk, self first. Iterative, in the same pre-order
+    /// as the recursion it replaces, so stack cost never grows with
+    /// nesting depth.
     public func walk(_ visit: (MDBlock) -> Void) {
-        visit(self)
-        for child in children { child.walk(visit) }
+        var stack: [MDBlock] = [self]
+        while let block = stack.popLast() {
+            visit(block)
+            stack.append(contentsOf: block.children.reversed())
+        }
     }
 
     /// Depth-first walk that can prune subtrees by returning `false`.
     public func walkPruning(_ visit: (MDBlock) -> Bool) {
-        guard visit(self) else { return }
-        for child in children { child.walkPruning(visit) }
+        var stack: [MDBlock] = [self]
+        while let block = stack.popLast() {
+            guard visit(block) else { continue }
+            stack.append(contentsOf: block.children.reversed())
+        }
     }
 
     public var headingLevel: Int? {
@@ -299,17 +307,20 @@ extension MDBlock {
     /// pass, which made the old scan quadratic in block count.
     public func block(at offset: Int) -> MDBlock? {
         guard range.touches(offset: offset) else { return nil }
-        var low = 0
-        var high = children.count
-        while low < high {
-            let middle = (low + high) / 2
-            if children[middle].range.upperBound < offset { low = middle + 1 } else { high = middle }
+        var current = self
+        while true {
+            var low = 0
+            var high = current.children.count
+            while low < high {
+                let middle = (low + high) / 2
+                if current.children[middle].range.upperBound < offset { low = middle + 1 } else { high = middle }
+            }
+            guard low < current.children.count,
+                  current.children[low].range.location <= offset,
+                  current.children[low].range.touches(offset: offset)
+            else { return current }
+            current = current.children[low]
         }
-        if low < children.count, children[low].range.location <= offset,
-           let hit = children[low].block(at: offset) {
-            return hit
-        }
-        return self
     }
 
     public func flattened() -> [MDBlock] {
@@ -442,17 +453,22 @@ public struct InlineSpan: Sendable {
     }
 
     public func walk(_ visit: (InlineSpan) -> Void) {
-        visit(self)
-        for child in children { child.walk(visit) }
+        var stack: [InlineSpan] = [self]
+        while let span = stack.popLast() {
+            visit(span)
+            stack.append(contentsOf: span.children.reversed())
+        }
     }
 
     /// Innermost span touching `offset`, used to decide what to reveal.
     public func span(touching offset: Int) -> InlineSpan? {
         guard range.touches(offset: offset) else { return nil }
-        for child in children {
-            if let hit = child.span(touching: offset) { return hit }
+        var current = self
+        while true {
+            guard let next = current.children.first(where: { $0.range.touches(offset: offset) })
+            else { return current }
+            current = next
         }
-        return self
     }
 }
 

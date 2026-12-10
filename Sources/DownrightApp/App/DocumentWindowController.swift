@@ -11,12 +11,6 @@ private final class FloatingOverlayHostView: NSView {
     }
 }
 
-typealias SiblingSearchRunner = @Sendable (
-    FindQuery,
-    [URL],
-    @Sendable () -> Bool
-) -> [SiblingSearch.Hit]
-
 /// A filesystem pass cannot be interrupted while Foundation is inside one
 /// read, but it can stop before parsing that file or opening the next one.
 /// The lock is the whole synchronization contract for this cross-queue flag.
@@ -82,15 +76,6 @@ final class DocumentWindowController: NSWindowController {
             && inspectorHost?.selectedSection == .search
             && floatingSurface?.isDismissing == false
     }
-    var siblingSearchGeneration = 0
-    let siblingSearchQueue = DispatchQueue(
-        label: "com.ezzy.downright.sibling-search",
-        qos: .userInitiated
-    )
-    var siblingSearchCancellation: SiblingSearchCancellationToken?
-    var siblingSearchRunner: SiblingSearchRunner = { query, urls, shouldCancel in
-        SiblingSearch.search(query, in: urls, shouldCancel: shouldCancel)
-    }
     var searchInspector: SearchInspectorView?
     var historyInspector: HistoryInspectorView?
     var inspectorHost: InspectorHostView?
@@ -102,9 +87,10 @@ final class DocumentWindowController: NSWindowController {
     /// Transparent boundary that lets the native panel glass sample the
     /// document while keeping the surface out of the document's glass group.
     private var floatingPanelWindow: FloatingPanelWindow?
-    var isTaskPanelFloating: Bool {
-        guard let surface = floatingSurface, !surface.isDismissing else { return false }
-        return inspectorHost?.selectedSection == .tasks
+    var isTaskPanelFloating: Bool { isInspectorShowing(.tasks) }
+
+    func isInspectorShowing(_ section: InspectorSection) -> Bool {
+        floatingSurface?.isDismissing == false && inspectorHost?.selectedSection == section
     }
     /// The surface's resting frame in screen space, remembered so a retarget
     /// can still aim after the dismissal hands the glass off early.
@@ -131,6 +117,41 @@ final class DocumentWindowController: NSWindowController {
     var tidySheetWindow: NSWindow?
     var tableEditorWindow: NSWindow?
     private var auxiliaryWindows: [NSWindowController] = []
+
+    // State owned by the sibling extension files.  Declared here as stored
+    // or lazy properties (internal, because `private` is file-scoped and the
+    // extensions live in other files) so no extension needs associated-object
+    // storage; initialization timing matches the former lazy getters.
+    /// Held for as long as the share sheet is up.  `NSSharingServicePicker`
+    /// does not retain itself, and a picker released at the end of the
+    /// command's stack frame takes its popover with it before the user can
+    /// pick anything.
+    var sharingPicker: NSSharingServicePicker?
+    var localAIPanel: LocalAIPanelView?
+    lazy var localAIProvider: LocalAIProvider = AppleOnDeviceAIProvider()
+    lazy var localAICoordinator = LocalAILatestWinsController(provider: localAIProvider)
+    var visualDebuggerPanel: VisualDebuggerView?
+    var visualDebuggerThemeObservation: ThemeObservation?
+    var reviewPanel: ReviewPanelView?
+    lazy var reviewStore: LocalReviewSidecarStore = LocalReviewSidecarStore()
+    var healthPanel: DocumentHealthView?
+    var renderTargetsPanel: RenderTargetsView?
+    lazy var trustStore: TrustStore = TrustStore.shared
+    var trustPrompt: TrustPromptView?
+    var pendingTrustAction: (() -> Void)?
+    var trustThemeObservation: ThemeObservation?
+    var commandPaletteWindow: NSPanel?
+    var quickOpenProviders: [any QuickOpenProvider] = []
+    lazy var speechCoordinator: SpeechCoordinator = {
+        let coordinator = SpeechCoordinator()
+        coordinator.delegate = self
+        return coordinator
+    }()
+    var speechSourceRange = NSRange(location: 0, length: 0)
+    var workspaceIndex: WorkspaceIndex?
+    var workspaceSidebar: WorkspaceSidebarView?
+    var workspaceSearch: MultiFileSearchSession?
+    var workspaceGraph: WorkspaceLinkGraph = .empty
 
     // Layout containers
     private var rootView: NSView!
@@ -172,7 +193,7 @@ final class DocumentWindowController: NSWindowController {
     private var themeObservation: ThemeObservation?
     let progressRing = TaskProgressRing()
     private var isPinned = false
-    private var focusModeApplied = false
+    private(set) var focusModeApplied = false
     private var discardChangesOnClose = false
     /// Set the moment the user chooses Discard in the close/quit prompt and
     /// never cleared afterwards.  Between that choice and the window actually
@@ -193,6 +214,12 @@ final class DocumentWindowController: NSWindowController {
     /// user scrolls or edits before that async turn, their position owns the
     /// camera and the saved-document restore must stand down.
     private var initialRestoreViewportY: CGFloat?
+    /// The primary pane's input-scroll generation at scheduling time. A
+    /// changed generation means the reader scrolled (wheel, trackpad,
+    /// scroller, paging) between scheduling and the deferred turn — however
+    /// far — while an unchanged generation with a moved clip is first-layout
+    /// drift, which the restore is meant to absorb.
+    private var initialRestoreUserScrollGeneration: UInt?
     private var initialRestoreGeneration: UInt = 0
     var isFocusModeEnabled: Bool { Preferences.shared.values.focusMode }
     var pendingConflict: MarkdownDocument.Conflict?
@@ -306,10 +333,28 @@ final class DocumentWindowController: NSWindowController {
 
     // MARK: - Construction
 
-    private static func makeStyleSheet(theme: Theme, appearance: NSAppearance) -> StyleSheet {
+    private static func makeStyleSheet(theme: Theme, appearance: NSAppearance, profile: ReaderProfile? = nil) -> StyleSheet {
         var configuredTheme = theme
         configuredTheme.typography = Preferences.shared.effectiveTypography
-        return StyleSheet(theme: configuredTheme, appearance: appearance)
+        if let profile {
+            let scaledSize = configuredTheme.typography.bodySize * profile.typographyScale.value
+            configuredTheme.typography.bodySize = max(10, min(28, scaledSize))
+            configuredTheme.typography.measureCharacters = profile.measureCharacters
+        }
+        return StyleSheet(
+            theme: configuredTheme,
+            appearance: appearance,
+            reduceMotionOverride: profile?.motionPreference == .reduced ? true : nil
+        )
+    }
+
+    func rebuildStyleSheet(theme: Theme) {
+        activeStyleSheet = Self.makeStyleSheet(
+            theme: theme,
+            appearance: window?.effectiveAppearance ?? NSApp.effectiveAppearance,
+            profile: markdownDocument.state.readerProfile
+        )
+        applyStyleSheet()
     }
 
     private var renderConfiguration: MarkdownRenderConfiguration {
@@ -319,6 +364,8 @@ final class DocumentWindowController: NSWindowController {
             typographicSubstitution: Preferences.shared.values.typographicSubstitution,
             typewriterScrolling: Preferences.shared.values.typewriterScrolling,
             reflowHardWrappedParagraphs: Preferences.shared.values.reflowHardWrappedParagraphs,
+            preserveSoftLineBreaks: Preferences.shared.values.preserveSoftLineBreaks,
+            keepTablesRendered: Preferences.shared.values.keepTablesRendered,
             codeCollapseThreshold: Preferences.shared.values.codeBlockCollapseThreshold,
             largeFileThresholdMegabytes: Preferences.shared.values.largeFileThresholdMegabytes
         )
@@ -366,7 +413,12 @@ final class DocumentWindowController: NSWindowController {
         // different document opened in this window starts with a clean slate.
         implicitSaveSuppressed = false
         setSplitView(false)
+        let previousProfile = markdownDocument.state.readerProfile
         try markdownDocument.open(url)
+        if markdownDocument.state.readerProfile != previousProfile {
+            refreshReaderProfilePresentation()
+        }
+        prepareReaderProfilePicker()
         clearStaleFullDocumentSelectionIfNeeded()
         let requestedMode = mode.normalizedForEditing
         self.mode = requestedMode
@@ -424,6 +476,7 @@ final class DocumentWindowController: NSWindowController {
         initialRestoreGeneration &+= 1
         let restoreGeneration = initialRestoreGeneration
         initialRestoreViewportY = primaryContainer.scrollView.contentView.bounds.origin.y
+        initialRestoreUserScrollGeneration = primaryContainer.textView.userScrollGeneration
         pendingInitialRestoreOffset = 0
         deferredInitialRestoreOffset = markdownDocument.restoredOffset()
         DispatchQueue.main.async { [weak self] in
@@ -470,13 +523,25 @@ final class DocumentWindowController: NSWindowController {
     private func restoreInitialReadingPositionIfReady() {
         guard let restored = pendingInitialRestoreOffset, window?.isVisible == true else { return }
         guard let clip = primaryContainer?.scrollView.contentView else { return }
-        if let expected = initialRestoreViewportY,
-           abs(clip.bounds.origin.y - expected) > 0.5 {
-            // A real scroll/edit happened before the deferred first frame.
-            // Do not put the saved camera back under the user's hands.
+        let readerScrolled = initialRestoreUserScrollGeneration.map {
+            $0 != primaryContainer.textView.userScrollGeneration
+        } ?? false
+        if readerScrolled
+            || (initialRestoreViewportY.map { abs(clip.bounds.origin.y - $0) > 24 } ?? false) {
+            // The reader moved before the deferred first frame, or the clip
+            // moved too far for layout drift. Do not put the saved camera
+            // back under the user's hands. Input-driven movement is told
+            // apart by the pane's user-scroll generation, not by distance:
+            // a small wheel tick or trackpad nudge inside the 24 pt budget
+            // is still the reader choosing a position. The distance window
+            // now only covers non-input movement — first-frame layout
+            // (fractional origins, the surface establishing its height)
+            // routinely moves the clip by a fraction of a line, and
+            // abandoning the restore for that opened files at the top.
             pendingInitialRestoreOffset = nil
             deferredInitialRestoreOffset = nil
             initialRestoreViewportY = nil
+            initialRestoreUserScrollGeneration = nil
             return
         }
         pendingInitialRestoreOffset = nil
@@ -944,8 +1009,7 @@ final class DocumentWindowController: NSWindowController {
         themeObservation = ThemeStore.shared.observe { [weak self] theme in
             guard let self, let window = self.window else { return }
             window.applyThemeAppearance(for: theme)
-            self.activeStyleSheet = Self.makeStyleSheet(theme: theme, appearance: window.effectiveAppearance)
-            self.applyStyleSheet()
+            self.rebuildStyleSheet(theme: theme)
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(preferencesDidChange),
@@ -958,12 +1022,7 @@ final class DocumentWindowController: NSWindowController {
     }
 
     @objc private func accessibilityDisplayOptionsDidChange() {
-        guard let window else { return }
-        activeStyleSheet = Self.makeStyleSheet(
-            theme: ThemeStore.shared.current,
-            appearance: window.effectiveAppearance
-        )
-        applyStyleSheet()
+        rebuildStyleSheet(theme: ThemeStore.shared.current)
     }
 
     @objc private func preferencesDidChange() {
@@ -971,11 +1030,7 @@ final class DocumentWindowController: NSWindowController {
         let pathResolutionChanged = shouldResolvePathTokens != resolvesPathTokens
         resolvesPathTokens = shouldResolvePathTokens
         window?.applyThemeAppearance(for: ThemeStore.shared.current)
-        activeStyleSheet = Self.makeStyleSheet(
-            theme: ThemeStore.shared.current,
-            appearance: window?.effectiveAppearance ?? NSApp.effectiveAppearance
-        )
-        applyStyleSheet()
+        rebuildStyleSheet(theme: ThemeStore.shared.current)
         applyFocusMode(Preferences.shared.values.focusMode, animated: true)
         applyStatusBarPreference()
         rebuildSiblingScannerIfFoldersChanged()
@@ -1081,6 +1136,8 @@ final class DocumentWindowController: NSWindowController {
         // The inspector header is chrome like any other panel's; it never
         // followed the theme before because nothing assigned it one.
         inspectorHost?.styleSheet = activeStyleSheet
+        (inspectorHost?.content(for: .readerProfiles) as? ReaderProfilePickerView)?.styleSheet = activeStyleSheet
+        (inspectorHost?.content(for: .context) as? DocumentLensView)?.styleSheet = activeStyleSheet
         (rootView as? DocumentRootView)?.backgroundColor = activeStyleSheet.background
         toolbarGlassBand?.styleSheet = activeStyleSheet
         window?.backgroundColor = activeStyleSheet.background
@@ -1134,7 +1191,15 @@ final class DocumentWindowController: NSWindowController {
         defer { isSynchronizingPanes = false }
 
         let sharedSelection = selection ? source.sourceSelectedRanges : nil
-        let sharedScrollOffset = viewport ? source.topVisibleOffset : nil
+        // An animated navigation has only just started its spring: the
+        // source clip still shows the origin, so capturing the current
+        // viewport would strand the sibling at the pre-navigation line.
+        // Share the trip's destination anchor while it is in flight; the
+        // sibling restores it (settling at the destination) as the source
+        // glides there.
+        let sharedAnchor = viewport
+            ? (source.inFlightScrollDestinationAnchor() ?? source.captureViewportAnchor())
+            : nil
         for pane in documentPanes where pane.textView !== source {
             let textView = pane.textView
             if textView.configuration != source.configuration { textView.configuration = source.configuration }
@@ -1156,8 +1221,8 @@ final class DocumentWindowController: NSWindowController {
             if let sharedSelection {
                 textView.setSourceSelectedRanges(sharedSelection)
             }
-            if let sharedScrollOffset {
-                textView.scroll(toOffset: sharedScrollOffset, position: .top, animated: false)
+            if let sharedAnchor {
+                textView.restoreReadingPosition(sharedAnchor)
             }
         }
         markdownDocument.state.zoomLevel = source.zoomLevel
@@ -1214,20 +1279,24 @@ final class DocumentWindowController: NSWindowController {
             guard let self, let bar, self.visibleFindBar === bar else { return }
             self.findRefreshWorkItem = nil
             guard self.findQueryWorkItem == nil else { return }
-            self.updateFindSession(
+            self.updateFindSessionAsync(
                 self.currentFindQuery.resolvingScope(self.findSelectionScope),
-                preservingCurrentMatch: true
+                preservingCurrentMatch: true,
+                revealingMatches: false,
+                scrollToMatch: false,
+                refreshSiblings: false
             )
-            self.presentFindResults(revealingMatches: false)
         }
         findRefreshWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
     }
 
-    /// Find-as-you-type path.  Each keystroke currently re-runs a fresh
-    /// regular-expression match over the whole document synchronously on the
-    /// main thread; coalescing them into one run per idle tick makes typing in
-    /// the search field cheap instead of O(document) per character.
+    /// Find-as-you-type path.  Each keystroke re-runs a fresh
+    /// regular-expression match over the whole document; coalescing them into
+    /// one run per idle tick, off the main actor (`FindSession.updateAsync`),
+    /// makes typing in the search field cheap instead of O(document) per
+    /// character — and a large scope never waits on the search semaphore
+    /// on the main thread.
     func scheduleFindQuery(_ query: FindQuery, from bar: FindBarView) {
         guard visibleFindBar === bar else { return }
         cancelFindWork()
@@ -1240,9 +1309,13 @@ final class DocumentWindowController: NSWindowController {
         let work = DispatchWorkItem { [weak self, weak bar] in
             guard let self, let bar, self.visibleFindBar === bar else { return }
             self.findQueryWorkItem = nil
-            self.runFind(
+            let scrollToMatch = self.markdownDocument.revision == revision
+            self.updateFindSessionAsync(
                 query.resolvingScope(self.findSelectionScope),
-                scrollToMatch: self.markdownDocument.revision == revision
+                preservingCurrentMatch: !scrollToMatch,
+                revealingMatches: scrollToMatch,
+                scrollToMatch: scrollToMatch,
+                refreshSiblings: true
             )
         }
         findQueryWorkItem = work
@@ -1254,6 +1327,10 @@ final class DocumentWindowController: NSWindowController {
         findRefreshWorkItem = nil
         findQueryWorkItem?.cancel()
         findQueryWorkItem = nil
+        // Retire any debounced async search still in flight: its completion
+        // is generation-guarded in FindSession, and this bump makes sure a
+        // dismissed or superseded search can never paint results afterwards.
+        findSession.cancelPendingSearch()
     }
 
     // MARK: - Autosave
@@ -1288,7 +1365,7 @@ final class DocumentWindowController: NSWindowController {
         }
         frontMatterEditor?.document = parsed
         if let assetDoctorPanel { configureAssetDoctor(assetDoctorPanel) }
-        refreshDocumentLensIfVisible()
+        if isInspectorShowing(.context) { refreshDocumentLens() }
         refreshDiagnosticsPanels()
         refreshVisualDebuggerIfVisible()
         refreshReviewPanelIfVisible()
@@ -1656,10 +1733,9 @@ final class DocumentWindowController: NSWindowController {
     /// The Tasks panel morphs from the toolbar ring and hangs over the
     /// document: travelling glass is aimed at a measured frame instead of a
     /// docked pane. The height is content-driven with a ceiling — the
-    /// surface is measured once at the cap (60% of the window's content
-    /// height) at its full width, then fitted to the list's own document
-    /// height. Offscreen and Reduce Motion presentations use the deterministic
-    /// sliver path; visible windows use the ring-to-card vessel.
+    /// surface is measured at its full width, then fitted to the content up to
+    /// the window's cap. Offscreen and Reduce Motion presentations use the
+    /// deterministic sliver path; visible windows use the ring-to-card vessel.
     ///
     /// Dismissal rule for the floating surface — one panel, one way out, all
     /// listed here so the contract lives in one place: Esc, the header close
@@ -1864,6 +1940,9 @@ final class DocumentWindowController: NSWindowController {
         floatingSurface = nil
         floatingPresentationNeedsFocus = false
         floatingControlAnchorFrame = .zero
+        if let workspace = removeWorkspaceSidebar() {
+            inspectorHost?.removeContent(workspace, section: .context)
+        }
         viewportRepairs.forEach { $0() }
     }
 
@@ -2044,29 +2123,25 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func toggleTaskPanel() {
-        // One floating inspector body owns Tasks, History, Document, and
-        // Search. A second press closes only when Tasks is the active section.
-        if floatingSurface != nil, inspectorHost?.selectedSection == .tasks {
+        if isTaskPanelFloating {
             closeTaskPanel()
             return
         }
-        let panel = taskPanel ?? TaskPanelView()
-        if taskPanel == nil {
-            panel.delegate = self
-            panel.styleSheet = activeStyleSheet
-            panel.onContentSizeChange = { [weak self] in self?.refitFloatingSurface() }
-            panel.onImmediateContentSizeChange = { [weak self] in
-                self?.refitFloatingSurface(animated: false)
-            }
-            taskPanel = panel
+        showInInspector(ensureTaskPanel(), section: .tasks)
+    }
+
+    private func ensureTaskPanel() -> TaskPanelView {
+        if let taskPanel { return taskPanel }
+        let panel = TaskPanelView()
+        panel.delegate = self
+        panel.styleSheet = activeStyleSheet
+        panel.onContentSizeChange = { [weak self] in self?.refitFloatingSurface() }
+        panel.onImmediateContentSizeChange = { [weak self] in
+            self?.refitFloatingSurface(animated: false)
         }
-        // Build the final row model before the floating surface measures its
-        // target. Measuring while the empty model is still installed reserves
-        // the empty-state height and leaves dead space after the rows arrive.
-        panel.update(tasks: markdownDocument.parsed.tasks, headings: markdownDocument.parsed.headings)
         panel.onClose = { [weak self] in self?.closeTaskPanel() }
-        showInInspector(panel, section: .tasks)
-        progressRing.isActive = true
+        taskPanel = panel
+        return panel
     }
 
     /// `⌘N` normally belongs to the application New Document command. While
@@ -2074,9 +2149,7 @@ final class DocumentWindowController: NSWindowController {
     /// Route this at the document controller because AppKit resolves menu
     /// equivalents before the focused table receives key events.
     func handleNewDocumentCommand() -> Bool {
-        guard floatingSurface != nil,
-              inspectorHost?.selectedSection == .tasks,
-              let taskPanel else { return false }
+        guard isTaskPanelFloating, let taskPanel else { return false }
         taskPanel.beginNewTaskForCommand()
         return true
     }
@@ -2133,34 +2206,71 @@ final class DocumentWindowController: NSWindowController {
             created.onSelectionChange = { [weak self] section in
                 self?.inspectorSelectionDidChange(section)
             }
+            created.contentProvider = { [weak self] section in
+                self?.makeInspectorContent(for: section)
+            }
             inspectorHost = created
             host = created
         }
-        if floatingSurface == nil {
+        let opening = floatingSurface == nil
+        if opening {
             floatingFocusRestoreView = window?.firstResponder as? NSView
-            host.setContent(view, section: section, title: title)
+            prepareReaderProfilePicker()
+        }
+        let selectionChanged = host.selectedSection != section
+        if section == .context, let workspaceSidebar, workspaceSidebar !== view {
+            removeWorkspaceSidebar()
+        }
+        host.setContent(view, section: section, title: title)
+        if !selectionChanged { refreshInspectorContent(for: section) }
+
+        if opening {
             let surface = FloatingPanelSurface(styleSheet: activeStyleSheet, content: host)
             surface.onClose = { [weak self] in self?.closeInspector() }
             presentFloatingSurface(surface)
-        } else {
-            // Switching sections reuses the same glass body and header. The
-            // document never enters a split-view resize path.
-            host.setContent(view, section: section, title: title)
-            floatingSurface?.layoutSubtreeIfNeeded()
-            refitFloatingSurface()
-            focusFloatingSurface(floatingSurface!)
+        } else if let surface = floatingSurface {
+            if !selectionChanged { refitFloatingSurface() }
+            focusFloatingSurface(surface)
         }
-        if section == .tasks { progressRing.isActive = true }
+        progressRing.isActive = isTaskPanelFloating
         refreshToolbarSelectionState()
     }
 
+    private func makeInspectorContent(for section: InspectorSection) -> NSView? {
+        switch section {
+        case .tasks: ensureTaskPanel()
+        case .history: ensureHistoryInspector()
+        case .readerProfiles: makeReaderProfilePicker()
+        case .context: makeDocumentLensPanel()
+        case .search: nil
+        }
+    }
+
+    private func refreshInspectorContent(for section: InspectorSection?) {
+        switch section {
+        case .tasks:
+            let parsed = markdownDocument.parsed
+            taskPanel?.update(tasks: parsed.tasks, headings: parsed.headings)
+        case .history:
+            historyInspector?.versions = markdownDocument.versions()
+        case .context:
+            refreshDocumentLens()
+        case .readerProfiles, .search, nil:
+            break
+        }
+    }
+
     private func inspectorSelectionDidChange(_ section: InspectorSection?) {
+        refreshInspectorContent(for: section)
+        progressRing.isActive = isTaskPanelFloating
+        refreshToolbarSelectionState()
         cancelSiblingSearch()
         if let bar = visibleFindBar, searchInspector != nil {
             runFind(bar.currentQuery, scrollToMatch: false)
         } else if section != .search, let bar = searchInspector?.findBar {
             suspendFindPresentation(bar)
         }
+        if section != nil { refitFloatingSurface() }
     }
 
     /// Closing is the arrival run backwards: the panel folds up toward the
@@ -2569,6 +2679,48 @@ final class DocumentWindowController: NSWindowController {
         )
     }
 
+    /// Debounced-path twin of `runFind`'s synchronous update: the search runs
+    /// off the main actor via `FindSession.updateAsync`, and only an applied
+    /// (latest-generation) result is presented or scrolled to.  Sibling
+    /// refresh starts immediately, as `runFind` did, without waiting for the
+    /// local search to land.  The "Search timed out" surface is unchanged:
+    /// it comes from the session's timed-out flag once the bounded search
+    /// reports back.
+    private func updateFindSessionAsync(
+        _ query: FindQuery,
+        preservingCurrentMatch: Bool,
+        revealingMatches: Bool,
+        scrollToMatch: Bool,
+        refreshSiblings: Bool
+    ) {
+        let searchedText = markdownDocument.text
+        findSession.updateAsync(
+            query: query, in: searchedText, caret: containerTextView.topVisibleOffset,
+            preservingCurrentMatch: preservingCurrentMatch
+        ) { [weak self] applied in
+            guard let self, applied else { return }
+            // An edit can land while the background search runs, before its
+            // debounced refresh (0.04 s) issues a newer search that would
+            // retire this generation. Presenting then would paint — and
+            // scroll to — matches for the older snapshot, so re-check the
+            // live text and let the refresh re-search the current one.
+            // Canonically equal text can still shift every UTF-16 range.
+            guard self.markdownDocument.text.utf16.elementsEqual(searchedText.utf16) else {
+                self.scheduleFindRefresh()
+                return
+            }
+            if scrollToMatch || self.visibleFindBar != nil {
+                self.presentFindResults(revealingMatches: revealingMatches)
+            }
+            if scrollToMatch, let match = self.findSession.currentMatch {
+                self.revealFindMatch(match, animated: false)
+            }
+        }
+        if refreshSiblings {
+            refreshSiblingSearch(for: query)
+        }
+    }
+
     private func presentFindResults(revealingMatches: Bool) {
         for pane in documentPanes {
             pane.textView.setSearchHits(findSession.matches, revealingMatches: revealingMatches)
@@ -2636,7 +2788,7 @@ final class DocumentWindowController: NSWindowController {
             source.resizeToFitContent()
         }
         source.scroll(toOffset: match.location, position: .center, animated: animated)
-        synchronizePanes(from: source)
+        synchronizePanes(from: source, viewport: true)
     }
 
     // MARK: - Navigation
@@ -2665,6 +2817,7 @@ final class DocumentWindowController: NSWindowController {
         pendingInitialRestoreOffset = nil
         deferredInitialRestoreOffset = nil
         initialRestoreViewportY = nil
+        initialRestoreUserScrollGeneration = nil
     }
 
     func prepareForExplicitNavigation() {
@@ -2694,7 +2847,7 @@ final class DocumentWindowController: NSWindowController {
         // brings them in, not a reframe.  Back/Forward keep `.center`: those
         // restore a *recorded* reading position, which is a deliberate reframe.
         source.scroll(toOffset: offset, position: .visible, animated: animated)
-        synchronizePanes(from: source)
+        synchronizePanes(from: source, viewport: true)
         refreshBreadcrumb()
     }
 
@@ -2783,7 +2936,7 @@ final class DocumentWindowController: NSWindowController {
         // document's storage, so an edit in one appears in the other with no
         // synchronisation code at all (§3.1 paying off).
         let source = containerTextView
-        let sourceViewportOffset = source.topVisibleOffset
+        let sourceAnchor = source.captureViewportAnchor()
         let second = MarkdownContainerView(
             storage: markdownDocument.storage,
             styleSheet: activeStyleSheet,
@@ -2822,7 +2975,7 @@ final class DocumentWindowController: NSWindowController {
         // position the user was at when they opened the split.
         split.layoutSubtreeIfNeeded()
         second.textView.resizeToFitContent()
-        second.textView.scroll(toOffset: sourceViewportOffset, position: .top, animated: false)
+        second.textView.restoreReadingPosition(sourceAnchor)
         splitViewContainer = split
         markdownDocument.state.splitViewEnabled = true
         if isFocusModeEnabled { installFocusDimmingView(in: second) }
@@ -2889,7 +3042,10 @@ final class DocumentWindowController: NSWindowController {
     // MARK: - Window lifecycle
 
     @discardableResult
-    func confirmPendingChangesBeforeClose(markDiscardForWindowClose: Bool) -> Bool {
+    func confirmPendingChangesBeforeClose(
+        markDiscardForWindowClose: Bool,
+        promptVisibilityChanged: (Bool) -> Void = { _ in }
+    ) -> Bool {
         discardChangesOnClose = false
         // The prompt runs a modal loop during which main-queue work items still
         // drain.  A pending autosave firing here would write the buffer before
@@ -2903,7 +3059,10 @@ final class DocumentWindowController: NSWindowController {
         alert.addButton(withTitle: L10n.tr("Save"))
         alert.addButton(withTitle: L10n.tr("Discard"))
         alert.addButton(withTitle: L10n.tr("Cancel"))
-        switch alert.runModal() {
+        promptVisibilityChanged(true)
+        let response = alert.runModal()
+        promptVisibilityChanged(false)
+        switch response {
         case .alertFirstButtonReturn:
             return saveDocument()
         case .alertSecondButtonReturn:
@@ -2969,7 +3128,7 @@ final class DocumentWindowController: NSWindowController {
                 window?.toolbar?.isVisible = true
                 toolbarGlassBand?.isHidden = false
                 densityGutterView.isHidden = false
-                breadcrumbView.isHidden = false
+                breadcrumbView.isHidden = markdownDocument.state.readerProfile?.chromeDensity == .compact
                 refreshChangeSummaryTopInset()
                 return
             }
@@ -2977,7 +3136,7 @@ final class DocumentWindowController: NSWindowController {
             window?.toolbar?.isVisible = true
             toolbarGlassBand?.isHidden = false
             densityGutterView.isHidden = false
-            breadcrumbView.isHidden = false
+            breadcrumbView.isHidden = markdownDocument.state.readerProfile?.chromeDensity == .compact
             refreshChangeSummaryTopInset()
             focusModeApplied = false
         }

@@ -253,7 +253,7 @@ struct PanelAccessibilityTests {
         var closeCount = 0
         host.onClose = { closeCount += 1 }
         host.setContent(NSView(), section: .tasks)
-        host.frame = NSRect(x: 0, y: 0, width: 300, height: 240)
+        host.frame = NSRect(x: 0, y: 0, width: PanelMetrics.detailWidth, height: 240)
         host.layoutSubtreeIfNeeded()
 
         let close = host.closeButtonForTesting

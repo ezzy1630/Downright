@@ -120,12 +120,24 @@ struct WorkspaceTests {
             frontMatter: [], links: [], byteCount: 28
         )
         let snapshot = WorkspaceIndexSnapshot(rootURL: URL(fileURLWithPath: "/workspace"), revision: 1, entries: [entry])
-        let results = WorkspaceSearch.search(WorkspaceSearchQuery(text: "release"), in: snapshot)
+        let results = WorkspaceSearch.search(FindQuery(text: "release"), in: snapshot)
         let result = try #require(results.first)
         #expect(result.range == entry.text.nsRange(of: "release"))
         #expect(result.contextText == "Ship the release.")
         #expect(result.line == 3)
         #expect(result.heading == "Intro")
+    }
+
+    @Test
+    func searchCapsHitsPerFileAtOneHundred() throws {
+        let text = String(repeating: "needle ", count: 105)
+        let entry = WorkspaceIndexEntry(
+            url: URL(fileURLWithPath: "/workspace/many.md"), relativePath: "many.md",
+            text: text, headings: [], frontMatter: [], links: [], byteCount: Int64(text.utf8.count)
+        )
+        let snapshot = WorkspaceIndexSnapshot(rootURL: URL(fileURLWithPath: "/workspace"), revision: 1, entries: [entry])
+        let results = WorkspaceSearch.search(FindQuery(text: "needle"), in: snapshot)
+        #expect(results.count == 100)
     }
 
     @Test(arguments: [
@@ -163,7 +175,7 @@ struct WorkspaceTests {
 
         let entry = try #require(index.snapshot.entries.first { $0.relativePath == "target.md" })
         #expect(entry.byteCount == Int64(bytes.count))
-        let results = WorkspaceSearch.search(WorkspaceSearchQuery(text: "needle"), in: index.snapshot)
+        let results = WorkspaceSearch.search(FindQuery(text: "needle"), in: index.snapshot)
         try #require(results.count == 1)
         let result = results[0]
         #expect(result.line == 5)
@@ -209,7 +221,7 @@ struct WorkspaceTests {
         let snapshot = index.snapshot
         #expect(snapshot.entries.map(\.relativePath) == ["target.md"])
         #expect(snapshot.skippedFiles == 1)
-        let query = WorkspaceSearchQuery(text: "needle")
+        let query = FindQuery(text: "needle")
         #expect(WorkspaceSearch.search(query, in: snapshot).count == 1)
 
         try oversized.write(to: target)
@@ -279,23 +291,142 @@ struct WorkspaceTests {
     }
 
     @Test
+    func treeGroupsFilesByRelativePathAndUsesFinderOrder() {
+        let tree = WorkspaceTree(entries: [
+            workspaceEntry("a.md"), workspaceEntry("Notes 10/日本語/intro.md"),
+            workspaceEntry("Notes 2/日本語/page 10.md"), workspaceEntry("Notes 2/日本語/page 2.md"),
+            workspaceEntry("Notes 2/about.md"),
+        ])
+        #expect(tree.roots.map(\.name) == ["Notes 2", "Notes 10", "a.md"])
+        #expect(tree.roots[0].children.map(\.name) == ["日本語", "about.md"])
+        #expect(tree.foldersByPath["Notes 2/日本語"]?.children.map(\.name) == ["page 2.md", "page 10.md"])
+        #expect(tree.foldersByPath["Notes 10/日本語"]?.children.map(\.name) == ["intro.md"])
+        #expect(WorkspaceTree(entries: []).roots.isEmpty)
+    }
+
+    @Test
+    func outlineRestoresOpenAndClosedFoldersAfterRescan() throws {
+        let view = WorkspaceSidebarView()
+        let current = workspaceEntry("a/shared/current.md")
+        let other = workspaceEntry("b/shared/other.md")
+        view.selectedFileID = current.id
+        view.entries = [current, other]
+        let outline = view.outline
+        let a = try #require(outline.item(atRow: 0) as? WorkspaceTree.Item)
+        let b = try #require(outline.item(atRow: 3) as? WorkspaceTree.Item)
+        let bChild = try #require(b.children.first)
+        outline.collapseItem(a)
+        outline.expandItem(b)
+        outline.expandItem(bChild)
+
+        view.entries = [current, other, workspaceEntry("b/shared/new.md")]
+        let newA = try #require(outline.item(atRow: 0) as? WorkspaceTree.Item)
+        let newB = try #require(outline.item(atRow: 1) as? WorkspaceTree.Item)
+        let newAChild = try #require(newA.children.first)
+        let newBChild = try #require(newB.children.first)
+        #expect(newA.relativePath == "a")
+        #expect(!outline.isItemExpanded(newA))
+        #expect(newB.relativePath == "b")
+        #expect(outline.isItemExpanded(newB))
+        #expect(outline.isItemExpanded(newBChild))
+        #expect(outline.selectedRow == -1)
+
+        outline.expandItem(newA)
+        #expect(outline.isItemExpanded(newAChild))
+    }
+
+    @Test
+    func outlineRevealsCurrentFileWithoutRebuildingWhenSelectionChanges() throws {
+        let view = WorkspaceSidebarView()
+        view.frame.size = NSSize(width: 300, height: 250)
+        view.layoutSubtreeIfNeeded()
+        let first = workspaceEntry("a/current.md")
+        let second = workspaceEntry("z/deep/next.md")
+        view.selectedFileID = first.id
+        view.entries = [first, second] + (0..<9_998).map {
+            workspaceEntry("m\($0 / 200)/notes \($0).md")
+        }
+        let outline = view.outline
+        let initialFolder = try #require(outline.item(atRow: 0) as? WorkspaceTree.Item)
+        #expect(outline.isItemExpanded(initialFolder))
+        #expect((outline.item(atRow: outline.selectedRow) as? WorkspaceTree.Item)?.entry?.id == first.id)
+        let other = try #require(outline.item(atRow: outline.numberOfRows - 1) as? WorkspaceTree.Item)
+        #expect(!outline.isItemExpanded(other))
+
+        view.selectedFileID = second.id
+        #expect((outline.item(atRow: 0) as? WorkspaceTree.Item) === initialFolder)
+        #expect(outline.isItemExpanded(initialFolder))
+        #expect(outline.isItemExpanded(other))
+        #expect((outline.item(atRow: outline.selectedRow) as? WorkspaceTree.Item)?.entry?.id == second.id)
+        #expect(outline.visibleRect.intersects(outline.rect(ofRow: outline.selectedRow)))
+
+        view.selectedFileID = nil
+        #expect(outline.selectedRow == -1)
+    }
+
+    @Test
+    func automaticRootFollowsOnlyDocumentsOutsideItsFolder() {
+        let root = WorkspaceRoot.forDocument(URL(fileURLWithPath: "/workspace/docs/start.md"))
+        #expect(root.following(URL(fileURLWithPath: "/workspace/docs/sub/a.md")) == root)
+        #expect(root.following(URL(fileURLWithPath: "/elsewhere/a.md")).url.path == "/elsewhere")
+        #expect(root.following(URL(fileURLWithPath: "/workspace/docs-old/a.md")).url.path == "/workspace/docs-old")
+        let chosen = WorkspaceRoot(url: root.url, isChosen: true)
+        #expect(chosen.following(URL(fileURLWithPath: "/workspace/docs-old/a.md")) == chosen)
+    }
+
+    @Test
+    func automaticRootUsesTheResolvedDirectoryForContainment() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let docs = base.appendingPathComponent("docs", isDirectory: true)
+        let external = base.appendingPathComponent("external", isDirectory: true)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+        let alias = base.appendingPathComponent("alias", isDirectory: true)
+        let escape = docs.appendingPathComponent("escape", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: docs)
+        try FileManager.default.createSymbolicLink(at: escape, withDestinationURL: external)
+        try Data().write(to: docs.appendingPathComponent("inside.md"))
+        try Data().write(to: external.appendingPathComponent("outside.md"))
+
+        let root = WorkspaceRoot(url: alias)
+        #expect(root.following(docs.appendingPathComponent("inside.md")) == root)
+        #expect(root.following(alias.appendingPathComponent("inside.md")) == root)
+        #expect(root.following(escape.appendingPathComponent("outside.md")) == WorkspaceRoot(url: external))
+    }
+
+    @Test
     func sidebarShowsTreeSearchAndAccessibleRows() throws {
-        let entry = WorkspaceIndexEntry(
-            url: URL(fileURLWithPath: "/workspace/readme.md"), relativePath: "readme.md", text: "# Readme", headings: [], frontMatter: [], links: [], byteCount: 8
-        )
+        let entry = workspaceEntry("docs/readme.md", heading: "Readme")
         let view = WorkspaceSidebarView()
         let delegate = RecordingWorkspaceDelegate()
         view.delegate = delegate
+        view.selectedFileID = entry.id
         view.entries = [entry]
-        #expect(view.numberOfRows(in: NSTableView()) == 1)
-        let row = try #require(view.tableView(NSTableView(), viewFor: nil, row: 0))
-        #expect(row.accessibilityLabel()?.contains("readme.md") == true)
+        let outline = view.outline
+        #expect(outline.numberOfRows == 2)
+        let folder = try #require(outline.item(atRow: 0))
+        let file = try #require(outline.item(atRow: 1))
+        let folderRow = try #require(view.outlineView(outline, rowViewForItem: folder))
+        let cell = try #require(view.outlineView(outline, viewFor: nil, item: file))
+        #expect(folderRow.accessibilityLabel() == "docs")
+        #expect(cell.accessibilityLabel() == "readme.md. Readme")
         view.selectedTab = .search
         view.setSearchTextForTesting("readme")
         #expect(delegate.queries.first?.text == "readme")
+        view.refreshSearch()
+        #expect(delegate.queries.map(\.text) == ["readme", "readme"])
         #expect(view.accessibilityLabel() == "Workspace")
     }
 
+}
+
+private func workspaceEntry(_ path: String, heading: String? = nil) -> WorkspaceIndexEntry {
+    WorkspaceIndexEntry(
+        url: URL(fileURLWithPath: "/workspace/\(path)"), relativePath: path, text: "",
+        headings: heading.map { [WorkspaceHeading(title: $0, range: NSRange(location: 0, length: 0), level: 1)] } ?? [],
+        frontMatter: [], links: [], byteCount: 0
+    )
 }
 
 private extension String {
@@ -350,8 +481,9 @@ private final class WorkspaceReadGate: @unchecked Sendable {
 
 @MainActor
 private final class RecordingWorkspaceDelegate: WorkspaceSidebarViewDelegate {
-    var queries: [WorkspaceSearchQuery] = []
+    var queries: [FindQuery] = []
 
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSelect url: URL, range: NSRange?, inNewWindow: Bool) {}
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery) { queries.append(query) }
+    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) { queries.append(query) }
+    func workspaceSidebarDidRequestFolder(_ view: WorkspaceSidebarView) {}
 }

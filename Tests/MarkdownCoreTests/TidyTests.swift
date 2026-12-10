@@ -155,6 +155,23 @@ import Testing
         #expect(edits.allSatisfy { $0.rule == .blankLines })
     }
 
+    /// A Tidy plan is reviewed in a sheet before it is applied, so every
+    /// edit must remember the text it was planned against.
+    @Test func planStampsExpectedOriginalFromTheSource() {
+        let source = "# Title\n\n#### Four\n"
+        let edits = TidyDocument.plan(MarkdownParser.parse(source), rules: [.headingLevels])
+        #expect(edits.count == 1)
+        #expect(edits.first?.expectedOriginal == "####")
+        #expect(edits.applied(to: source) == "# Title\n\n## Four\n")
+    }
+
+    @Test func stalePlanIsRefusedOnChangedText() {
+        let source = "# Title\n\n#### Four\n"
+        let edits = TidyDocument.plan(MarkdownParser.parse(source), rules: [.headingLevels])
+        let changed = "# Title\n\n##x# Four\n"
+        #expect(edits.applied(to: changed) == changed)
+    }
+
     /// The whole point of §9.1: the document is still the same document.
     @Test func tidyPreservesContent() {
         let out = tidied(Corpus.kitchenSink)

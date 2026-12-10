@@ -212,3 +212,36 @@ private func dumpForInspection(_ image: NSImage, name: String) {
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try? png.write(to: url)
 }
+
+/// The bitmap cap: a layout extent that would allocate past the shared
+/// 2048px bound (or is not finite geometry at all) must be refused before
+/// any `CGContext` exists, so the fragment falls back to its
+/// failed-diagram placeholder instead of the app allocating unboundedly.
+struct MermaidPixelLimitTests {
+    @Test @MainActor func tallFlowchartRendersAtRetinaWithinThePixelBudget() throws {
+        let sheet = StyleSheet(theme: .fallback, appearance: NSAppearance(named: .aqua) ?? .currentDrawing())
+        let source = "flowchart TD\n" + (1..<12).map {
+            "N\($0)[Step \($0)] --> N\($0 + 1)[Step \($0 + 1)]"
+        }.joined(separator: "\n")
+        let renderer = MermaidImageRenderer(theme: MermaidRendererBridge.theme(from: sheet), config: LayoutConfig())
+        let prepared = try #require(try renderer.prepare(from: source))
+        let standard = try #require(MermaidRendererBridge.render(prepared, scale: 1))
+        let retina = try #require(MermaidRendererBridge.render(prepared, scale: 2))
+        #expect(abs(retina.size.width - standard.size.width) <= 2)
+        #expect(abs(retina.size.height - standard.size.height) <= 2)
+        #expect(retina.representations.allSatisfy { max($0.pixelsWide, $0.pixelsHigh) <= 2048 })
+    }
+
+    @Test func rasterScaleCapsTheLongestAxis() {
+        #expect(MermaidRendererBridge.rasterScale(width: 800, height: 600, requested: 2) == 2)
+        #expect(MermaidRendererBridge.rasterScale(width: 5000, height: 100, requested: 2) == 2048.0 / 5000)
+        #expect(MermaidRendererBridge.rasterScale(width: 100, height: 5000, requested: 2) == 2048.0 / 5000)
+    }
+
+    @Test func nonFiniteOrEmptyGeometryIsRefused() {
+        #expect(MermaidRendererBridge.rasterScale(width: .nan, height: 100, requested: 2) == nil)
+        #expect(MermaidRendererBridge.rasterScale(width: 100, height: .infinity, requested: 2) == nil)
+        #expect(MermaidRendererBridge.rasterScale(width: 0, height: 100, requested: 2) == nil)
+        #expect(MermaidRendererBridge.rasterScale(width: -10, height: 100, requested: 2) == nil)
+    }
+}

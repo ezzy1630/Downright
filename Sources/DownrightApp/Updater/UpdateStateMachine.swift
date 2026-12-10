@@ -66,8 +66,6 @@ struct UpdateStateMachine: Equatable {
         case userInitiatedCheckBegan
         case automaticCheckBegan
         case updateFound(UpdateMetadata, stage: UpdateStage)
-        case releaseNotesAvailable
-        case releaseNotesFailed
         case updateNotFound(userInitiated: Bool)
         case updaterError(UpdateFailure)
         case downloadInitiated
@@ -102,11 +100,6 @@ struct UpdateStateMachine: Equatable {
             phase = metadata.isInformationOnly
                 ? .informational(metadata)
                 : .available(metadata, stage: stage)
-
-        case .releaseNotesAvailable, .releaseNotesFailed:
-            // Notes are a detail of the current phase; they never move the
-            // machine out of it.  The panel listens separately.
-            break
 
         case .updateNotFound(let userInitiated):
             phase = userInitiated ? .upToDate : .idle

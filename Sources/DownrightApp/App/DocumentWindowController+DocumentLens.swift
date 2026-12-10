@@ -1,40 +1,25 @@
 import AppKit
 import MarkdownCore
 import MarkdownRender
-import ObjectiveC
 
-private var documentLensPanelKey: UInt8 = 0
-private var documentLensThemeKey: UInt8 = 0
-
-/// Document Lens is kept in an extension so the existing window controller
-/// stays focused on the document surface.  Associated storage gives the
-/// transient panel normal lifetime without adding shared controller state.
 @MainActor
 extension DocumentWindowController: DocumentLensViewDelegate {
     private var documentLensPanel: DocumentLensView? {
-        get { objc_getAssociatedObject(self, &documentLensPanelKey) as? DocumentLensView }
-        set { objc_setAssociatedObject(self, &documentLensPanelKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        inspectorHost?.content(for: .context) as? DocumentLensView
     }
 
     func toggleDocumentLensPanel() {
-        if let panel = documentLensPanel {
+        if let panel = documentLensPanel, isInspectorShowing(.context) {
             dismissTrailing(panel)
-            documentLensPanel = nil
-            objc_setAssociatedObject(self, &documentLensThemeKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return
         }
+        installTrailing(documentLensPanel ?? makeDocumentLensPanel(), title: Command.documentLens.panelTitle)
+    }
 
+    func makeDocumentLensPanel() -> DocumentLensView {
         let panel = DocumentLensView(styleSheet: activeStyleSheet)
         panel.delegate = self
-        documentLensPanel = panel
-        configureDocumentLens(panel)
-        installTrailing(panel, title: Command.documentLens.panelTitle)
-
-        let observation = ThemeStore.shared.observe { [weak self, weak panel] theme in
-            guard let self, let panel, let window = self.window else { return }
-            panel.styleSheet = StyleSheet(theme: theme, appearance: window.effectiveAppearance)
-        }
-        objc_setAssociatedObject(self, &documentLensThemeKey, observation, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return panel
     }
 
     func configureDocumentLens(_ panel: DocumentLensView) {
@@ -74,7 +59,7 @@ extension DocumentWindowController: DocumentLensViewDelegate {
         window?.makeFirstResponder(containerTextView)
     }
 
-    func refreshDocumentLensIfVisible() {
+    func refreshDocumentLens() {
         guard let documentLensPanel else { return }
         configureDocumentLens(documentLensPanel)
     }

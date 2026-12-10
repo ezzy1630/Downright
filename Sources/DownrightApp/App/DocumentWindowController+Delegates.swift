@@ -442,7 +442,24 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
             menu.addItem(.separator())
             add(.tidyDocument, to: menu)
         }
+        if markdownDocument.url != nil {
+            menu.addItem(.separator())
+            addFileCopyItems(to: menu)
+            switch target.kind {
+            case .pathToken, .image:
+                add(.revealInFinder, to: menu, title: L10n.tr("Reveal Document in Finder"))
+            default:
+                add(.revealInFinder, to: menu)
+            }
+        }
         return menu.items.isEmpty ? nil : menu
+    }
+
+    func addFileCopyItems(to menu: NSMenu) {
+        add(.copyPath, to: menu)
+        menu.addItem(actionItem(L10n.tr("Copy File Name")) { [weak self] in
+            _ = self?.copyDocumentLocation(\.lastPathComponent, status: L10n.tr("Copied file name"))
+        })
     }
 
     private func add(_ command: Command, to menu: NSMenu, title: String? = nil) {
@@ -586,10 +603,18 @@ extension DocumentWindowController: FindBarDelegate {
         guard visibleFindBar === bar else { return }
         flushFindQueryIfNeeded(bar.currentQuery)
         if all {
-            let edits = FindEngine.replaceAllEdits(in: markdownDocument.text, query: currentFindQuery, template: replacement)
-            markdownDocument.apply(edits, actionName: "Replace All")
-            runFind(bar.currentQuery, scrollToMatch: false)
-            replaceResults(L10n.tr("Replaced %lld", edits.count))
+            switch FindEngine.replaceAllOutcome(in: markdownDocument.text, query: currentFindQuery, template: replacement) {
+            case .timedOut:
+                // Apply nothing: the partial result is not exhaustive. The
+                // refresh surfaces the timed-out status and the pill keeps
+                // it, instead of reporting a misleading "Replaced 0".
+                runFind(bar.currentQuery, scrollToMatch: false)
+                replaceResults(L10n.tr("Search timed out"))
+            case .edits(let edits):
+                markdownDocument.apply(edits, actionName: "Replace All")
+                runFind(bar.currentQuery, scrollToMatch: false)
+                replaceResults(L10n.tr("Replaced %lld", edits.count))
+            }
         } else if let edit = findSession.replacementEdit(
             in: markdownDocument.text, template: replacement,
             caret: containerTextView.sourceSelectedRange.location
@@ -688,7 +713,7 @@ extension DocumentWindowController: TidySheetDelegate {
 }
 
 extension DocumentWindowController: SearchResultsDelegate {
-    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SiblingSearch.Hit) {
+    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SearchHit) {
         if hit.url.path == markdownDocument.url?.path {
             jump(to: hit.range.location, label: "Search hit")
         } else if let controller = (NSApp.delegate as? AppDelegate)?.open(hit.url) {

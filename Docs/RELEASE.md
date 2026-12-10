@@ -64,20 +64,20 @@ or duplicate matching section fails the release request before any build.
 ## Updater architecture
 
 - `Sources/DownrightApp/Updater/UpdateCoordinator.swift` — `@MainActor`
-  singleton owning the `SPUUpdater`, the user driver, the state machine, the
-  one-shot reply capabilities, and the panel/pills.
-- `Sources/DownrightApp/Updater/DownrightUpdateDriver.swift` — the complete
-  `SPUUserDriver`; Sparkle owns download, validation, extraction,
-  authorization, atomic replacement, and relaunch.
-- `UpdateEngine` — internal protocol; production wraps Sparkle, tests use a
-  deterministic fake.
+  singleton owning the `SPUUpdater`, its own complete `SPUUserDriver` and
+  `SPUUpdaterDelegate` conformance, the state machine, the one-shot reply
+  capabilities, and the panel/pills. There is no engine or driver
+  pass-through layer: Sparkle owns download, validation, extraction,
+  authorization, atomic replacement, and relaunch, and Downright owns every
+  visible interaction.
+- `UpdateEngine` — the small internal protocol behind the test seam only.
+  Production has no engine object (the coordinator owns `SPUUpdater`
+  directly); tests inject a deterministic fake defined in the test target.
 - The state machine (`UpdateStateMachine.swift`) is a pure value type: every
   transition is unit-tested without Sparkle.
 - Pills live in document titlebars and the start window; the update panel is a
   single nonmodal window that renders release notes through the app's own
   `MarkdownTextView`.
-- `Sources/DownrightApp/Updater/ReleaseWatch.swift` — notices that the appcast
-  moved and asks Sparkle to look. See "Update latency" below.
 - The pill acts rather than opens: one press installs and relaunches, and
   resting on it unfurls `UpdateNotesPopover` with the notes the appcast already
   embedded. Unsaved work is *not* handled in the updater — Sparkle's install
@@ -85,30 +85,18 @@ or duplicate matching section fails the release request before any build.
   app's one policy for dirty buffers. A cancelled quit lands the machine in
   `.waitingForTermination`, which is what the "Restart to Update" pill reports.
 
-## Update latency
+## Update timing
 
 An explicit release dispatch publishes a signed appcast; merging to `main`
-does not publish. Once a release is requested, three things decide how long
-an already-running copy takes to notice:
-
-| Stage | Cost |
-|---|---|
-| Release dispatch → signed appcast live on Pages | the release workflow's own run time |
-| Appcast live → `ReleaseWatch` notices | ~90s frontmost, ~15 min backgrounded |
-| Noticed → pill offers it | one Sparkle background check |
-
-`ReleaseWatch` is a **trigger, not a trust path**. It issues a conditional
-`GET` against `SUFeedURL`, and on a changed validator calls
-`checkForUpdatesInBackground()`. It never parses the appcast, never compares
-versions, never reads an enclosure URL, and cannot cause an install: every
-signature check, ordering decision, and download stays inside Sparkle.
-Shortening the latency of an update therefore leaves the security model of one
-untouched.
-
-`SUScheduledCheckInterval` (1 hour) remains as the fallback for an app that was
-asleep, offline, or in Low Power Mode while a build shipped. Sparkle enforces a
-one-hour floor on scheduled checks, which is why the watch drives its own
-trigger rather than simply setting a shorter interval.
+does not publish. Once a release is requested, how long an already-running
+copy takes to notice is Sparkle's automatic schedule and nothing else:
+`SUScheduledCheckInterval` is 1 hour (Sparkle enforces a one-hour floor on
+scheduled checks), so a build published while the app is open is offered at
+the next scheduled check — or immediately when the reader chooses **Check
+for Updates**. There is no Downright-owned polling of the feed: the only
+autonomous request the app makes is Sparkle's scheduled appcast check,
+and every signature check, ordering decision, and download stays inside
+Sparkle.
 
 To work on the update surface without waiting out a release, launch a **debug**
 build with `--downright-demo-update`. It fills in synthetic metadata so the

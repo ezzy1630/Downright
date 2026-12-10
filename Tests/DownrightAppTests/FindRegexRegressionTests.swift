@@ -115,3 +115,60 @@ struct FindSessionReplacementTests {
         #expect(edit.replacement == #"$1\tail"#)
     }
 }
+
+/// Bounded and asynchronous searches: every match is found, a runaway pattern
+/// stops, and superseded session updates are discarded.
+@MainActor
+struct FindSessionAsyncTests {
+    @Test
+    func catastrophicPatternStopsInAShortDocument() {
+        let text = String(repeating: "a", count: 30) + "!"
+        let query = FindQuery(text: "(a+)+$", isRegex: true)
+        #expect(FindEngine.outcomeMatches(in: text, query: query).timedOut)
+        #expect(FindEngine.outcomeMatches(
+            in: text, query: query, shouldCancel: { true }
+        ).timedOut == false)
+    }
+
+    @Test func largeScopeSearchFindsEveryMatch() {
+        let text = String(repeating: "foo ", count: 50_000)
+        let query = FindQuery(text: "foo")
+        #expect(FindEngine.matches(in: text, query: query).count == 50_000)
+        #expect(FindEngine.outcomeMatches(in: text, query: query, limit: 100).ranges.count == 100)
+
+        let session = FindSession()
+        session.update(query: query, in: text, caret: 0)
+        #expect(session.matches.count == 50_000)
+        #expect(!session.isSearchTimedOut)
+    }
+
+    @Test func asyncUpdateAppliesItsResult() async {
+        let session = FindSession()
+        let text = String(repeating: "needle ", count: 20_000)
+        session.updateAsync(query: FindQuery(text: "needle"), in: text, caret: 0)
+        #expect(await waitForAppKitState("async find result") {
+            session.matches.count == 20_000
+        })
+        #expect(!session.isSearchTimedOut)
+    }
+
+    @Test func cancelledAsyncResultCannotReplaceNewerResults() async {
+        final class CompletionBox { var applied: Bool? }
+
+        let session = FindSession()
+        let box = CompletionBox()
+        let large = String(repeating: "foo ", count: 50_000)
+        session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0) { applied in
+            box.applied = applied
+        }
+        session.cancelPendingSearch()
+        session.update(query: FindQuery(text: "bar"), in: "bar bar", caret: 0)
+        #expect(session.matches.count == 2)
+
+        // The abandoned worker's completion must land (as discarded)
+        // without replacing the newer synchronous result.
+        #expect(await waitForAppKitState("stale find completion") { box.applied == false })
+        #expect(session.matches.count == 2)
+        #expect(session.query.text == "bar")
+    }
+}

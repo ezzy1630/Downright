@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Sparkle
 
 /// One-shot Sparkle capability (reply, acknowledgement, cancellation, or
 /// retry closure).  The entire contract of the update UI lives here: call it
@@ -73,15 +74,28 @@ enum UpdatePillModel: Equatable {
     }
 }
 
-/// The single owner of the updater: `SPUUpdater` lifecycle, the user driver,
-/// the state machine, every one-shot capability, the settings proxy, and the
-/// windows (the panel) and pills (the document titlebars and start window).
+/// What the user chose, in Downright's vocabulary.  The coordinator's
+/// `SPUUserDriver` conformance is the only place that maps to/from Sparkle's
+/// `SPUUserUpdateChoice`.
+enum UpdateUserChoice: Equatable {
+    case install
+    case later
+    case skip
+}
+
+/// The single owner of the updater: the `SPUUpdater` itself, its own
+/// `SPUUserDriver` (and `SPUUpdaterDelegate`) conformance, the state machine,
+/// every one-shot capability, the settings proxy, and the windows (the panel)
+/// and pills (the document titlebars and start window).  There is no engine
+/// or driver pass-through layer left: production talks to Sparkle through
+/// this type, and the only test seam is the small `UpdateEngine` protocol a
+/// fake conforms to in the test target.
 ///
 /// Not a standard Sparkle setup and not a thin wrapper: Sparkle owns the
 /// machinery and Downright owns every visible interaction, which is exactly
 /// the architecture the spec calls for.
 @MainActor
-final class UpdateCoordinator: UpdateDriverHost {
+final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     static let shared = UpdateCoordinator()
     /// Fired whenever the machine phase, pill model, or release-notes state
     /// changes.  Pills and the panel observe this; nothing polls.
@@ -113,9 +127,6 @@ final class UpdateCoordinator: UpdateDriverHost {
     /// honoured owes the reader an explanation.
     private(set) var isExpeditedInstall = false
 
-    /// Test seam: how often the release watch asked Sparkle to look.
-    private(set) var releaseWatchTriggerCount = 0
-
     /// The update this cycle is about, kept past the phases that stop carrying
     /// it themselves.  `.downloading`, `.extracting`, and `.readyToRelaunch`
     /// have no metadata in them, and without this the pill's tooltip, its
@@ -126,44 +137,43 @@ final class UpdateCoordinator: UpdateDriverHost {
 
     var phase: UpdateStateMachine.UpdatePhase { machine.phase }
 
-    var isRunning: Bool { engine?.isRunning ?? false }
+    var isRunning: Bool { engine?.isRunning ?? isUpdaterRunning }
 
     // MARK: - Settings (bound directly to Sparkle's persisted properties)
 
     var automaticallyChecksForUpdates: Bool {
-        get { engine?.automaticallyChecksForUpdates ?? false }
+        get { engine?.automaticallyChecksForUpdates ?? updater?.automaticallyChecksForUpdates ?? false }
         set {
-            guard let engine else { return }
-            engine.automaticallyChecksForUpdates = newValue
-            // The watch is a second automatic check, so it answers to the same
-            // switch. A setting that stopped Sparkle's schedule and left this
-            // one polling would be a narrower promise than the one it makes.
-            if newValue {
-                startReleaseWatch()
+            if let engine {
+                engine.automaticallyChecksForUpdates = newValue
+            } else if let updater {
+                updater.automaticallyChecksForUpdates = newValue
             } else {
-                releaseWatch?.stop()
-                releaseWatch = nil
+                return
             }
             notifyStateChanged()
         }
     }
 
     var automaticallyDownloadsUpdates: Bool {
-        get { engine?.automaticallyDownloadsUpdates ?? false }
+        get { engine?.automaticallyDownloadsUpdates ?? updater?.automaticallyDownloadsUpdates ?? false }
         set {
-            guard let engine else { return }
-            engine.automaticallyDownloadsUpdates = newValue
+            if let engine {
+                engine.automaticallyDownloadsUpdates = newValue
+            } else if let updater {
+                updater.automaticallyDownloadsUpdates = newValue
+            } else {
+                return
+            }
             notifyStateChanged()
         }
     }
 
-    var allowsAutomaticUpdates: Bool { engine?.allowsAutomaticUpdates ?? false }
-
-    var lastUpdateCheckDate: Date? { engine?.lastUpdateCheckDate }
+    var lastUpdateCheckDate: Date? { engine?.lastUpdateCheckDate ?? updater?.lastUpdateCheckDate }
 
     var canCheckForUpdates: Bool {
         guard isConfigured else { return false }
-        return engine?.canCheckForUpdates ?? (startupFailure != nil)
+        return engine?.canCheckForUpdates ?? updater?.canCheckForUpdates ?? (startupFailure != nil)
     }
 
     /// Whether this bundle carries the production Sparkle configuration at all
@@ -172,11 +182,13 @@ final class UpdateCoordinator: UpdateDriverHost {
 
     // MARK: - Infrastructure
 
+    /// Test seam only; nil in production, where `updater` below is the
+    /// Sparkle instance this coordinator owns and drives directly.
     private var engine: (any UpdateEngine)?
-    private var driver: DownrightUpdateDriver?
+    private var updater: SPUUpdater?
+    private var isUpdaterRunning = false
     private var panel: UpdateWindowController?
     private var startupFailure: UpdateFailure?
-    private var releaseWatch: ReleaseWatch?
 
     /// Whether this bundle carries the production Sparkle configuration.
     /// Dev/ad-hoc bundles omit `SUFeedURL` (and the whole Sparkle block) from
@@ -185,13 +197,16 @@ final class UpdateCoordinator: UpdateDriverHost {
         UpdateConfiguration.isValid(infoDictionary: Bundle.main.infoDictionary ?? [:])
     }
 
-    private init() {}
+    private override init() {
+        super.init()
+    }
 
     /// Test seam: a coordinator wired to a deterministic fake engine.  The
-    /// production singleton uses `start()` instead, which builds the Sparkle
-    /// engine and driver itself.
+    /// production singleton uses `start()` instead, which builds its own
+    /// `SPUUpdater` (with the coordinator as both user driver and delegate).
     init(engine: (any UpdateEngine)?) {
         self.engine = engine
+        super.init()
         engine?.onBackgroundDownloadCompleted = { [weak self] update in
             if Thread.isMainThread {
                 MainActor.assumeIsolated { self?.backgroundDownloadCompleted(update) }
@@ -215,27 +230,25 @@ final class UpdateCoordinator: UpdateDriverHost {
             // Updater disabled for this bundle.  Nothing to tear down later.
             return
         }
-        let driver = DownrightUpdateDriver()
-        self.driver = driver
-        driver.host = self
-        guard let engine = SparkleUpdateEngine(userDriver: driver) else {
-            // Misconfigured in a way the plist check missed; stay disabled.
-            self.driver = nil
-            return
-        }
-        self.engine = engine
-        engine.onBackgroundDownloadCompleted = { [weak self] update in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.backgroundDownloadCompleted(update) }
-            } else {
-                Task { @MainActor [weak self] in self?.backgroundDownloadCompleted(update) }
-            }
-        }
+        // The coordinator is its own user driver and updater delegate.  The
+        // delegate half matters: with automatic downloads enabled, silent
+        // background cycles never present through the user driver, so
+        // `didDownloadUpdate` is the only channel that learns one finished —
+        // without it a staged update would install on quit with no pill and
+        // no panel.
+        let updater = SPUUpdater(
+            hostBundle: Bundle.main,
+            applicationBundle: Bundle.main,
+            userDriver: self,
+            delegate: self
+        )
+        self.updater = updater
         do {
-            try engine.start()
+            updater.clearFeedURLFromUserDefaults()  // never override the Info.plist feed
+            try updater.start()
+            isUpdaterRunning = true
             if startupFailure != nil { machine.reduce(.dismissed) }
             startupFailure = nil
-            startReleaseWatch()
             // MainMenu is built before Sparkle starts. Revalidate its command
             // now that the live updater can answer capability checks; without
             // this notification the menu can remain inert for the whole launch.
@@ -243,8 +256,8 @@ final class UpdateCoordinator: UpdateDriverHost {
         } catch {
             // Startup failure (bad feed, missing signing key): surface once,
             // quietly — the pill carries the warning until the app restarts.
-            self.engine = nil
-            self.driver = nil
+            self.updater = nil
+            isUpdaterRunning = false
             let failure = UpdateFailure(error: error)
             startupFailure = failure
             machine.reduce(.updaterError(failure))
@@ -258,51 +271,17 @@ final class UpdateCoordinator: UpdateDriverHost {
     func tearDownForTesting() {
         discardAllCapabilities()
         engine?.onBackgroundDownloadCompleted = nil
-        releaseWatch?.stop()
-        releaseWatch = nil
         machine = UpdateStateMachine()
         downloadedUpdate = nil
         currentCycleUpdate = nil
         panel = nil
         engine = nil
-        driver = nil
+        updater = nil
+        isUpdaterRunning = false
         startupFailure = nil
         isExpeditedInstall = false
         releaseNotes = .none
         notifyStateChanged()
-    }
-
-    // MARK: - Release watch
-
-    /// Starts watching the appcast so a build published while the app is open
-    /// reaches the pill in about a minute rather than on the next scheduled
-    /// check.  Only production bundles get here: `start()` has already refused
-    /// to build an engine for a bundle without the Sparkle configuration.
-    private func startReleaseWatch() {
-        guard releaseWatch == nil else { return }
-        guard engine?.automaticallyChecksForUpdates == true else { return }
-        guard let feedString = Bundle.main.infoDictionary?["SUFeedURL"] as? String,
-              let feed = URL(string: feedString)
-        else {
-            return
-        }
-        let watch = ReleaseWatch(feed: feed)
-        watch.onFeedChanged = { [weak self] in self?.releaseFeedDidChange() }
-        releaseWatch = watch
-        watch.start()
-    }
-
-    /// The appcast moved.  All this does is ask Sparkle to look — the watch
-    /// never parses the feed, so this is the full extent of its authority.
-    ///
-    /// A cycle already in flight is left alone: the reader is watching a
-    /// download or reading a prompt, and restarting underneath them would
-    /// replace what they are looking at with the same answer.
-    func releaseFeedDidChange() {
-        guard let engine, engine.isRunning, engine.automaticallyChecksForUpdates else { return }
-        guard case .idle = machine.phase, downloadedUpdate == nil else { return }
-        releaseWatchTriggerCount += 1
-        engine.checkForUpdatesInBackground()
     }
 
     // MARK: - User actions
@@ -313,12 +292,25 @@ final class UpdateCoordinator: UpdateDriverHost {
             presentDisabledAlert()
             return
         }
-        if engine == nil { start() }
-        guard let engine else {
-            if startupFailure != nil { showPanel() }
-            return
+        if engine == nil, updater == nil { start() }
+        if engine != nil {
+            engine?.checkForUpdates()
+        } else if isUpdaterRunning {
+            updater?.checkForUpdates()
+        } else if startupFailure != nil {
+            showPanel()
         }
-        engine.checkForUpdates()
+    }
+
+    /// Asks Sparkle for a user-initiated check without the menu-facing
+    /// configuration gate in `checkForUpdates()` — the path an "Update Now"
+    /// press takes when a background download finished with no prompt armed.
+    private func requestUpdateCheck() {
+        if let engine {
+            engine.checkForUpdates()
+        } else {
+            updater?.checkForUpdates()
+        }
     }
 
     func showPanel() {
@@ -361,19 +353,19 @@ final class UpdateCoordinator: UpdateDriverHost {
         default:
             if readyReply?.isArmed == true || choiceReply?.isArmed == true {
                 userDidChooseInstall()
-            } else if pendingUpdate != nil, let engine, engine.isRunning {
+            } else if pendingUpdate != nil, isRunning {
                 // A background cycle finished without leaving a prompt armed.
                 // Re-entering Sparkle presents the same build for install, and
                 // `isExpeditedInstall` keeps that cycle from opening a window
                 // to ask what the press already answered.
                 //
-                // Straight to the engine rather than through `checkForUpdates`:
+                // Straight to Sparkle rather than through `checkForUpdates`:
                 // that path exists for the *menu*, and gates on the bundle's
                 // updater configuration so it can explain a disabled updater.
                 // A pill only exists when an update is already pending, so a
                 // press can never be the case that alert is for.
                 isExpeditedInstall = true
-                engine.checkForUpdates()
+                requestUpdateCheck()
             }
         }
         notifyStateChanged()
@@ -531,7 +523,116 @@ final class UpdateCoordinator: UpdateDriverHost {
         pending?.call(value)
     }
 
-    // MARK: - UpdateDriverHost
+    // MARK: - SPUUserDriver (production callbacks)
+
+    /// Never called in production: `SUEnableAutomaticChecks` is set in the
+    /// Info.plist, which opts out of Sparkle's permission prompt entirely.
+    /// If a dev bundle without that key ever reaches here, adopt the spec
+    /// defaults: check automatically, download automatically, no profiling.
+    func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+        reply(SUUpdatePermissionResponse(
+            automaticUpdateChecks: true,
+            automaticUpdateDownloading: nil,
+            sendSystemProfile: false
+        ))
+    }
+
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        driverDidBeginUserCheck(cancellation: cancellation)
+    }
+
+    func showUpdateFound(
+        with appcastItem: SUAppcastItem,
+        state: SPUUserUpdateState,
+        reply: @escaping (SPUUserUpdateChoice) -> Void
+    ) {
+        let stage: UpdateStage = switch state.stage {
+        case .notDownloaded: .notDownloaded
+        case .downloaded: .downloaded
+        case .installing: .installing
+        @unknown default: .notDownloaded
+        }
+        driverDidFindUpdate(
+            UpdateMetadata(appcastItem: appcastItem),
+            stage: stage,
+            userInitiated: state.userInitiated,
+            reply: { choice in reply(choice.sparkleValue) }
+        )
+    }
+
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
+        driverDidReceiveReleaseNotes(downloadData.data)
+    }
+
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {
+        driverDidFailToDownloadReleaseNotes(error)
+    }
+
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        let nsError = error as NSError
+        let userInitiated = (nsError.userInfo[SPUNoUpdateFoundUserInitiatedKey] as? NSNumber)?.boolValue ?? false
+        driverDidFindNoUpdate(userInitiated: userInitiated, acknowledgement: acknowledgement)
+    }
+
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        driverDidEncounterError(error, acknowledgement: acknowledgement)
+    }
+
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        driverDidBeginDownload(cancellation: cancellation)
+    }
+
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        driverDidReceiveExpectedLength(expectedContentLength)
+    }
+
+    func showDownloadDidReceiveData(ofLength length: UInt64) {
+        driverDidReceiveData(length)
+    }
+
+    func showDownloadDidStartExtractingUpdate() {
+        driverDidBeginExtraction()
+    }
+
+    func showExtractionReceivedProgress(_ progress: Double) {
+        driverDidReceiveExtractionProgress(progress)
+    }
+
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        driverDidBecomeReadyToRelaunch(reply: { choice in reply(choice.sparkleValue) })
+    }
+
+    func showInstallingUpdate(
+        withApplicationTerminated applicationTerminated: Bool,
+        retryTerminatingApplication: @escaping () -> Void
+    ) {
+        driverDidBeginInstallation(
+            applicationTerminated: applicationTerminated,
+            retryTermination: retryTerminatingApplication
+        )
+    }
+
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        driverDidFinishInstallation(relaunched: relaunched, acknowledgement: acknowledgement)
+    }
+
+    func dismissUpdateInstallation() {
+        driverDidDismiss()
+    }
+
+    func showUpdateInFocus() {
+        driverDidRequestFocus()
+    }
+
+    // MARK: - SPUUpdaterDelegate
+
+    /// A download finished — including the silent background ones that never
+    /// reach the user driver — so the pill can offer the update everywhere.
+    func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
+        backgroundDownloadCompleted(UpdateMetadata(appcastItem: item))
+    }
+
+    // MARK: - Driver callbacks (the logic above; also the test seam)
 
     func driverDidBeginUserCheck(cancellation: @escaping () -> Void) {
         releaseNotes = .none
@@ -752,7 +853,7 @@ final class UpdateCoordinator: UpdateDriverHost {
 
             - Update Now installs from the titlebar, without a window in the way
             - Resting on the button unfurls these notes
-            - The appcast is watched while the app is open, so a build lands here in about a minute
+            - Sparkle checks on its schedule while the app is open, so this demo is the fastest way to see the pill
             """,
             releaseNotesURL: nil,
             infoURL: URL(string: "https://github.com/ezzy1630/Downright/releases"),
@@ -865,4 +966,38 @@ enum UpdateReleaseNotesState: Equatable {
     case none
     case loaded(Data)
     case failed
+}
+
+// MARK: - Sparkle mapping
+
+extension UpdateMetadata {
+    /// Translate Sparkle's appcast item into the plain value type.  Release
+    /// notes flow two ways: embedded Markdown in `itemDescription` (our
+    /// release pipeline) or a linked HTML page delivered separately via
+    /// `showUpdateReleaseNotes(with:)`.
+    init(appcastItem: SUAppcastItem) {
+        self.init(
+            versionString: appcastItem.versionString,
+            displayVersionString: appcastItem.displayVersionString,
+            title: appcastItem.title,
+            itemDescription: appcastItem.itemDescription,
+            releaseNotesURL: appcastItem.releaseNotesURL,
+            infoURL: appcastItem.infoURL,
+            contentLength: appcastItem.contentLength,
+            isInformationOnly: appcastItem.isInformationOnlyUpdate,
+            isMajorUpgrade: appcastItem.isMajorUpgrade,
+            isCritical: appcastItem.isCriticalUpdate,
+            minimumSystemVersion: appcastItem.minimumSystemVersion
+        )
+    }
+}
+
+extension UpdateUserChoice {
+    fileprivate var sparkleValue: SPUUserUpdateChoice {
+        switch self {
+        case .install: return .install
+        case .later: return .dismiss
+        case .skip: return .skip
+        }
+    }
 }

@@ -5,6 +5,13 @@ import MarkdownCore
 /// renderer keeps this planner separate from live TextKit integration: a
 /// replacement must preserve UTF-16 coordinates before it is safe to publish.
 enum HardWrapReflow {
+    /// What a soft break shows as. A line separator breaks the line without
+    /// ending the TextKit paragraph, so the block keeps its own spacing.
+    enum SoftBreakDisplay: String {
+        case space = " "
+        case lineBreak = "\u{2028}"
+    }
+
     struct Plan {
         var ranges: [NSRange]
         var substitutions: [DisplaySubstitution]
@@ -16,6 +23,7 @@ enum HardWrapReflow {
         hiddenRanges: [NSRange],
         excludedRanges: [NSRange] = [],
         enabled: Bool,
+        softBreak: SoftBreakDisplay = .space,
         joinsHTMLParagraphs: Bool = false
     ) -> Plan {
         guard enabled || joinsHTMLParagraphs, text.length > 0 else { return Plan(ranges: [], substitutions: []) }
@@ -53,7 +61,8 @@ enum HardWrapReflow {
             ranges.append(elementRange)
             substitutions.append(contentsOf: softBreaks.map {
                 .replaceHardWrap($0.terminator, with: softBreakReplacement(
-                    for: text, range: $0.terminator, opensElement: $0.terminator.location == elementRange.location
+                    for: text, range: $0.terminator, opensElement: $0.terminator.location == elementRange.location,
+                    display: softBreak
                 ))
             })
             // The indentation belongs to the *next* physical paragraph, so it
@@ -376,11 +385,11 @@ enum HardWrapReflow {
     /// contributes no space.  As one it indented the first line of every callout
     /// body by a space relative to the lines under it.
     private static func softBreakReplacement(
-        for text: NSString, range: NSRange, opensElement: Bool
+        for text: NSString, range: NSRange, opensElement: Bool, display: SoftBreakDisplay = .space
     ) -> NSAttributedString {
         guard !opensElement else { return zeroWidthReplacement(length: range.length) }
-        guard range.length > 1 else { return NSAttributedString(string: " ") }
-        return NSAttributedString(string: " " + String(repeating: "\u{200B}", count: range.length - 1))
+        guard range.length > 1 else { return NSAttributedString(string: display.rawValue) }
+        return NSAttributedString(string: display.rawValue + String(repeating: "\u{200B}", count: range.length - 1))
     }
 
     private static func zeroWidthReplacement(length: Int) -> NSAttributedString {

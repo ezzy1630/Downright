@@ -1,10 +1,6 @@
 import AppKit
 import MarkdownCore
 import MarkdownRender
-import ObjectiveC
-
-private var visualDebuggerPanelKey: UInt8 = 0
-private var visualDebuggerThemeKey: UInt8 = 0
 
 /// Host hooks for the read-only Visual Debugger panel.
 ///
@@ -12,16 +8,11 @@ private var visualDebuggerThemeKey: UInt8 = 0
 /// commands or mutate source text; selection remains the sole navigation input.
 @MainActor
 extension DocumentWindowController: VisualDebuggerViewDelegate {
-    private var visualDebuggerPanel: VisualDebuggerView? {
-        get { objc_getAssociatedObject(self, &visualDebuggerPanelKey) as? VisualDebuggerView }
-        set { objc_setAssociatedObject(self, &visualDebuggerPanelKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-
     func toggleVisualDebuggerPanel() {
         if let panel = visualDebuggerPanel {
             dismissTrailing(panel)
             visualDebuggerPanel = nil
-            objc_setAssociatedObject(self, &visualDebuggerThemeKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            visualDebuggerThemeObservation = nil
             return
         }
 
@@ -35,7 +26,7 @@ extension DocumentWindowController: VisualDebuggerViewDelegate {
             guard let self, let panel, let window = self.window else { return }
             panel.styleSheet = StyleSheet(theme: theme, appearance: window.effectiveAppearance)
         }
-        objc_setAssociatedObject(self, &visualDebuggerThemeKey, observation, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        visualDebuggerThemeObservation = observation
     }
 
     func configureVisualDebugger(_ panel: VisualDebuggerView) {

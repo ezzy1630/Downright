@@ -73,7 +73,9 @@ The generated runtime, pinned build inputs, licenses, and layout limitations
 are documented in [Vendor/PlantUML](../Vendor/PlantUML/README.md).
 
 Quick Look never installs the worker adapter and keeps these fences as code.
-Mermaid continues to use its existing native renderer on both surfaces.
+Mermaid uses the native renderer on both surfaces. The renderer lowers the
+raster scale for diagrams that exceed the bitmap budget and preserves their
+layout size in points.
 
 ## Math
 
@@ -104,13 +106,21 @@ its destination. A plain click that opens an image keeps the caret on the
 image's leading edge, so the image stays drawn behind the lightbox;
 Option-click edits it.
 
+`MarkdownRenderConfiguration.keepTablesRendered` (Settings → Editor) keeps the
+table object when the caret enters it. Clicking and selecting are observation,
+not edit intent: the block stays rendered until a local edit touches it, then
+shows its source until the caret leaves the block. Source Focus and the table sheet are untouched, so the preference
+changes what a click shows, never what the reader can do.
+
 Table cells typeset inline math with the same attachment prose uses.
 `TableCellPresentation` supplies it to both the column and stacked row
 drawing, and `TableLayout` measures widths and heights from that content, so a
 row grows to hold a tall formula instead of clipping it. Stacked-layout field
 labels and numeric-column detection keep reading the LaTeX text. A table
-without math measures exactly as before: only cells holding math carry typeset
-content into `TableLayout`.
+without math or explicit line breaks uses the standard bounded cell height.
+Recognized `<br>` tags in table cells produce line breaks, and column and
+stacked layouts reserve the full wrapped height for those cells. HTML export
+emits a fixed `<br>` for recognized inline break tags and escapes other inline HTML.
 
 `SwiftMathDialect` converts the LaTeX people write for KaTeX, MathJax, Typora,
 and Obsidian into the subset SwiftMath parses. Examples include `\dfrac`,
@@ -164,6 +174,10 @@ changing their public mutation semantics.
 The extension pass adds math, YAML front matter, callouts, wikilinks, path
 tokens, Mermaid fences, and language metadata. The parser uses disabled smart
 punctuation so quotes and dashes are not rewritten in the AST.
+Downright bounds block and inline conversion at 32 parsed levels each.
+Deeper subtrees become literal text at their original source ranges. The
+vendor's iterative conversion uses the original body so punctuation inside
+code and indentation cannot consume the nesting budget.
 
 The parser can reparse the full document. The expensive work is layout, so the
 renderer diffs blocks and restyles only dirty blocks. A wholesale restyle is
@@ -272,8 +286,10 @@ while keeping decoration scoped to the edited and semantically changed ranges.
 Standard Copy and Cut carry visible text for other apps and exact Markdown for
 paste in Downright. Hidden delimiters at a selection edge travel with a
 complete selected construct. Cut removes the same source that it puts on the
-clipboard. Copy Code reads the parsed body, including any fence-like lines
-that belong to the example. The rendered fence bands supply the hover and click
+clipboard. Copy Section updates the parse before finding the caret's section
+and leaves the clipboard intact when there is no section. Copy Code reads the
+parsed body, including any fence-like lines that belong to the example. The
+rendered fence bands supply the hover and click
 geometry for Copy Code at both ends of a block. The viewport overlay draws hover
 and copy feedback independently of TextKit's cached fence surfaces.
 Code fences can open on a list item's first line. Only actual opening and
@@ -308,6 +324,10 @@ scope until the user selects text again or turns off Find in Selection.
 
 Tidy binds its preview to the document revision. If the source changes, Apply
 refreshes the preview and waits for a second Apply.
+
+Document Health and Render Targets apply fixes only to the source used for the
+displayed report. If the source changes, Apply refreshes the report. Apply the
+new fixes after reviewing the refreshed report.
 
 The table editor stages source edits in a private draft. Done commits the active
 cell, validates the original revision and table source, and applies the draft as
@@ -363,6 +383,19 @@ Snapshot restore is a text edit, not a hidden file replacement. Persistence
 tests inject temporary support roots, and the repository gate also refuses to
 run them without an isolated Application Support directory.
 
+## Reader profiles and window restoration
+
+The active Reader Profile lives in per-document reading state. Each style-sheet
+rebuild starts with the selected theme and Typography settings, then applies the
+profile’s width, type scale, and motion preference to both panes. Revert in the
+profile picker restores the profile or Typography settings in use when it opened.
+
+SIGTERM requests a normal AppKit quit on the main queue. The dirty-document
+prompt can wait for the reader, and Cancel or a failed save leaves the app open.
+The watchdog runs off the main queue and forces exit after 30 seconds of stalled
+quit work. An edit that has yet to be saved at that point can be lost. Approved
+quits save the window session through the same callback as Cmd-Q and Sparkle.
+
 ## Workspace and path resolution
 
 Local document links resolve URL encoding and heading fragments separately from
@@ -374,6 +407,7 @@ there. Discard in a navigation prompt drops the origin's unsaved edits and undo
 history, including when the destination opens in another tab during the prompt.
 Each tab keeps its own Back/Forward trail. In-place history hops commit
 only after a successful open and restore semantic reading anchors across files.
+Within a document, Back/Forward moves the active split pane only.
 If a history destination is already open in a different tab, that tab receives
 the saved anchor and both history cursors stay with their own documents.
 
@@ -394,11 +428,21 @@ Go to Line and the app's command-line line handler use the parsed source's
 one-based line index, which recognizes LF, CRLF, and lone CR even within the
 same document.
 
-The app can open one file or an optional folder workspace. Workspace mode scans
-the folder for sibling documents and shows them newest first. It does not build
-a global index. The workspace index and search decode bounded file reads using
-the editor's decoder. Result ranges use the editor's UTF-16 source offsets, and
-line numbers count LF, CRLF, and lone CR in mixed-ending files.
+The Workspace panel builds its Files tree from one index snapshot per scan.
+Only folders with indexed Markdown files appear. Sibling folders come before
+files and both use Finder sort order. The panel remembers expanded folders by
+relative path and reveals each new current file in the tree.
+
+The default workspace root follows the current document's folder when the
+document moves outside the root. Containment compares the standardized,
+symlink-resolved path components. Navigation inside the current root reuses
+the index and refreshes the current file and its backlinks. A folder chosen
+from the header stays the root until the reader chooses another or closes the
+panel. An untitled document can browse a chosen folder.
+
+The workspace index and search decode bounded file reads using the editor's
+decoder. Result ranges use the editor's UTF-16 source offsets, and line numbers
+count LF, CRLF, and lone CR in mixed-ending files.
 
 Path tokens resolve relative to the document directory and then the git root.
 Existing files open in the user's editor at the requested line. Missing paths
@@ -452,6 +496,13 @@ source because a decoration pass failed. Test byte identity, source ranges,
 external writes, dirty-buffer conflicts, scroll anchoring, hidden markers,
 zoom, folding, find, tasks, paths, Quick Look limits, and accessibility.
 
+If a settings or reader profiles file can be neither read nor backed up, the
+app holds writes until a fresh load reads or backs up the original. A settings
+change can still take effect for the current session. The profile picker
+updates its saved list only after the write succeeds. The themes watcher
+reloads the folder after reattaching so existing theme files load without
+another filesystem event.
+
 Performance gates are defined in [PERFORMANCE.md](PERFORMANCE.md). The
 implementation must pass `Scripts/check.sh` and the release benchmark before a
 phase is complete.
@@ -466,10 +517,33 @@ decorates their shared storage. Projected edit anchors and explicit pixel locks
 take precedence. Anchor gaps are measured in document-view coordinates; convert
 restored and navigated targets to clip coordinates before scrolling. Native
 TextKit document views can have fractional frame origins, so those coordinate
-spaces are not interchangeable. Navigation that moves the viewport replaces any older pending
-resize camera while retaining the height repair; already-visible no-ops leave
-queued repairs intact. Applying a resize camera retires an animated scroll's
-obsolete pixel target before restoring the source anchor.
+spaces are not interchangeable. Navigation that moves the viewport replaces
+the saved positions for both queued height repair and responsive reflow.
+An animated jump carries its source destination through reflow. An already-visible
+jump leaves queued repairs intact. Deferred chrome repairs expire when the reader
+scrolls, navigates, or opens a different document.
+
+The default capture is line-accurate: it names the first laid-out visible line,
+falling back to the containing paragraph only before TextKit has laid the
+viewport out. A restore that moves the clip interrupts any in-flight scroll
+spring; a no-op restore does not. Semantic anchors are the only restore in
+chrome repairs — no raw pixel Y is layered over them. The undo pixel lock
+suppresses caret re-anchoring and typewriter trips until its commit, and gets
+the same deferred repair as a local edit; a typewriter spring in flight at a
+reparse commit is retargeted against the new display map instead of keeping
+its pre-reparse pixel target. Theme and text-size changes restore
+synchronously like configuration changes. Zoom, fold, and search-unfold
+capture and restore around the elision rebuild, and a fold settles the frame
+height with that anchor. Above the eager-layout budget, a restore whose
+target would clamp against the estimated frame height first measures the
+laid-out document end (one bounded range at EOF) and extends the clamp to it.
+A responsive measure change takes effect in the container immediately but
+coalesces its wholesale rebuild to the end of the live resize (with a short
+idle debounce for divider drags); inline image arrivals debounce into one
+rebuild per burst. Block-image arrivals coalesce into one height repair that can
+shrink a placeholder's scroll range. Large documents retain viewport-scoped
+layout. Explicit navigation and document replacement retire the scroll-settle
+coalesce. Caret reveal invalidates only the old and new caret paragraphs.
 
 Activated-app acceptance writes a per-run `.xcresult` under its scratch directory.
 CI retains that result bundle so screenshots and native interaction evidence can

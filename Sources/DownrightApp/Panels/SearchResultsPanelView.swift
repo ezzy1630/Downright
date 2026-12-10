@@ -4,7 +4,7 @@ import MarkdownRender
 
 @MainActor
 protocol SearchResultsDelegate: AnyObject {
-    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SiblingSearch.Hit)
+    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SearchHit)
 }
 
 /// Cross-file search results (§9.4, `⌘⇧F`).
@@ -19,7 +19,7 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         didSet { applyStyle() }
     }
 
-    var hits: [SiblingSearch.Hit] = [] { didSet { reload() } }
+    var hits: [SearchHit] = [] { didSet { reload() } }
 
     /// The query the results answer.  The host owns the search session; the
     /// panel echoes the text so an empty list can say *for what* nothing was
@@ -29,6 +29,9 @@ final class SearchResultsPanelView: NSView, PanelSurface {
     /// How many sibling files the last pass scanned, so the empty state can
     /// also say *where* it looked.  0 means the host has not told us yet.
     var searchedFileCount: Int = 0 { didSet { updateStatus() } }
+
+    /// True when a slow file was skipped, so `hits` is not the whole answer.
+    var isPartial: Bool = false { didSet { updateStatus() } }
 
     var isSearching: Bool = false {
         didSet {
@@ -145,7 +148,9 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         } else {
             spinner.end()
             let files = Set(hits.map(\.url.path)).count
-            statusLabel.stringValue = hits.isEmpty
+            statusLabel.stringValue = isPartial
+                ? L10n.tr("Search timed out")
+                : hits.isEmpty
                 ? L10n.tr("No matches")
                 : (files == 1 ? L10n.tr("%lld in 1 file", hits.count) : L10n.tr("%lld in %lld files", hits.count, files))
         }
@@ -171,6 +176,7 @@ final class SearchResultsPanelView: NSView, PanelSurface {
     private var emptyStateTitle: String {
         if isSearching { return L10n.tr("Searching") }
         guard !query.isEmpty else { return L10n.tr("Type to search") }
+        if isPartial { return L10n.tr("Search timed out") }
         return L10n.tr("No matches for “%@”", Self.truncated(query))
     }
 
@@ -185,6 +191,7 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         guard !query.isEmpty else {
             return L10n.tr("Matches in this document’s sibling files appear here as you type.")
         }
+        if isPartial { return L10n.tr("Try a simpler pattern.") }
         return searchedFileCount > 0
             ? (searchedFileCount == 1
                 ? L10n.tr("Nothing in 1 nearby file contains it.")
@@ -313,8 +320,8 @@ private final class SearchHitRowView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func configure(hit: SiblingSearch.Hit, styleSheet: StyleSheet) {
-        lineLabel.stringValue = "\(hit.lineNumber)"
+    func configure(hit: SearchHit, styleSheet: StyleSheet) {
+        lineLabel.stringValue = "\(hit.line)"
         lineLabel.textColor = styleSheet.textFaint
 
         // Collapse the context to one visual line before highlighting: a
@@ -343,11 +350,11 @@ private final class SearchHitRowView: NSView {
         }
         contextLabel.attributedStringValue = attributed
 
-        var label = "Line \(hit.lineNumber): \(raw)"
+        var label = "Line \(hit.line): \(raw)"
         label = "\(hit.displayName), \(label)"
-        if let heading = hit.headingTitle { label += ", in \(heading)" }
+        if let heading = hit.heading { label += ", in \(heading)" }
         setAccessibilityRole(.row)
         setAccessibilityLabel(label)
-        toolTip = hit.headingTitle
+        toolTip = hit.heading
     }
 }

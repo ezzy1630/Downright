@@ -1,85 +1,51 @@
 import AppKit
 import MarkdownRender
-import ObjectiveC
-
-private final class ReaderProfileControllerState: NSObject {
-    var profile = ReaderProfile.builtIns[0]
-    var baseTheme: Theme?
-    /// The open picker, so the command can close the one it opened.  The
-    /// picker's delegate reference back to the controller is weak.
-    var picker: ReaderProfilePickerView?
-    var store: ReaderProfileStore = JSONReaderProfileStore(
-        url: AppPaths.supportDirectory.appendingPathComponent("reader-profiles.json")
-    )
-}
-
-private var readerProfileStateKey: UInt8 = 0
 
 @MainActor
 extension DocumentWindowController: ReaderProfilePickerDelegate {
-    private var readerProfileState: ReaderProfileControllerState {
-        if let state = objc_getAssociatedObject(self, &readerProfileStateKey) as? ReaderProfileControllerState {
-            return state
-        }
-        let state = ReaderProfileControllerState()
-        objc_setAssociatedObject(self, &readerProfileStateKey, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return state
+    private var readerProfilePicker: ReaderProfilePickerView? {
+        inspectorHost?.content(for: .readerProfiles) as? ReaderProfilePickerView
     }
 
-    /// The active profile is presentation state. It is not written into the
-    /// markdown document and does not select or modify a color theme.
-    var readerProfile: ReaderProfile { readerProfileState.profile }
-
-    /// The command toggles, like every other panel command.  Building a fresh
-    /// picker on each invocation replaced the panel instead of closing it, so
-    /// the command had no off state.
     func showReaderProfiles() {
-        if let picker = readerProfileState.picker {
-            dismissTrailing(picker)
-            readerProfileState.picker = nil
+        if isInspectorShowing(.readerProfiles) {
+            closeInspector()
             return
         }
-        let picker = ReaderProfilePickerView(store: readerProfileState.store, styleSheet: activeStyleSheet)
-        picker.delegate = self
-        readerProfileState.picker = picker
-        // Establishes the Revert baseline: without a selection the picker has
-        // nothing to revert a preview to.
-        picker.selectProfile(id: readerProfile.id)
-        installTrailing(picker, title: Command.readerProfiles.panelTitle)
+        showInInspector(readerProfilePicker ?? makeReaderProfilePicker(), section: .readerProfiles)
     }
 
-    func applyReaderProfile(_ profile: ReaderProfile) {
-        let state = readerProfileState
-        state.profile = profile
-        if state.baseTheme == nil || state.baseTheme?.name != activeStyleSheet.theme.name {
-            state.baseTheme = activeStyleSheet.theme
-        }
-
-        var theme = state.baseTheme ?? activeStyleSheet.theme
-        var typography = theme.typography
-        typography.bodySize = max(10, min(28, typography.bodySize * profile.typographyScale.value))
-        typography.measureCharacters = profile.measureCharacters
-        theme.typography = typography
-        let reduceMotion = profile.motionPreference == .reduced ? true : nil
-        let sheet = StyleSheet(
-            theme: theme,
-            appearance: window?.effectiveAppearance ?? NSApp.effectiveAppearance,
-            reduceMotionOverride: reduceMotion
+    func makeReaderProfilePicker() -> ReaderProfilePickerView {
+        let store = JSONReaderProfileStore(
+            url: AppPaths.supportDirectory.appendingPathComponent("reader-profiles.json")
         )
-        activeStyleSheet = sheet
-        applyStyleSheet()
-
-        window?.toolbar?.displayMode = .iconOnly
-        window?.toolbar?.sizeMode = profile.chromeDensity == .compact
-            ? .small : .regular
-        breadcrumbView.isHidden = profile.chromeDensity == .compact
+        let picker = ReaderProfilePickerView(
+            store: store, styleSheet: activeStyleSheet, activeProfile: markdownDocument.state.readerProfile
+        )
+        picker.delegate = self
+        picker.onContentSizeChange = { [weak self] in self?.refitFloatingSurfaceAfterContentChange() }
+        return picker
     }
 
-    func readerProfilePicker(_ picker: ReaderProfilePickerView, didPreview profile: ReaderProfile) {
-        applyReaderProfile(profile)
+    /// Starts a fresh preview session, so Revert returns to this document's profile.
+    func prepareReaderProfilePicker() {
+        readerProfilePicker?.prepareForPresentation(profile: markdownDocument.state.readerProfile)
     }
 
-    func readerProfilePicker(_ picker: ReaderProfilePickerView, didSelect profile: ReaderProfile) {
+    func applyReaderProfile(_ profile: ReaderProfile?) {
+        markdownDocument.state.readerProfile = profile
+        refreshReaderProfilePresentation()
+    }
+
+    func refreshReaderProfilePresentation() {
+        rebuildStyleSheet(theme: ThemeStore.shared.current)
+        let compact = markdownDocument.state.readerProfile?.chromeDensity == .compact
+        window?.toolbar?.sizeMode = compact ? .small : .regular
+        breadcrumbView.isHidden = compact || focusModeApplied
+        refreshChangeSummaryTopInset()
+    }
+
+    func readerProfilePicker(_ picker: ReaderProfilePickerView, didPreview profile: ReaderProfile?) {
         applyReaderProfile(profile)
     }
 }

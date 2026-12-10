@@ -166,8 +166,11 @@ public final class ThemeStore {
     // MARK: - Hot reload (§11.2)
 
     private func startWatching(_ directory: URL) {
-        guard watcher == nil else { return }
-        watcher = DirectoryWatcher(url: directory) { [weak self] in
+        // A watcher whose failed start left it with no live source must
+        // not block a fresh attempt on the next reload: holding on to the
+        // dead instance is what made one failed restart permanent.
+        if let watcher, watcher.isRunning { return }
+        self.watcher = DirectoryWatcher(url: directory) { [weak self] in
             guard let self, let directory = ThemeStore.userThemesDirectory else { return }
             self.userThemes = ThemeStore.loadThemes(in: directory)
             self.rebuild()
@@ -312,18 +315,46 @@ final class DirectoryWatcher {
     private var source: DispatchSourceFileSystemObject?
     private var descriptor: CInt = -1
     private var pending: DispatchWorkItem?
+    /// Delay before the next retry after a failed `start()`, doubled on
+    /// each failure up to a cap and reset by the first success.
+    private var retryDelay: TimeInterval = 0.5
 
     init(url: URL, onChange: @escaping () -> Void) {
         self.url = url
         self.onChange = onChange
-        start()
+        if !start() { scheduleStartRetry() }
     }
 
     deinit { stop() }
 
-    private func start() {
+    /// Whether a live dispatch source is currently watching.  Exposed so
+    /// `ThemeStore` can tell a merely-idle watcher from a dead one.
+    var isRunning: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return source != nil
+    }
+
+    @discardableResult
+    private func start() -> Bool {
+        stateLock.lock()
+        if source != nil {
+            stateLock.unlock()
+            return true
+        }
+        stateLock.unlock()
+
         let opened = open(url.path, O_EVTONLY)
-        guard opened >= 0 else { return }
+        guard opened >= 0 else {
+            // Clear watcher state so a later restart retries from nothing
+            // instead of trusting a source/descriptor pairing that never
+            // existed — and so `isRunning` honestly reports the failure.
+            stateLock.lock()
+            source = nil
+            descriptor = -1
+            stateLock.unlock()
+            return false
+        }
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: opened,
             eventMask: [.write, .extend, .attrib, .rename, .delete],
@@ -341,15 +372,47 @@ final class DirectoryWatcher {
         }
         source.setCancelHandler { [opened] in close(opened) }
         stateLock.lock()
+        if self.source != nil {
+            // A racing start won; cancel ours rather than overwriting
+            // (and leaking) its live source.
+            stateLock.unlock()
+            source.cancel()
+            return true
+        }
         descriptor = opened
         self.source = source
+        retryDelay = 0.5
         source.resume()
         stateLock.unlock()
+        return true
     }
 
     private func restart() {
         stop()
-        queue.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.start() }
+        queue.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.reattach()
+        }
+    }
+
+    /// Schedules another start attempt after a failure — the directory may
+    /// only be momentarily gone while an editor replaces it.  Retries back
+    /// off to a 10-second cadence and stop with the watcher (`weak self`).
+    private func scheduleStartRetry() {
+        stateLock.lock()
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, 10)
+        stateLock.unlock()
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.reattach()
+        }
+    }
+
+    private func reattach() {
+        if start() {
+            scheduleReload()
+        } else {
+            scheduleStartRetry()
+        }
     }
 
     private func stop() {

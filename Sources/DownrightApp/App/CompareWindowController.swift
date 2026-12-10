@@ -10,23 +10,46 @@ import MarkdownRender
 final class CompareWindowController: NSWindowController {
     private let leftStorage = NSTextStorage()
     private let rightStorage = NSTextStorage()
-    private var leftContainer: MarkdownContainerView!
-    private var rightContainer: MarkdownContainerView!
+    private var leftContainer: MarkdownContainerView?
+    private var rightContainer: MarkdownContainerView?
     private var scrollLocked = true
     private var isSyncingScroll = false
+    /// Tokens returned by the block-based scroll observers.  Removing
+    /// `self` in `deinit` does nothing for those — each token must be
+    /// removed explicitly or the closures (and their weak captures'
+    /// targets' scroll views) outlive this window.
+    private var scrollObserverTokens: [NSObjectProtocol] = []
     private var styleSheet = StyleSheet(theme: ThemeStore.shared.current, appearance: NSApp.effectiveAppearance)
 
     convenience init(left: URL, right: URL) {
-        let leftText = (try? DocumentIO.read(contentsOf: left).text) ?? ""
-        let rightText = (try? DocumentIO.read(contentsOf: right).text) ?? ""
+        func readSide(_ url: URL) -> (text: String, error: String?) {
+            do {
+                return (try DocumentIO.read(contentsOf: url).text, nil)
+            } catch {
+                // An unreadable side is shown as the error itself, in
+                // place of the document — never as a fake empty file that
+                // reads as "everything on the other side was added".
+                let message = L10n.tr(
+                    "Could not read %@. %@", url.lastPathComponent,
+                    error.localizedDescription
+                )
+                return ("", message)
+            }
+        }
+        let leftSide = readSide(left)
+        let rightSide = readSide(right)
         self.init(
-            leftText: leftText, leftTitle: left.lastPathComponent,
-            rightText: rightText, rightTitle: right.lastPathComponent,
-            documentURL: left
+            leftText: leftSide.text, leftTitle: left.lastPathComponent,
+            rightText: rightSide.text, rightTitle: right.lastPathComponent,
+            documentURL: left,
+            leftError: leftSide.error, rightError: rightSide.error
         )
     }
 
-    init(leftText: String, leftTitle: String, rightText: String, rightTitle: String, documentURL: URL?) {
+    init(
+        leftText: String, leftTitle: String, rightText: String, rightTitle: String,
+        documentURL: URL?, leftError: String? = nil, rightError: String? = nil
+    ) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -34,54 +57,76 @@ final class CompareWindowController: NSWindowController {
         )
         window.title = "\(leftTitle) ⟷ \(rightTitle)"
         super.init(window: window)
-        build(leftText: leftText, leftTitle: leftTitle, rightText: rightText, rightTitle: rightTitle)
+        build(
+            leftText: leftText, leftTitle: leftTitle, rightText: rightText, rightTitle: rightTitle,
+            leftError: leftError, rightError: rightError
+        )
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    private func build(leftText: String, leftTitle: String, rightText: String, rightTitle: String) {
+    private func build(
+        leftText: String, leftTitle: String, rightText: String, rightTitle: String,
+        leftError: String?, rightError: String?
+    ) {
         leftStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: leftText)
         rightStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: rightText)
 
-        leftContainer = MarkdownContainerView(storage: leftStorage)
-        rightContainer = MarkdownContainerView(storage: rightStorage)
-
-        let leftDocument = MarkdownParser.parse(leftText)
-        let rightDocument = MarkdownParser.parse(rightText)
-
-        for (container, document) in [(leftContainer!, leftDocument), (rightContainer!, rightDocument)] {
+        // A side that could not be read shows its error in place of the
+        // document; there is nothing honest to diff against it.
+        let leftContent: NSView
+        if let leftError {
+            leftContent = errorPane(message: leftError)
+        } else {
+            let container = MarkdownContainerView(storage: leftStorage)
+            leftContainer = container
             container.textView.styleSheet = styleSheet
             container.textView.mode = .read
-            container.textView.update(document: document, dirty: .wholesale)
+            container.textView.update(document: MarkdownParser.parse(leftText), dirty: .wholesale)
+            leftContent = container
         }
 
-        // Diff each direction so deletions mark up on the left and insertions
-        // on the right, rather than both sides showing the same hunk list.
-        let forward = TextDiff.hunks(old: leftText, new: rightText)
-        rightContainer.textView.changeMarks = forward.map {
-            MarkdownTextView.ChangeMark(
-                kind: $0.kind,
-                range: TextDiff.anchorRange(for: $0, inNewTextOfLength: (rightText as NSString).length),
-                words: $0.wordRanges,
-                deletedText: $0.kind == .deleted
-                    ? (leftText as NSString).substring(with: $0.oldRange) : ""
-            )
+        let rightContent: NSView
+        if let rightError {
+            rightContent = errorPane(message: rightError)
+        } else {
+            let container = MarkdownContainerView(storage: rightStorage)
+            rightContainer = container
+            container.textView.styleSheet = styleSheet
+            container.textView.mode = .read
+            container.textView.update(document: MarkdownParser.parse(rightText), dirty: .wholesale)
+            rightContent = container
         }
-        let backward = TextDiff.hunks(old: rightText, new: leftText)
-        leftContainer.textView.changeMarks = backward.map {
-            MarkdownTextView.ChangeMark(
-                kind: $0.kind,
-                range: TextDiff.anchorRange(for: $0, inNewTextOfLength: (leftText as NSString).length),
-                words: $0.wordRanges,
-                deletedText: $0.kind == .deleted
-                    ? (rightText as NSString).substring(with: $0.oldRange) : ""
-            )
+
+        if leftError == nil, rightError == nil, let leftContainer, let rightContainer {
+            // Diff each direction so deletions mark up on the left and insertions
+            // on the right, rather than both sides showing the same hunk list.
+            let forward = TextDiff.hunks(old: leftText, new: rightText)
+            rightContainer.textView.changeMarks = forward.map {
+                MarkdownTextView.ChangeMark(
+                    kind: $0.kind,
+                    range: TextDiff.anchorRange(for: $0, inNewTextOfLength: (rightText as NSString).length),
+                    words: $0.wordRanges,
+                    deletedText: $0.kind == .deleted
+                        ? (leftText as NSString).substring(with: $0.oldRange) : ""
+                )
+            }
+            let backward = TextDiff.hunks(old: rightText, new: leftText)
+            leftContainer.textView.changeMarks = backward.map {
+                MarkdownTextView.ChangeMark(
+                    kind: $0.kind,
+                    range: TextDiff.anchorRange(for: $0, inNewTextOfLength: (leftText as NSString).length),
+                    words: $0.wordRanges,
+                    deletedText: $0.kind == .deleted
+                        ? (rightText as NSString).substring(with: $0.oldRange) : ""
+                )
+            }
         }
 
         let split = ThemedSplitView(styleSheet: styleSheet)
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(pane(titled: leftTitle, content: leftContainer))
-        split.addArrangedSubview(pane(titled: rightTitle, content: rightContainer))
+        split.addArrangedSubview(pane(titled: leftTitle, content: leftContent))
+        split.addArrangedSubview(pane(titled: rightTitle, content: rightContent))
 
         let root = NSView()
         root.addSubview(split)
@@ -93,8 +138,10 @@ final class CompareWindowController: NSWindowController {
         ])
         window?.contentView = root
 
-        observeScroll(leftContainer, mirror: rightContainer)
-        observeScroll(rightContainer, mirror: leftContainer)
+        if let leftContainer, let rightContainer {
+            observeScroll(leftContainer, mirror: rightContainer)
+            observeScroll(rightContainer, mirror: leftContainer)
+        }
 
         let toolbar = NSToolbar(identifier: "CompareToolbar")
         toolbar.delegate = self
@@ -122,12 +169,17 @@ final class CompareWindowController: NSWindowController {
         return pane
     }
 
+    /// A pane standing in for a document that could not be read.
+    private func errorPane(message: String) -> NSView {
+        ErrorPaneView(message: message)
+    }
+
     /// Scroll-locked by default: comparing two documents means reading the same
     /// place in both.  Locking on *fraction* rather than on point offset keeps
     /// the panes together even when one side is substantially longer.
     private func observeScroll(_ source: MarkdownContainerView, mirror: MarkdownContainerView) {
         source.scrollView.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(
+        let token = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: source.scrollView.contentView, queue: .main
         ) { [weak self, weak source, weak mirror] _ in
@@ -146,13 +198,54 @@ final class CompareWindowController: NSWindowController {
                 mirror.scrollView.reflectScrolledClipView(mirror.scrollView.contentView)
             }
         }
+        scrollObserverTokens.append(token)
     }
 
     @objc private func toggleScrollLock(_ sender: NSButton) {
         scrollLocked = sender.state == .on
     }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        for token in scrollObserverTokens {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+}
+
+/// A pane standing in for a document that could not be read.  The wrapping
+/// label measures against an explicit width taken from the laid-out pane —
+/// without a `preferredMaxLayoutWidth` it reports a single long line, so a
+/// wrapped error message clips to one line instead of breaking at the pane
+/// edge.  Same pattern as the constrained labels in `TrustPromptView`.
+private final class ErrorPaneView: NSView {
+    private let label: NSTextField
+
+    init(message: String) {
+        label = NSTextField(wrappingLabelWithString: message)
+        super.init(frame: .zero)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    override func layout() {
+        // The pane's laid-out width minus its 12pt margins on both sides.
+        // Set before `super.layout()` so the label wraps (and sizes its
+        // height) at the width it will actually be given.
+        let width = max(0, bounds.width - 24)
+        if label.preferredMaxLayoutWidth != width {
+            label.preferredMaxLayoutWidth = width
+        }
+        super.layout()
+    }
 }
 
 extension CompareWindowController: NSToolbarDelegate {
