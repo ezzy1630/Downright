@@ -11,7 +11,7 @@ const installerURL = process.env.DOWNRIGHT_INSTALLER_URL ?? "https://downright.c
 // SHA-256 is pinned here and verified before a single byte runs.  Update this
 // constant in the same commit that changes install-release.sh.
 const INSTALLER_SHA256 =
-  "2a78e36dd43fb2e21e62153536e1efaf00239f3441f8f2cd11cc3c49add9e869";
+  "1fb42d4c6a07deb872bbfaabcf96bd06e5279785ad1c73c0927a6e2fe5ce5ac6";
 
 if (process.platform !== "darwin") {
   console.error("Downright is currently available through this installer on macOS only.");
