@@ -158,6 +158,28 @@ public struct WorkspaceIndexSnapshot: Sendable, Equatable {
     public static let empty = WorkspaceIndexSnapshot(rootURL: URL(fileURLWithPath: "/"), revision: 0, entries: [])
 }
 
+struct WorkspaceRoot: Equatable {
+    let url: URL
+    let isChosen: Bool
+
+    init(url: URL, isChosen: Bool = false) {
+        self.url = URL(fileURLWithPath: url.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true)
+        self.isChosen = isChosen
+    }
+
+    static func forDocument(_ documentURL: URL) -> Self {
+        Self(url: documentURL.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent())
+    }
+
+    func following(_ documentURL: URL) -> Self {
+        if isChosen { return self }
+        let document = documentURL.resolvingSymlinksInPath().standardizedFileURL
+        let directory = document.deletingLastPathComponent()
+        if directory.pathComponents.starts(with: url.pathComponents) { return self }
+        return Self(url: directory)
+    }
+}
+
 /// Optional, local-only workspace index.  The index has no database and no
 /// network path.  New scans cancel the old scan, and a stale revision cannot
 /// replace a newer snapshot.
@@ -242,12 +264,9 @@ final class WorkspaceIndex {
         task = nil
     }
 
-    func reroot(to rootURL: URL) {
-        let rootURL = rootURL.standardizedFileURL
+    func reset(rootURL: URL) {
         cancel()
         snapshot = WorkspaceIndexSnapshot(rootURL: rootURL, revision: revision, entries: [])
-        onUpdate?(snapshot)
-        start(rootURL: rootURL)
     }
 
     nonisolated private static func buildSnapshot(
@@ -359,11 +378,9 @@ final class WorkspaceIndex {
                 }
             }
         }
-        let relative = url.standardizedFileURL.path.replacingOccurrences(
-            of: rootURL.standardizedFileURL.path.hasSuffix("/")
-                ? rootURL.standardizedFileURL.path : rootURL.standardizedFileURL.path + "/",
-            with: ""
-        )
+        let prefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+        let path = url.standardizedFileURL.path
+        let relative = path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : url.lastPathComponent
         return WorkspaceIndexEntry(
             url: url, relativePath: relative, text: text, headings: headings,
             frontMatter: fields, links: links, byteCount: byteCount

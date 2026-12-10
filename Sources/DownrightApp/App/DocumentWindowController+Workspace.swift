@@ -7,32 +7,26 @@ import MarkdownRender
 @MainActor
 extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     func toggleWorkspaceSidebar() {
-        if let panel = workspaceSidebar {
+        if floatingSurface?.isDismissing != true, let panel = removeWorkspaceSidebar() {
             dismissTrailing(panel)
-            workspaceSidebar = nil
-            workspaceIndex?.cancel()
-            workspaceSearch?.cancel()
-            workspaceIndex = nil
-            workspaceSearch = nil
             return
         }
         let panel = WorkspaceSidebarView(styleSheet: activeStyleSheet)
         panel.delegate = self
+        installTrailing(panel, title: Command.workspace.panelTitle)
         workspaceSidebar = panel
         let index = WorkspaceIndex()
         workspaceIndex = index
         let search = MultiFileSearchSession()
         workspaceSearch = search
         index.onUpdate = { [weak self, weak panel] snapshot in
-            guard let self, let panel else { return }
-            panel.isScanning = false
+            guard let self, let panel, self.workspaceSidebar === panel else { return }
             self.workspaceGraph = WorkspaceLinkGraphBuilder.build(snapshot: snapshot)
             panel.entries = snapshot.entries
+            panel.isScanning = false
             panel.isSearchPartial = false
             panel.searchResults = []
-            let currentID = self.markdownDocument.url?.standardizedFileURL.path
-            panel.selectedFileID = currentID
-            panel.backlinks = currentID.map { self.workspaceGraph.linksTo(fileID: $0) } ?? []
+            self.refreshWorkspaceSelection(for: self.markdownDocument.url)
             let symbols = snapshot.entries.flatMap { entry in
                 entry.headings.map { heading in
                     QuickOpenResult(
@@ -54,30 +48,73 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
             panel?.isSearchPartial = outcome.isPartial
             panel?.searchResults = outcome.hits
         }
-        installTrailing(panel, title: Command.workspace.panelTitle)
-        let root = markdownDocument.url?.deletingLastPathComponent() ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        guard FileManager.default.isReadableFile(atPath: root.path) else {
+        if let documentURL = markdownDocument.url {
+            resetWorkspaceState(for: documentURL)
+        }
+    }
+
+    @discardableResult
+    func removeWorkspaceSidebar() -> WorkspaceSidebarView? {
+        guard let panel = workspaceSidebar else { return nil }
+        workspaceSidebar = nil
+        workspaceIndex?.cancel()
+        workspaceSearch?.cancel()
+        workspaceIndex = nil
+        workspaceSearch = nil
+        workspaceGraph = .empty
+        setQuickOpenProviders([])
+        return panel
+    }
+
+    func resetWorkspaceState(for documentURL: URL) {
+        guard let panel = workspaceSidebar else { return }
+        let root = panel.root?.following(documentURL) ?? WorkspaceRoot.forDocument(documentURL)
+        if root != panel.root { setWorkspaceRoot(root, in: panel) }
+        refreshWorkspaceSelection(for: documentURL)
+    }
+
+    private func refreshWorkspaceSelection(for documentURL: URL?) {
+        let currentID = documentURL?.resolvingSymlinksInPath().standardizedFileURL.path
+        workspaceSidebar?.selectedFileID = currentID
+        workspaceSidebar?.backlinks = currentID.map { workspaceGraph.linksTo(fileID: $0) } ?? []
+    }
+
+    private func setWorkspaceRoot(_ root: WorkspaceRoot, in panel: WorkspaceSidebarView) {
+        guard let index = workspaceIndex else { return }
+        let shouldScan = root.url != panel.root?.url || panel.errorMessage != nil
+        panel.root = root
+        guard shouldScan else { return }
+
+        workspaceSearch?.cancel()
+        workspaceGraph = .empty
+        setQuickOpenProviders([])
+        index.reset(rootURL: root.url)
+        panel.isSearchPartial = false
+        panel.searchResults = []
+        panel.backlinks = []
+        guard FileManager.default.isReadableFile(atPath: root.url.path) else {
             panel.isScanning = false
             panel.errorMessage = L10n.tr("Downright cannot read this folder. Check its permissions and try again.")
             return
         }
-        // The first scan can take a moment on a large folder; the panel says so
-        // rather than showing an empty file list that reads as "no files".
+        panel.errorMessage = nil
         panel.isScanning = true
-        index.start(rootURL: root)
+        index.start(rootURL: root.url)
     }
 
-    func resetWorkspaceState(for documentURL: URL) {
-        workspaceSearch?.cancel()
-        workspaceGraph = .empty
-        guard let index = workspaceIndex else { return }
-
-        workspaceSidebar?.entries = []
-        workspaceSidebar?.isSearchPartial = false
-        workspaceSidebar?.searchResults = []
-        workspaceSidebar?.backlinks = []
-        workspaceSidebar?.selectedFileID = documentURL.standardizedFileURL.path
-        index.reroot(to: documentURL.deletingLastPathComponent())
+    func workspaceSidebarDidRequestFolder(_ view: WorkspaceSidebarView) {
+        guard workspaceSidebar === view, let window else { return }
+        let picker = NSOpenPanel()
+        picker.title = L10n.tr("Choose Workspace Folder…")
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.canCreateDirectories = false
+        picker.directoryURL = view.root?.url
+        picker.beginSheetModal(for: window) { [weak self, weak view] response in
+            guard response == .OK, let url = picker.url, let self, let view,
+                  self.workspaceSidebar === view, self.floatingSurface?.isDismissing != true else { return }
+            self.setWorkspaceRoot(WorkspaceRoot(url: url, isChosen: true), in: view)
+        }
     }
 
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) {

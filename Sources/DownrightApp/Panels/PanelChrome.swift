@@ -486,6 +486,27 @@ final class PanelTableView: NSTableView {
     }
 }
 
+final class PanelOutlineView: NSOutlineView {
+    var onActivate: ((Int) -> Void)?
+    private(set) var isClickingDisclosure = false
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = row(at: point)
+        isClickingDisclosure = row >= 0 && frameOfOutlineCell(atRow: row).contains(point)
+        defer { isClickingDisclosure = false }
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if KeyBinding.key(for: event) == "return", selectedRow >= 0 {
+            onActivate?(selectedRow)
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
 enum PanelList {
     static func makeScrollView(documentView: NSView) -> NSScrollView {
         let scroll = NSScrollView()
@@ -519,6 +540,20 @@ enum PanelList {
 
     static func makeTableView(identifier: String) -> PanelTableView {
         let table = PanelTableView()
+        configure(table, identifier: identifier)
+        table.setAccessibilityRole(.list)
+        return table
+    }
+
+    static func makeOutlineView(identifier: String) -> PanelOutlineView {
+        let outline = PanelOutlineView()
+        outline.outlineTableColumn = configure(outline, identifier: identifier)
+        outline.autoresizesOutlineColumn = false
+        return outline
+    }
+
+    @discardableResult
+    private static func configure(_ table: NSTableView, identifier: String) -> NSTableColumn {
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(identifier))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
@@ -537,9 +572,8 @@ enum PanelList {
         table.allowsMultipleSelection = false
         table.usesAlternatingRowBackgroundColors = false
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        table.setAccessibilityRole(.list)
         table.focusRingType = .default
-        return table
+        return column
     }
 
 }

@@ -212,6 +212,8 @@ final class InspectorHostView: NSView {
         case .context:
             if let editor = views[.context] as? FrontMatterEditorView {
                 editor.focusField()
+            } else if let workspace = views[.context] as? WorkspaceSidebarView {
+                workspace.focusForPresentation()
             } else {
                 window?.makeFirstResponder(self)
             }

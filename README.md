@@ -142,6 +142,14 @@ to it.
   configurable shortcuts, and Finder integration make Markdown feel at home on
   macOS.
 
+### Browse a folder of Markdown files
+
+Choose **View → Workspace** to browse the current document’s folder. Expand
+folders in **Files**, or click the folder button to open **Choose Workspace
+Folder…**. The chosen folder stays open as you switch documents, until you
+choose another folder or close the panel. Use **Search** to find text across
+the folder or **Backlinks** to see which files link to the current document.
+
 ### Review external edits when you need to
 
 If another app or coding agent rewrites an open file, Downright can show the

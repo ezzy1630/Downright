@@ -173,10 +173,12 @@
 "Checks about once an hour while Downright is open. You can still choose Check for Updates from the menu when this is off." = "Downright 打开时大约每小时检查一次。关闭后仍可从菜单中选择“检查更新”。";
 "Choose a VS Code or Shiki theme" = "选择一个 VS Code 或 Shiki 主题文件";
 "Choose a character measure, or Full width to use the available window. The default remains 70 characters." = "选择每行字符宽度，或选择“全宽”以铺满可用窗口。默认为 70 字符。";
+"Choose a workspace folder" = "选择工作区文件夹";
 "Choose the image path to use." = "选择要使用的图片路径。";
 "Choose the replacement image." = "选择替换的图片。";
 "Choose two files to compare" = "选择两个要对比的文件";
 "Choose which inspector panel is shown" = "选择要显示的检查器面板";
+"Choose Workspace Folder…" = "选择工作区文件夹…";
 "Chrome density" = "界面紧凑度";
 "Clear Menu" = "清除菜单";
 "Clear Recent Files…" = "清除最近使用的文件…";
@@ -523,7 +525,6 @@
 "Links" = "链接";
 "List" = "列表";
 "List item" = "列表项";
-"Listing the Markdown files\nnext to this document." = "正在扫描此文档所在目录的\nMarkdown 文件。";
 "Ln %lld, Col %lld" = "第 %lld 行，第 %lld 列";
 "Load Remote Images" = "加载远程图片";
 "Load a remote image" = "加载远程图片";
@@ -987,11 +988,9 @@
 "This document already follows every rule Tidy checks." = "此文档已完全符合所有文档整理规则。";
 "This document has no image\nreferences." = "此文档中没有引用任何图片。";
 "This document links nowhere yet." = "此文档尚未包含任何链接。";
-"This folder" = "当前文件夹";
 "This review stays in a local sidecar file." = "此审阅记录仅保存在本地伴随文件中，不会修改原文档。";
 "This update is informational — there is nothing to download. The details are below, or open the full announcement in your browser." = "此条为通知类更新，无需下载。可在下方查看详情，或在浏览器中打开完整公告。";
 "This usually takes a moment." = "通常只需片刻。";
-"This workspace folder has no\nother Markdown documents." = "此工作区文件夹中没有\n其他 Markdown 文档。";
 "Tidy Document" = "整理文档";
 "Tidy Document changes" = "文档整理更改";
 "Tidy Document…" = "整理文档…";
