@@ -323,7 +323,10 @@ public enum DocumentIO {
         }
 
         let raw: String
-        if let decoded = String(data: body, encoding: encoding.stringEncoding) {
+        // Foundation's UTF-8 decoder consumes the encoding marker itself.
+        // Pass it the full data so a second U+FEFF remains part of the text.
+        let payload = encoding == .utf8 ? data : body
+        if let decoded = String(data: payload, encoding: encoding.stringEncoding) {
             raw = decoded
         } else if encoding.codeUnitWidth > 1 {
             // A file truncated mid-code-unit (odd byte count for UTF-16, a

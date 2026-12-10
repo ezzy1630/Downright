@@ -225,10 +225,15 @@ struct BlockBuilder {
         let isSetext = endLine > startLine
 
         if isSetext {
-            let underline = map.contentRange(ofLine: endLine)
+            // cmark can close a setext heading on the next block's line.
+            // The underline is immediately after the last title line.
+            let titleEnd = lastChild?.upperBound ?? map.contentRange(ofLine: startLine).upperBound
+            let lastTitleLine = map.line(containing: max(range.location, titleEnd - 1))
+            let underline = map.contentRange(ofLine: min(endLine, lastTitleLine + 1))
+            range.length = underline.upperBound - range.location
             let content = NSRange(
                 location: range.location,
-                length: max(0, (lastChild?.upperBound ?? underline.location) - range.location)
+                length: max(0, titleEnd - range.location)
             )
             return MDBlock(
                 content: .heading(level: heading.level), range: range, contentRange: content,
@@ -328,8 +333,7 @@ struct BlockBuilder {
         )
     }
 
-    /// Moves a callout's first child past the `> [!NOTE] Title` marker so the
-    /// marker never renders as body text.
+    /// Moves the first child past an opening marker owned by its parent.
     private func trimLeading(_ children: inout [MDBlock], to offset: Int) {
         guard let first = children.first, first.range.location < offset else { return }
         if first.range.upperBound <= offset {
@@ -362,8 +366,22 @@ struct BlockBuilder {
     private mutating func listItemBlock(
         _ item: ListItem, range: NSRange, depth: Int, quoteDepth: Int
     ) -> MDBlock {
-        let children = item.children.compactMap {
+        var children = item.children.compactMap {
             block(for: $0, depth: depth + 1, quoteDepth: quoteDepth)
+        }
+        var mark: NSRange?
+        // cmark's task extension scans from the physical line start, where
+        // a quoted item begins with the quote prefix instead of a list marker.
+        if item.checkbox == nil, quoteDepth > 0, let first = children.first,
+           case .paragraph = first.content,
+           let quotedMark = quotedTaskMark(in: first.range, itemStart: range.location) {
+            mark = quotedMark
+            var contentStart = quotedMark.upperBound + 1
+            while contentStart < first.range.upperBound,
+                  text.character(at: contentStart) == 0x20 || text.character(at: contentStart) == 0x09 {
+                contentStart += 1
+            }
+            trimLeading(&children, to: contentStart)
         }
         // The marker is everything between the item's start and its content:
         // `- `, `1. `, `- [ ] ` all fall out of the same rule (§6.1a).
@@ -371,7 +389,8 @@ struct BlockBuilder {
         let marker = NSRange(location: range.location, length: max(0, contentStart - range.location))
 
         var checkbox: Checkbox?
-        if item.checkbox != nil, let markRange = checkboxMarkRange(in: marker) {
+        if item.checkbox != nil { mark = checkboxMarkRange(in: marker) }
+        if let markRange = mark {
             checkbox = Checkbox(
                 isChecked: text.substring(with: markRange).trimmingCharacters(in: .whitespaces) != "",
                 markRange: markRange
@@ -386,6 +405,19 @@ struct BlockBuilder {
             markerRange: marker.length > 0 ? marker : nil,
             children: children, depth: depth, quoteDepth: quoteDepth
         )
+    }
+
+    private func quotedTaskMark(in paragraph: NSRange, itemStart: Int) -> NSRange? {
+        let start = paragraph.location
+        let sameLine = map.contentRange(ofLine: map.line(containing: itemStart))
+        guard start >= itemStart, start + 3 < sameLine.upperBound, start + 3 < paragraph.upperBound,
+              text.character(at: start) == 0x5B, text.character(at: start + 2) == 0x5D
+        else { return nil }
+        let mark = text.character(at: start + 1)
+        let separator = text.character(at: start + 3)
+        guard mark == 0x20 || mark == 0x78 || mark == 0x58,
+              separator == 0x20 || separator == 0x09 else { return nil }
+        return NSRange(location: start + 1, length: 1)
     }
 
     /// A list is tight when no blank line separates its items and no item holds
@@ -489,7 +521,8 @@ struct BlockBuilder {
         var marker: NSRange?
         var trailing: NSRange?
         if isFenced {
-            let openEnd = map.fullRange(ofLine: startLine).upperBound
+            // A bare opener at EOF can end before its line terminator.
+            let openEnd = min(range.upperBound, map.fullRange(ofLine: startLine).upperBound)
             marker = NSRange(location: range.location, length: max(0, openEnd - range.location))
             let endLine = map.line(containing: max(range.location, range.upperBound - 1))
             let closeStart = endLine > startLine ? map.lineStarts[endLine] : range.upperBound
@@ -667,22 +700,36 @@ struct BlockBuilder {
         )
     }
 
-    /// A footnote definition either survives as a paragraph or is swallowed
-    /// whole by cmark's link-reference-definition handling, depending on
-    /// whether its body happens to look like a URL.  Cover both: retype the
-    /// block if one exists, synthesise it if not.
+    /// cmark may consume the first line as a link definition. Keep the
+    /// source-scanned footnote and any following prose in separate blocks.
     mutating func attachFootnoteDefinitions(
         _ children: inout [MDBlock], definitions: [SourceScanner.FootnoteDefinition]
     ) {
         for definition in definitions {
-            if let existing = children.first(where: { $0.range.contains(offset: definition.range.location) }) {
-                existing.content = .footnoteDefinition(identifier: definition.identifier)
-                existing.markerRange = definition.markerRange
-                existing.contentRange = NSRange(
-                    location: definition.markerRange.upperBound,
-                    length: max(0, existing.range.upperBound - definition.markerRange.upperBound)
-                )
-                existing.inlines = InlineSpan.clipLeading(existing.inlines, to: definition.markerRange.upperBound)
+            if let index = children.firstIndex(where: { block in
+                guard case .paragraph = block.content else { return false }
+                return definition.range.contains(offset: block.range.location)
+            }) {
+                let existing = children[index]
+                if existing.range.upperBound <= definition.range.upperBound {
+                    existing.range = definition.range
+                    existing.content = .footnoteDefinition(identifier: definition.identifier)
+                    existing.markerRange = definition.markerRange
+                    existing.contentRange = NSRange(
+                        location: definition.markerRange.upperBound,
+                        length: max(0, existing.range.upperBound - definition.markerRange.upperBound)
+                    )
+                    existing.inlines = InlineSpan.clipLeading(existing.inlines, to: definition.markerRange.upperBound)
+                    continue
+                }
+                let lastDefinitionLine = map.line(containing: max(definition.range.location, definition.range.upperBound - 1))
+                let endOfDefinitionLine = map.fullRange(ofLine: lastDefinitionLine).upperBound
+                var remainder = [existing]
+                trimLeading(&remainder, to: endOfDefinitionLine)
+                children.replaceSubrange(index...index, with: remainder)
+            } else if children.contains(where: { $0.range.contains(offset: definition.range.location) }) {
+                // The scan can encounter a definition-looking line inside a
+                // different block, such as a raw HTML block. Leave it literal.
                 continue
             }
             let synthesized = clampedSynthesisRange(definition.range, in: children)
@@ -816,7 +863,48 @@ enum SubtreeHasher {
                 h = FNV.combine(h, text, range: NSRange(location: scan, length: full.upperBound - scan))
             }
         }
+        hashResolvedInlines(block.inlines, blockStart: block.range.location, into: &h)
+        if case .table(let table) = block.content {
+            for row in table.rows {
+                for cell in row.cells {
+                    hashResolvedInlines(cell.inlines, blockStart: block.range.location, into: &h)
+                }
+            }
+        }
         block.subtreeHash = h
+    }
+
+    /// Identical source bytes can acquire different links, images, or
+    /// footnotes when a definition elsewhere in the document changes.
+    private static func hashResolvedInlines(_ spans: [InlineSpan], blockStart: Int, into hash: inout UInt64) {
+        for span in spans {
+            switch span.kind {
+            case .link(let destination, let title):
+                hashReference("link", destination, span: span, blockStart: blockStart, into: &hash)
+                if let title {
+                    hash = FNV.combine(FNV.combine(hash, UInt64(title.utf8.count)), title)
+                }
+            case .image(let source, let alt):
+                hashReference("image", source, span: span, blockStart: blockStart, into: &hash)
+                hash = FNV.combine(FNV.combine(hash, UInt64(alt.utf8.count)), alt)
+            case .footnoteReference(let identifier):
+                hashReference("footnote", identifier, span: span, blockStart: blockStart, into: &hash)
+            default:
+                break
+            }
+            if !span.children.isEmpty {
+                hashResolvedInlines(span.children, blockStart: blockStart, into: &hash)
+            }
+        }
+    }
+
+    private static func hashReference(
+        _ kind: String, _ value: String, span: InlineSpan, blockStart: Int, into hash: inout UInt64
+    ) {
+        hash = FNV.combine(hash, kind)
+        hash = FNV.combine(hash, UInt64(bitPattern: Int64(span.range.location - blockStart)))
+        hash = FNV.combine(hash, UInt64(span.range.length))
+        hash = FNV.combine(FNV.combine(hash, UInt64(value.utf8.count)), value)
     }
 
     /// Hashes only a container's own bytes (kind + gaps between children),

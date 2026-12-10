@@ -1311,3 +1311,63 @@ func lengthChangingEditKeepsDownstreamFragmentRangesAlignedUntilParse() throws {
     #expect(RangeSet.intersecting(normalized, NSRange(location: 4, length: 8))
             == [NSRange(location: 4, length: 2), NSRange(location: 10, length: 2)])
 }
+
+@Test(arguments: ["", "[a]: x"])
+func referenceDefinitionEditRefreshesAnUnchangedLink(previousDefinition: String) {
+    let before = MarkdownParser.parse("[a]\n\n" + previousDefinition)
+    let after = MarkdownParser.parse("[a]\n\n[a]: y")
+    let storage = NSTextStorage(string: before.text)
+    let decorator = engine(.read)
+    decorator.decorate(storage, document: before, dirty: .wholesale)
+    #expect(storage.attribute(.drLink, at: 1, effectiveRange: nil) as? String
+            == (previousDefinition.isEmpty ? nil : "x"), "initial link reflects the old definition")
+
+    storage.replaceCharacters(in: NSRange(location: 5, length: before.length - 5), with: "[a]: y")
+    decorator.decorate(storage, document: after, dirty: ASTDiff.dirtySet(old: before, new: after))
+    #expect(storage.attribute(.drLink, at: 1, effectiveRange: nil) as? String == "y",
+            "editing the definition refreshes the link in the untouched paragraph")
+}
+
+@Test func projectedDisplayMapKeepsAnObjectBeforeTheNextParagraphsHiddenMarker() throws {
+    let decorator = engine(.read)
+    func present(_ source: String) -> DisplayMap {
+        let text = source as NSString
+        return PresentationMaps.base(
+            document: MarkdownParser.parse(source), engine: decorator, styleSheet: decorator.styleSheet,
+            policy: RenderMode.read.policy, excluding: nil, reflowHardWrappedParagraphs: false,
+            text: text, paragraphIndex: ParagraphIndex(text: text)
+        ).logical
+    }
+
+    let before = present("a $x$\n# y")
+    let fresh = present("aa $x$\n# y")
+    let math = try #require(before.substitutions.first { !$0.isHidden }, "the formula renders as an attachment")
+    let freshMath = try #require(fresh.substitutions.first { !$0.isHidden }, "the attachment survives a full reparse")
+    let edit = SourceEditProjection(
+        edit: NSRange(location: 0, length: 1), insertedLength: 2, oldParagraphs: before.paragraphs
+    )
+    var projectedMath = math
+    projectedMath.sourceRange = try #require(edit.projectUnchanged(math.sourceRange))
+    let projected = before.projectingStableTopology(
+        paragraphs: fresh.paragraphs,
+        substitutions: fresh.hiddenRanges.map(DisplaySubstitution.hide) + [projectedMath],
+        hiddenRanges: fresh.hiddenRanges
+    )
+
+    #expect(projected.substitutions(inParagraphContaining: 0).map(\.sourceRange) == [freshMath.sourceRange],
+            "the formula stays in the original paragraph during the edit")
+    let caret = freshMath.sourceRange.upperBound
+    #expect(projected.textKitOffset(forSource: caret) == fresh.textKitOffset(forSource: caret),
+            "the caret offset after the formula agrees with a rebuilt map")
+}
+
+@Test func footnoteKeepsFollowingProseVisible() {
+    let text = "[^a]: b\n**💡**"
+    let document = MarkdownParser.parse(text)
+    let following = (text as NSString).range(of: "**💡**")
+    let hidden = MarkerPolicy.hiddenRanges(document: document, policy: RenderMode.read.policy,
+                                           caret: nil, selections: [])
+    let prose = NSRange(location: following.location + 2, length: 2)
+    #expect(hidden.allSatisfy { NSIntersectionRange($0, prose).length == 0 },
+            "the rendered document keeps the emoji after the unindented footnote visible")
+}

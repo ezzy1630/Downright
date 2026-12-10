@@ -251,6 +251,15 @@ import Testing
         #expect(apply(text, [uncheck!]) == "- [ ] alpha\n- [ ] beta\n")
     }
 
+    @Test func quoteContainsAToggleableTask() throws {
+        let source = "> - [ ] x"
+        let doc = MarkdownParser.parse(source)
+        let task = try #require(doc.tasks.first, "the quoted task is recognized as a checkbox")
+        #expect(task.text == "x", "the checkbox marker does not become part of its label")
+        let toggle = try #require(Restructure.toggleTask(doc, atMarkOffset: task.markRange.location))
+        #expect([toggle].applied(to: source) == "> - [x] x", "the toggle changes only the mark inside the quote")
+    }
+
     @Test func toggleTaskOutsideATaskIsNil() {
         let doc = MarkdownParser.parse("Just a paragraph.\n")
         #expect(Restructure.toggleTask(doc, atMarkOffset: 3) == nil)

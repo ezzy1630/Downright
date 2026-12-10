@@ -91,6 +91,19 @@ fileprivate struct MarkupConverterState {
     fileprivate struct PendingTableBody {
         var range: SourceRange?
     }
+    fileprivate struct InlineSourceShift {
+        let lines: Int
+        let originalColumn: Int
+        let sourceColumns: [Int]
+
+        func apply(line: Int, column: Int, source: URL?) -> SourceLocation {
+            let shiftedLine = line + lines
+            let newColumn = sourceColumns.indices.contains(shiftedLine - 1)
+                ? sourceColumns[shiftedLine - 1] : originalColumn
+            return SourceLocation(
+                line: shiftedLine, column: max(1, column + newColumn - originalColumn), source: source)
+        }
+    }
     /// The original source whose conversion created this state.
     let source: URL?
 
@@ -110,8 +123,9 @@ fileprivate struct MarkupConverterState {
 
     private(set) var headerSeen: Bool
     private(set) var pendingTableBody: PendingTableBody?
+    private let inlineSourceShift: InlineSourceShift?
 
-    init(source: URL?, iterator: UnsafeMutablePointer<cmark_iter>?, event: cmark_event_type, node: UnsafeMutablePointer<cmark_node>?, options: ParseOptions, headerSeen: Bool, pendingTableBody: PendingTableBody?) {
+    init(source: URL?, iterator: UnsafeMutablePointer<cmark_iter>?, event: cmark_event_type, node: UnsafeMutablePointer<cmark_node>?, options: ParseOptions, headerSeen: Bool, pendingTableBody: PendingTableBody?, inlineSourceShift: InlineSourceShift? = nil) {
         self.source = source
         self.iterator = iterator
         self.event = event
@@ -120,6 +134,7 @@ fileprivate struct MarkupConverterState {
         self.options = options
         self.headerSeen = headerSeen
         self.pendingTableBody = pendingTableBody
+        self.inlineSourceShift = inlineSourceShift
 
         switch (event, nodeType) {
         case (CMARK_EVENT_EXIT, .tableHead):
@@ -140,10 +155,11 @@ fileprivate struct MarkupConverterState {
     }
 
     /// Get the next cmark iterator and node, returning a new state.
-    func next(clearPendingTableBody: Bool = false) -> MarkupConverterState {
+    func next(clearPendingTableBody: Bool = false, inlineSourceShift newShift: InlineSourceShift? = nil) -> MarkupConverterState {
         let newEvent = cmark_iter_next(iterator)
         let newNode = cmark_iter_get_node(iterator)
-        return MarkupConverterState(source: source, iterator: iterator, event: newEvent, node: newNode, options: options, headerSeen: clearPendingTableBody ? false : headerSeen, pendingTableBody: clearPendingTableBody ? nil : pendingTableBody)
+        let shift = event == CMARK_EVENT_EXIT && nodeType == .paragraph ? nil : newShift ?? inlineSourceShift
+        return MarkupConverterState(source: source, iterator: iterator, event: newEvent, node: newNode, options: options, headerSeen: clearPendingTableBody ? false : headerSeen, pendingTableBody: clearPendingTableBody ? nil : pendingTableBody, inlineSourceShift: shift)
     }
 
     /// Resolve once per iterator event. Extension nodes (including task
@@ -199,8 +215,10 @@ fileprivate struct MarkupConverterState {
         // If this is a symbol link / code span, set the locations to include the ticks.
         let backtickCount = Int(cmark_node_get_backtick_count(node))
 
-        let start = SourceLocation(line: startLine, column: startColumn - backtickCount, source: source)
-        let end = SourceLocation(line: endLine, column: endColumn + backtickCount, source: source)
+        let start = inlineSourceShift?.apply(line: startLine, column: startColumn - backtickCount, source: source)
+            ?? SourceLocation(line: startLine, column: startColumn - backtickCount, source: source)
+        let end = inlineSourceShift?.apply(line: endLine, column: endColumn + backtickCount, source: source)
+            ?? SourceLocation(line: endLine, column: endColumn + backtickCount, source: source)
 
         // Sometimes the cmark range is invalid (rdar://73376719)
         guard start <= end else { return nil }
@@ -237,6 +255,39 @@ struct MarkupParser {
             fatalError("Expected literal content for cmark node but got null pointer")
         }
         return String(cString: rawText)
+    }
+
+    /// cmark removes leading link definitions from a paragraph's content
+    /// buffer but still starts its inline parser at the old source line.
+    private static func removedDefinitionLines(_ node: UnsafeMutablePointer<cmark_node>, range: SourceRange) -> Int {
+        let sourceLines = range.upperBound.line - range.lowerBound.line + 1
+        guard sourceLines > 1, var cursor = cmark_node_get_string_content(node) else { return 0 }
+        var retainedLines = 0
+        while let newline = strchr(cursor, 0x0A) {
+            retainedLines += 1
+            cursor = UnsafePointer(newline.advanced(by: 1))
+        }
+        return retainedLines > 0 ? max(0, sourceLines - retainedLines) : 0
+    }
+
+    private static func firstContentColumns(_ source: String) -> [Int] {
+        var columns: [Int] = [1]
+        var atIndent = true
+        var previousWasCR = false
+        for byte in source.utf8 {
+            if byte == 0x0D || byte == 0x0A {
+                if byte == 0x0D || !previousWasCR { columns.append(1) }
+                atIndent = true
+            } else if atIndent {
+                if byte == 0x20 || byte == 0x09 {
+                    columns[columns.count - 1] += 1
+                } else {
+                    atIndent = false
+                }
+            }
+            previousWasCR = byte == 0x0D
+        }
+        return columns
     }
 
     private static func convertCodeBlock(_ state: MarkupConverterState) -> RawMarkup {
@@ -475,6 +526,7 @@ struct MarkupParser {
         precondition(state.nodeType == .document)
 
         var stack = [ParsingFrame]()
+        var sourceColumns: [Int]?
 
         while state.event != CMARK_EVENT_DONE {
             guard let node = state.node else {
@@ -485,6 +537,7 @@ struct MarkupParser {
             let nodeType = state.nodeType
 
             if state.event == CMARK_EVENT_ENTER {
+                var shift: MarkupConverterState.InlineSourceShift?
                 if nodeType.isLeaf {
                     let leaf = createLeaf(state: state)
                     precondition(!stack.isEmpty, "Leaf node encountered without a parent document on the stack.")
@@ -495,9 +548,27 @@ struct MarkupParser {
                         stack[stack.count - 1].children.append(leaf)
                     }
                 } else {
-                    stack.append(ParsingFrame(node: node, nodeType: nodeType, parsedRange: state.range(node)))
+                    var parsedRange = state.range(node)
+                    if nodeType == .paragraph, stack.count == 1, let range = parsedRange {
+                        let lines = removedDefinitionLines(node, range: range)
+                        if lines > 0 {
+                            let columns = sourceColumns ?? firstContentColumns(string)
+                            sourceColumns = columns
+                            let correction = MarkupConverterState.InlineSourceShift(
+                                lines: lines, originalColumn: range.lowerBound.column,
+                                sourceColumns: columns
+                            )
+                            let start = correction.apply(
+                                line: range.lowerBound.line, column: range.lowerBound.column, source: source)
+                            if start < range.upperBound {
+                                parsedRange = start..<range.upperBound
+                                shift = correction
+                            }
+                        }
+                    }
+                    stack.append(ParsingFrame(node: node, nodeType: nodeType, parsedRange: parsedRange))
                 }
-                state = state.next()
+                state = state.next(inlineSourceShift: shift)
                 if nodeType.isLeaf, stack.count == 1, consumeBlock != nil {
                     // Advance first: the iterator must no longer reference
                     // this node when unlink/free repairs its sibling links.

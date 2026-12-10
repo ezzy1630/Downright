@@ -32,6 +32,12 @@ every release; Sparkle orders updates by it.
 
 ### Fixed
 
+- Editing a link reference definition updates its links elsewhere in the document right away.
+- Inline formulas and other attachments keep their positions while you edit nearby text.
+- Saving a UTF-8 file preserves a leading zero-width character after its encoding marker.
+- An underlined heading leaves the next heading visible and separately navigable.
+- Footnotes leave the unindented text that follows them visible.
+- Task checkboxes inside blockquotes appear in the document and can be toggled.
 - Replace All leaves the document alone if a regular expression search stops early. Replace picks the same match while Find is still running, and clearing Workspace Search clears old results immediately.
 - Undo and redo keep your reading line when text above it is added or removed, in both split panes.
 - When an open file is moved or deleted, the bar offers **Save a Copy…** and **Recreate File** in place of buttons that did nothing.
