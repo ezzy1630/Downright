@@ -148,8 +148,7 @@ final class DocumentStateStore {
 
             let fileURL = stateDirectory.appendingPathComponent(key + ".json")
             var state: DocumentState
-            if let data = try? Data(contentsOf: fileURL),
-               let decoded = try? JSONDecoder.snapshotDecoder.decode(DocumentState.self, from: data) {
+            if let decoded = try? readStored(DocumentState.self, from: fileURL) {
                 state = decoded
             } else {
                 state = DocumentState(path: url.path)
@@ -166,7 +165,12 @@ final class DocumentStateStore {
         let fileURL = stateDirectory.appendingPathComponent(key + ".json")
         lock.withLock {
             storeInCache(state, forKey: key)
-            try? data.write(to: fileURL, options: .atomic)
+            do {
+                _ = try readForUpdate(DocumentState.self, from: fileURL)
+                try data.write(to: fileURL, options: .atomic)
+            } catch {
+                // A file that cannot be opened is left alone.
+            }
         }
     }
 
@@ -175,9 +179,32 @@ final class DocumentStateStore {
     private var recentsURL: URL { supportDirectory.appendingPathComponent("recents.json") }
 
     func recents(limit: Int = 30) -> [RecentDocument] {
-        guard let data = try? Data(contentsOf: recentsURL),
-              let list = try? JSONDecoder.snapshotDecoder.decode([RecentDocument].self, from: data)
-        else { return [] }
+        guard let list = try? readStored([RecentDocument].self, from: recentsURL) else { return [] }
+        return liveRecents(list, limit: limit)
+    }
+
+    private func readStored<Value: Decodable>(_ type: Value.Type, from url: URL) throws -> Value? {
+        do {
+            return try JSONDecoder.snapshotDecoder.decode(type, from: Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+    }
+
+    /// Reads a file that is about to be replaced. A damaged one moves aside, so
+    /// its contents stay recoverable and the replacement can be saved.
+    private func readForUpdate<Value: Decodable>(_ type: Value.Type, from url: URL) throws -> Value? {
+        do {
+            return try readStored(type, from: url)
+        } catch is DecodingError {
+            let damaged = url.appendingPathExtension("damaged")
+            try? fm.removeItem(at: damaged)
+            try fm.moveItem(at: url, to: damaged)
+            return nil
+        }
+    }
+
+    private func liveRecents(_ list: [RecentDocument], limit: Int) -> [RecentDocument] {
         var seen = Set<String>()
         let liveDocuments = list.compactMap { recent -> RecentDocument? in
             let canonical = Self.canonicalPath(recent.path)
@@ -200,25 +227,21 @@ final class DocumentStateStore {
 
     func noteOpened(_ url: URL, document: ParsedDocument) {
         let canonical = Self.canonicalPath(url.path)
-        var list = recents(limit: 200).filter {
-            Self.canonicalPath($0.path) != canonical
-        }
-        list.insert(
-            RecentDocument(
-                path: canonical,
-                displayName: url.deletingPathExtension().lastPathComponent,
-                firstHeading: document.headings.first?.title ?? "",
-                lastOpened: Date(),
-                // The caller already parsed this text; `Metrics.metrics(for:)`
-                // would reparse it and then tokenize every sentence to compute
-                // two figures this row throws away.
-                wordCount: Metrics.documentWordCount(document)
-            ),
-            at: 0
-        )
-        list = Array(list.prefix(60))
-        if let data = try? JSONEncoder.snapshotEncoder.encode(list) {
-            try? data.write(to: recentsURL, options: .atomic)
+        updateRecents { list in
+            list.removeAll { $0.path == canonical }
+            list.insert(
+                RecentDocument(
+                    path: canonical,
+                    displayName: url.deletingPathExtension().lastPathComponent,
+                    firstHeading: document.headings.first?.title ?? "",
+                    lastOpened: Date(),
+                    // The caller already parsed this text; `Metrics.metrics(for:)`
+                    // would reparse it and then tokenize every sentence to compute
+                    // two figures this row throws away.
+                    wordCount: Metrics.documentWordCount(document)
+                ),
+                at: 0
+            )
         }
     }
 
@@ -228,9 +251,21 @@ final class DocumentStateStore {
     /// forget it however it was reached.
     func removeRecent(path: String) {
         let canonical = Self.canonicalPath(path)
-        let list = recents(limit: 200).filter { Self.canonicalPath($0.path) != canonical }
-        guard let data = try? JSONEncoder.snapshotEncoder.encode(list) else { return }
-        try? data.write(to: recentsURL, options: .atomic)
+        updateRecents { list in list.removeAll { $0.path == canonical } }
+    }
+
+    private func updateRecents(_ update: (inout [RecentDocument]) -> Void) {
+        lock.withLock {
+            do {
+                let stored = try readForUpdate([RecentDocument].self, from: recentsURL) ?? []
+                var list = liveRecents(stored, limit: 200)
+                update(&list)
+                let data = try JSONEncoder.snapshotEncoder.encode(Array(list.prefix(60)))
+                try data.write(to: recentsURL, options: .atomic)
+            } catch {
+                // A file that cannot be opened is left alone.
+            }
+        }
     }
 
     func clearRecents() {

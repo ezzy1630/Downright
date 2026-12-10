@@ -39,6 +39,13 @@ every release; Sparkle orders updates by it.
 - An underlined heading leaves the next heading visible and separately navigable.
 - Footnotes leave the unindented text that follows them visible.
 - Task checkboxes inside blockquotes appear in the document and can be toggled.
+- **Keep Mine** and **Take Theirs** ask again if the text on disk changes while you are deciding. Unsaved edits stay in the editor until you choose.
+- Undo and redo after an external change use the latest saved version to tell you whether you have unsaved edits. If you undo your own changes while Downright is reading an external edit, a clean buffer can reload it.
+- A new rewrite still needs review when it replaces earlier text of the same length. Review suggestions leave duplicated passages alone when they cannot tell which copy you meant.
+- Find refreshes when you change between composed and decomposed Unicode spellings in a regular expression.
+- Moving, adding or realigning table columns keeps quoted tables intact. Column edits preserve the spaces after closing pipes.
+- Smart Paste makes a working link when the selected text ends in a backslash.
+- If the file holding your reading positions or recent files gets damaged, Downright keeps a copy and starts a new one.
 - Replace All leaves the document alone if a regular expression search stops early. Replace picks the same match while Find is still running, and clearing Workspace Search clears old results immediately.
 - Undo and redo keep your reading line when text above it is added or removed, in both split panes.
 - When an open file is moved or deleted, the bar offers **Save a Copy…** and **Recreate File** in place of buttons that did nothing.

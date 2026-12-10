@@ -18,6 +18,14 @@ public struct FindQuery: Equatable, Sendable {
     /// Restricts the search, for "in selection" mode.
     var scope: NSRange?
 
+    public static func == (lhs: FindQuery, rhs: FindQuery) -> Bool {
+        lhs.isRegex == rhs.isRegex
+            && lhs.caseSensitive == rhs.caseSensitive
+            && lhs.wholeWord == rhs.wholeWord
+            && lhs.scope == rhs.scope
+            && lhs.text.utf16.elementsEqual(rhs.text.utf16)
+    }
+
     var isEmpty: Bool { text.isEmpty }
 
     var withoutScope: FindQuery {
