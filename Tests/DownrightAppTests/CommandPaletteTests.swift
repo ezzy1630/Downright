@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import MarkdownRender
 import Testing
 import MarkdownCore
 @testable import DownrightApp
@@ -10,22 +11,19 @@ struct CommandPaletteTests {
             command: .find,
             title: "Find…",
             synonyms: ["search", "locate"],
-            binding: "⌘F",
-            scopes: [.read, .live, .source]
+            binding: "⌘F"
         ),
         CommandPaletteEntry(
             command: .frontMatterEditor,
             title: "Front Matter…",
             synonyms: ["metadata", "yaml"],
-            binding: nil,
-            scopes: [.read, .live, .source]
+            binding: nil
         ),
         CommandPaletteEntry(
             command: .tableEditor,
             title: "Edit Table…",
             synonyms: ["grid", "cells"],
-            binding: "⌥T",
-            scopes: [.read, .live, .source]
+            binding: "⌥T"
         ),
     ]
 
@@ -68,12 +66,33 @@ struct CommandPaletteTests {
         #expect(model.selectedEntry?.command == .find)
     }
 
-    @Test func entryExposesBindingAndScopeForAccessibleRows() {
+    @Test func entryExposesBindingAndMenuForAccessibleRows() {
         let model = CommandPaletteModel(entries: entries)
         let find = model.entries.first { $0.command == .find }
         #expect(find?.binding == "⌘F")
-        #expect(find?.scopeLabel == "Document / Source")
+        #expect(find?.menuLabel == "Edit")
+        #expect(model.quickResults.first { $0.title == "Find…" }?.subtitle == "⌘F  ·  Edit")
         #expect(model.entries.first { $0.command == .frontMatterEditor }?.binding == nil)
+    }
+
+    @Test @MainActor func oneClickRunsAResult() {
+        let suite = "CommandPaletteTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let palette = CommandPaletteView(
+            styleSheet: .current,
+            recentStore: UserDefaultsCommandPaletteRecentStore(defaults: defaults),
+            model: CommandPaletteModel(entries: entries)
+        )
+        let recorder = PaletteChoiceRecorder()
+        palette.delegate = recorder
+        #expect(palette.tableViewForTesting.action != nil)
+        let titles = CommandPaletteModel(entries: entries).quickResults.map(\.title)
+        palette.choose(row: 1)
+        // A click below the last row has no row of its own.
+        palette.choose(row: -1)
+        palette.choose(row: 3)
+        #expect(recorder.chosen == [titles[1]])
     }
 
     @Test func recentStoreDeduplicatesAndLimitsHistory() {
@@ -132,4 +151,11 @@ struct CommandPaletteTests {
         model.record(.find)
         #expect(model.recentCommands.first == .find)
     }
+}
+
+@MainActor
+private final class PaletteChoiceRecorder: CommandPaletteViewDelegate {
+    var chosen: [String] = []
+    func commandPalette(_ palette: CommandPaletteView, didChoose result: QuickOpenResult) { chosen.append(result.title) }
+    func commandPaletteDidCancel(_ palette: CommandPaletteView) {}
 }

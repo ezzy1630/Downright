@@ -654,6 +654,10 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         showHistoryInspector()
     }
 
+    @objc private func toolbarShowWorkspace(_ sender: Any?) {
+        perform(.workspace)
+    }
+
     @objc private func toolbarShowFind(_ sender: Any?) {
         if findBar != nil, searchInspector == nil {
             dismissFindBar()
@@ -677,6 +681,11 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         let historyItem = menuItem(title: L10n.tr("History"), symbol: "clock.arrow.circlepath", action: #selector(toolbarShowHistory(_:)))
         historyItem.identifier = NSUserInterfaceItemIdentifier("overflow.history")
         menu.addItem(historyItem)
+        let workspaceItem = menuItem(
+            title: Command.workspace.title, symbol: "folder", action: #selector(toolbarShowWorkspace(_:))
+        )
+        workspaceItem.identifier = NSUserInterfaceItemIdentifier("overflow.workspace")
+        menu.addItem(workspaceItem)
 
         menu.addItem(sectionHeader(L10n.tr("View", context: "menu")))
         addCommands([.sourceMode, .focusMode, .splitView, .pinWindow], to: menu)
@@ -764,6 +773,8 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             case "overflow.tasks": item.state = self.isTaskPanelFloating ? .on : .off
             case "overflow.history":
                 item.state = self.isInspectorShowing(.history) ? .on : .off
+            case "overflow.workspace":
+                item.state = self.workspaceSidebar != nil ? .on : .off
             default: break
             }
         }

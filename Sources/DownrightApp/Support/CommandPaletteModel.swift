@@ -6,28 +6,16 @@ struct CommandPaletteEntry: Identifiable, Equatable {
     let title: String
     let synonyms: [String]
     let binding: String?
-    let scopes: [CommandScope]
 
     var id: Command { command }
 
-    var scopeLabel: String {
-        var seen = Set<String>()
-        return scopes.map(\.paletteTitle).filter { seen.insert($0).inserted }.joined(separator: " / ")
-    }
+    /// Where the command lives in the menu bar.
+    var menuLabel: String { command.menu.title }
 
     /// Everything a query is allowed to match.  The rendered subtitle
-    /// ("⌘⇧K  ·  Document") is deliberately absent: searching it made `doc`
+    /// ("⌘⇧K  ·  Edit") is deliberately absent: searching it made `doc`
     /// match nearly every command in the app.
     var searchCandidates: [String] { [title] + synonyms }
-}
-
-extension CommandScope {
-    var paletteTitle: String {
-        switch self {
-        case .read, .live: return L10n.tr("Document", context: "scope")
-        case .source: return L10n.tr("Source", context: "scope")
-        }
-    }
 }
 
 /// A persistence seam for command history.  The palette does not know where
@@ -146,8 +134,7 @@ struct CommandPaletteModel {
                     command: command,
                     title: localizedTitle,
                     synonyms: synonyms,
-                    binding: bindings(command).first?.displayString,
-                    scopes: CommandScope.allCases.filter { command.scopes.contains($0) }
+                    binding: bindings(command).first?.displayString
                 )
             },
             recentCommands: recentCommands,
@@ -240,7 +227,7 @@ struct CommandPaletteModel {
                 let result = QuickOpenResult(
                     id: "command:\(entry.command.rawValue)", kind: .command,
                     title: entry.title,
-                    subtitle: [entry.binding, entry.scopeLabel].compactMap { $0 }.joined(separator: "  ·  "),
+                    subtitle: [entry.binding, entry.menuLabel].compactMap { $0 }.joined(separator: "  ·  "),
                     searchText: entry.synonyms.joined(separator: " "),
                     action: .command(entry.command),
                     score: ranked.score

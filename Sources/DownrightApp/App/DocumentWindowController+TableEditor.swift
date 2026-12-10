@@ -3,10 +3,11 @@ import MarkdownCore
 
 extension DocumentWindowController: TableEditorDelegate {
     var caretIsInTable: Bool { tableIndex(at: caretOffset()) != nil }
-    func presentTableEditor() {
+    /// Opens the table at `offset`, or the one holding the caret.
+    func presentTableEditor(at offset: Int? = nil) {
         guard let window, tableEditorWindow == nil else { return }
         markdownDocument.ensureParsedCurrent()
-        let index = tableIndex(at: caretOffset()) ?? 0
+        let index = tableIndex(at: offset ?? caretOffset()) ?? 0
         let editor = TableEditorView(
             document: markdownDocument.parsed,
             sourceRevision: markdownDocument.revision,

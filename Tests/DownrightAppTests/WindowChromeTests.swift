@@ -389,6 +389,7 @@ struct WindowChromeTests {
         #expect(overflow.intrinsicContentSize.width == 34)
         #expect(overflow.intrinsicContentSize.height == 34)
         #expect(overflow.popupMenuItems.contains { $0.title == "Document Detail" })
+        #expect(overflow.popupMenuItems.contains { $0.title == "Workspace" })
         #expect(overflow.popupMenuItems.contains { $0.title == "Source Focus" || $0.title == "Exit Source Focus" })
         // The cluster leads with the spinner and ends at the menu: activity,
         // find, ring, pill, overflow — each hidden view costs nothing.

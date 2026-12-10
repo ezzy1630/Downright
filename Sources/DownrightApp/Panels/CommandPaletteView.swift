@@ -153,7 +153,7 @@ final class CommandPaletteView: NSView, PanelSurface {
         tableView.delegate = self
         tableView.dataSource = self
         tableView.target = self
-        tableView.doubleAction = #selector(doubleClick(_:))
+        tableView.action = #selector(rowClicked(_:))
         tableView.rowHeight = PanelMetrics.detailRowHeight
         tableView.intercellSpacing = NSSize(width: 0, height: 1)
         tableView.selectionHighlightStyle = .regular
@@ -249,7 +249,7 @@ final class CommandPaletteView: NSView, PanelSurface {
         emptyState.configure(
             symbol: "magnifyingglass",
             title: query.isEmpty ? L10n.tr("Nothing to open yet") : L10n.tr("No matches for “%@”", query),
-            subtitle: L10n.tr("Try a prefix: `>` for commands,\n`@` for symbols, `#` for headings."),
+            subtitle: L10n.tr("Try a prefix: > for commands,\n@ for symbols, # for headings."),
             styleSheet: styleSheet
         )
         emptyState.isHidden = false
@@ -279,6 +279,7 @@ final class CommandPaletteView: NSView, PanelSurface {
     }
 
     var searchFieldForTesting: NSSearchField { searchField }
+    var tableViewForTesting: NSTableView { tableView }
     var currentQueryForTesting: String { model.query }
 
     @discardableResult
@@ -313,9 +314,16 @@ final class CommandPaletteView: NSView, PanelSurface {
         delegate?.commandPaletteDidCancel(self)
     }
 
-    @objc private func doubleClick(_ sender: NSTableView) {
-        guard sender.selectedRow >= 0 else { return }
-        model.select(index: sender.selectedRow)
+    @objc private func rowClicked(_ sender: NSTableView) {
+        // The first click already ran it; a double-click must not run it twice.
+        guard (NSApp.currentEvent?.clickCount ?? 1) < 2 else { return }
+        choose(row: sender.clickedRow)
+    }
+
+    /// Runs the result in `row`.  A click below the last row reports -1.
+    func choose(row: Int) {
+        guard model.quickResults.indices.contains(row) else { return }
+        model.select(index: row)
         chooseSelection()
     }
 }
