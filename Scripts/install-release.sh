@@ -16,11 +16,13 @@ DMG_PATH="$WORK_DIR/Downright.dmg"
 CHECKSUM_PATH="$WORK_DIR/Downright.dmg.sha256"
 STAGED_APP="$WORK_DIR/Downright.app"
 BACKUP_APP="$WORK_DIR/previous.app"
+REJECTED_APP="$WORK_DIR/rejected.app"
 DEVICE=""
 # Set once the staged app is verified in place. Until then the backup is
 # the only copy of the user's installed Downright, so every exit path must
 # preserve or restore it rather than delete it.
 INSTALL_FINALIZED=0
+BACKUP_COMPLETE=0
 
 log() {
     printf '==> %s\n' "$*"
@@ -29,6 +31,24 @@ log() {
 fail() {
     printf 'error: %s\n' "$*" >&2
     exit 1
+}
+
+move_into_app_parent() {
+    if [ -w "$DEST_PARENT" ]; then
+        mv "$@"
+    else
+        sudo mv "$@"
+    fi
+}
+
+restore_previous_app() {
+    # mv onto an existing app would put the backup inside it, so move that
+    # app aside first. An unfinished backup must never displace it.
+    if [ -e "$APP_DEST" ]; then
+        [ "$BACKUP_COMPLETE" = "1" ] || return 1
+        move_into_app_parent "$APP_DEST" "$REJECTED_APP" || return 1
+    fi
+    move_into_app_parent "$BACKUP_APP" "$APP_DEST"
 }
 
 cleanup() {
@@ -42,7 +62,7 @@ cleanup() {
         # The staged app never took over. Put the previous installation
         # back; if that is impossible, keep it on disk and say where it is
         # instead of deleting it with the work directory.
-        if move_into_app_parent "$BACKUP_APP" "$APP_DEST" 2>/dev/null; then
+        if restore_previous_app 2>/dev/null; then
             printf 'The previous Downright.app was restored.\n' >&2
         else
             printf 'warning: the previous app could not be restored automatically.\n' >&2
@@ -97,17 +117,10 @@ log "Application signature verified"
 ditto "$SOURCE_APP" "$STAGED_APP"
 codesign --verify --deep --strict "$STAGED_APP" >/dev/null
 
-move_into_app_parent() {
-    if [ -w "$DEST_PARENT" ]; then
-        mv "$@"
-    else
-        sudo mv "$@"
-    fi
-}
-
 if [ -e "$APP_DEST" ]; then
     log "Replacing $APP_DEST"
     move_into_app_parent "$APP_DEST" "$BACKUP_APP"
+    BACKUP_COMPLETE=1
 fi
 
 if ! move_into_app_parent "$STAGED_APP" "$APP_DEST"; then
