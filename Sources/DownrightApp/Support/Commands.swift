@@ -54,6 +54,8 @@ enum Command: String, CaseIterable, Codable {
     /// in Finder.  Embedded images take the app's own lightbox instead.
     case quickLook
     case copyAsMarkdown, copyAsRichText, copyAsPlainText, copySection, copySectionLink
+    /// The document’s open comments and suggestions, for someone else to act on.
+    case copyComments
     case printDocument, exportHTML, exportPDF, exportSelectionAsImage
     /// Hands the document to the system share sheet — Mail, Messages, AirDrop,
     /// Notes.  Two commands rather than one submenu because a share sheet is
@@ -177,6 +179,7 @@ enum Command: String, CaseIterable, Codable {
         case .copyAsPlainText: return "Copy as Plain Text"
         case .copySection: return "Copy Section"
         case .copySectionLink: return "Copy Link to Section"
+        case .copyComments: return "Copy Comments"
         case .printDocument: return "Print…"
         case .exportHTML: return "Export HTML…"
         case .exportPDF: return "Export PDF…"
@@ -230,7 +233,7 @@ enum Command: String, CaseIterable, Codable {
              .versionTimeline, .share, .shareAsPDF, .quickLook:
             return .file
         case .copyAsMarkdown, .copyAsRichText, .copyAsPlainText, .copySection, .copySectionLink,
-             .find, .findNext, .findPrevious, .findReplace, .findInSiblings, .useSelectionForFind,
+             .copyComments, .find, .findNext, .findPrevious, .findReplace, .findInSiblings, .useSelectionForFind,
              .speakDocument, .stopSpeaking:
             return .edit
         case .toggleBold, .toggleItalic, .insertLink, .toggleStrikethrough, .toggleInlineCode,
@@ -304,6 +307,8 @@ enum Command: String, CaseIterable, Codable {
             return .speaking
         case .collapseVerticalTabs:
             return .collapsibleTabs
+        case .copyComments:
+            return .openComments
         case .tableEditor:
             return .tableAtCaret
         case .revealInFinder, .openInEditor, .copyPath, .copyDocumentLink, .versionTimeline, .copySectionLink, .findInSiblings:
@@ -368,6 +373,8 @@ enum CommandPrecondition: String, CaseIterable {
     case quickLookTarget
     /// Needs vertical tabs on, in a window wide enough to show names.
     case collapsibleTabs
+    /// Needs at least one comment or suggestion nobody has dealt with.
+    case openComments
 
     func isSatisfied(in context: CommandContext) -> Bool {
         switch self {
@@ -386,6 +393,7 @@ enum CommandPrecondition: String, CaseIterable {
         case .tableAtCaret: return context.hasDocument && context.caretIsInTable
         case .quickLookTarget: return context.hasDocument && context.hasQuickLookTarget
         case .collapsibleTabs: return context.hasDocument && context.canCollapseTabs
+        case .openComments: return context.hasDocument && context.hasOpenComments
         }
     }
 }
@@ -409,6 +417,8 @@ struct CommandContext: Equatable {
     var hasQuickLookTarget: Bool
     /// Vertical tabs are showing and the window has room for both widths.
     var canCollapseTabs: Bool
+    /// The document's review file has an open comment or suggestion.
+    var hasOpenComments: Bool
 
     init(
         hasDocument: Bool = false,
@@ -423,7 +433,8 @@ struct CommandContext: Equatable {
         caretIsInTable: Bool = false,
         hasChangeMarks: Bool = false,
         hasQuickLookTarget: Bool = false,
-        canCollapseTabs: Bool = false
+        canCollapseTabs: Bool = false,
+        hasOpenComments: Bool = false
     ) {
         self.hasDocument = hasDocument
         self.documentHasFile = documentHasFile
@@ -438,6 +449,7 @@ struct CommandContext: Equatable {
         self.hasChangeMarks = hasChangeMarks
         self.hasQuickLookTarget = hasQuickLookTarget
         self.canCollapseTabs = canCollapseTabs
+        self.hasOpenComments = hasOpenComments
     }
 
     /// No document anywhere — what the app menu sees while only the start

@@ -13,9 +13,13 @@ struct VerticalTabsSettings: Codable, Equatable {
         }
     }
 
+    static let widths: ClosedRange<CGFloat> = 180...360
+
     var isOn = false
     var side = Side.left
     var isCollapsed = false
+    /// How wide the list is while it shows names. Set by dragging its edge.
+    var width: CGFloat = 232
 
     init() {}
 
@@ -24,6 +28,11 @@ struct VerticalTabsSettings: Codable, Equatable {
         isOn = (try? c.decode(Bool.self, forKey: .isOn)) ?? false
         side = (try? c.decode(Side.self, forKey: .side)) ?? .left
         isCollapsed = (try? c.decode(Bool.self, forKey: .isCollapsed)) ?? false
+        if let saved = try? c.decode(CGFloat.self, forKey: .width) { width = Self.clamped(saved) }
+    }
+
+    static func clamped(_ width: CGFloat) -> CGFloat {
+        min(max(width, widths.lowerBound), widths.upperBound)
     }
 }
 
@@ -36,14 +45,13 @@ struct DocumentTab: Equatable, Identifiable {
     var path: String?
     var isEdited: Bool
 
-    /// The letters on the row's page icon. Every document here is Markdown, so
-    /// a file-type icon would make the collapsed list a column of twins.
-    var monogram: String {
-        let stem = (name as NSString).deletingPathExtension
-        let words = (stem.isEmpty ? name : stem).split { !$0.isLetter && !$0.isNumber }
-        let lettered = words.filter { $0.contains(where: \.isLetter) }
-        let initials = (lettered.isEmpty ? words : lettered).prefix(2).compactMap(\.first)
-        return initials.isEmpty ? "#" : String(initials).uppercased()
+    /// Drawn on the row's icon.
+    var sketch = DocumentSketch()
+
+    /// Nearly every document here ends in `.md`, so it says nothing in a list.
+    var displayName: String {
+        let file = name as NSString
+        return file.pathExtension.lowercased() == "md" ? file.deletingPathExtension : name
     }
 }
 
@@ -58,12 +66,14 @@ enum DocumentTabs {
     static func tabs(for windows: [NSWindow]) -> [DocumentTab] {
         let folders = folderLabels(windows.map { ($0.title, $0.representedURL) })
         return zip(windows, folders).map { window, folder in
-            DocumentTab(
+            let controller = window.windowController as? DocumentWindowController
+            return DocumentTab(
                 id: ObjectIdentifier(window),
                 name: window.title,
                 folder: folder,
                 path: window.representedURL.map { ($0.path as NSString).abbreviatingWithTildeInPath },
-                isEdited: window.isDocumentEdited
+                isEdited: window.isDocumentEdited,
+                sketch: controller.map { DocumentSketch($0.markdownDocument.parsed) } ?? DocumentSketch()
             )
         }
     }

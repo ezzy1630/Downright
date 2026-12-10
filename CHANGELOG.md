@@ -14,7 +14,8 @@ every release; Sparkle orders updates by it.
 
 ### Added
 
-- **Settings → General → Vertical tabs** lists a window’s open documents beside the page instead of in the tab bar. Put the list on the left or right, or collapse it to icons. Off by default.
+- **Settings → General → Vertical tabs** lists a window’s open documents beside the page instead of in the tab bar. Each icon is a tiny picture of its document. Put the list on the left or right, drag its edge to resize it, collapse it to icons, or open another file from **New Tab**. Off by default.
+- **Copy Comments** in the Review panel and the Edit menu copies a document’s open comments and suggestions with their passages and line numbers, ready to paste to a colleague or a coding agent.
 - After an update, a small notice says which version you're on. **What's New** lists every change since the version you had, even offline. Reopen it any time from **Help → What's New in Downright**.
 - Browse Markdown files in the Workspace folder tree and choose which folder it shows.
 - Copy the open file’s full path from the editor menu, document title, File menu, or Command Palette. Copy the file name from the editor or document title menu.

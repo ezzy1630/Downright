@@ -106,6 +106,31 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         configureReviewPanel(panel)
     }
 
+    func reviewPanelDidRequestCopy(_ panel: ReviewPanelView) {
+        perform(.copyComments)
+    }
+
+    func copyComments(to pasteboard: NSPasteboard = .general) -> Bool {
+        guard let url = markdownDocument.url else { return false }
+        let reviews: [ReviewItem]
+        do {
+            reviews = try reviewStore.load(for: url).reviews
+        } catch {
+            presentOperationError("Couldn’t read document reviews", error: error)
+            return false
+        }
+        markdownDocument.ensureParsedCurrent()
+        guard let text = ReviewExport.markdown(reviews, documentURL: url, document: markdownDocument.parsed)
+        else { return false }
+        pasteboard.clearContents()
+        guard pasteboard.setString(text, forType: .string) else { return false }
+        let count = reviews.filter { $0.state == .open }.count
+        let status = count == 1 ? L10n.tr("Copied 1 comment") : L10n.tr("Copied %lld comments", count)
+        reviewPanel?.report(status)
+        announceTransientStatus(status)
+        return true
+    }
+
     func presentAddReview(kind: ReviewKind) {
         guard let window, containerTextView.sourceSelectedRange.length > 0 else {
             NSSound.beep()

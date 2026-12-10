@@ -166,6 +166,7 @@ enum MainMenu {
                     StandardItem(title: L10n.tr("Select All"), selector: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
                 ]),
                 .commands([.copyAsMarkdown, .copyAsRichText, .copyAsPlainText, .copySection, .copySectionLink]),
+                .commands([.copyComments]),
                 .submenu(
                     title: L10n.tr("Find", context: "menu"),
                     commands: [.find, .findNext, .findPrevious, .useSelectionForFind, .findReplace, .findInSiblings]

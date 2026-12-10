@@ -37,7 +37,8 @@ extension DocumentWindowController: CommandResponder {
             caretIsInTable: caretIsInTable,
             hasChangeMarks: !markdownDocument.changes.decoratedMarks.isEmpty,
             hasQuickLookTarget: hasQuickLookTarget,
-            canCollapseTabs: canCollapseVerticalTabs
+            canCollapseTabs: canCollapseVerticalTabs,
+            hasOpenComments: markdownDocument.url.map(reviewStore.hasOpenReviews) ?? false
         )
     }
 
@@ -250,6 +251,7 @@ extension DocumentWindowController: CommandResponder {
         case .copyAsPlainText: copy(flavour: .plain)
         case .copySection: copyCurrentSection()
         case .copySectionLink: copySectionLink()
+        case .copyComments: return copyComments()
         case .printDocument: printDocument()
         case .exportHTML: exportHTML()
         case .exportPDF: exportPDF()

@@ -161,6 +161,8 @@ final class DocumentWindowController: NSWindowController {
     var verticalTabs: VerticalTabsView?
     var verticalTabsObserver: DocumentTabObserver?
     var verticalTabsButton: ToolbarActionButton?
+    /// The settings a drag of the list's edge would save if it ended now.
+    var verticalTabsDrag: VerticalTabsSettings?
 
     // Layout containers
     private(set) var rootView: NSView!
@@ -1147,6 +1149,7 @@ final class DocumentWindowController: NSWindowController {
         densityGutterView.styleSheet = activeStyleSheet
         statusBarView.styleSheet = activeStyleSheet
         verticalTabs?.styleSheet = activeStyleSheet
+        verticalTabsButton?.styleSheet = activeStyleSheet
         progressRing.styleSheet = activeStyleSheet
         taskPanel?.styleSheet = activeStyleSheet
         floatingSurface?.styleSheet = activeStyleSheet

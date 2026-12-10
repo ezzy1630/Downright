@@ -49,7 +49,9 @@ and drag the density gutter.
 - Vertical tabs are opt-in and list open documents only. The list takes real
   width: the page reflows once and keeps its reading line. Icons keep their
   place when the list collapses. Names give way before the page does: a narrow
-  window shows icons alone.
+  window shows icons alone. Each icon is a miniature of its document, so the
+  list can be read without names. Selection is a quiet tone with the accent on
+  the icon's edge; the page beside the list is what is selected.
 
 The density gutter replaces the normal scrollbar with document shape: heading
 levels, code, tables, tasks, search hits, changed regions, and progress.

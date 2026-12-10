@@ -8,6 +8,7 @@ protocol ReviewPanelViewDelegate: AnyObject {
     func reviewPanel(_ panel: ReviewPanelView, didApply review: ReviewItem)
     func reviewPanel(_ panel: ReviewPanelView, didReject review: ReviewItem)
     func reviewPanel(_ panel: ReviewPanelView, didResolve review: ReviewItem)
+    func reviewPanelDidRequestCopy(_ panel: ReviewPanelView)
 }
 
 @MainActor
@@ -39,6 +40,7 @@ final class ReviewPanelView: NSView, PanelSurface {
     private let table = PanelList.makeTableView(identifier: "reviews")
     private lazy var scroll = PanelList.makeScrollView(documentView: table)
     private let buttonRow = NSStackView()
+    private weak var copyButton: NSButton?
     private weak var applyButton: NSButton?
     private weak var rejectButton: NSButton?
     private weak var resolveButton: NSButton?
@@ -74,7 +76,8 @@ final class ReviewPanelView: NSView, PanelSurface {
         addSubview(titleLabel)
 
         statusLabel.font = PanelFont.secondary
-        statusLabel.alignment = .right
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(statusLabel)
 
@@ -84,7 +87,18 @@ final class ReviewPanelView: NSView, PanelSurface {
         let apply = PanelButton.text(L10n.tr("Apply"), action: applyAction)
         let reject = PanelButton.text(L10n.tr("Reject"), action: rejectAction)
         let resolve = PanelButton.text(L10n.tr("Resolve"), action: resolveAction)
-        actions = [applyAction, rejectAction, resolveAction]
+        // With the title, not in the row below: those act on the selected
+        // comment, this on all of them.
+        let copyAction = ButtonAction { [weak self] in
+            guard let self else { return }
+            self.delegate?.reviewPanelDidRequestCopy(self)
+        }
+        let copy = PanelButton.text(Command.copyComments.title, action: copyAction)
+        copy.toolTip = L10n.tr("Copy every open comment as Markdown")
+        copy.setContentHuggingPriority(.required, for: .horizontal)
+        addSubview(copy)
+        copyButton = copy
+        actions = [applyAction, rejectAction, resolveAction, copyAction]
         for button in [apply, reject, resolve] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -103,13 +117,15 @@ final class ReviewPanelView: NSView, PanelSurface {
 
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PanelMetrics.inset),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
-            statusLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 8),
+            titleLabel.centerYAnchor.constraint(equalTo: copy.centerYAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8),
+            statusLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: copy.leadingAnchor, constant: -8),
+            copy.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            copy.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
             buttonRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PanelMetrics.inset),
             buttonRow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -PanelMetrics.inset),
-            buttonRow.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 7),
+            buttonRow.topAnchor.constraint(equalTo: copy.bottomAnchor, constant: 7),
         ])
     }
 
@@ -142,7 +158,10 @@ final class ReviewPanelView: NSView, PanelSurface {
         } else {
             statusLabel.stringValue = open == 0 ? L10n.tr("No open reviews") : L10n.tr("%lld open", open)
         }
+        statusLabel.toolTip = actionStatus
         statusLabel.setAccessibilityLabel(statusLabel.stringValue)
+        copyButton?.isEnabled = open > 0
+        buttonRow.isHidden = reviews.isEmpty
         updateEmptyState()
         updateActionState()
     }
@@ -203,7 +222,13 @@ final class ReviewPanelView: NSView, PanelSurface {
         isActing = true
         defer { isActing = false }
         body()
+        report(message)
+    }
+
+    func report(_ message: String) {
+        actionStatus = message
         statusLabel.stringValue = message
+        statusLabel.toolTip = message
         statusLabel.setAccessibilityLabel(message)
     }
 

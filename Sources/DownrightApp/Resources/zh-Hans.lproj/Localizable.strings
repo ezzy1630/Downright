@@ -79,6 +79,7 @@
 "%@ · %lld words" = "%@ · %lld 字";
 "%@, %@ — Open Tasks" = "%@，%@ — 打开任务面板";
 "%@, %lld of %lld selected" = "%@，已选择 %lld / %lld 项";
+"%@, under “%@”" = "%@，位于“%@”下";
 "%@. %lld unread changes" = "%@。%lld 处未读更改";
 "%@. Before: %@. After: %@" = "%@。修改前：%@。修改后：%@";
 "%lld backlinks" = "%lld 个反向链接";
@@ -337,6 +338,7 @@
 "Delete Custom" = "删除自定义";
 "Delete Row" = "删除行";
 "Delete custom reader profile" = "删除自定义阅读配置";
+"Delete it." = "删除此内容。";
 "Deleted" = "已删除";
 "Demote Heading" = "降低标题级别";
 "Detail" = "排版细节";
@@ -545,6 +547,11 @@
 "Close Other Tabs" = "关闭其他标签页";
 "Close Tab" = "关闭标签页";
 "Collapse Vertical Tabs" = "折叠垂直标签页";
+"Comments on %@" = "关于 %@ 的批注";
+"Copied %lld comments" = "已拷贝 %lld 条批注";
+"Copied 1 comment" = "已拷贝 1 条批注";
+"Copy Comments" = "拷贝批注";
+"Copy every open comment as Markdown" = "将所有待处理的批注拷贝为 Markdown";
 "Keep editing without writing anything" = "继续编辑，暂不写入磁盘";
 "Keep versions for" = "保留历史版本";
 "Keyboard Shortcuts…" = "键盘快捷键…";
@@ -637,6 +644,7 @@
 "Moving…" = "正在移动…";
 "Nested YAML needs Source Focus." = "嵌套 YAML 需要在专注源码模式下编辑。";
 "New Document" = "新建文档";
+"New Tab" = "新建标签页";
 "New field name" = "新字段名";
 "New field type" = "新字段类型";
 "New field value" = "新字段值";
@@ -818,6 +826,7 @@
 "Renumber ordered lists" = "重新编号有序列表";
 "Replace" = "替换";
 "Replace %@ with %@" = "将 %@ 替换为 %@";
+"Replace it with:" = "替换为：";
 "Replace with" = "替换为";
 "Replaced %lld" = "已替换 %lld 处";
 "Replaced 1" = "已替换 1 处";
@@ -1005,10 +1014,13 @@
 "Lists this window's open documents beside the page instead of in the tab bar." = "在页面旁列出此窗口中打开的文档，而不是显示在标签页栏中。";
 "Open documents" = "已打开的文档";
 "Side of the window" = "标签页位置";
+"Suggestion" = "修改建议";
 "Tabs" = "标签页";
+"The document has changed, and this passage is now in more than one place." = "文档已更改，此段落现在出现在多处。";
 "The old file is kept as %@." = "原文件已备份为 %@。";
 "The original file can’t be saved safely" = "无法安全保存到原文件";
 "The source changed. Run the task again." = "源文档已变更，请重新运行此任务。";
+"The text around this passage has changed." = "此段落周围的文字已更改。";
 "The tour is a real document. It explains the reading tools while you read it." = "导览本身就是一份真实的 Markdown 文档，边读边熟悉各项阅读与编辑工具。";
 "The welcome document couldn't be prepared. %@" = "无法准备欢迎导览文档。%@";
 "Theme" = "主题";
@@ -1024,6 +1036,7 @@
 "This document already follows every rule Tidy checks." = "此文档已完全符合所有文档整理规则。";
 "This document has no image\nreferences." = "此文档中没有引用任何图片。";
 "This document links nowhere yet." = "此文档尚未包含任何链接。";
+"This passage is no longer in the document." = "此段落已不在文档中。";
 "This review stays in a local sidecar file." = "此审阅记录仅保存在本地伴随文件中，不会修改原文档。";
 "This update is informational — there is nothing to download. The details are below, or open the full announcement in your browser." = "此条为通知类更新，无需下载。可在下方查看详情，或在浏览器中打开完整公告。";
 "This usually takes a moment." = "通常只需片刻。";
