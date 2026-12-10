@@ -119,6 +119,47 @@ struct KeepTablesRenderedTests {
         #expect(edited.count == source.count + 1)
     }
 
+    private func edit(_ view: MarkdownTextView, _ range: NSRange, _ replacement: String) {
+        #expect(view.performSourceEdit(range: range, replacement: replacement))
+        view.update(document: MarkdownParser.parse(view.textStorage?.string ?? ""), dirty: .wholesale)
+        view.handleSelectionChanged(allowTypewriterScrolling: false)
+    }
+
+    @Test func deletingInsideATableRevealsItsSource() {
+        let source = Self.table
+        let view = makeView(source, keepTablesRendered: true)
+        caretInsideTable(view, in: source)
+
+        edit(view, NSRange(location: view.sourceSelectedRange.location - 1, length: 1), "")
+
+        #expect(view.fragmentContext.caretRevealedObject != nil)
+    }
+
+    @Test func aTableStaysRevealedWhileTypingPastItsOriginalEnd() {
+        let source = Self.table
+        let view = makeView(source, keepTablesRendered: true)
+        let end = (source as NSString).range(of: "1.61 ms").upperBound
+        view.setSourceSelectedRanges([NSRange(location: end, length: 0)])
+        for index in 0..<8 {
+            edit(view, NSRange(location: end + index, length: 0), "9")
+            #expect(view.fragmentContext.caretRevealedObject != nil)
+        }
+    }
+
+    @Test func leavingAnEditedTableRendersItAgain() {
+        let source = Self.table
+        let view = makeView(source, keepTablesRendered: true)
+        caretInsideTable(view, in: source)
+        edit(view, view.sourceSelectedRange, "x")
+        #expect(view.fragmentContext.caretRevealedObject != nil)
+
+        view.setSourceSelectedRanges([NSRange(location: 3, length: 0)])
+        view.handleSelectionChanged(allowTypewriterScrolling: false)
+        #expect(view.fragmentContext.caretRevealedObject == nil)
+        caretInsideTable(view, in: source)
+        #expect(view.fragmentContext.caretRevealedObject == nil, "a later click is still only a click")
+    }
+
     @Test func sourceFocusStillWorksWhileTablesStayRendered() {
         let view = makeView(Self.table, keepTablesRendered: true)
 

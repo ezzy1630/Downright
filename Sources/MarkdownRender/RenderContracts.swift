@@ -121,9 +121,8 @@ public struct MarkdownRenderConfiguration: Codable, Sendable, Equatable {
     /// the Markdown bytes. Kept as a renderer setting so dogfooding has an
     /// escape hatch if a document relies on physical line boundaries.
     public var reflowHardWrappedParagraphs: Bool
-    /// Treats a single source newline inside a paragraph as a line break
-    /// instead of CommonMark's space. Soft breaks become display-only line
-    /// separators; the bytes on disk never change.
+    /// Shows a single newline inside a paragraph as a line break. Wins over
+    /// `reflowHardWrappedParagraphs`.
     public var preserveSoftLineBreaks: Bool
     /// Leaves a table rendered when the caret enters it, instead of swapping
     /// the block to its Markdown source. Typing inside it still reveals the

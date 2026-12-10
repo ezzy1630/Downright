@@ -189,6 +189,9 @@ public final class MarkdownTextView: NSTextView {
             let selection = sourceSelectedRanges
             engine.policy = effectivePolicy
             engine.codeCollapseLineCount = configuration.codeCollapseThreshold
+            if configuration.keepTablesRendered, !oldValue.keepTablesRendered {
+                fragmentContext.caretRevealedObject = nil
+            }
             applyTypographicSubstitution()
             let invisiblesOnly = configuration.showInvisibles != oldValue.showInvisibles
                 && configuration.revealPolicy == oldValue.revealPolicy
@@ -718,13 +721,9 @@ public final class MarkdownTextView: NSTextView {
     private var explicitSourceSelection: (source: [NSRange], textKit: [NSValue])?
     private var isApplyingSelection = false
     private var isPerformingSourceEdit = false
-    /// The table the reader has typed into while `keepTablesRendered` is on.
-    /// Clicking and selecting leave a table rendered; an edit proves intent to
-    /// change it, so its source is shown until the caret leaves the block.
-    private var typedObjectReveal: NSRange?
-    /// The local character edit that may have earned that reveal. Consumed by
-    /// the next `revealedObject` pass, so a programmatic edit cannot arm it.
-    private var pendingObjectEditRange: NSRange?
+    /// Where the reader last edited, until the parse commit for that edit
+    /// lands. With `keepTablesRendered` on, only this reveals a table.
+    private var uncommittedEditLocation: Int?
     /// Human-scale provenance for the source mutation most recently reported
     /// through `didEdit`. The app reads this synchronously in that callback.
     public internal(set) var lastMutationProvenance = "Edit"
@@ -1020,12 +1019,7 @@ public final class MarkdownTextView: NSTextView {
         let delta = storage.changeInLength
         let start = edited.location
         firstUnparsedSourceEdit = min(firstUnparsedSourceEdit ?? start, start)
-        // A local character edit inside a kept-rendered table earns that table
-        // its source reveal. Programmatic writes (external changes, document
-        // replacement) do not: they arrive outside `beginSourceEdit`.
-        if isPerformingSourceEdit {
-            pendingObjectEditRange = NSRange(location: start, length: max(edited.length, 0))
-        }
+        if isPerformingSourceEdit { uncommittedEditLocation = start }
         // NSTextStorage reports the post-edit range. Only source outside its
         // original extent can still belong to an existing occurrence.
         projectImagePlayback(across: NSRange(location: start, length: edited.length - delta), delta: delta)
@@ -1255,6 +1249,7 @@ public final class MarkdownTextView: NSTextView {
                     shiftedLayoutStart: dirty.shiftedLayoutStart
                 )
             }
+            uncommittedEditLocation = nil
             applyOverlays(scopes: isFullRefresh ? nil : decoratedScopes)
             applyPathExistence(scopes: isFullRefresh ? nil : decoratedScopes)
             if isFullRefresh {
@@ -2699,10 +2694,6 @@ public final class MarkdownTextView: NSTextView {
     private func revealedObject(
         caret: Int?, selection: NSRange?, previous: CaretRevealedObject?
     ) -> CaretRevealedObject? {
-        // A typed-in table keeps its source only while the caret stays in it.
-        if let typed = typedObjectReveal, caret.map({ !typed.contains(offset: $0) }) ?? true {
-            typedObjectReveal = nil
-        }
         guard let caret else {
             // A selection is observation, not edit intent: it never reveals
             // an object, and never hides the one it was made inside.
@@ -2724,20 +2715,10 @@ public final class MarkdownTextView: NSTextView {
             // callouts and the rest never swap to source on the caret.
             return nil
         }
-        if payload.kind == .table, configuration.keepTablesRendered {
-            // Clicking or selecting a table leaves it rendered; only a local
-            // edit inside it turns the source back on.
-            if let pending = pendingObjectEditRange,
-               NSIntersectionRange(pending, payload.sourceRange).length > 0 {
-                typedObjectReveal = payload.sourceRange
-            }
-            pendingObjectEditRange = nil
-            guard let typed = typedObjectReveal,
-                  NSIntersectionRange(typed, payload.sourceRange).length > 0 else { return nil }
-        } else {
-            pendingObjectEditRange = nil
-        }
         let object = CaretRevealedObject(kind: payload.kind, range: payload.sourceRange)
+        if payload.kind == .table, configuration.keepTablesRendered, previous != object {
+            guard let edit = uncommittedEditLocation, object.range.touches(offset: edit) else { return nil }
+        }
         guard object.keepsReveal(for: NSRange(location: caret, length: 0)) else { return nil }
         return object
     }

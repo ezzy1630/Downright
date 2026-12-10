@@ -108,9 +108,8 @@ Option-click edits it.
 
 `MarkdownRenderConfiguration.keepTablesRendered` (Settings → Editor) keeps the
 table object when the caret enters it. Clicking and selecting are observation,
-not edit intent: the block stays rendered and only the first local character
-edit inside it sets `typedObjectReveal`, which ends when the caret leaves the
-block. Source Focus and the table sheet are untouched, so the preference
+not edit intent: the block stays rendered until a local edit touches it, then
+shows its source until the caret leaves the block. Source Focus and the table sheet are untouched, so the preference
 changes what a click shows, never what the reader can do.
 
 Table cells typeset inline math with the same attachment prose uses.
