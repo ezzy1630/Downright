@@ -802,6 +802,7 @@ public final class MarkdownTextView: NSTextView {
     /// One-shot camera lock for semantic controls such as checkboxes. Their
     /// edit changes source bytes but is not a navigation request.
     private var nextDocumentUpdateViewportY: CGFloat?
+    private var undoRedoViewport: (anchor: ViewportAnchor, needsProjection: Bool)?
     private var resizeNeedsRepair = false
     /// Presentation already applied to storage. Keeping this lifecycle explicit
     /// prevents Document-mode parse commits from sweeping `.drSourceFocus`
@@ -1018,11 +1019,22 @@ public final class MarkdownTextView: NSTextView {
         let edited = storage.editedRange
         let delta = storage.changeInLength
         let start = edited.location
+        let before = NSRange(location: start, length: edited.length - delta)
         firstUnparsedSourceEdit = min(firstUnparsedSourceEdit ?? start, start)
         if isPerformingSourceEdit { uncommittedEditLocation = start }
         // NSTextStorage reports the post-edit range. Only source outside its
         // original extent can still belong to an existing occurrence.
-        projectImagePlayback(across: NSRange(location: start, length: edited.length - delta), delta: delta)
+        projectImagePlayback(across: before, delta: delta)
+        if let undoRedoViewport, delta != 0 {
+            // A wholesale replacement has no surviving source at the
+            // captured line. The pixel lock is still available for it.
+            if start == 0, edited.length == storage.length {
+                self.undoRedoViewport = nil
+            } else {
+                let anchor = projectViewportAnchor(undoRedoViewport.anchor, across: before, insertedLength: edited.length)
+                self.undoRedoViewport = (anchor, undoRedoViewport.needsProjection || anchor.offset != undoRedoViewport.anchor.offset)
+            }
+        }
         // A saved mode-switch anchor names a source offset; an edit can move it.
         modeSwitchAnchor = nil
         // The queued responsive flush restores its burst-start anchor unless
@@ -1034,7 +1046,7 @@ public final class MarkdownTextView: NSTextView {
         if let pending = pendingResponsiveAnchor {
             pendingResponsiveAnchor = projectViewportAnchor(
                 pending,
-                across: NSRange(location: start, length: max(0, edited.length - delta)),
+                across: NSRange(location: start, length: max(0, before.length)),
                 insertedLength: edited.length)
         }
     }
@@ -1133,6 +1145,7 @@ public final class MarkdownTextView: NSTextView {
         inlineRefreshPending = false
         localEditViewportAnchor = nil
         nextDocumentUpdateViewportY = nil
+        undoRedoViewport = nil
         shouldFollowCaretAfterLocalEdit = false
     }
 
@@ -1172,10 +1185,12 @@ public final class MarkdownTextView: NSTextView {
         let selection = !preservingSelection || isInitialUpdate
             ? [NSRange(location: 0, length: 0)]
             : sourceSelectedRanges
-        let explicitViewportAnchor = localEditViewportAnchor
+        let projectedUndoAnchor = undoRedoViewport.flatMap { $0.needsProjection ? $0.anchor : nil }
+        let explicitViewportAnchor = localEditViewportAnchor ?? projectedUndoAnchor
         let anchor = explicitViewportAnchor ?? (preservingSelection
             ? captureViewportAnchor() : ViewportAnchor(offset: 0, gap: 0))
         localEditViewportAnchor = nil
+        undoRedoViewport = nil
         let lockedViewportY = nextDocumentUpdateViewportY
         nextDocumentUpdateViewportY = nil
         if responsiveMeasureWorkItem != nil {
@@ -1455,10 +1470,9 @@ public final class MarkdownTextView: NSTextView {
         interruptAnimatedScroll()
         localEditViewportAnchor = nil
         shouldFollowCaretAfterLocalEdit = false
-        // Undo restores the exact same document position rather than a source
-        // edit chosen by the user. Keep the raw clip coordinate as the primary
-        // contract; a source anchor can resolve to the document top while
-        // TextKit is temporarily using its identity projection.
+        // Capture before TextKit enters its temporary identity projection.
+        // Project this anchor if inverse edits move the line's source offset.
+        undoRedoViewport = (captureViewportAnchor(), false)
         nextDocumentUpdateViewportY = viewportY
         // A grouped undo may invoke several inverse closures. Keep the
         // renderer suspended for the whole transaction, then publish exactly
@@ -3952,6 +3966,7 @@ public final class MarkdownTextView: NSTextView {
         retireNavigationRepairs()
         localEditViewportAnchor = nil
         nextDocumentUpdateViewportY = nil
+        undoRedoViewport = nil
         shouldFollowCaretAfterLocalEdit = false
     }
 
