@@ -91,7 +91,17 @@ final class VersionTimelineWindowController: NSWindowController {
     /// immediately before it — so scrubbing shows changes *between steps*
     /// rather than against the current buffer.
     private func show(_ record: SnapshotStore.VersionRecord) {
-        guard let text = SnapshotStore.shared.text(for: record) else { return }
+        guard let text = SnapshotStore.shared.text(for: record) else {
+            // Say so in the preview instead of leaving the previous
+            // version on screen pretending to be this one.
+            let message = L10n.tr("Could not read this version.")
+            previewStorage.replaceCharacters(
+                in: NSRange(location: 0, length: previewStorage.length), with: message
+            )
+            preview.textView.changeMarks = []
+            preview.textView.update(document: MarkdownParser.parse(message), dirty: .wholesale)
+            return
+        }
         previewStorage.replaceCharacters(
             in: NSRange(location: 0, length: previewStorage.length), with: text
         )
@@ -122,6 +132,13 @@ extension VersionTimelineWindowController: VersionTimelineDelegate {
     }
 
     func versionTimeline(_ view: VersionTimelineView, didRequestRestore record: SnapshotStore.VersionRecord) {
+        // A version the preview already reports unreadable must not be
+        // promised a replacement it cannot deliver: say so instead of
+        // showing the restore alert and then failing silently.
+        guard SnapshotStore.shared.text(for: record) != nil else {
+            reportUnreadableVersion()
+            return
+        }
         let alert = NSAlert()
         alert.messageText = L10n.tr("Restore this version?")
         alert.informativeText = L10n.tr(
@@ -131,7 +148,22 @@ extension VersionTimelineWindowController: VersionTimelineDelegate {
         alert.addButton(withTitle: L10n.tr("Restore"))
         alert.addButton(withTitle: L10n.tr("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        markdownDocument.restore(version: record)
+        // The version may have been pruned or damaged since the preview, so
+        // the restore itself still gets the last word — and a failure keeps
+        // this window open with the reason on screen instead of closing as
+        // if the restore had happened.
+        guard markdownDocument.restore(version: record) else {
+            reportUnreadableVersion()
+            return
+        }
         close()
+    }
+
+    private func reportUnreadableVersion() {
+        let alert = NSAlert()
+        alert.messageText = L10n.tr("Could not read this version.")
+        alert.addButton(withTitle: L10n.tr("OK"))
+        alert.alertStyle = .warning
+        alert.runModal()
     }
 }

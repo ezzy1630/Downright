@@ -14,6 +14,21 @@ import Testing
         #expect(skipped?.fix?.range.location == 9)
     }
 
+    /// The panel applies a fix after the document may have moved on, so the
+    /// fix must carry the text it was captured from.
+    @Test func headingFixCarriesExpectedOriginalAndRefusesStaleText() throws {
+        let text = "# Title\n\n#### Café\n"
+        let skipped = try #require(
+            DocumentHealth.analyze(text).first { $0.id == "heading.skipped-level" }
+        )
+        let fix = try #require(skipped.fix)
+        #expect(fix.expectedOriginal == "#### ")
+        #expect([fix].applied(to: text) == "# Title\n\n## Café\n")
+
+        let changed = "# Title\n\n##x# Café\n"
+        #expect([fix].applied(to: changed) == changed)
+    }
+
     @Test func ignoresCodeAndFrontMatter() {
         let text = "---\ntitle: the the\n---\n\n# Title\n\n```\n# Fake\n[bad](javascript:alert(1))\n```\n"
         let findings = DocumentHealth.analyze(text)

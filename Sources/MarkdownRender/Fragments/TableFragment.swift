@@ -31,11 +31,18 @@ enum TableCellPresentation {
         let math = (styleSheet.map { typesetMath(in: cell.inlines, storage: storage, styleSheet: $0) } ?? [])
             .filter { NSIntersectionRange($0.range, cell.contentRange).length == $0.range.length }
         let typeset = math.map(\.range)
-        var edits: [(range: NSRange, attachment: NSTextAttachment?)] = math.map { ($0.range, $0.attachment) }
+        var edits: [(range: NSRange, attachment: NSTextAttachment?, lineBreak: Bool)] =
+            math.map { ($0.range, $0.attachment, false) }
         for marker in markerRanges(in: cell.inlines) {
             for piece in typeset.isEmpty ? [marker] : subtracting(typeset, from: marker) {
                 let clipped = NSIntersectionRange(piece, cell.contentRange)
-                if clipped.length > 0 { edits.append((clipped, nil)) }
+                if clipped.length > 0 { edits.append((clipped, nil, false)) }
+            }
+        }
+        for breakRange in lineBreakRanges(in: cell.inlines, storage: storage) {
+            for piece in typeset.isEmpty ? [breakRange] : subtracting(typeset, from: breakRange) {
+                let clipped = NSIntersectionRange(piece, cell.contentRange)
+                if clipped.length > 0 { edits.append((clipped, nil, true)) }
             }
         }
         for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
@@ -45,6 +52,10 @@ enum TableCellPresentation {
                 var attributes = content.attributes(at: local.location, effectiveRange: nil)
                 attributes[.attachment] = attachment
                 content.replaceCharacters(in: local, with: NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+            } else if edit.lineBreak {
+                var attributes = content.attributes(at: local.location, effectiveRange: nil)
+                attributes[.attachment] = nil
+                content.replaceCharacters(in: local, with: NSAttributedString(string: "\n", attributes: attributes))
             } else {
                 content.deleteCharacters(in: local)
             }
@@ -80,6 +91,20 @@ enum TableCellPresentation {
         }
         for span in spans { collect(span) }
         return RangeSet.normalized(result)
+    }
+
+    private static func lineBreakRanges(in spans: [InlineSpan], storage: NSAttributedString) -> [NSRange] {
+        let text = storage.string as NSString
+        var result: [NSRange] = []
+        func collect(_ span: InlineSpan) {
+            if case .inlineHTML = span.kind, span.range.upperBound <= text.length,
+               MathScanner.isLineBreakTag(text.substring(with: span.range)) {
+                result.append(span.range)
+            }
+            for child in span.children { collect(child) }
+        }
+        for span in spans { collect(span) }
+        return RangeSet.disjoint(result)
     }
 
     /// The same attachment `InlineMathDisplay` substitutes in prose, keyed by

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MarkdownCore
 import UniformTypeIdentifiers
 
 /// The small command surface shared by Services, App Intents, and future
@@ -33,9 +34,7 @@ public final class IntegrationRegistry {
 /// testable without starting AppKit or touching a user's files.
 @available(macOS 14.0, *)
 public enum NativeIntegrationPolicy {
-    public static let markdownExtensions: Set<String> = [
-        "md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd",
-    ]
+    public static let markdownExtensions: Set<String> = Set(DocumentIO.markdownExtensions)
 
     public static func accepts(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }

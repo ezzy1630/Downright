@@ -109,6 +109,150 @@ import Testing
         }
     }
 
+    /// Nesting past the vendor guard's depth budget degrades instead of
+    /// recursing until the stack gives out: the walk stays shallow and the
+    /// words at the bottom survive in a leaf block. (Blanked quote markers
+    /// leave indentation behind, so the leaf inside the innermost retained
+    /// quote may be an indented code block rather than a paragraph.)
+    @Test func deeplyNestedQuotesDegradeToTextInsteadOfRecursing() {
+        let text = String(repeating: "> ", count: 400) + "deep text\n\n# after quote\n"
+        let doc = MarkdownParser.parse(text)
+        var quotes = 0
+        var deepest = 0
+        var sawDeepText = false
+        doc.root.walk { block in
+            if case .blockQuote = block.content { quotes += 1 }
+            deepest = max(deepest, block.depth)
+            if case .paragraph = block.content,
+               doc.substring(block.contentRange).contains("deep text") {
+                sawDeepText = true
+            }
+            if case .codeBlock(_, _, let contentRange) = block.content,
+               doc.substring(contentRange).contains("deep text") {
+                sawDeepText = true
+            }
+        }
+        // The vendor budget is 32; the 128 builder cap is the second layer.
+        #expect(quotes <= 32)
+        #expect(deepest <= 33)
+        #expect(sawDeepText)
+        // Content after the deep line keeps its original offsets: the guard
+        // rewrites markers in a same-length copy, so a following heading's
+        // range must still name its own characters in the source text.
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after quote")
+        #expect(heading.range.location == (text as NSString).range(of: "# after quote").location)
+    }
+
+    @Test func deeplyNestedListsDegradeToTextInsteadOfRecursing() {
+        var text = ""
+        for level in 0..<300 {
+            text += String(repeating: " ", count: level * 2) + "- item\n"
+        }
+        text += String(repeating: " ", count: 600) + "- innermost\n\n# after list\n"
+        let doc = MarkdownParser.parse(text)
+        var lists = 0
+        var deepest = 0
+        var sawInnermost = false
+        doc.root.walk { block in
+            if case .list = block.content { lists += 1 }
+            deepest = max(deepest, block.depth)
+            if case .paragraph = block.content,
+               doc.substring(block.contentRange).contains("innermost") {
+                sawInnermost = true
+            }
+        }
+        // Each nested list costs two depth units (list + item), so the
+        // vendor budget of 32 stops at 16 list levels, well below the 301
+        // list levels the source asked for.
+        #expect(lists <= 16)
+        #expect(deepest <= 33)
+        #expect(sawInnermost)
+        // Following content keeps its original offsets, as in the quote case.
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after list")
+        #expect(heading.range.location == (text as NSString).range(of: "# after list").location)
+    }
+
+    /// Inline containers go through the same vendor tree as block ones, so
+    /// a few hundred nested images must degrade the same way instead of
+    /// recursing in the vendor parse.
+    @Test func deeplyNestedImagesDegradeToTextInsteadOfRecursing() {
+        let text = String(repeating: "![", count: 300) + "deep alt"
+            + String(repeating: "](u)", count: 300) + "\n\n# after inline\n"
+        let doc = MarkdownParser.parse(text)
+        let deepOffset = (text as NSString).range(of: "deep alt").location
+        var sawDeepAlt = false
+        doc.root.walk { block in
+            for inline in block.inlines {
+                inline.walk { span in
+                    if span.range.contains(offset: deepOffset) { sawDeepAlt = true }
+                }
+            }
+        }
+        #expect(sawDeepAlt)
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after inline")
+        #expect(heading.range.location == (text as NSString).range(of: "# after inline").location)
+    }
+
+    @Test func deeplyNestedEmphasisDegradesToTextInsteadOfRecursing() {
+        let text = String(repeating: "*a:", count: 300) + "deep emph"
+            + String(repeating: "*", count: 300) + "\n\n# after emph\n"
+        let doc = MarkdownParser.parse(text)
+        let deepOffset = (text as NSString).range(of: "deep emph").location
+        var sawDeepEmph = false
+        doc.root.walk { block in
+            for inline in block.inlines {
+                inline.walk { span in
+                    if span.range.contains(offset: deepOffset) { sawDeepEmph = true }
+                }
+            }
+        }
+        #expect(sawDeepEmph)
+        let heading = doc.root.children.last!
+        #expect(doc.substring(heading.range) == "# after emph")
+        #expect(heading.range.location == (text as NSString).range(of: "# after emph").location)
+    }
+
+    /// The depth-capped image alt fallback must mirror swift-markdown's
+    /// `plainText` for a mixed-kind alt: emphasis/strong/links contribute
+    /// only their children, strikethrough keeps its single `~`s, inline
+    /// code keeps its backticks, inline HTML is raw, breaks become
+    /// `" "`/`"\n"`, and a nested image contributes its own alt. The
+    /// vendor guard caps parsed trees far below the builder cap, so the
+    /// shallow fixture's stored alt comes from `plainText` itself;
+    /// feeding the same children through `altText` exercises the capped
+    /// path directly and must agree with it.
+    @Test func cappedImageAltTextMatchesPlainTextForMixedKinds() {
+        let text = "![*em* **strong** ~~gone~~ `code` <b>html</b> "
+            + "<https://example.com> ![inner](v) soft\nline hard  \nbreak](outer.png)\n"
+        let doc = MarkdownParser.parse(text)
+        var capturedAlt: String?
+        var capturedChildren: [InlineSpan] = []
+        doc.root.walk { block in
+            for inline in block.inlines {
+                inline.walk { span in
+                    if case .image(let source, let alt) = span.kind {
+                        if source == "outer.png" {
+                            capturedAlt = alt
+                            capturedChildren = span.children
+                        }
+                    }
+                }
+            }
+        }
+        #expect(capturedAlt != nil)
+        guard let capturedAlt else { return }
+        let builder = InlineBuilder(
+            map: SourceMap(text), lineOffset: 0, options: .default,
+            runExtensions: false, footnoteIdentifiers: [])
+        #expect(builder.altText(from: capturedChildren) == capturedAlt)
+        #expect(capturedAlt.contains("~gone~"))
+        #expect(capturedAlt.contains("`code`"))
+        #expect(capturedAlt.contains("<b>html</b>"))
+    }
+
     @Test func substringRoundTripsThroughBlockRanges() {
         let doc = MarkdownParser.parse(Corpus.kitchenSink)
         // Each block's range must actually name its own source text.

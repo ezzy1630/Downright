@@ -37,6 +37,13 @@ public enum MarkdownParser {
 
         let scan = SourceScanner(map: map)
 
+        // The vendor parse is where a deeply nested document first recurses
+        // (building and then destroying its intermediate tree), so the depth
+        // guard runs *before* it, on a same-length copy of the body. The
+        // builder cap below stays as the second layer for anything the
+        // guard's per-line estimate misses.
+        let vendorBody = VendorTreeGuard.sanitizedBody(body, map: map, bodyStart: bodyStart)
+
         var builder = BlockBuilder(
             map: map,
             lineOffset: lineOffset,
@@ -49,7 +56,7 @@ public enum MarkdownParser {
         // cmark still resolves the complete CommonMark document, including
         // references; only the duplicate Swift AST has a bounded lifetime.
         var children: [MDBlock] = []
-        Document.forEachParsedBlock(in: body, options: [.disableSmartOpts]) { child in
+        Document.forEachParsedBlock(in: vendorBody, options: [.disableSmartOpts]) { child in
             autoreleasepool {
                 if let block = builder.block(for: child, depth: 1, quoteDepth: 0) {
                     children.append(block)
@@ -89,6 +96,335 @@ public enum MarkdownParser {
 
 // MARK: - Block construction
 
+/// Hard caps on how deep the parser recurses into nested containers and
+/// inline wrappers. 128 is far beyond any honest document — the renderer
+/// already saturates quote/list presentation at depths 6 and 8
+/// (`BlockStyle`) — and far below what any recursive tree walk in the
+/// codebase (this builder, identity/hashing below, `PlainText`, the diff,
+/// the decorator) can survive on a normal stack. Past the cap a subtree
+/// degrades to one literal paragraph instead of vanishing, so its words
+/// stay readable and editable.
+///
+/// This bounds Downright's own recursion, and by construction every
+/// `MDBlock`/`InlineSpan` tree the parser hands out. On its own it cannot
+/// bound swift-markdown's internals — cmark conversion there is already
+/// iterative (`ParsingFrame` stack), but building and then destroying a
+/// very deep intermediate `RawMarkup` tree recurses in the vendor, and a
+/// 300-deep blockquote crashes there before this builder ever runs. That
+/// is why `VendorTreeGuard` below runs first: it bounds what the vendor
+/// is asked to build, and this cap remains as the second layer.
+enum ParserDepthLimit {
+    static let maximumBlockDepth = 128
+    static let maximumInlineDepth = 128
+}
+
+// MARK: - Vendor tree guard (pre-parse)
+
+/// Bounds the tree swift-markdown is asked to build, before it builds it.
+///
+/// A document nested a few hundred levels deep crashes *inside* the vendor
+/// parse — its conversion stack is iterative, but the intermediate
+/// `RawMarkup` values it assembles nest as deep as the input, and creating
+/// then destroying them recurses. The builder cap above runs too late to
+/// help: it only sees the tree after the vendor has built it. Inline
+/// containers (`emphasis`/`strong`/`link`/`image`/`strikethrough`) go
+/// through the same vendor stack and the same nested values, so a few
+/// hundred nested images or emphasis runs are the same crash by a
+/// different door.
+///
+/// The guard scans the body line by line and records the UTF-16 offsets of
+/// container markers it has to neutralise; the body handed to the vendor
+/// is the original with exactly those units replaced by a space. Every
+/// replacement is ASCII-for-ASCII, so UTF-16 length, UTF-8 byte columns
+/// and line breaks are unchanged on every line — a vendor range therefore
+/// still names the same characters in the original text, which is then
+/// what builders and renderers read. Only the vendor's *structure* past
+/// the cap differs: excess markers become ordinary text characters in the
+/// vendor input, while the original characters stay visible in the source
+/// because every range still points into the original.
+///
+/// Block depth is estimated per line from the container prefix: a `>`
+/// costs one level, a list marker costs two (list + item — the same
+/// accounting the builder cap uses), and indentation columns count
+/// towards depth because each nested list level on earlier lines left at
+/// least its content indent behind. The first space after a marker is its
+/// padding and is free; further spaces are the content indent of the
+/// containers inside it. Only prefix markers past the budget are blanked,
+/// so an ordinary document passes through byte-identical.
+///
+/// Inline depth is estimated per chunk (a run of non-blank lines):
+/// unmatched `[` openers and unmatched emphasis/strikethrough delimiter
+/// runs are counted with the flanking rules that decide whether a run can
+/// open or close, and they share the vendor inline budget below with the
+/// deepest block prefix seen in the chunk. Sibling spans open and close
+/// without accumulating, so only genuinely nested runs are ever blanked.
+///
+/// The vendor budgets are deliberately far below `ParserDepthLimit`:
+/// hosted CI still overflowed the vendor stack at 128 levels of quote
+/// nesting, so the danger zone begins at or below that, not above it.
+/// Presentation already saturates at quote depth 6 and list depth 8
+/// (`BlockStyle`), so a vendor budget of 32 loses nothing an honest
+/// document uses. The 128 builder/inline caps above stay as the second
+/// layer for anything the guard's per-line estimate misses.
+enum VendorTreeGuard {
+    private static let maximumBlockDepth = 32
+    private static let maximumInlineDepth = 32
+
+    /// Characters that can change guard state on a line: blockquote and
+    /// list markers (including ordered-list digits), bracket openers and
+    /// closers, emphasis/strikethrough delimiter runs, and the escape
+    /// character that can shield the next character from counting. A line
+    /// with none of these cannot affect depth, bracket or delimiter
+    /// state, so the per-character scans can skip it entirely.
+    private static let lineTriggerCharacters = CharacterSet(charactersIn: ">-*+0123456789[]\\_~")
+
+    static func sanitizedBody(_ body: String, map: SourceMap, bodyStart: Int) -> String {
+        guard bodyStart < map.length else { return body }
+        let text = map.text
+        var blanked: [Int] = []
+
+        var bracketDepth = 0
+        var delimiterStack: [(unit: unichar, length: Int, levels: Int)] = []
+        var delimiterLevels = 0
+        var chunkBlockDepth = 0
+
+        let firstLine = map.line(containing: bodyStart)
+        for line in firstLine..<map.lineCount {
+            let lineStart = max(map.lineStarts[line], bodyStart)
+            let lineEnd = map.lineEnds[line]
+            guard lineStart < lineEnd else {
+                bracketDepth = 0
+                delimiterStack.removeAll(keepingCapacity: true)
+                delimiterLevels = 0
+                chunkBlockDepth = 0
+                continue
+            }
+
+            // Leading indentation: columns, not characters, because a tab
+            // is the content indent of up to four columns of nesting.
+            var index = lineStart
+            var column = 0
+            while index < lineEnd {
+                let unit = text.character(at: index)
+                if unit == 0x20 {
+                    column += 1
+                } else if unit == 0x09 {
+                    column += 4 - (column % 4)
+                } else {
+                    break
+                }
+                index += 1
+            }
+            if index >= lineEnd {
+                // A blank line ends the inline chunk.
+                bracketDepth = 0
+                delimiterStack.removeAll(keepingCapacity: true)
+                delimiterLevels = 0
+                chunkBlockDepth = 0
+                continue
+            }
+
+            // Fast path: a line with no trigger characters can neither
+            // open a container (the prefix scan would break on its first
+            // character) nor change bracket/delimiter state (the inline
+            // scan would only step over it). Its indentation column still
+            // counts towards the chunk's block depth, exactly as the
+            // prefix scan below would record it.
+            let lineRange = NSRange(location: lineStart, length: lineEnd - lineStart)
+            if text.rangeOfCharacter(from: Self.lineTriggerCharacters, range: lineRange).location == NSNotFound {
+                if column > chunkBlockDepth { chunkBlockDepth = column }
+                continue
+            }
+
+            // Container prefix: quote and list markers, interleaved.
+            var depth = column
+            while index < lineEnd {
+                let unit = text.character(at: index)
+                if unit == 0x3E {
+                    depth += 1
+                    if depth > maximumBlockDepth { blanked.append(index) }
+                    index += 1
+                } else if unit == 0x2D || unit == 0x2A || unit == 0x2B {
+                    let followsOK = index + 1 >= lineEnd
+                        || isSpaceOrTab(text.character(at: index + 1))
+                    if !followsOK { break }
+                    depth += 2
+                    if depth > maximumBlockDepth { blanked.append(index) }
+                    index += 1
+                } else if unit >= 0x30 && unit <= 0x39 {
+                    var end = index
+                    while end < lineEnd && isDigit(text.character(at: end)) { end += 1 }
+                    let digits = end - index
+                    guard digits >= 1, digits <= 9, end < lineEnd,
+                          text.character(at: end) == 0x2E || text.character(at: end) == 0x29,
+                          end + 1 >= lineEnd || isSpaceOrTab(text.character(at: end + 1))
+                    else { break }
+                    depth += 2
+                    if depth > maximumBlockDepth {
+                        for position in index...end { blanked.append(position) }
+                    }
+                    index = end + 1
+                } else {
+                    break
+                }
+                // One space or tab after a marker is its padding; anything
+                // further is content indent left by nested containers.
+                var sawPadding = false
+                while index < lineEnd {
+                    let separator = text.character(at: index)
+                    if separator == 0x20 {
+                        if sawPadding { depth += 1 }
+                        sawPadding = true
+                        index += 1
+                    } else if separator == 0x09 {
+                        if sawPadding { depth += 4 }
+                        sawPadding = true
+                        index += 1
+                    } else {
+                        break
+                    }
+                }
+            }
+            if depth > chunkBlockDepth { chunkBlockDepth = depth }
+
+            // Inline scan over the whole line. Block markers are neutral
+            // here (a bullet `*` is followed by a space, so it cannot open
+            // emphasis), and escaped punctuation never counts.
+            var i = lineStart
+            while i < lineEnd {
+                let unit = text.character(at: i)
+                switch unit {
+                case 0x5C:
+                    if i + 1 < lineEnd && isASCIIPunctuation(text.character(at: i + 1)) {
+                        i += 2
+                    } else {
+                        i += 1
+                    }
+                case 0x5B:
+                    if bracketDepth + delimiterLevels + chunkBlockDepth >= maximumInlineDepth {
+                        blanked.append(i)
+                    } else {
+                        bracketDepth += 1
+                    }
+                    i += 1
+                case 0x5D:
+                    if bracketDepth > 0 { bracketDepth -= 1 }
+                    i += 1
+                case 0x2A, 0x5F, 0x7E:
+                    var end = i + 1
+                    while end < lineEnd && text.character(at: end) == unit { end += 1 }
+                    let runLength = end - i
+                    if unit != 0x7E || runLength >= 2 {
+                        processDelimiter(
+                            unit: unit, runStart: i, runEnd: end, lineStart: lineStart,
+                            lineEnd: lineEnd, text: text,
+                            bracketDepth: bracketDepth, chunkBlockDepth: chunkBlockDepth,
+                            stack: &delimiterStack, levels: &delimiterLevels,
+                            blanked: &blanked
+                        )
+                    }
+                    i = end
+                default:
+                    i += 1
+                }
+            }
+        }
+
+        guard !blanked.isEmpty else { return body }
+        let transformed = NSMutableString(string: body)
+        for position in blanked {
+            let relative = position - bodyStart
+            guard relative >= 0, relative < transformed.length else { continue }
+            transformed.replaceCharacters(in: NSRange(location: relative, length: 1), with: " ")
+        }
+        return transformed.substring(with: NSRange(location: 0, length: transformed.length))
+    }
+
+    /// One emphasis/strikethrough delimiter run: match it against the
+    /// nearest unmatched opener of the same character (the way cmark's
+    /// delimiter stack resolves closers), otherwise push it as an opener
+    /// while the shared budget allows. Runs past the budget are blanked
+    /// whole in the vendor copy; the originals stay in the source.
+    private static func processDelimiter(
+        unit: unichar, runStart: Int, runEnd: Int, lineStart: Int, lineEnd: Int,
+        text: NSString, bracketDepth: Int, chunkBlockDepth: Int,
+        stack: inout [(unit: unichar, length: Int, levels: Int)],
+        levels: inout Int, blanked: inout [Int]
+    ) {
+        let beforeWS: Bool
+        let beforePunct: Bool
+        if runStart > lineStart {
+            let before = text.character(at: runStart - 1)
+            beforeWS = before == 0x20 || before == 0x09
+            beforePunct = isASCIIPunctuation(before)
+        } else {
+            beforeWS = true
+            beforePunct = false
+        }
+        let afterWS: Bool
+        let afterPunct: Bool
+        if runEnd < lineEnd {
+            let after = text.character(at: runEnd)
+            afterWS = after == 0x20 || after == 0x09
+            afterPunct = isASCIIPunctuation(after)
+        } else {
+            afterWS = true
+            afterPunct = false
+        }
+        let leftFlanking = !afterWS && (!afterPunct || beforeWS || beforePunct)
+        let rightFlanking = !beforeWS && (!beforePunct || afterWS || afterPunct)
+        let canOpen: Bool
+        let canClose: Bool
+        if unit == 0x5F {
+            canOpen = leftFlanking && (!rightFlanking || beforePunct)
+            canClose = rightFlanking && (!leftFlanking || afterPunct)
+        } else {
+            canOpen = leftFlanking
+            canClose = rightFlanking
+        }
+
+        var remaining = runEnd - runStart
+        var matched = false
+        if canClose {
+            while remaining > 0 {
+                guard let openerIndex = stack.lastIndex(where: { $0.unit == unit }) else { break }
+                matched = true
+                let openerLength = stack[openerIndex].length
+                for above in openerIndex..<stack.count {
+                    levels -= stack[above].levels
+                }
+                stack.removeSubrange(openerIndex...)
+                remaining = max(0, remaining - openerLength)
+            }
+        }
+        guard canOpen, !matched || remaining > 0 else { return }
+        let newLevels = unit == 0x7E ? 1 : (remaining + 1) / 2
+        if chunkBlockDepth + bracketDepth + levels + newLevels > maximumInlineDepth {
+            for position in runStart..<runEnd { blanked.append(position) }
+        } else {
+            stack.append((unit: unit, length: remaining, levels: newLevels))
+            levels += newLevels
+        }
+    }
+
+    private static func isSpaceOrTab(_ unit: unichar) -> Bool {
+        unit == 0x20 || unit == 0x09
+    }
+
+    private static func isDigit(_ unit: unichar) -> Bool {
+        unit >= 0x30 && unit <= 0x39
+    }
+
+    private static func isASCIIPunctuation(_ unit: unichar) -> Bool {
+        switch unit {
+        case 0x21...0x2F, 0x3A...0x40, 0x5B...0x5E, 0x60, 0x7B...0x7E:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 struct BlockBuilder {
     let map: SourceMap
     let lineOffset: Int
@@ -127,6 +463,19 @@ struct BlockBuilder {
 
     mutating func block(for markup: Markup, depth: Int, quoteDepth: Int) -> MDBlock? {
         guard var range = map.range(markup.range, lineOffset: lineOffset) else { return nil }
+
+        if depth > ParserDepthLimit.maximumBlockDepth {
+            // Capped subtree: keep every character as one literal text
+            // paragraph (markers included) rather than recursing deeper
+            // or dropping the words. `depth` is stored as passed, so the
+            // deepest block a parse can produce sits at most one past
+            // the cap; every walk over the result stays shallow.
+            return MDBlock(
+                content: .paragraph, range: range, contentRange: range,
+                inlines: [InlineSpan(kind: .text, range: range, contentRange: range)],
+                depth: depth, quoteDepth: quoteDepth
+            )
+        }
 
         switch markup {
         case let heading as Heading:
@@ -706,13 +1055,26 @@ enum BlockIdentifier {
     }
 
     private static func assign(children: [MDBlock]) {
-        var counters: [Int: Int] = [:]
-        for child in children {
-            let kind = discriminator(child.content)
-            let ordinal = counters[kind, default: 0]
-            counters[kind] = ordinal + 1
-            child.identity = BlockIdentity(kind: kind, ordinal: ordinal)
-            assign(children: child.children)
+        // Iterative pre-order: sibling ordinals are seeded when a sibling
+        // group is pushed, so visitation order (and therefore every
+        // identity) matches the recursive walk this replaces, without
+        // spending stack proportional to nesting depth.
+        var stack: [(block: MDBlock, kind: Int, ordinal: Int)] = []
+        func push(_ siblings: [MDBlock]) {
+            var counters: [Int: Int] = [:]
+            var seeded: [(block: MDBlock, kind: Int, ordinal: Int)] = []
+            for child in siblings {
+                let kind = discriminator(child.content)
+                let ordinal = counters[kind, default: 0]
+                counters[kind] = ordinal + 1
+                seeded.append((block: child, kind: kind, ordinal: ordinal))
+            }
+            stack.append(contentsOf: seeded.reversed())
+        }
+        push(children)
+        while let (block, kind, ordinal) = stack.popLast() {
+            block.identity = BlockIdentity(kind: kind, ordinal: ordinal)
+            push(block.children)
         }
     }
 
@@ -742,8 +1104,23 @@ enum SubtreeHasher {
     /// own text; containers hash their marker plus their children's hashes, so
     /// an unchanged subtree keeps its hash even when it moves in the document.
     static func hash(_ block: MDBlock, in text: NSString) {
-        for child in block.children { hash(child, in: text) }
+        // Iterative post-order (children hashed before their parent, in
+        // order) so the combine sequence — and every resulting hash —
+        // matches the recursive walk this replaces.
+        var stack: [(block: MDBlock, expanded: Bool)] = [(block: block, expanded: false)]
+        while let (block, expanded) = stack.popLast() {
+            if !expanded {
+                stack.append((block: block, expanded: true))
+                for child in block.children.reversed() {
+                    stack.append((block: child, expanded: false))
+                }
+                continue
+            }
+            hashExpanded(block, in: text)
+        }
+    }
 
+    private static func hashExpanded(_ block: MDBlock, in text: NSString) {
         var h = FNV.combine(FNV.offsetBasis, UInt64(BlockIdentifier.discriminator(block.content)))
         if block.children.isEmpty {
             h = FNV.combine(h, text, range: clamp(block.range, to: text.length))

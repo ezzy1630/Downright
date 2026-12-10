@@ -36,6 +36,25 @@ struct DiagnosticsViewTests {
 
         #expect(delegate.healthFixes.count == 1)
         #expect(delegate.healthFixes.first?.replacement == "## ")
+        #expect(view.actionStatusForTesting == "Applied 1 safe fix.")
+    }
+
+    @Test
+    func healthStatusReportsAcceptedCountNotCapturedCount() {
+        let source = "# Title\n\n#### Café\n"
+        let view = DocumentHealthView()
+        let delegate = RecordingDiagnosticsDelegate()
+        delegate.acceptedCount = 0
+        view.delegate = delegate
+        view.sourceText = source
+        view.diagnostics = DocumentHealth.analyze(source)
+
+        view.applySafeFixesForTesting()
+
+        // One fix was captured, but the validating apply refused it as stale:
+        // the announcement must not claim it landed.
+        #expect(delegate.healthFixes.count == 1)
+        #expect(view.actionStatusForTesting == "Applied 0 safe fixes.")
     }
 
     @Test
@@ -71,6 +90,46 @@ struct DiagnosticsViewTests {
         view.applySafeFixesForTesting()
         #expect(delegate.targetFixes.count == 1)
         #expect(delegate.targetFixes.first?.replacement == "[the notes](<Design Notes>)")
+        // The captured edit carries the text its range held when the report
+        // was diagnosed, so the validating apply can refuse it if stale.
+        #expect(delegate.targetFixes.first?.expectedOriginal == "[[Design Notes|the notes]]")
+        #expect(view.actionStatusForTesting == "Applied 1 safe fix.")
+    }
+
+    @Test
+    func renderTargetFixIsRefusedWhenItsExpectedTextChanged() throws {
+        let source = "See [[Design Notes|the notes]].\n"
+        let view = RenderTargetsView()
+        let delegate = RecordingDiagnosticsDelegate()
+        view.delegate = delegate
+        view.sourceText = source
+        view.document = MarkdownParser.parse(source)
+
+        view.applySafeFixesForTesting()
+
+        let fix = try #require(delegate.targetFixes.first)
+        // Matching text: the validating apply lands the fix.
+        #expect([fix].applied(to: source) == "See [the notes](<Design Notes>).\n")
+        // The text inside the captured range changed: refused, not written
+        // into whatever now occupies the range.
+        let changed = "See [[Design Notes|the notez]].\n"
+        #expect([fix].applied(to: changed) == changed)
+    }
+
+    @Test
+    func renderTargetStatusReportsAcceptedCountNotCapturedCount() {
+        let source = "See [[Design Notes]].\n"
+        let view = RenderTargetsView()
+        let delegate = RecordingDiagnosticsDelegate()
+        delegate.acceptedCount = 0
+        view.delegate = delegate
+        view.sourceText = source
+        view.document = MarkdownParser.parse(source)
+
+        view.applySafeFixesForTesting()
+
+        #expect(delegate.targetFixes.count == 1)
+        #expect(view.actionStatusForTesting == "Applied 0 safe fixes.")
     }
 
     @Test
@@ -90,13 +149,22 @@ struct DiagnosticsViewTests {
 private final class RecordingDiagnosticsDelegate: DocumentHealthViewDelegate, RenderTargetsViewDelegate {
     var healthFixes: [TextEdit] = []
     var targetFixes: [TextEdit] = []
+    /// Landed count to report back; nil accepts everything captured.  Set it
+    /// to simulate the validating apply refusing stale fixes.
+    var acceptedCount: Int?
 
     func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic) {}
-    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) { healthFixes = fixes }
+    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) -> Int {
+        healthFixes = fixes
+        return acceptedCount ?? fixes.count
+    }
     func documentHealthViewWantsSourceMode(_ view: DocumentHealthView) {}
 
     func renderTargetsView(_ view: RenderTargetsView, didSelect profile: RenderTargetProfile) {}
     func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic) {}
-    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) { targetFixes = fixes }
+    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) -> Int {
+        targetFixes = fixes
+        return acceptedCount ?? fixes.count
+    }
     func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView) {}
 }

@@ -118,6 +118,191 @@ struct ContentResizeTests {
         }
     }
 
+    @Test("default capture is line-accurate, not the paragraph start")
+    func defaultCaptureUsesTopLine() throws {
+        let text = (0..<80).map {
+            "## Section \($0)\n\nParagraph \($0) "
+                + String(repeating: "Some **formatted** words wrap onto another line. ", count: 12)
+        }.joined(separator: "\n\n")
+        let pane = MarkdownContainerView(storage: NSTextStorage(string: text))
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        // `.top` parks the target `RenderMetrics.verticalInset` (36pt, about
+        // two lines) below the clip top, so aim deep enough that the first
+        // visible line is strictly inside the paragraph — at +180 the
+        // visible top still falls on the paragraph's first line, where the
+        // paragraph start is the correct line-accurate answer.
+        let target = (text as NSString).range(of: "Paragraph 40").location + 400
+        view.scroll(toOffset: target, position: .top, animated: false)
+        view.prepareForDisplay()
+        let laidOut = try #require(view.laidOutViewportAnchor())
+        let captured = view.captureViewportAnchor()
+        #expect(captured.offset == laidOut.offset,
+                "default capture used \(captured.offset), laid-out top line is \(laidOut.offset)")
+        #expect(captured.offset > (text as NSString).range(of: "Paragraph 40").location,
+                "default capture fell back to the paragraph start")
+    }
+
+    @Test("a moving restore retires an in-flight scroll spring")
+    func restoreInterruptsScrollSpring() async throws {
+        let text = (0..<100).map { "Paragraph \($0) keeps the document tall." }.joined(separator: "\n\n")
+        let container = MarkdownContainerView(storage: NSTextStorage(string: text))
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let clip = container.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 900))
+        container.scrollView.reflectScrolledClipView(clip)
+        let anchor = view.captureViewportAnchor()
+        view.startAnimatedScroll(to: 1_800, in: clip)
+        // Move the clip with the spring first. A restore that finds the
+        // clip already at the anchor is a no-op and deliberately does not
+        // stop the spring — the scroll-settle coalesce re-asserts the
+        // current position after layout and must not kill a trip in
+        // flight. The contract under test is the moving restore.
+        _ = view.documentMotionTick(dt: 1)
+        view.documentMotionApply()
+        view.restoreViewport(to: anchor)
+        let restoredY = clip.bounds.minY
+        _ = view.documentMotionTick(dt: 1)
+        view.documentMotionApply()
+        #expect(abs(clip.bounds.minY - restoredY) < 1,
+                "the spring kept writing its stale target over the restore")
+    }
+
+    @Test("responsive measure changes coalesce instead of rebuilding per width tick")
+    func responsiveMeasureCoalescesUntilResizeEnds() throws {
+        let text = "A paragraph with enough words to wrap at the reading measure.\n"
+        let pane = MarkdownContainerView(storage: NSTextStorage(string: text))
+        pane.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        pane.layoutSubtreeIfNeeded()
+        let view = pane.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let width = try #require(view.textContainer).size.width
+        view.applyResponsiveMeasure(width + 120)
+        // The container takes the new width immediately, but the wholesale
+        // rebuild waits for the resize to end.
+        #expect(abs(try #require(view.textContainer).size.width - (width + 120)) < 0.5)
+        #expect(view.responsiveMeasurePendingForTesting)
+        view.flushResponsiveMeasure()
+        #expect(!view.responsiveMeasurePendingForTesting)
+        #expect(view.string == text)
+    }
+
+    @Test("an undo pixel lock suppresses caret re-anchoring")
+    func undoLockSuppressesCaretReanchoring() throws {
+        let text = (0..<80).map { "## Section \($0)\n\nParagraph \($0)" }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        container.textView.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        container.textView.resizeToFitContent()
+        var configuration = container.textView.configuration
+        configuration.typewriterScrolling = true
+        container.textView.configuration = configuration
+        let clip = container.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 703))
+        container.scrollView.reflectScrolledClipView(clip)
+        // Caret somewhere far from the viewport, as an undo restore leaves it.
+        let caret = (text as NSString).range(of: "Paragraph 70").location
+        container.textView.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
+        clip.scroll(to: NSPoint(x: 0, y: 703))
+        container.scrollView.reflectScrolledClipView(clip)
+        container.textView.preserveViewportAcrossUndoRedo()
+        container.textView.handleSelectionChanged()
+        #expect(abs(clip.bounds.origin.y - 703) < 0.5,
+                "the caret handler re-anchored the camera during an undo lock")
+    }
+
+    @Test("a deep restore in an over-budget document is not clamped short of the end")
+    func largeDocumentRestoreMeasuresEndBeforeClamping() throws {
+        // Over the 4,000-paragraph eager-layout budget, so the frame height
+        // is the paragraph-count estimate with no paragraph spacing in it.
+        let text = (0..<5_000).map { "Paragraph \($0) with a little text." }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let last = (text as NSString).length - 2
+        view.scroll(toOffset: last, position: .top, animated: false)
+        let clip = container.scrollView.contentView
+        let lastRect = try #require(view.rect(forOffset: last))
+        #expect(lastRect.minY >= clip.bounds.minY - 1,
+                "the last line was clamped above the viewport")
+        #expect(lastRect.maxY <= clip.bounds.maxY + view.styleSheet.lineHeight * 2,
+                "the last line sits below the visible bottom (clamped short of the true end)")
+    }
+
+    @Test("folding a section above the viewport keeps the reading line in place")
+    func foldAboveViewportPreservesReadingLine() throws {
+        let text = (0..<80).map {
+            "## Section \($0)\n\nParagraph \($0) has enough words to keep the document tall."
+        }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        let clip = container.scrollView.contentView
+        let target = (text as NSString).range(of: "Paragraph 40").location
+        view.scroll(toOffset: target, position: .top, animated: false)
+        view.prepareForDisplay()
+        let before = try #require(view.rect(forOffset: target)).minY - clip.bounds.origin.y
+        // Fold the first section: everything the reader sees moves up by
+        // that section's height unless the elision path re-anchors.
+        view.foldedHeadingSlugs = ["section-0"]
+        #expect(view.pendingResizeRequestForTesting != nil)
+        let after = try #require(view.rect(forOffset: target)).minY - clip.bounds.origin.y
+        #expect(abs(after - before) < 1,
+                "folding overhead shifted the reading line by \(after - before) pt")
+    }
+
+    @Test("typewriter scrolling retargets after the reparse commit")
+    func typewriterRetargetsAfterReparse() throws {
+        let text = (0..<80).map {
+            "## Section \($0)\n\nParagraph \($0) has enough words to keep the document tall."
+        }.joined(separator: "\n\n")
+        let storage = NSTextStorage(string: text)
+        let container = MarkdownContainerView(storage: storage)
+        container.frame = NSRect(x: 0, y: 0, width: 900, height: 420)
+        container.layoutSubtreeIfNeeded()
+        let view = container.textView
+        view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
+        view.resizeToFitContent()
+        var configuration = view.configuration
+        configuration.typewriterScrolling = true
+        view.configuration = configuration
+        let caret = (text as NSString).range(of: "Paragraph 40").location + 20
+        view.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
+        view.scroll(toOffset: caret, position: .center, animated: false)
+        // Type a character: the edit path centers the caret against the
+        // pre-reparse geometry and marks the commit to follow the caret.
+        #expect(view.performSourceEdit(range: NSRange(location: caret, length: 0), replacement: "x"))
+        // The reparse commit lands with a whole new section inserted above
+        // the caret, reflowing everything above it.
+        let inserted = "## Inserted overhead\n\nInserted paragraph with enough words to reflow above the caret.\n\n"
+        storage.replaceCharacters(
+            in: NSRange(location: 0, length: 0), with: inserted)
+        view.update(document: MarkdownParser.parse(storage.string), dirty: DirtySet(
+            ranges: [NSRange(location: 0, length: (inserted as NSString).length + 1)], isWholesale: false))
+        let clip = container.scrollView.contentView
+        let caretRect = try #require(view.rect(forOffset: view.sourceSelectedRange.location))
+        #expect(abs(caretRect.midY - clip.bounds.midY) < view.styleSheet.lineHeight * 2,
+                "caret ended at \(caretRect.midY), clip center is \(clip.bounds.midY)")
+    }
+
     @Test("display repairs a native frame narrower than its text container")
     func displayRestoresContainerWidthAfterNativeShrink() throws {
         let text = "A paragraph with enough source text and a [link](https://example.com/longer/path) to use the full column.\n"

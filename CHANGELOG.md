@@ -12,6 +12,23 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Tables show a new line where a cell contains `<br>`, instead of showing the tag itself.
+- Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists now opens with its words shown plainly instead of crashing.
+### Changed
+
+- Updates now arrive on Sparkle's automatic hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed on its own between checks, so a build published while Downright is open may wait until the next scheduled check instead of appearing within about a minute. The titlebar **Update Now** pill works as before.
+- Tidy and Document Health fixes now check the text they expected to change before applying, so if the document changed while you were reviewing them the stale fixes are skipped instead of editing the wrong words. Copy, and bold or italic wrapping right after typing, can no longer act on an out-of-date view of the document either.
+- Tidy and Document Health fixes now check the text they expected to change before applying, so if the document changed while you were reviewing them the stale fixes are skipped instead of editing the wrong words. Render Targets safe fixes check the same way, and the Document Health and Render Targets panels now report how many fixes actually applied. Copy, and bold or italic wrapping right after typing, can no longer act on an out-of-date view of the document either.
+- A complicated regular expression in Find can no longer freeze the app indefinitely: large searches now stop after a moment, say so in the find bar, and Replace All declines to act on a partial result instead of guessing.
+- Find and sibling search on a large document now search in the background while you type, instead of pausing the app until each pass finishes; the matches, counts, and "Search timed out" message are unchanged.
+- A Mermaid diagram too large to draw safely now shows the usual "diagram could not be rendered" placeholder with its source, instead of trying to allocate an enormous image.
+- If your settings file or reader profiles can't be read, Downright tells you and, where it can, keeps the original file under a `.bad` backup name — an unreadable original that couldn't be moved aside is left in place and protected from being overwritten, instead of quietly starting from defaults over the top of it.
+- Compare now says when a file couldn't be read instead of showing a blank side that looks like an empty document, and the History timeline does the same for a version it can't read.
+- Editing a theme in the Themes folder keeps hot-reloading even if the folder was briefly missing while your editor saved; the watcher now retries instead of giving up for good.
+- Scrolling is steadier: switching modes, themes, text size, zoom, folds, and images loading now keep the line you were reading instead of landing lines away. Resizing the window no longer rebuilds the whole document on every step of the drag, undo no longer jumps to the caret, and typewriter scrolling still centers the caret after the text updates.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed

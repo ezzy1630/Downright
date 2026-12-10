@@ -127,7 +127,7 @@ final class LocalAIPanelView: NSView, PanelSurface {
     }
 
     @objc private func runRequested(_ sender: NSPopUpButton) {
-        guard let task = LocalAITask.allCases[safe: sender.indexOfSelectedItem] else { return }
+        guard let task = LocalAITask.allCases.element(at: sender.indexOfSelectedItem) else { return }
         delegate?.localAIPanel(self, didRequest: task)
     }
 
@@ -135,8 +135,4 @@ final class LocalAIPanelView: NSView, PanelSurface {
         guard let preview = result?.preview else { return }
         delegate?.localAIPanel(self, didApply: preview)
     }
-}
-
-private extension Collection {
-    subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil }
 }

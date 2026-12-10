@@ -67,7 +67,12 @@ extension DocumentWindowController: TableEditorDelegate {
                 editor.showSourceChanged()
                 return
             }
-            markdownDocument.apply([draft.edit], actionName: draft.summary)
+            // Carry the proposal's expected text onto the edit so the
+            // validating apply path re-checks it against live storage,
+            // not only the guard above.
+            var edit = draft.edit
+            edit.expectedOriginal = draft.expected
+            markdownDocument.apply([edit], actionName: draft.summary)
         }
         closeTableEditor()
     }

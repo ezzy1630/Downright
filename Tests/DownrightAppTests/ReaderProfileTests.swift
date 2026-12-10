@@ -64,6 +64,31 @@ struct ReaderProfileTests {
         #expect(store.profiles.last?.measureCharacters == TypographyConfig.fullWidthMeasure)
     }
 
+    @Test func pickerReportsRecoveredProfilesFile() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-recovery-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("not json".utf8).write(to: directory.appendingPathComponent("reader-profiles.json"))
+
+        let picker = ReaderProfilePickerView(
+            store: JSONReaderProfileStore(url: directory.appendingPathComponent("reader-profiles.json")),
+            styleSheet: .current
+        )
+
+        // Built-ins only, plus the plain-language reason and the backup name.
+        #expect(picker.profiles.count == 6)
+        #expect(picker.recoveryNotice?.contains("reader-profiles.json.bad") == true)
+        // Saving rewrites the file healthy, so the notice goes away.
+        picker.saveCustomProfileForTesting(name: "Fresh")
+        #expect(picker.recoveryNotice == nil)
+    }
+
+    @Test func pickerShowsNoRecoveryNoticeWhenProfilesLoadCleanly() {
+        let picker = ReaderProfilePickerView(store: InMemoryReaderProfileStore())
+        #expect(picker.recoveryNotice == nil)
+    }
+
     @Test
     func savingCustomProfileUsesInjectedStore() {
         let store = InMemoryReaderProfileStore()
@@ -74,6 +99,20 @@ struct ReaderProfileTests {
         #expect(store.profiles[0].name == "Team")
         #expect(!store.profiles[0].isBuiltIn)
     }
+}
+
+/// Test double for `ReaderProfileStore`.  Lives with the tests that use
+/// it: production has exactly one store (`JSONReaderProfileStore`), and
+/// keeping an in-memory twin in the app target only invites it to be
+/// wired into a real picker by mistake.
+final class InMemoryReaderProfileStore: ReaderProfileStore {
+    var profiles: [ReaderProfile]
+    var loadState: JSONReaderProfileStore.LoadState = .absent
+
+    init(_ profiles: [ReaderProfile] = []) { self.profiles = profiles }
+
+    func loadCustomProfiles() -> [ReaderProfile] { profiles }
+    func saveCustomProfiles(_ profiles: [ReaderProfile]) { self.profiles = profiles }
 }
 
 @MainActor

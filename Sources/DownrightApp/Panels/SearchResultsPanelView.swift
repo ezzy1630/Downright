@@ -4,7 +4,7 @@ import MarkdownRender
 
 @MainActor
 protocol SearchResultsDelegate: AnyObject {
-    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SiblingSearch.Hit)
+    func searchResults(_ view: SearchResultsPanelView, didSelect hit: SearchHit)
 }
 
 /// Cross-file search results (§9.4, `⌘⇧F`).
@@ -19,7 +19,7 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         didSet { applyStyle() }
     }
 
-    var hits: [SiblingSearch.Hit] = [] { didSet { reload() } }
+    var hits: [SearchHit] = [] { didSet { reload() } }
 
     /// The query the results answer.  The host owns the search session; the
     /// panel echoes the text so an empty list can say *for what* nothing was
@@ -313,8 +313,8 @@ private final class SearchHitRowView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func configure(hit: SiblingSearch.Hit, styleSheet: StyleSheet) {
-        lineLabel.stringValue = "\(hit.lineNumber)"
+    func configure(hit: SearchHit, styleSheet: StyleSheet) {
+        lineLabel.stringValue = "\(hit.line)"
         lineLabel.textColor = styleSheet.textFaint
 
         // Collapse the context to one visual line before highlighting: a
@@ -343,11 +343,11 @@ private final class SearchHitRowView: NSView {
         }
         contextLabel.attributedStringValue = attributed
 
-        var label = "Line \(hit.lineNumber): \(raw)"
+        var label = "Line \(hit.line): \(raw)"
         label = "\(hit.displayName), \(label)"
-        if let heading = hit.headingTitle { label += ", in \(heading)" }
+        if let heading = hit.heading { label += ", in \(heading)" }
         setAccessibilityRole(.row)
         setAccessibilityLabel(label)
-        toolTip = hit.headingTitle
+        toolTip = hit.heading
     }
 }

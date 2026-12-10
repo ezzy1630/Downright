@@ -1088,6 +1088,21 @@ private final class ToolbarModeButton: ToolbarInteractiveButton {
         }
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        // Running the switch inside the press makes AppKit report the press
+        // as failed (AXPress -25200) even though it takes effect, because
+        // segmentPressed swaps the editor mid-press. Defer the action one
+        // main-runloop tick so it lands after the press has completed.
+        guard isEnabled else { return false }
+        let buttonAction = action
+        let buttonTarget = target
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            _ = self.sendAction(buttonAction, to: buttonTarget)
+        }
+        return true
+    }
+
 }
 
 /// Compact trailing menu button.  `NSMenuToolbarItem` adds a second pill and

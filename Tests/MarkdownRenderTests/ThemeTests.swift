@@ -557,3 +557,32 @@ extension ChangeKind {
     /// full set to prove every change colour resolves.
     fileprivate static let allKinds: [ChangeKind] = [.inserted, .deleted, .modified]
 }
+
+/// A watcher started against a missing themes directory used to die
+/// permanently: the failed `open` left no retry, and `ThemeStore` held the
+/// dead instance so no later reload ever created a live one.
+struct DirectoryWatcherRecoveryTests {
+    @Test func failedStartRetriesUntilTheDirectoryAppears() async throws {
+        let parent = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-watch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let watched = parent.appendingPathComponent("Themes", isDirectory: true)
+
+        let watcher = DirectoryWatcher(url: watched) {}
+        #expect(!watcher.isRunning)
+
+        try FileManager.default.createDirectory(at: watched, withIntermediateDirectories: true)
+        #expect(await waitForRenderState { watcher.isRunning })
+    }
+
+    @Test func watcherOnExistingDirectoryRunsImmediately() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-watch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let watcher = DirectoryWatcher(url: directory) {}
+        #expect(watcher.isRunning)
+    }
+}
