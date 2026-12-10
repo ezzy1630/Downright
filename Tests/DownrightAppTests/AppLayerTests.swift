@@ -665,7 +665,7 @@ struct AppLayerTests {
 
     @Test
     func togglingLightAndDarkKeepsBothChosenThemes() {
-        let isDark: (String) -> Bool = { ["Nord", "Warm Dark"].contains($0) }
+        let isDark: (String) -> Bool? = { ["Nord", "Warm Dark"].contains($0) }
         var values = Preferences.Values()
         values.selectTheme(named: "Solarized Light", for: .light)
         values.selectTheme(named: "Nord", for: .dark)
@@ -682,6 +682,15 @@ struct AppLayerTests {
         values.themeName = "Nord"
         values.showTheme(dark: false, isDarkTheme: isDark)
         #expect(values.themeName == "Paper Light")
+
+        // The System theme shows whatever macOS does, here the opposite.
+        values.darkThemeName = "System"
+        values.showTheme(dark: true, isDarkTheme: { $0 == "System" ? false : nil })
+        #expect(values.darkThemeName == "Warm Dark")
+        // A theme that can't be found right now stays chosen.
+        values.darkThemeName = "Mine"
+        values.showTheme(dark: true, isDarkTheme: { _ in nil })
+        #expect(values.darkThemeName == "Mine")
     }
 
     @Test
@@ -704,6 +713,7 @@ struct AppLayerTests {
         #expect(pair([a, b], nil) == [a, b])
         #expect(pair([b], a) == [a, b])
         #expect(pair([a], a) == nil)
+        #expect(pair([URL(fileURLWithPath: "/tmp/A.md")], a) == nil)
         #expect(pair([a], nil) == nil)
         #expect(pair([a, b, a], a) == nil)
     }

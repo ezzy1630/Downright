@@ -63,8 +63,8 @@ the release request before any build.
 
 The GitHub Release carries only that version. The appcast also carries the ten
 versions before it (`--history 10`), under `## X.Y.Z` headings, and the app
-shows every version newer than the installed one. Someone who skipped releases
-sees everything they missed.
+shows the ones newer than the installed version. Someone who skipped up to ten
+releases sees everything they missed.
 
 ## Updater architecture
 

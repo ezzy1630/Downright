@@ -44,6 +44,19 @@ struct ReaderProfileTests {
         #expect(store.loadCustomProfiles() == [profile])
     }
 
+    @Test func refreshingProfilesKeepsANameBeingTyped() throws {
+        let picker = ReaderProfilePickerView(store: InMemoryReaderProfileStore(), styleSheet: .current)
+        func fields(in view: NSView) -> [NSTextField] {
+            view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields(in: $0) }
+        }
+        let name = try #require(fields(in: picker).first { $0.isEditable })
+        name.stringValue = "Late night"
+        picker.reloadSavedProfiles()
+        #expect(name.stringValue == "Late night")
+        picker.prepareForPresentation(profile: nil)
+        #expect(name.stringValue.isEmpty)
+    }
+
     @Test
     func pickerListsBuiltInsAndSendsLivePreview() {
         let store = InMemoryReaderProfileStore()

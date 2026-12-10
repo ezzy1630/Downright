@@ -1028,7 +1028,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let showsDark = !Self.isShowingDarkTheme
         Preferences.shared.update { values in
             values.showTheme(dark: showsDark) { name in
-                ThemeStore.shared.themes.first { $0.name == name }?.appearance == .dark
+                ThemeStore.shared.themes.first { $0.name == name }.map(Self.isDark)
             }
         }
         // applySelectedTheme picks up the change from the notification.
@@ -1036,8 +1036,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// What the reader is looking at now, which a fixed theme can make
     /// different from what macOS is set to.
-    static var isShowingDarkTheme: Bool {
-        switch ThemeStore.shared.current.appearance {
+    static var isShowingDarkTheme: Bool { isDark(ThemeStore.shared.current) }
+
+    private static func isDark(_ theme: Theme) -> Bool {
+        switch theme.appearance {
         case .light: return false
         case .dark: return true
         case .auto: return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -1165,8 +1167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case 2:
             return (chosen[0], chosen[1])
         case 1:
-            func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
-            guard let open, path(open) != path(chosen[0]) else { return nil }
+            guard let open, !FileIdentity.sameFile(open, chosen[0]) else { return nil }
             return (open, chosen[0])
         default:
             return nil

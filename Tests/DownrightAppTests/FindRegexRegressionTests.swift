@@ -10,7 +10,7 @@ struct FindRegexRegressionTests {
         session.update(query: query, in: text, caret: 0)
         #expect(session.matches == [NSRange(location: 0, length: 2)])
         #expect(session.isSearchTimedOut)
-        #expect(session.statusText == "Search timed out")
+        #expect(session.statusText == L10n.tr("Search timed out"))
         switch FindEngine.replaceAllOutcome(in: text, query: query, template: "replacement") {
         case .timedOut: break
         case .edits(let edits): Issue.record("Incomplete search offered \(edits.count) replacements")

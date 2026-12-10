@@ -7,8 +7,14 @@ import MarkdownRender
 @MainActor
 extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     func toggleWorkspaceSidebar() {
-        if floatingSurface?.isDismissing != true, let panel = removeWorkspaceSidebar() {
-            dismissTrailing(panel)
+        if floatingSurface?.isDismissing != true, let open = workspaceSidebar {
+            if isInspectorShowing(.context) {
+                removeWorkspaceSidebar()
+                dismissTrailing(open)
+            } else {
+                // Another tab of the inspector is in front of it.
+                installTrailing(open, title: Command.workspace.panelTitle)
+            }
             return
         }
         let panel = WorkspaceSidebarView(styleSheet: activeStyleSheet)
@@ -68,10 +74,12 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     func resetWorkspaceState(for documentURL: URL) {
         guard let panel = workspaceSidebar else { return }
         // A folder that has since gone away falls back to the document's own.
-        let remembered = chosenWorkspaceRoot.flatMap {
-            FileManager.default.isReadableFile(atPath: $0.url.path) ? $0 : nil
+        func ifReadable(_ root: WorkspaceRoot?) -> WorkspaceRoot? {
+            root.flatMap { FileManager.default.isReadableFile(atPath: $0.url.path) ? $0 : nil }
         }
-        let root = panel.root?.following(documentURL) ?? remembered ?? WorkspaceRoot.forDocument(documentURL)
+        let root = ifReadable(panel.root)?.following(documentURL)
+            ?? ifReadable(chosenWorkspaceRoot)
+            ?? WorkspaceRoot.forDocument(documentURL)
         if root != panel.root { setWorkspaceRoot(root, in: panel) }
         refreshWorkspaceSelection(for: documentURL)
     }
