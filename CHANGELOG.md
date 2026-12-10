@@ -36,6 +36,7 @@ every release; Sparkle orders updates by it.
 - When an open file is moved or deleted, the bar offers **Save a Copy…** and **Recreate File** in place of buttons that did nothing.
 - **Toggle Light/Dark Theme** keeps the light and dark themes you picked, and picking a theme shows it when Downright isn't following the system.
 - Workspace search no longer says "No matches" before you type.
+- The Command Palette's search icon lines up with its text.
 - Tables show a new line where a cell contains `<br>`, and every line stays visible. HTML exports keep the line breaks too.
 - Reader Profiles keep their width, type size, and motion settings when you switch themes, change appearance, or reopen a document.
 - Reader Profiles opens on the first click after closing. Its form scrolls in short windows so you can reach every control.

@@ -190,11 +190,12 @@ final class CommandPaletteView: NSView, PanelSurface {
         NSLayoutConstraint.activate([
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            searchField.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            searchField.heightAnchor.constraint(equalToConstant: 32),
+            // An unbezeled search field draws its text at the top but centers
+            // its icon, so any height beyond its own pulls the two apart.
+            searchField.centerYAnchor.constraint(equalTo: topAnchor, constant: 30),
             filterStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             filterStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
-            filterStack.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
+            filterStack.topAnchor.constraint(equalTo: topAnchor, constant: 52),
             filterStack.heightAnchor.constraint(equalToConstant: 20),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
