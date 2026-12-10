@@ -43,6 +43,8 @@ final class UpdateNotesPopover {
         /// Tall enough for a typical release in one view, short enough to stay
         /// a panel.  Longer notes scroll.
         static let maximumHeight: CGFloat = 460
+        /// Below this there is no room for a readable panel under the pill.
+        static let minimumRoom: CGFloat = 180
         /// Room inside the window for the body's shadow to fall.
         static let shadowMargin = PanelMetrics.floatingShadowMargin
     }
@@ -83,13 +85,18 @@ final class UpdateNotesPopover {
         sheet: StyleSheet
     ) -> UpdateNotesPopover? {
         current?.dismiss(animated: false)
-        guard let window = anchor.window, window.isVisible, window.screen != nil,
+        guard let window = anchor.window, window.isVisible, let screen = window.screen,
               let metadata
         else {
             return nil
         }
+        // Fit in the room below the pill so the panel never covers it.
+        let pill = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let room = pill.minY - screen.visibleFrame.minY - Layout.bridgeHeight - Layout.screenMargin
+        guard room >= Layout.minimumRoom else { return nil }
         let popover = UpdateNotesPopover(
-            anchor: anchor, window: window, metadata: metadata, isReady: isReady, sheet: sheet
+            anchor: anchor, window: window, metadata: metadata, isReady: isReady, sheet: sheet,
+            maximumHeight: min(Layout.maximumHeight, room)
         )
         current = popover
         popover.show()
@@ -105,20 +112,15 @@ final class UpdateNotesPopover {
         window: NSWindow,
         metadata: UpdateMetadata,
         isReady: Bool,
-        sheet: StyleSheet
+        sheet: StyleSheet,
+        maximumHeight: CGFloat
     ) {
         self.anchor = anchor
 
         let content = UpdateNotesContentView(metadata: metadata, isReady: isReady, sheet: sheet)
         let anchorFrame = anchor.convert(anchor.bounds, to: nil)
         let anchorOnScreen = window.convertToScreen(anchorFrame)
-        // Fit in the room below the pill so the panel never covers it.
-        let room = window.screen.map {
-            anchorOnScreen.minY - $0.visibleFrame.minY - Layout.bridgeHeight - Layout.screenMargin
-        }
-        let bodyHeight = content.preferredHeight(
-            width: Layout.width, maximum: min(Layout.maximumHeight, room ?? Layout.maximumHeight)
-        )
+        let bodyHeight = content.preferredHeight(width: Layout.width, maximum: maximumHeight)
         self.content = content
         surface = UpdateNotesSurface(content: content, sheet: sheet)
 

@@ -98,15 +98,19 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
         previewProfile = profile
         initialProfile = profile
         saveFailed = false
-        reloadSavedProfiles()
+        customProfiles = store.loadCustomProfiles()
+        reloadProfileList()
         updateRevertState()
         scrollView.contentView.scroll(to: .zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
+    /// Picks up profiles saved elsewhere, keeping a name being typed here.
     func reloadSavedProfiles() {
+        let draft = (id: selectedProfile.id, name: nameField.stringValue)
         customProfiles = store.loadCustomProfiles()
         reloadProfileList()
+        if selectedProfile.id == draft.id { nameField.stringValue = draft.name }
     }
 
     private func updatePreview() {

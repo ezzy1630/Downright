@@ -365,11 +365,15 @@ extension Preferences.Values {
 
     /// Fixes the light or dark theme on screen.  Both chosen themes stay
     /// chosen, so switching back returns to the reader's own.
-    mutating func showTheme(dark: Bool, isDarkTheme: (String) -> Bool) {
+    ///
+    /// A slot whose theme would show the opposite gets the default instead:
+    /// earlier versions toggled by copying the dark theme over the light one,
+    /// and the System theme shows whatever macOS does.
+    mutating func showTheme(dark: Bool, isDarkTheme: (String) -> Bool?) {
         followsSystemAppearance = false
         usesDarkTheme = dark
-        // Earlier versions toggled by copying the dark theme over the light
-        // one; a light slot still holding it would never come back to light.
-        if !dark, isDarkTheme(themeName) { themeName = Preferences.Values().themeName }
+        let defaults = Preferences.Values()
+        if !dark, isDarkTheme(themeName) == true { themeName = defaults.themeName }
+        if dark, isDarkTheme(darkThemeName) == false { darkThemeName = defaults.darkThemeName }
     }
 }

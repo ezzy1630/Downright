@@ -396,6 +396,11 @@ private final class ThemePreviewView: NSView {
 
     override var intrinsicContentSize: NSSize { NSSize(width: 520, height: 112) }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh()
+    }
+
     private func refresh() {
         let name = Preferences.shared.themeName(for: NSApp.effectiveAppearance)
         guard let theme = ThemeStore.shared.themes.first(where: { $0.name == name }) else { return }

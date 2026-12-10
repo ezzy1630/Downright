@@ -774,7 +774,7 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             case "overflow.history":
                 item.state = self.isInspectorShowing(.history) ? .on : .off
             case "overflow.workspace":
-                item.state = self.workspaceSidebar != nil ? .on : .off
+                item.state = self.workspaceSidebar != nil && self.isInspectorShowing(.context) ? .on : .off
             default: break
             }
         }

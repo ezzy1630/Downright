@@ -401,11 +401,35 @@ struct WorkspaceTests {
         let first = reopenPanel()
         #expect(first.root == WorkspaceRoot(url: docs))
         controller.chooseWorkspaceFolder(chosen, in: first)
-        #expect(reopenPanel().root == WorkspaceRoot(url: chosen, isChosen: true))
+        let second = reopenPanel()
+        #expect(second.root == WorkspaceRoot(url: chosen, isChosen: true))
 
         try FileManager.default.removeItem(at: chosen)
+        controller.resetWorkspaceState(for: file)
+        #expect(second.root == WorkspaceRoot(url: docs), "an open panel falls back too")
         #expect(reopenPanel().root == WorkspaceRoot(url: docs), "a deleted folder falls back to the document's own")
         controller.removeWorkspaceSidebar()
+    }
+
+    @Test
+    func workspaceCommandBringsAHiddenPanelForward() throws {
+        _ = NSApplication.shared
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).md")
+        try Data("# A\n".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(file, mode: .live)
+
+        controller.toggleWorkspaceSidebar()
+        let panel = try #require(controller.workspaceSidebar)
+        controller.inspectorHost?.select(.history)
+        #expect(!controller.isInspectorShowing(.context))
+        controller.toggleWorkspaceSidebar()
+        #expect(controller.workspaceSidebar === panel)
+        #expect(controller.isInspectorShowing(.context))
+        controller.toggleWorkspaceSidebar()
+        #expect(controller.workspaceSidebar == nil)
     }
 
     @Test
