@@ -27,7 +27,6 @@ protocol UpdateEngine: AnyObject {
     var automaticallyDownloadsUpdates: Bool { get set }
     var lastUpdateCheckDate: Date? { get }
 
-    /// A background (automatic) download finished.  Carries the full appcast
-    /// item so the "Restart to Update" pill can show its release notes.
-    var onBackgroundDownloadCompleted: ((UpdateMetadata) -> Void)? { get set }
+    /// Sparkle staged a background update for installation on quit.
+    var onBackgroundUpdateStaged: ((UpdateMetadata) -> Void)? { get set }
 }

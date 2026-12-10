@@ -21,15 +21,29 @@ every release; Sparkle orders updates by it.
 
 ### Changed
 
-- Updates arrive on Sparkle's hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed between checks. The titlebar **Update Now** pill works as before.
+- Rest the pointer on **Update Now** to see everything an update changes, including the versions you skipped. It used to show one or two changes and cut off the rest. **Full notes** opens that version's release page.
+- Right-clicking the document offers Cut, Copy, and Paste, and right-clicking a table offers **Edit Table…**.
+- One click runs a Command Palette result. Each command shows the menu it's in.
+- **Compare Files…** compares the open document with one file you choose, and tells you when it needs a second file.
+- Open the Workspace from the toolbar's **···** menu. It reopens on the folder you chose for that window.
+- Updates arrive on Sparkle's hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed between checks.
 - When another process asks Downright to quit with SIGTERM, Downright asks about unsaved edits and saves the open windows for next time.
 
 ### Fixed
 
+- Replace All leaves the document alone if a regular expression search stops early. Replace picks the same match while Find is still running, and clearing Workspace Search clears old results immediately.
+- Undo and redo keep your reading line when text above it is added or removed, in both split panes.
+- When an open file is moved or deleted, the bar offers **Save a Copy…** and **Recreate File** in place of buttons that did nothing.
+- **Toggle Light/Dark Theme** keeps the light and dark themes you picked, and picking a theme shows it when Downright isn't following the system.
+- Workspace search no longer says "No matches" before you type.
+- The Command Palette's search icon lines up with its text.
 - Tables show a new line where a cell contains `<br>`, and every line stays visible. HTML exports keep the line breaks too.
 - Reader Profiles keep their width, type size, and motion settings when you switch themes, change appearance, or reopen a document.
 - Reader Profiles opens on the first click after closing. Its form scrolls in short windows so you can reach every control.
 - Reader profiles appear in or disappear from the picker only after the change saves.
+- Saving or deleting a reader profile keeps changes made in other windows.
+- When another process asks Downright to quit, choosing Save lets slow drives finish writing your edits.
+- **Update Now** appears when the update is ready to start. **Restart to Update** still works after you cancel the quit or close the retry panel.
 - Tasks, History, Profiles, and Document are available as soon as you open the inspector, which resizes to fit the selected tab. The Document tab starts with the outline.
 - Floating panels are easier to read over document text in light and dark appearances.
 - Scrolling is steadier: switching modes, themes, text size, zoom, folds, and images loading keep the line you were reading. Resizing the window no longer rebuilds the whole document on every step of the drag, and undo no longer jumps to the caret.
@@ -42,6 +56,7 @@ every release; Sparkle orders updates by it.
 - Large Mermaid diagrams render at a lower resolution when needed. Diagrams that can't be drawn safely still show their source.
 - Compare and History say when a file couldn't be read instead of showing a blank side that looks like an empty document.
 - Themes reload after the Themes folder is moved and restored.
+- The update window shows more of what's new, and its "up to date" message is readable.
 - With VoiceOver on, the Document and Source buttons no longer report a failure.
 
 ## [1.0.30] - 2026-12-02

@@ -7,8 +7,14 @@ import MarkdownRender
 @MainActor
 extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     func toggleWorkspaceSidebar() {
-        if floatingSurface?.isDismissing != true, let panel = removeWorkspaceSidebar() {
-            dismissTrailing(panel)
+        if floatingSurface?.isDismissing != true, let open = workspaceSidebar {
+            if isInspectorShowing(.context) {
+                removeWorkspaceSidebar()
+                dismissTrailing(open)
+            } else {
+                // Another tab of the inspector is in front of it.
+                installTrailing(open, title: Command.workspace.panelTitle)
+            }
             return
         }
         let panel = WorkspaceSidebarView(styleSheet: activeStyleSheet)
@@ -67,7 +73,13 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
 
     func resetWorkspaceState(for documentURL: URL) {
         guard let panel = workspaceSidebar else { return }
-        let root = panel.root?.following(documentURL) ?? WorkspaceRoot.forDocument(documentURL)
+        // A folder that has since gone away falls back to the document's own.
+        func ifReadable(_ root: WorkspaceRoot?) -> WorkspaceRoot? {
+            root.flatMap { FileManager.default.isReadableFile(atPath: $0.url.path) ? $0 : nil }
+        }
+        let root = ifReadable(panel.root)?.following(documentURL)
+            ?? ifReadable(chosenWorkspaceRoot)
+            ?? WorkspaceRoot.forDocument(documentURL)
         if root != panel.root { setWorkspaceRoot(root, in: panel) }
         refreshWorkspaceSelection(for: documentURL)
     }
@@ -112,12 +124,22 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
         picker.beginSheetModal(for: window) { [weak self, weak view] response in
             guard response == .OK, let url = picker.url, let self, let view,
                   self.workspaceSidebar === view, self.floatingSurface?.isDismissing != true else { return }
-            self.setWorkspaceRoot(WorkspaceRoot(url: url, isChosen: true), in: view)
+            self.chooseWorkspaceFolder(url, in: view)
         }
     }
 
+    func chooseWorkspaceFolder(_ url: URL, in panel: WorkspaceSidebarView) {
+        let root = WorkspaceRoot(url: url, isChosen: true)
+        chosenWorkspaceRoot = root
+        setWorkspaceRoot(root, in: panel)
+    }
+
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) {
-        guard let index = workspaceIndex else { return }
+        guard workspaceSidebar === view, let index = workspaceIndex else { return }
+        guard !query.isEmpty else {
+            workspaceSearch?.cancel()
+            return
+        }
         let entries = index.snapshot.entries
         workspaceSearch?.start(
             query: query,

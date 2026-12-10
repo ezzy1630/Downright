@@ -3,6 +3,33 @@ import Testing
 @testable import DownrightApp
 
 struct FindRegexRegressionTests {
+    @Test func internalRegexErrorReportsIncompleteSearchAndRefusesReplaceAll() {
+        let text = "ok " + String(repeating: "a", count: 10_000) + " tail"
+        let query = FindQuery(text: #"(?:ok|(?:a?)++b|tail)"#, isRegex: true)
+        let session = FindSession()
+        session.update(query: query, in: text, caret: 0)
+        #expect(session.matches == [NSRange(location: 0, length: 2)])
+        #expect(session.isSearchTimedOut)
+        #expect(session.statusText == L10n.tr("Search timed out"))
+        switch FindEngine.replaceAllOutcome(in: text, query: query, template: "replacement") {
+        case .timedOut: break
+        case .edits(let edits): Issue.record("Incomplete search offered \(edits.count) replacements")
+        }
+
+        let sources = [("incomplete", text), ("complete", "okok")].map { name, contents in
+            MultiFileSearch.Source(
+                url: URL(fileURLWithPath: "/tmp/\(name).md"), fileID: name,
+                relativePath: "\(name).md", displayName: name,
+                byteCount: Int64(contents.utf8.count), indexedHeadings: nil, loadText: { contents }
+            )
+        }
+        for context in [MultiFileSearch.ContextStyle.blockOrLine, .line] {
+            let outcome = MultiFileSearch.search(query, sources: sources, limits: .sibling, context: context)
+            #expect(outcome.timedOutFileCount == 1)
+            #expect(outcome.hits.map(\.fileID) == ["complete", "complete"])
+        }
+    }
+
     @Test func replacementPreservesLookaroundCaptures() throws {
         let text = "foo bar foo baz"
         let query = FindQuery(text: #"(foo)(?= (bar|baz))"#, isRegex: true)
@@ -120,6 +147,23 @@ struct FindSessionReplacementTests {
 /// stops, and superseded session updates are discarded.
 @MainActor
 struct FindSessionAsyncTests {
+    @Test func replacementDuringPendingSearchUsesTheSameMatchAsItsCompletion() async throws {
+        let text = "foo first\nfoo second"
+        let query = FindQuery(text: "foo")
+        let before = FindSession()
+        let after = FindSession()
+        before.updateAsync(query: query, in: text, caret: 10)
+        after.updateAsync(query: query, in: text, caret: 10)
+
+        // Async results can only publish on the main queue, so this Replace
+        // runs before either result can land.
+        let early = try #require(before.replacementEdit(in: text, template: "bar", caret: 0))
+        try #require(await waitForAppKitState("async find result") { after.currentMatch != nil })
+        let settled = try #require(after.replacementEdit(in: text, template: "bar", caret: 0))
+        #expect(settled.range == NSRange(location: 10, length: 3))
+        #expect(early.range == settled.range)
+    }
+
     @Test
     func catastrophicPatternStopsInAShortDocument() {
         let text = String(repeating: "a", count: 30) + "!"

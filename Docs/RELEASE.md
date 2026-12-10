@@ -58,8 +58,13 @@ the actual version/build identity for both the GitHub Release and the signed
 Sparkle appcast's embedded notes, which the app shows before someone installs
 the update. Write them for that reader: what changed for them, not how.
 Use absolute URLs in that section so links work in GitHub and the app as well
-as in the repository. Historical sections are not included. A missing, empty,
-or duplicate matching section fails the release request before any build.
+as in the repository. A missing, empty, or duplicate matching section fails
+the release request before any build.
+
+The GitHub Release carries only that version. The appcast also carries the ten
+versions before it (`--history 10`), under `## X.Y.Z` headings, and the app
+shows the ones newer than the installed version. Someone who skipped up to ten
+releases sees everything they missed.
 
 ## Updater architecture
 
@@ -76,14 +81,15 @@ or duplicate matching section fails the release request before any build.
 - The state machine (`UpdateStateMachine.swift`) is a pure value type: every
   transition is unit-tested without Sparkle.
 - Pills live in document titlebars and the start window; the update panel is a
-  single nonmodal window that renders release notes through the app's own
-  `MarkdownTextView`.
+  single nonmodal window that lists the release notes with `UpdateNotes`.
 - The pill acts rather than opens: one press installs and relaunches, and
   resting on it unfurls `UpdateNotesPopover` with the notes the appcast already
   embedded. Unsaved work is *not* handled in the updater — Sparkle's install
   asks the app to terminate, which runs `applicationShouldTerminate` and the
-  app's one policy for dirty buffers. A cancelled quit lands the machine in
-  `.waitingForTermination`, which is what the "Restart to Update" pill reports.
+  app's one policy for dirty buffers. The "Restart to Update" pill retries the
+  quit while Sparkle is waiting for the app to exit. The retry remains available
+  after the user cancels the quit or closes the panel. For background updates,
+  the pill waits for Sparkle to stage the update and allow a new check.
 
 ## Update timing
 
@@ -252,7 +258,7 @@ and validate the stapled ticket. Sparkle uses the zip for updates.
 
 The workflow uses `generate_appcast` natively (no XML rewriting): it reads the
 archive's `SUPublicEDKey` to produce per-archive EdDSA signatures, embeds
-`RELEASE-NOTES.md` as signed CDATA release notes, builds delta updates from the
+the update notes as signed CDATA release notes, builds delta updates from the
 previous release zips, and points every enclosure URL at this tag's GitHub
 Release assets. Delta archives are uploaded as assets of the same release.
 

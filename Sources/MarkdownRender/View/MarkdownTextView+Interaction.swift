@@ -1225,6 +1225,12 @@ extension MarkdownTextView {
         applyPaste(mode: .matchStyle)
     }
 
+    /// Whether the clipboard holds something Paste could insert.  Looks only at
+    /// the types on offer; the contents are read when the user pastes.
+    public var canPasteFromGeneralPasteboard: Bool {
+        isEditable && MarkdownSmartPaste.hasInsertablePayload(on: .general)
+    }
+
     private func applyPaste(mode pasteMode: MarkdownPasteMode) {
         guard isEditable else { return }
         let pasteboard = NSPasteboard.general

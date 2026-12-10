@@ -63,9 +63,8 @@ enum FindEngine {
         outcomeMatches(in: text, query: query, shouldCancel: shouldCancel).ranges
     }
 
-    /// Matches plus whether the bounded search stopped at the deadline and
-    /// `ranges` is therefore partial. Callers that would present the ranges
-    /// as exhaustive (multi-file search) must not discard this flag.
+    /// Matches plus whether the search stopped at its deadline or with an
+    /// internal regex error. The ranges from an incomplete search are partial.
     static func outcomeMatches(
         in text: String,
         query: FindQuery,
@@ -80,7 +79,7 @@ enum FindEngine {
         let text: String
         let regex: NSRegularExpression
         let results: [NSTextCheckingResult]
-        /// True when the deadline stopped the search early.  `results` is
+        /// True when the deadline or an internal regex error stopped the search. `results` is
         /// then partial: hit highlighting may show what was found, but
         /// Replace All must not act on it as if it were exhaustive.
         var timedOut = false
@@ -108,7 +107,12 @@ enum FindEngine {
         // `.reportProgress` also calls back while a single match is still
         // backtracking. Without it a pathological pattern never returns here,
         // and even a tiny document hangs.
-        regex.enumerateMatches(in: text, options: [.reportProgress], range: scope) { result, _, stop in
+        regex.enumerateMatches(in: text, options: [.reportProgress, .reportCompletion], range: scope) { result, flags, stop in
+            if flags.contains(.internalError) {
+                timedOut = true
+                stop.pointee = true
+                return
+            }
             callbacks += 1
             if result == nil || callbacks % 256 == 1 {
                 timedOut = Date() > deadline
@@ -199,16 +203,15 @@ final class FindSession {
     /// every cancellation) bumps it, so a slow completion from an older
     /// query is discarded instead of replacing newer results.
     private(set) var generation = 0
-    /// True when the last search hit `FindEngine.maximumSearchDuration`;
-    /// its matches are partial and the next update retries the search
-    /// rather than trusting the cached snapshot.
+    /// True when the last search stopped at the deadline or with an internal
+    /// regex error. The next update retries instead of trusting partial matches.
     private(set) var isSearchTimedOut = false
     private var searchResult: FindEngine.SearchResult?
     /// Cancellation for the in-flight async search, if any. Superseding or
     /// cancelling a search cancels this token so the bounded regex stops at
     /// its next match check instead of running to the deadline; the
     /// generation guard still decides whether a result may be applied.
-    private var pendingSearchToken: SiblingSearchCancellationToken?
+    private var pendingSearch: (token: SiblingSearchCancellationToken, text: String, caret: Int)?
 
     var isEmpty: Bool { matches.isEmpty }
     var count: Int { matches.count }
@@ -258,7 +261,7 @@ final class FindSession {
         retirePendingSearch()
         let issuedGeneration = generation
         let token = SiblingSearchCancellationToken()
-        pendingSearchToken = token
+        pendingSearch = (token, text, caret)
         self.query = query
         isSearchTimedOut = false
         // The new query is already observable (callers read it to stage and
@@ -279,7 +282,7 @@ final class FindSession {
                 completion?(false)
                 return
             }
-            if self.pendingSearchToken === token { self.pendingSearchToken = nil }
+            self.pendingSearch = nil
             self.apply(result, caret: caret)
             completion?(true)
         }
@@ -297,8 +300,8 @@ final class FindSession {
     /// a cache hit that makes the pending snapshot irrelevant, an explicit
     /// cancellation — goes through here so token and generation never drift.
     private func retirePendingSearch() {
-        pendingSearchToken?.cancel()
-        pendingSearchToken = nil
+        pendingSearch?.token.cancel()
+        pendingSearch = nil
         generation &+= 1
     }
 
@@ -312,11 +315,14 @@ final class FindSession {
     /// Uses the captures from the search that selected this hit, without running
     /// the regex again. Edits may precede the debounced find refresh, so check
     /// the exact UTF-16 snapshot before trusting any cached source range. A
-    /// changed snapshot re-derives the hit from the editor's current caret;
-    /// a cached match position may no longer identify the same occurrence.
+    /// pending search of the same snapshot uses its original starting point.
+    /// After an edit, fall back to the live caret.
     func replacementEdit(in text: String, template: String, caret: Int) -> TextEdit? {
         if searchResult?.text.utf16.elementsEqual(text.utf16) != true {
-            update(query: query, in: text, caret: caret)
+            let start = pendingSearch.flatMap {
+                $0.text.utf16.elementsEqual(text.utf16) ? $0.caret : nil
+            } ?? caret
+            update(query: query, in: text, caret: start)
         }
         guard let searchResult, let currentIndex,
               searchResult.results.indices.contains(currentIndex) else { return nil }
@@ -424,11 +430,9 @@ enum MultiFileSearch {
         let loadText: @Sendable () -> String?
     }
 
-    /// A scan whose per-file bounded search hit the deadline is partial:
-    /// that file contributes no hits at all, rather than the prefix found
-    /// before the deadline presented as its complete match set. Other files
-    /// are still searched, and `timedOutFileCount` says the scan is not
-    /// exhaustive, which both panels show instead of claiming "No matches".
+    /// A file whose search hit the deadline or an internal regex error
+    /// contributes no hits. The scan still searches other files and tells
+    /// both panels that the results are partial.
     struct SearchOutcome: Sendable {
         let hits: [SearchHit]
         let timedOutFileCount: Int
@@ -443,6 +447,7 @@ enum MultiFileSearch {
         context: ContextStyle,
         shouldCancel: @escaping @Sendable () -> Bool = { false }
     ) -> SearchOutcome {
+        guard !query.isEmpty else { return SearchOutcome(hits: [], timedOutFileCount: 0) }
         var hits: [SearchHit] = []
         var timedOutFileCount = 0
         var bytesRead: Int64 = 0

@@ -22,12 +22,12 @@ class ReleaseNotesTests(unittest.TestCase):
         )
         self.changelog = self.root / "CHANGELOG.md"
 
-    def generate(self, text):
+    def generate(self, text, *options):
         if text is not None:
             self.changelog.write_text(text)
         return subprocess.run(
             [sys.executable, str(SCRIPT), "1.0.17", "343", "ezzy1630/Downright",
-             "--changelog", str(self.changelog)],
+             "--changelog", str(self.changelog), *options],
             cwd=self.root, capture_output=True, text=True, timeout=10,
         )
 
@@ -47,6 +47,41 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("[help](https://example.com/help)", result.stdout)
         for excluded in ["Future work", "Old work", "Fixture maintenance change"]:
             self.assertNotIn(excluded, result.stdout)
+
+    def test_history_lists_the_versions_before_it_newest_first(self):
+        changelog = """## [Unreleased]
+- Future work.
+## [1.0.18]
+- Newer work.
+## [1.0.17] - 2026-10-27
+### Fixed
+- This one.
+## [1.0.16]
+- Previous.
+## [1.0.9]
+- Older.
+## [1.0.8]
+- Oldest.
+## Earlier rolling releases
+- Rolling work.
+"""
+        result = self.generate(changelog, "--history", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, """# Downright 1.0.17 (build 343)
+
+### Fixed
+- This one.
+
+## 1.0.16
+
+- Previous.
+
+## 1.0.9
+
+- Older.
+
+_Full history: https://github.com/ezzy1630/Downright/releases_
+""")
 
     def test_headings_inside_fences_do_not_end_the_version(self):
         result = self.generate("## [1.0.17]\nExample:\n```markdown\n## Example\n```\n- Kept after example.\n## [1.0.0]\nOld.\n")

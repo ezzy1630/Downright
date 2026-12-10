@@ -371,8 +371,8 @@ struct CommandTableTests {
         // Same matched prefix, so the two entries score identically and only
         // the tie-break can separate them.
         let entries = [
-            CommandPaletteEntry(command: .documentLens, title: "Outline A", synonyms: [], binding: nil, scopes: [.live]),
-            CommandPaletteEntry(command: .taskPanel, title: "Outline B", synonyms: [], binding: nil, scopes: [.live]),
+            CommandPaletteEntry(command: .documentLens, title: "Outline A", synonyms: [], binding: nil),
+            CommandPaletteEntry(command: .taskPanel, title: "Outline B", synonyms: [], binding: nil),
         ]
         var model = CommandPaletteModel(entries: entries)
         model.updateQuery("outline")

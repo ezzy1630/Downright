@@ -33,13 +33,21 @@ enum MarkdownSmartPaste {
     /// the producer's visible plain text. Rich conversion belongs to the
     /// explicit Paste as Markdown command; Match Style also prefers visible
     /// text and strips formatting from rich-only payloads as a fallback.
+    private static let richTypes: [NSPasteboard.PasteboardType] = [
+        .html, .rtf, .rtfd, .webArchive, .appleWebArchive,
+    ]
+
+    /// Whether the types on offer include one that pastes as text.  A bare
+    /// bitmap doesn't.
+    static func hasInsertablePayload(on pasteboard: NSPasteboard) -> Bool {
+        let insertable = [.downrightMarkdown, .string, .URL, .fileURL] + richTypes
+        return pasteboard.types?.contains(where: insertable.contains) == true
+    }
+
     static func payload(
         from pasteboard: NSPasteboard,
         mode: MarkdownPasteMode = .smart
     ) -> MarkdownPastePayload? {
-        let richTypes: [NSPasteboard.PasteboardType] = [
-            .html, .rtf, .rtfd, .webArchive, .appleWebArchive,
-        ]
         let orderedTypes: [NSPasteboard.PasteboardType]
         switch mode {
         case .smart:

@@ -16,6 +16,9 @@ struct UpdateMetadata: Equatable {
     var releaseNotesURL: URL?
     /// Where "Learn More" goes for informational-only updates.
     var infoURL: URL?
+    /// This version's release page (`<sparkle:fullReleaseNotesLink>`).  The
+    /// feed's plain `<link>`, which becomes `infoURL`, is only the project page.
+    var fullReleaseNotesURL: URL? = nil
     /// Byte size of the download, when the appcast provides it.
     var contentLength: UInt64
     var isInformationOnly: Bool

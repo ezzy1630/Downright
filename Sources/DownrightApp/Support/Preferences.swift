@@ -35,6 +35,8 @@ final class Preferences {
         var darkThemeName: String = "Warm Dark"
         /// When true the light/dark theme pair follows the system appearance.
         var followsSystemAppearance: Bool = true
+        /// Which of the pair to show while not following macOS.
+        var usesDarkTheme: Bool = false
         /// Tracks the one-time repair for settings written before following
         /// macOS appearance became the stable default. Keeping the marker
         /// lets a user opt out again after the repair without losing that
@@ -124,6 +126,7 @@ final class Preferences {
             themeName = get(.themeName, "Paper Light")
             darkThemeName = get(.darkThemeName, "Warm Dark")
             followsSystemAppearance = get(.followsSystemAppearance, true)
+            usesDarkTheme = get(.usesDarkTheme, false)
             appearancePreferenceVersion = get(.appearancePreferenceVersion, 0)
             if appearancePreferenceVersion < 1 {
                 followsSystemAppearance = true
@@ -330,8 +333,9 @@ final class Preferences {
     var largeFileThresholdBytes: Int { values.largeFileThresholdMegabytes * 1024 * 1024 }
 
     func themeName(for appearance: NSAppearance) -> String {
-        guard values.followsSystemAppearance else { return values.themeName }
-        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let isDark = values.followsSystemAppearance
+            ? appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            : values.usesDarkTheme
         return isDark ? values.darkThemeName : values.themeName
     }
 }
@@ -349,5 +353,27 @@ extension Preferences.Values {
         case .light: themeName = name
         case .dark: darkThemeName = name
         }
+        // With one theme fixed on screen, picking a theme means "show me that".
+        if !followsSystemAppearance { usesDarkTheme = slot == .dark }
+    }
+
+    /// Starts or stops following macOS.  Stopping keeps what is on screen.
+    mutating func setFollowsSystemAppearance(_ follows: Bool, showingDark: Bool) {
+        if followsSystemAppearance, !follows { usesDarkTheme = showingDark }
+        followsSystemAppearance = follows
+    }
+
+    /// Fixes the light or dark theme on screen.  Both chosen themes stay
+    /// chosen, so switching back returns to the reader's own.
+    ///
+    /// A slot whose theme would show the opposite gets the default instead:
+    /// earlier versions toggled by copying the dark theme over the light one,
+    /// and the System theme shows whatever macOS does.
+    mutating func showTheme(dark: Bool, isDarkTheme: (String) -> Bool?) {
+        followsSystemAppearance = false
+        usesDarkTheme = dark
+        let defaults = Preferences.Values()
+        if !dark, isDarkTheme(themeName) == true { themeName = defaults.themeName }
+        if dark, isDarkTheme(darkThemeName) == false { darkThemeName = defaults.darkThemeName }
     }
 }

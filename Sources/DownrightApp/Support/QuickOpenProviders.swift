@@ -70,7 +70,7 @@ struct QuickOpenResult: Identifiable, Equatable {
     let id: String
     let kind: QuickOpenProviderKind
     let title: String
-    /// Rendered chrome — "⌘⇧K  ·  Document", "Heading 2".  Displayed, never
+    /// Rendered chrome — "⌘⇧K  ·  Edit", "Heading 2".  Displayed, never
     /// searched: matching against it made `doc` match most of the app.
     let subtitle: String
     /// Extra text the query may match: a file path, a link destination, a
