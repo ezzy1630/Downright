@@ -73,6 +73,32 @@ struct BoundedImageCacheTests {
         #expect(builds == 5)
     }
 
+    @Test("a nil rejection is retained only when the caller opts in")
+    func nilRejectionIsCachedWhenRequested() {
+        let cache = BoundedImageCache<String>(countLimit: 2, totalCostLimit: 8 * 1024)
+        var builds = 0
+
+        // An oversized Mermaid diagram is rejected only after a full parse
+        // and layout, so the bridge asks for the rejection to be retained
+        // under its key: repeated draws and height queries must not
+        // re-run the render to reach the same nil.
+        for _ in 0..<3 {
+            let image = cache.image(for: "oversized", keyCost: 1, cachesNilResult: true) {
+                builds += 1
+                return nil
+            }
+            #expect(image == nil)
+        }
+        #expect(builds == 1)
+        #expect(cache.countForTesting == 1)
+
+        // The default remains uncached (covered by `limitsAreEnforced`):
+        // the same nil without the opt-in re-runs the create closure.
+        _ = cache.image(for: "missing", keyCost: 1) { builds += 1; return nil }
+        _ = cache.image(for: "missing", keyCost: 1) { builds += 1; return nil }
+        #expect(builds == 3)
+    }
+
     @Test("cached lookup is a pure miss and the async loader fills it")
     func asyncLoadPopulatesCache() async throws {
         let url = try makeTestImage()

@@ -5,14 +5,6 @@ protocol TrustStorePersistence: AnyObject {
     func save(_ grants: [TrustGrant]) throws
 }
 
-final class InMemoryTrustStorePersistence: TrustStorePersistence {
-    private(set) var values: [TrustGrant]
-
-    init(_ values: [TrustGrant] = []) { self.values = values }
-    func load() throws -> [TrustGrant] { values }
-    func save(_ grants: [TrustGrant]) throws { values = grants }
-}
-
 private final class JSONTrustStorePersistence: TrustStorePersistence {
     private let url: URL
 

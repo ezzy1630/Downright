@@ -89,6 +89,14 @@ public enum MarkdownParser {
 
 // MARK: - Block construction
 
+/// The vendor converts and releases its tree iteratively. Bound the recursive
+/// builders on the actual parsed structure, leaving deeper subtrees as literal
+/// source. These limits keep recursion shallow on parser worker stacks.
+enum ParserDepthLimit {
+    static let maximumBlockDepth = 32
+    static let maximumInlineDepth = 32
+}
+
 struct BlockBuilder {
     let map: SourceMap
     let lineOffset: Int
@@ -127,6 +135,19 @@ struct BlockBuilder {
 
     mutating func block(for markup: Markup, depth: Int, quoteDepth: Int) -> MDBlock? {
         guard var range = map.range(markup.range, lineOffset: lineOffset) else { return nil }
+
+        if depth > ParserDepthLimit.maximumBlockDepth {
+            // Capped subtree: keep every character as one literal text
+            // paragraph (markers included) rather than recursing deeper
+            // or dropping the words. `depth` is stored as passed, so the
+            // deepest block a parse can produce sits at most one past
+            // the cap; every walk over the result stays shallow.
+            return MDBlock(
+                content: .paragraph, range: range, contentRange: range,
+                inlines: [InlineSpan(kind: .text, range: range, contentRange: range)],
+                depth: depth, quoteDepth: quoteDepth
+            )
+        }
 
         switch markup {
         case let heading as Heading:
@@ -706,13 +727,26 @@ enum BlockIdentifier {
     }
 
     private static func assign(children: [MDBlock]) {
-        var counters: [Int: Int] = [:]
-        for child in children {
-            let kind = discriminator(child.content)
-            let ordinal = counters[kind, default: 0]
-            counters[kind] = ordinal + 1
-            child.identity = BlockIdentity(kind: kind, ordinal: ordinal)
-            assign(children: child.children)
+        // Iterative pre-order: sibling ordinals are seeded when a sibling
+        // group is pushed, so visitation order (and therefore every
+        // identity) matches the recursive walk this replaces, without
+        // spending stack proportional to nesting depth.
+        var stack: [(block: MDBlock, kind: Int, ordinal: Int)] = []
+        func push(_ siblings: [MDBlock]) {
+            var counters: [Int: Int] = [:]
+            var seeded: [(block: MDBlock, kind: Int, ordinal: Int)] = []
+            for child in siblings {
+                let kind = discriminator(child.content)
+                let ordinal = counters[kind, default: 0]
+                counters[kind] = ordinal + 1
+                seeded.append((block: child, kind: kind, ordinal: ordinal))
+            }
+            stack.append(contentsOf: seeded.reversed())
+        }
+        push(children)
+        while let (block, kind, ordinal) = stack.popLast() {
+            block.identity = BlockIdentity(kind: kind, ordinal: ordinal)
+            push(block.children)
         }
     }
 
@@ -742,8 +776,23 @@ enum SubtreeHasher {
     /// own text; containers hash their marker plus their children's hashes, so
     /// an unchanged subtree keeps its hash even when it moves in the document.
     static func hash(_ block: MDBlock, in text: NSString) {
-        for child in block.children { hash(child, in: text) }
+        // Iterative post-order (children hashed before their parent, in
+        // order) so the combine sequence — and every resulting hash —
+        // matches the recursive walk this replaces.
+        var stack: [(block: MDBlock, expanded: Bool)] = [(block: block, expanded: false)]
+        while let (block, expanded) = stack.popLast() {
+            if !expanded {
+                stack.append((block: block, expanded: true))
+                for child in block.children.reversed() {
+                    stack.append((block: child, expanded: false))
+                }
+                continue
+            }
+            hashExpanded(block, in: text)
+        }
+    }
 
+    private static func hashExpanded(_ block: MDBlock, in text: NSString) {
         var h = FNV.combine(FNV.offsetBasis, UInt64(BlockIdentifier.discriminator(block.content)))
         if block.children.isEmpty {
             h = FNV.combine(h, text, range: clamp(block.range, to: text.length))

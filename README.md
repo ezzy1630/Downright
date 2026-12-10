@@ -123,9 +123,11 @@ npx --yes downright-installer
 Every installation path leaves automatic Sparkle updates enabled. The curl
 path needs no Node.js; the npm path is macOS-only and requires Node.js 18+.
 
-A build published while the app is open is offered within about a minute: the
-titlebar shows **Update Now**, one press installs it and relaunches, and
-resting on the button shows what changed before you commit to it.
+Downright checks for updates automatically on Sparkle's hourly schedule;
+choosing **Check for Updates** in the menu checks right away. When an update
+is waiting, the titlebar shows **Update Now** — one press installs it and
+relaunches, and resting on the button shows what changed before you commit
+to it.
 
 ## Why Downright
 
@@ -140,6 +142,14 @@ resting on the button shows what changed before you commit to it.
   configurable shortcuts, and Finder integration make Markdown feel at home on
   macOS.
 
+### Browse a folder of Markdown files
+
+Choose **View → Workspace** to browse the current document’s folder. Expand
+folders in **Files**, or click the folder button to open **Choose Workspace
+Folder…**. The chosen folder stays open as you switch documents, until you
+choose another folder or close the panel. Use **Search** to find text across
+the folder or **Backlinks** to see which files link to the current document.
+
 ### Review external edits when you need to
 
 If another app or coding agent rewrites an open file, Downright can show the
@@ -151,6 +161,10 @@ a warning in the title bar until it can read the file again.
 
 ## Reading and window preferences
 
+Open **View → Tasks** to use the inspector. Switch directly between **Tasks**,
+**History**, **Profiles**, and **Document**. **Document** starts with the
+document outline and also hosts tools such as the Front Matter editor.
+
 In **Settings → Typography**, the Reading preset sets the body in New York and
 Working sets it in SF Pro Text. Font family replaces the preset's face with any
 installed family for body text and headings; Preset Default keeps the preset's
@@ -161,13 +175,25 @@ face.
 
 Line width controls line length from 60–120 characters without changing the
 font size, with a Full width option. The default is 70, and narrow windows fit
-the column to the available space. Reader profiles, HTML export, and Quick Look
-use the saved measure.
+the column to the available space. HTML export and Quick Look use the saved
+measure. A Reader Profile can set a different width, type scale, and motion
+preference for a document. Its settings stay with that document when you change
+themes or reopen it.
+
+In **Settings → Editor**, **Keep tables rendered** leaves a table as a table
+when you click into it or select text inside it; typing in the table still
+shows the Markdown so in-place edits stay visible. **Keep single newlines as
+line breaks** shows each line of a paragraph on its own line, on screen and in
+exports, without changing the file.
 
 In **Settings → General**, When the last document closes offers **Show start
 window**, **Quit Downright**, and **Do nothing**. The default remains Show start
 window; closing a document with unsaved changes still offers the normal save
 choices.
+
+**Restore windows from the last session** reopens file-backed windows after a
+normal quit. A SIGTERM request uses the same quit flow, including the Save,
+Discard, and Cancel choices for unsaved edits.
 
 **Interface language** in **Settings → General → Language** follows macOS by
 default (**System Default**) and supports **English** and **简体中文**
@@ -184,6 +210,10 @@ the same notes before you install an update, so you can see what pressing
 **Update Now** will change.
 
 ## Everyday commands
+
+Use **Copy File Path** in the File menu, Command Palette, editor context menu,
+or document title menu to copy the open file’s absolute path. The editor and
+title menus also offer **Copy File Name**.
 
 ```bash
 down PLAN.md                              # open a file

@@ -269,11 +269,12 @@ final class ToolbarDocumentIdentityView: NSView {
         }
     }
 
-    override var mouseDownCanMoveWindow: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { hostWindow?.representedURL == nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // `point` is in the superview's coordinate space.
         let pointInSelf = convert(point, from: superview)
+        guard !isHidden, bounds.contains(pointInSelf) else { return nil }
         if proxyButton.frame.insetBy(dx: -2, dy: -2).contains(pointInSelf) {
             return proxyButton
         }
@@ -285,6 +286,7 @@ final class ToolbarDocumentIdentityView: NSView {
     /// the single clearest tell that a titlebar was hand-built: it says the
     /// same thing for a Markdown file, a folder, and an alias.
     private func updateProxyIcon(for url: URL?) {
+        hostWindow?.invalidateCursorRects(for: self)
         guard let url, FileManager.default.fileExists(atPath: url.path) else {
             proxyButton.image = NSImage(
                 systemSymbolName: "doc.text", accessibilityDescription: L10n.tr("Document path")
@@ -324,11 +326,47 @@ final class ToolbarDocumentIdentityView: NSView {
     }
 
     @objc private func showPathMenu(_ sender: Any?) {
-        guard let window = hostWindow, let url = window.representedURL else {
+        guard let menu = makePathMenu() else {
             NSSound.beep()
             return
         }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.minY), in: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard hostWindow?.representedURL != nil, let window else {
+            super.mouseDown(with: event)
+            return
+        }
+        // The name is still part of the titlebar: a click opens the menu,
+        // and a drag moves the window.
+        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            guard next.type == .leftMouseDragged else {
+                showPathMenu(nil)
+                return
+            }
+            let start = event.locationInWindow
+            if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) > 3 {
+                window.performDrag(with: event)
+                return
+            }
+        }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if hostWindow?.representedURL != nil {
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
+    }
+
+    func makePathMenu() -> NSMenu? {
+        guard let window = hostWindow, let url = window.representedURL,
+              let controller = window.windowController as? DocumentWindowController,
+              controller.markdownDocument.url != nil else { return nil }
         let menu = NSMenu(title: L10n.tr("Document Path"))
+        controller.addFileCopyItems(to: menu)
+        menu.addItem(.separator())
         var current = url.absoluteURL
         var urls: [URL] = []
         while current.path != "/" {
@@ -352,13 +390,13 @@ final class ToolbarDocumentIdentityView: NSView {
         menu.addItem(.separator())
         let reveal = NSMenuItem(
             title: L10n.tr("Reveal in Finder"),
-            action: #selector(revealInFinder(_:)),
+            action: #selector(openPathComponent(_:)),
             keyEquivalent: ""
         )
         reveal.target = self
         reveal.representedObject = url
         menu.addItem(reveal)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.minY), in: self)
+        return menu
     }
 
     @objc private func openPathComponent(_ sender: NSMenuItem) {
@@ -368,11 +406,6 @@ final class ToolbarDocumentIdentityView: NSView {
         } else {
             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: url.path)
         }
-    }
-
-    @objc private func revealInFinder(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL ?? hostWindow?.representedURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     private func update(title: String, context: String) {
@@ -1086,6 +1119,21 @@ private final class ToolbarModeButton: ToolbarInteractiveButton {
         default:
             super.keyDown(with: event)
         }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        // Running the switch inside the press makes AppKit report the press
+        // as failed (AXPress -25200) even though it takes effect, because
+        // segmentPressed swaps the editor mid-press. Defer the action one
+        // main-runloop tick so it lands after the press has completed.
+        guard isEnabled else { return false }
+        let buttonAction = action
+        let buttonTarget = target
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            _ = self.sendAction(buttonAction, to: buttonTarget)
+        }
+        return true
     }
 
 }

@@ -788,8 +788,10 @@ struct EditingKeyReproTests {
         #expect(positions.offset(caret) == (after as NSString).range(of: "Keep").location)
     }
 
-    @Test("external insertion preserves each pane's selected occurrence and caret")
-    func externalInsertionPreservesBothPanes() async throws {
+    // Opening the split queues a width rebuild. One that runs right after the
+    // commit must keep the reading line the commit restored.
+    @Test("external insertion preserves each pane's selected occurrence and caret", arguments: [false, true])
+    func externalInsertionPreservesBothPanes(rebuildsWidthAfterCommit: Bool) async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ReloadPanes-\(UUID()).md")
         defer { try? FileManager.default.removeItem(at: url) }
         let text = (0..<45).map { "## Part \($0)\n\nRepeated text here.\n" }.joined(separator: "\n")
@@ -815,6 +817,11 @@ struct EditingKeyReproTests {
         let prefix = "New first paragraph.\n\n"
         let incoming = prefix + text
         controller.markdownDocument.applyExternalText(incoming, hunks: TextDiff.hunks(old: text, new: incoming))
+        if rebuildsWidthAfterCommit {
+            controller.markdownDocument.reparseNow()
+            left.flushResponsiveMeasure()
+            right.flushResponsiveMeasure()
+        }
         try #require(await waitForAppKitState("external edit and both pane layouts") {
             controller.markdownDocument.parsed.text == incoming &&
                 left.pendingResizeRequestForTesting == nil && right.pendingResizeRequestForTesting == nil

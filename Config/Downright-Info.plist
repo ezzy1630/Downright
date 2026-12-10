@@ -45,13 +45,11 @@
 	<true/>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
-	<!-- The fallback floor, not the mechanism. `ReleaseWatch` notices a moved
-	     appcast within about a minute while the app is open, which is what
-	     makes a build published from a push to `main` reachable the same
-	     sitting. This interval is what still catches an app that was asleep,
-	     offline, or in Low Power Mode when that happened; Sparkle enforces a
+	<!-- Sparkle's own schedule owns update timing. Sparkle enforces a
 	     one-hour floor on scheduled checks, so this is as short as the
-	     scheduler itself can usefully be. -->
+	     scheduler itself can usefully be. A build published from a push to
+	     `main` reaches open apps at the next scheduled check, or at once
+	     through Check for Updates. -->
 	<key>SUScheduledCheckInterval</key>
 	<integer>3600</integer>
 	<key>SUVerifyUpdateBeforeExtraction</key>

@@ -696,8 +696,6 @@ public enum Motion {
     open class SpringSurfaceView: NSView {
         private var springDriver: Motion.SpringDriver?
 
-        public var springsAreRunning: Bool { springDriver?.isRunning ?? false }
-
         /// The per-frame integration hook. Return `true` to keep ticking,
         /// `false` to park at the end of this frame.
         open func springTick(dt: CGFloat) -> Bool { false }

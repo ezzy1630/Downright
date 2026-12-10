@@ -17,7 +17,18 @@ enum LastDocumentCloseBehavior: String, Codable, CaseIterable {
 }
 
 final class Preferences {
-    static let shared = Preferences()
+    static let shared = Preferences(fileURL: AppPaths.preferencesFile) { values in
+        PreviewAppearanceStore.write(
+            appearance: values.previewAppearance,
+            lightThemeName: values.themeName,
+            darkThemeName: values.darkThemeName,
+            measureCharacters: values.typography.measureCharacters,
+            language: values.language.rawValue
+        )
+    }
+
+    private let fileURL: URL
+    private let publishPreviewAppearance: (Values) -> Void
 
     struct Values: Codable, Equatable {
         var themeName: String = "Paper Light"
@@ -42,6 +53,14 @@ final class Preferences {
         var showInvisibles: Bool = false
         /// Source-wrapped prose reads as one paragraph while source bytes stay intact.
         var reflowHardWrappedParagraphs: Bool = true
+        /// Single newlines inside a paragraph render as line breaks (the
+        /// CommonMark "breaks" option) instead of joining with a space.
+        var preserveSoftLineBreaks: Bool = false
+        /// Clicking or selecting inside a table leaves it rendered instead of
+        /// swapping the block to its Markdown source. Editing in place still
+        /// reveals the source. Defaults off so Live mode keeps its full
+        /// in-place-editing behaviour.
+        var keepTablesRendered: Bool = false
         var typewriterScrolling: Bool = false
         var focusMode: Bool = false
 
@@ -116,6 +135,8 @@ final class Preferences {
             typographicSubstitution = get(.typographicSubstitution, false)
             showInvisibles = get(.showInvisibles, false)
             reflowHardWrappedParagraphs = get(.reflowHardWrappedParagraphs, true)
+            preserveSoftLineBreaks = get(.preserveSoftLineBreaks, false)
+            keepTablesRendered = get(.keepTablesRendered, false)
             typewriterScrolling = get(.typewriterScrolling, false)
             focusMode = get(.focusMode, false)
             codeBlockCollapseThreshold = get(.codeBlockCollapseThreshold, 20)
@@ -149,8 +170,9 @@ final class Preferences {
     enum Load: Equatable {
         case absent
         case loaded
-        /// The file existed but could not be decoded.  The original was moved
-        /// aside so the user can inspect or repair it.
+        /// The file existed but could not be read or decoded.  The original
+        /// was moved aside so the user can inspect or repair it; a nil
+        /// backup means even that failed and the file is still in place.
         case recovered(backup: URL?)
     }
 
@@ -170,7 +192,7 @@ final class Preferences {
     }
 
     /// What happened when the settings file was read.
-    private(set) var load: Load = .absent
+    let load: Load
 
     /// True when this launch found no settings file at all — the signal the
     /// app uses to decide whether to offer the welcome document.
@@ -197,9 +219,11 @@ final class Preferences {
 
     static let didChange = Notification.Name("com.ezzy.downright.preferencesDidChange")
 
-    private init() {
+    init(fileURL: URL, publishPreviewAppearance: @escaping (Values) -> Void = { _ in }) {
+        self.fileURL = fileURL
+        self.publishPreviewAppearance = publishPreviewAppearance
         lastPersistenceError = nil
-        let (loaded, load) = Preferences.read(contentsOf: AppPaths.preferencesFile)
+        let (loaded, load) = Preferences.read(contentsOf: fileURL)
         self.load = load
         if let loaded {
             values = loaded
@@ -211,36 +235,49 @@ final class Preferences {
             values.externalEditor = ExternalEditor.bestAvailable
         }
         L10n.setPreferredLanguage(values.language)
-        PreviewAppearanceStore.write(
-            appearance: values.previewAppearance,
-            lightThemeName: values.themeName,
-            darkThemeName: values.darkThemeName,
-            measureCharacters: values.typography.measureCharacters,
-            language: values.language.rawValue
-        )
+        if load != .recovered(backup: nil) {
+            publishPreviewAppearance(values)
+        }
         SnapshotStore.shared.maximumAge = TimeInterval(values.historyMaximumDays) * 86_400
         SnapshotStore.shared.maximumBytes = values.historyMaximumMegabytes * 1024 * 1024
     }
 
     /// Reads the settings file, preserving a file that exists but cannot be
-    /// decoded.  Returning the outcome rather than swallowing it is the whole
-    /// point: silently reverting to defaults loses every setting the user has
-    /// ever changed, and the next change writes that loss to disk.
-    private static func read(contentsOf url: URL) -> (Values?, Load) {
-        guard let data = try? Data(contentsOf: url) else { return (nil, .absent) }
+    /// read or decoded.  Returning the outcome rather than swallowing it is
+    /// the whole point: silently reverting to defaults loses every setting
+    /// the user has ever changed, and the next change writes that loss to
+    /// disk.  Only a genuinely missing file counts as absent — any other
+    /// read failure (permissions, a directory in its place, an I/O error)
+    /// takes the same recovered path as a decode failure.
+    static func read(contentsOf url: URL) -> (Values?, Load) {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            let cocoa = error as NSError
+            let missing = cocoa.domain == NSCocoaErrorDomain
+                && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(cocoa.code)
+            guard !missing else { return (nil, .absent) }
+            return (nil, .recovered(backup: moveAside(url)))
+        }
         if let decoded = try? JSONDecoder().decode(Values.self, from: data) {
             return (decoded, .loaded)
         }
         return (nil, .recovered(backup: moveAside(url)))
     }
 
-    /// Moves an undecodable settings file to `preferences.json.bad` so the next
-    /// write does not destroy it.  Returns where it went, or nil if even that
-    /// failed — in which case the caller still reports the fault.
+    /// Moves an unreadable settings file to `preferences.json.bad` (or the
+    /// next free `bad.N` name, so an earlier backup is never destroyed) so
+    /// the next write does not destroy it.  Returns where it went, or nil
+    /// if even that failed, in which case this instance leaves the file alone.
     private static func moveAside(_ url: URL) -> URL? {
-        let backup = url.appendingPathExtension("bad")
         let manager = FileManager.default
-        try? manager.removeItem(at: backup)
+        var backup = url.appendingPathExtension("bad")
+        var counter = 1
+        while manager.fileExists(atPath: backup.path) {
+            backup = url.appendingPathExtension("bad.\(counter)")
+            counter += 1
+        }
         do {
             try manager.moveItem(at: url, to: backup)
             return backup
@@ -260,19 +297,16 @@ final class Preferences {
     }
 
     private func persist() {
-        AppPaths.ensure(AppPaths.supportDirectory)
+        // Restored permissions alone do not make these in-memory defaults
+        // safe to write. The next launch reads or backs up the original.
+        guard load != .recovered(backup: nil) else { return }
+        AppPaths.ensure(fileURL.deletingLastPathComponent())
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             let data = try encoder.encode(values)
-            try data.write(to: AppPaths.preferencesFile, options: .atomic)
-            PreviewAppearanceStore.write(
-                appearance: values.previewAppearance,
-                lightThemeName: values.themeName,
-                darkThemeName: values.darkThemeName,
-                measureCharacters: values.typography.measureCharacters,
-                language: values.language.rawValue
-            )
+            try data.write(to: fileURL, options: .atomic)
+            publishPreviewAppearance(values)
             lastPersistenceError = nil
         } catch {
             // Edge-triggered: report the first failure of a run and stay quiet

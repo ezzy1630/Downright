@@ -6,7 +6,8 @@ import MarkdownRender
 protocol RenderTargetsViewDelegate: AnyObject {
     func renderTargetsView(_ view: RenderTargetsView, didSelect profile: RenderTargetProfile)
     func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic)
-    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit])
+    /// Applies the fixes through the validating path; returns how many landed.
+    func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) -> Int
     func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView)
 }
 
@@ -28,15 +29,10 @@ final class RenderTargetsView: NSView, PanelSurface {
     }
 
     var document: ParsedDocument = .empty {
-        didSet { recomputeReport() }
-    }
-
-    var sourceText: String = "" {
         didSet {
-            guard sourceText != oldValue else { return }
-            lineIndex = SourceLineIndex(text: sourceText)
-            table.reloadData()
-            reloadPreview()
+            guard document !== oldValue else { return }
+            lineIndex = SourceLineIndex(text: document.text)
+            recomputeReport()
         }
     }
 
@@ -49,7 +45,7 @@ final class RenderTargetsView: NSView, PanelSurface {
         }
     }
 
-    var report: CompatibilityReport = CompatibilityReport(profile: .gitHub, diagnostics: []) {
+    private(set) var report: CompatibilityReport = CompatibilityReport(profile: .gitHub, diagnostics: []) {
         didSet { reload() }
     }
 
@@ -201,8 +197,9 @@ final class RenderTargetsView: NSView, PanelSurface {
 
     func applySafeFixesForTesting() { applySafeFixes() }
 
+    var actionStatusForTesting: String? { actionStatus }
+
     private func recomputeReport() {
-        guard document.length > 0 || !document.text.isEmpty else { return }
         report = MarkdownCompatibility.diagnose(document, for: selectedProfile)
     }
 
@@ -312,11 +309,20 @@ final class RenderTargetsView: NSView, PanelSurface {
 
     /// Every edit the apply button would write, in the order it will write them.
     private var safeEdits: [TextEdit] {
-        let length = (sourceText as NSString).length
         let edits = report.diagnostics.compactMap { diagnostic -> TextEdit? in
             guard let proposal = diagnostic.proposal,
-                  proposal.range.location >= 0, proposal.range.upperBound <= length else { return nil }
-            return TextEdit(range: proposal.range, replacement: proposal.replacement, summary: proposal.summary)
+                  proposal.range.location >= 0,
+                  proposal.range.upperBound <= document.length else { return nil }
+            // Stamp the text the range held in the parsed document this report
+            // was diagnosed from, so the validating apply can refuse the fix
+            // if the document changed underneath it (the same deferred-edit
+            // contract as health fixes). Stamping from live text instead would
+            // match by construction and protect nothing.
+            return TextEdit(
+                range: proposal.range, replacement: proposal.replacement,
+                summary: proposal.summary,
+                expectedOriginal: document.substring(proposal.range)
+            )
         }
         return nonOverlapping(edits)
     }
@@ -324,12 +330,15 @@ final class RenderTargetsView: NSView, PanelSurface {
     private func applySafeFixes() {
         let edits = safeEdits
         guard !edits.isEmpty else { return }
-        actionStatus = edits.count == 1
-            ? L10n.tr("Applied 1 safe fix.")
-            : L10n.tr("Applied %lld safe fixes.", edits.count)
         isApplyingFixes = true
         defer { isApplyingFixes = false }
-        delegate?.renderTargetsView(self, didApply: edits)
+        // Announce the count the validating apply accepted, not the count
+        // captured: fixes whose expected text no longer matches are refused
+        // there, and claiming them applied would overclaim.
+        let applied = delegate?.renderTargetsView(self, didApply: edits) ?? 0
+        actionStatus = applied == 1
+            ? L10n.tr("Applied 1 safe fix.")
+            : L10n.tr("Applied %lld safe fixes.", applied)
         reloadPreview()
     }
 
@@ -358,12 +367,12 @@ final class RenderTargetsView: NSView, PanelSurface {
         guard let selectedIndex, selectedIndex < report.diagnostics.count,
               let proposal = report.diagnostics[selectedIndex].proposal,
               proposal.range.location >= 0,
-              proposal.range.upperBound <= (sourceText as NSString).length else {
+              proposal.range.upperBound <= document.length else {
             previewLabel.stringValue = L10n.tr("Select a finding to preview a safe source change.")
             setPreviewVisible(false)
             return
         }
-        let before = (sourceText as NSString).substring(with: proposal.range)
+        let before = document.substring(proposal.range)
         previewLabel.stringValue = L10n.tr("Preview · %@", proposal.summary)
         preview.string = "− \(before)\n+ \(proposal.replacement)"
         preview.setAccessibilityLabel(L10n.tr("Source change preview: replace %@ with %@", before, proposal.replacement))

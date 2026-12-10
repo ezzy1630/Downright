@@ -94,7 +94,14 @@ private struct HTMLTextOnly {
     mutating func run() -> String {
         var index = html.startIndex
         while index < html.endIndex {
-            if html[index] == "<", let close = html[index...].firstIndex(of: ">") {
+            if html[index] == "<" {
+                // A trailing `<` with no `>` anywhere after it is an
+                // unclosed tag fragment, not text to emit. Falling through
+                // to the text branch would find the next `<` at the current
+                // index and spin forever, so stop here — the same guard
+                // `HTMLToMarkdown.run` already uses. Text scanned before
+                // the fragment is already in `output` and survives.
+                guard let close = html[index...].firstIndex(of: ">") else { break }
                 let raw = String(html[html.index(after: index)..<close])
                 let closing = raw.hasPrefix("/")
                 let name = String((closing ? raw.dropFirst() : Substring(raw))

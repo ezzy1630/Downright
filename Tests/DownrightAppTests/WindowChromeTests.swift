@@ -186,6 +186,43 @@ struct WindowChromeTests {
         #expect(control.selectionIndicatorFrameForTesting.maxX < 183)
     }
 
+    private func toolbarModeButton(_ label: String, in root: NSView) -> NSButton? {
+        var stack = root.subviews
+        while let view = stack.popLast() {
+            if let button = view as? NSButton, button.accessibilityLabel() == label {
+                return button
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    @Test
+    func toolbarModeButtonsReportAccessibilityPressSuccess() async throws {
+        try await UIDriver.withDocument("# Title\n\nBody\n") { ui in
+            let toolbar = try #require(ui.window.toolbar)
+            let root = try #require(
+                toolbar.items.first { $0.itemIdentifier.rawValue == "presentation-mode" }?.view
+                    as? ToolbarPresentationControl
+            )
+
+            // VoiceOver activates controls with accessibilityPerformPress; the
+            // result must be true when the press takes effect. NSButton's
+            // default reported failure here (AXPress -25200 in the packaged
+            // app) even though segmentPressed switched the mode. The press
+            // dispatches the switch one runloop tick later, so wait for it.
+            let source = try #require(toolbarModeButton("Source", in: root))
+            #expect(source.accessibilityPerformPress())
+            try await ui.wait(until: { ui.textView.mode == .source }, "Source mode after accessibility press")
+            #expect(ui.textView.mode == .source)
+
+            let document = try #require(toolbarModeButton("Document", in: root))
+            #expect(document.accessibilityPerformPress())
+            try await ui.wait(until: { ui.textView.mode == .live }, "Document mode after accessibility press")
+            #expect(ui.textView.mode == .live)
+        }
+    }
+
     @Test
     func breadcrumbReservesAStableTextSafeLane() {
         let container = MarkdownContainerView(storage: NSTextStorage(string: "Hello"))

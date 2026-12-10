@@ -172,8 +172,6 @@ Approximate:
   renumbering after a nesting change can only be computed from the reparsed
   result, so callers apply → reparse → `TidyDocument.plan(rules:
   [.orderedListNumbers])` inside one undo group.
-- **`moveSection` treats blank lines as a property of the join**, not of either
-  section — the §14 warning about this being harder than it looks.
 - **Path token ranges include the `:42` suffix** (while `token.rawPath` excludes
   it) so the underline and the click target cover the whole reference.
 - **Footnotes and link reference definitions are recovered by a source line

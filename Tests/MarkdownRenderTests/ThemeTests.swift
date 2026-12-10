@@ -557,3 +557,40 @@ extension ChangeKind {
     /// full set to prove every change colour resolves.
     fileprivate static let allKinds: [ChangeKind] = [.inserted, .deleted, .modified]
 }
+
+/// A watcher started against a missing themes directory used to die
+/// permanently: the failed `open` left no retry, and `ThemeStore` held the
+/// dead instance so no later reload ever created a live one.
+struct DirectoryWatcherRecoveryTests {
+    @Test @MainActor func failedStartReloadsFilesAlreadyInTheRestoredDirectory() async throws {
+        let parent = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-watch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let watched = parent.appendingPathComponent("Themes", isDirectory: true)
+        let staged = parent.appendingPathComponent("Staged", isDirectory: true)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        let themeName = "Restored.json"
+        try Data("theme".utf8).write(to: staged.appendingPathComponent(themeName))
+
+        var reloadedThemes: [String] = []
+        let watcher = DirectoryWatcher(url: watched) {
+            reloadedThemes = (try? FileManager.default.contentsOfDirectory(atPath: watched.path)) ?? []
+        }
+        #expect(!watcher.isRunning)
+
+        try FileManager.default.moveItem(at: staged, to: watched)
+        #expect(await waitForRenderState { watcher.isRunning })
+        #expect(await waitForRenderState { reloadedThemes == [themeName] })
+    }
+
+    @Test func watcherOnExistingDirectoryRunsImmediately() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-watch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let watcher = DirectoryWatcher(url: directory) {}
+        #expect(watcher.isRunning)
+    }
+}

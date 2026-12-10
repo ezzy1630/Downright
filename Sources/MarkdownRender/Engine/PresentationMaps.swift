@@ -24,6 +24,7 @@ enum PresentationMaps {
         policy: DecorationPolicy,
         excluding excludedRange: NSRange?,
         reflowHardWrappedParagraphs: Bool,
+        preserveSoftLineBreaks: Bool = false,
         text source: NSString,
         paragraphIndex: ParagraphIndex,
         inlineImages: InlineImageContext? = nil,
@@ -91,7 +92,8 @@ enum PresentationMaps {
             : []
 
         let plan: HardWrapReflow.Plan
-        let reflowsMarkdown = policy.rendersFragments && reflowHardWrappedParagraphs
+        let reflowsMarkdown = policy.rendersFragments
+            && (reflowHardWrappedParagraphs || preserveSoftLineBreaks)
             && Self.containsHardWrappedParagraph(in: document, text: source)
         // Safe HTML rows join for reading without changing physical source lines.
         let joinsHTML = joinsHTMLParagraphs && policy.rendersFragments
@@ -102,6 +104,7 @@ enum PresentationMaps {
                 text: source,
                 hiddenRanges: hidden,
                 enabled: reflowsMarkdown,
+                softBreak: preserveSoftLineBreaks ? .lineBreak : .space,
                 joinsHTMLParagraphs: joinsHTML
             )
         } else {

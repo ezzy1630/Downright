@@ -1,30 +1,8 @@
 import AppKit
-import ObjectiveC
 import MarkdownCore
-
-private var reviewPanelAssociationKey: UInt8 = 0
-private var reviewStoreAssociationKey: UInt8 = 0
 
 @MainActor
 extension DocumentWindowController: ReviewPanelViewDelegate {
-    private var reviewPanel: ReviewPanelView? {
-        get { objc_getAssociatedObject(self, &reviewPanelAssociationKey) as? ReviewPanelView }
-        set {
-            objc_setAssociatedObject(self, &reviewPanelAssociationKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        }
-    }
-
-    private var reviewStore: ReviewSidecarStore {
-        get {
-            if let store = objc_getAssociatedObject(self, &reviewStoreAssociationKey) as? ReviewSidecarStore {
-                return store
-            }
-            let store = LocalReviewSidecarStore()
-            objc_setAssociatedObject(self, &reviewStoreAssociationKey, store, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            return store
-        }
-    }
-
     func showReviewPanel() {
         if let reviewPanel {
             dismissTrailing(reviewPanel)

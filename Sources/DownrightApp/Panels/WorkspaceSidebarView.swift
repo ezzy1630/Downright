@@ -5,7 +5,8 @@ import MarkdownRender
 @MainActor
 protocol WorkspaceSidebarViewDelegate: AnyObject {
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSelect url: URL, range: NSRange?, inNewWindow: Bool)
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery)
+    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery)
+    func workspaceSidebarDidRequestFolder(_ view: WorkspaceSidebarView)
 }
 
 @MainActor
@@ -17,23 +18,44 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
     }
 
     var entries: [WorkspaceIndexEntry] = [] {
-        didSet { hasScanned = true; reload() }
+        didSet { reloadOutline(); reload() }
     }
 
-    var searchResults: [WorkspaceSearchResult] = [] {
+    var root: WorkspaceRoot? {
+        didSet {
+            if root?.url != oldValue?.url {
+                expandedFolders.removeAll()
+                needsReveal = true
+                entries = []
+            }
+            titleLabel.toolTip = root?.url.path
+            folderButton.toolTip = [chooseFolderTitle, root?.url.path].compactMap { $0 }.joined(separator: "\n")
+            folderButton.setAccessibilityHelp(root?.url.path)
+        }
+    }
+
+    var searchResults: [SearchHit] = [] {
         // Results arriving is what ends a search.  Until they do the panel must
         // not claim there are none (§11.4).
         didSet { isSearching = false; reload() }
     }
 
+    /// True when a slow file was skipped, so the results are not the whole
+    /// answer. Set before `searchResults`, which triggers the reload.
+    var isSearchPartial = false
+
     var backlinks: [WorkspaceBacklink] = [] { didSet { reload() } }
-    var selectedFileID: String? { didSet { reload() } }
+    var selectedFileID: String? {
+        didSet {
+            guard selectedFileID != oldValue else { return }
+            needsReveal = true
+            syncOutlineSelection()
+        }
+    }
     var selectedTab: WorkspaceSidebarTab = .files {
         didSet { guard selectedTab != oldValue else { return }; syncTab(); reload() }
     }
 
-    /// Set while the host is scanning the folder for the first time.  A folder
-    /// scan is work in progress, not an empty folder.
     var isScanning: Bool = false { didSet { reload() } }
     var errorMessage: String? { didSet { if errorMessage != oldValue { reload() } } }
 
@@ -42,16 +64,24 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
     private let backdrop: PanelBackdrop
     private let titleLabel = NSTextField(labelWithString: Command.workspace.panelTitle)
     private let countLabel = NSTextField(labelWithString: "")
+    private let chooseFolderTitle = L10n.tr("Choose Workspace Folder…")
+    private lazy var chooseFolderAction = ButtonAction { [weak self] in
+        guard let self else { return }
+        delegate?.workspaceSidebarDidRequestFolder(self)
+    }
+    private lazy var folderButton = PanelButton.symbol("folder", label: chooseFolderTitle, action: chooseFolderAction)
     private let tabControl: PanelSegmentedControl
     private let searchField = NSSearchField()
     private let spinner = ActivityIndicatorView()
     private let emptyState = PanelEmptyStateView()
     private let table = PanelList.makeTableView(identifier: "workspaceSidebar")
-    private lazy var scroll = PanelList.makeScrollView(documentView: table)
-    private var rows: [Row] = []
-    /// True once the host has handed over a file list, so "no files" can be
-    /// told apart from "not scanned yet".
-    private var hasScanned = false
+    let outline = PanelList.makeOutlineView(identifier: "workspaceFiles")
+    private lazy var scroll = PanelList.makeScrollView(documentView: outline)
+    private var tree = WorkspaceTree(entries: [])
+    private var expandedFolders: Set<String> = []
+    private var isRestoringExpansion = false
+    private weak var collapsingFolder: WorkspaceTree.Item?
+    private var needsReveal = false
     private var isSearching = false
 
     enum WorkspaceSidebarTab: String, CaseIterable, Sendable {
@@ -66,13 +96,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
             case .backlinks: return L10n.tr("Backlinks")
             }
         }
-    }
-
-    private enum Row {
-        case group(String)
-        case file(Int)
-        case result(Int)
-        case backlink(Int)
     }
 
     convenience init() { self.init(styleSheet: .current) }
@@ -97,6 +120,7 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         countLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(countLabel)
+        addSubview(folderButton)
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
         addSubview(spinner)
@@ -127,6 +151,12 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         table.action = #selector(rowClicked(_:))
         table.onActivate = { [weak self] in self?.activateSelection() }
         table.setAccessibilityLabel(L10n.tr("Workspace results"))
+        outline.dataSource = self
+        outline.delegate = self
+        outline.target = self
+        outline.action = #selector(outlineClicked(_:))
+        outline.onActivate = { [weak self] row in self?.activateOutlineRow(row) }
+        outline.setAccessibilityLabel(L10n.tr("Files"))
         addSubview(scroll)
         emptyState.install(in: self, over: scroll)
 
@@ -137,7 +167,9 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
             spinner.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             spinner.widthAnchor.constraint(equalToConstant: 14),
             spinner.heightAnchor.constraint(equalToConstant: 14),
-            countLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
+            folderButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
+            folderButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            countLabel.trailingAnchor.constraint(equalTo: folderButton.leadingAnchor, constant: -4),
             countLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             countLabel.leadingAnchor.constraint(greaterThanOrEqualTo: spinner.trailingAnchor, constant: 6),
             tabControl.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
@@ -145,7 +177,7 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
             tabControl.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
             tabControl.heightAnchor.constraint(equalToConstant: PanelSegmentedControl.controlHeight),
             searchField.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            searchField.trailingAnchor.constraint(equalTo: countLabel.trailingAnchor),
+            searchField.trailingAnchor.constraint(equalTo: folderButton.trailingAnchor),
             searchField.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 5),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -167,62 +199,59 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         searchChanged(searchField)
     }
 
+    func focusForPresentation() {
+        let emptyTarget: NSView = selectedTab == .search ? searchField : folderButton
+        window?.makeFirstResponder(scroll.isHidden ? emptyTarget : scroll.documentView)
+    }
+
     private func syncTab() {
         guard let index = WorkspaceSidebarTab.allCases.firstIndex(of: selectedTab) else { return }
         tabControl.setSelectedIndex(index)
         searchField.isHidden = selectedTab == .backlinks
+        let list = selectedTab == .files ? outline as NSTableView : table
+        if scroll.documentView !== list { scroll.documentView = list }
+        if selectedTab == .files { syncOutlineSelection() }
     }
 
     /// True while the tab on screen is still waiting for its content.  Nothing
     /// may say "none" until this is false.
     private var isBusy: Bool {
         switch selectedTab {
-        case .files: return errorMessage == nil && (isScanning || !hasScanned)
-        case .search: return isSearching
+        case .files: return isScanning
+        case .search: return isSearching || (isScanning && !searchField.stringValue.isEmpty)
         case .backlinks: return false
         }
     }
 
     private func reload() {
-        rows.removeAll(keepingCapacity: true)
         switch selectedTab {
         case .files:
-            var groups: [String: [Int]] = [:]
-            var order: [String] = []
-            for index in entries.indices {
-                let folder = URL(fileURLWithPath: entries[index].relativePath).deletingLastPathComponent().path
-                if groups[folder] == nil { order.append(folder) }
-                groups[folder, default: []].append(index)
-            }
-            for folder in order {
-                if order.count > 1 { rows.append(.group(folder == "." ? L10n.tr("This folder") : folder)) }
-                rows.append(contentsOf: groups[folder, default: []].map { .file($0) })
-            }
             countLabel.stringValue = isBusy
                 ? L10n.tr("Scanning…")
-                : (entries.count == 1 ? L10n.tr("1 file") : L10n.tr("%lld files", entries.count))
+                : root == nil ? "" : (entries.count == 1 ? L10n.tr("1 file") : L10n.tr("%lld files", entries.count))
         case .search:
-            rows = searchResults.indices.map { .result($0) }
             countLabel.stringValue = isBusy
                 ? L10n.tr("Searching…")
+                : isSearchPartial
+                ? L10n.tr("Search timed out")
                 : (searchResults.isEmpty
                     ? L10n.tr("No matches")
                     : (searchResults.count == 1 ? L10n.tr("1 match") : L10n.tr("%lld matches", searchResults.count)))
         case .backlinks:
-            rows = backlinks.indices.map { .backlink($0) }
             countLabel.stringValue = backlinks.isEmpty
                 ? L10n.tr("No backlinks")
                 : (backlinks.count == 1 ? L10n.tr("1 backlink") : L10n.tr("%lld backlinks", backlinks.count))
         }
         countLabel.setAccessibilityLabel(countLabel.stringValue)
         if isBusy { spinner.begin() } else { spinner.end() }
-        table.reloadData()
+        if selectedTab != .files { table.reloadData() }
         updateEmptyState()
         setAccessibilityValue(countLabel.stringValue)
     }
 
     private func updateEmptyState() {
-        guard rows.isEmpty else {
+        let isEmpty = selectedTab == .files ? entries.isEmpty : numberOfRows(in: table) == 0
+        guard isEmpty else {
             emptyState.isHidden = true
             scroll.isHidden = false
             return
@@ -232,13 +261,17 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
             state = ("exclamationmark.triangle", L10n.tr("Workspace unavailable"), errorMessage)
         } else { switch (selectedTab, isBusy) {
         case (.files, true):
-            state = ("folder", L10n.tr("Scanning the folder"), L10n.tr("Listing the Markdown files\nnext to this document."))
+            state = ("folder", L10n.tr("Scanning the folder"), "")
+        case (.files, false) where root == nil:
+            state = ("folder", L10n.tr("Choose a workspace folder"), "")
         case (.files, false):
-            state = ("folder", L10n.tr("No Markdown files"), L10n.tr("This workspace folder has no\nother Markdown documents."))
+            state = ("folder", L10n.tr("No Markdown files"), "")
         case (.search, true):
             state = ("magnifyingglass", L10n.tr("Searching"), L10n.tr("Looking through the workspace\nfiles for that text."))
         case (.search, false) where searchField.stringValue.isEmpty:
             state = ("magnifyingglass", L10n.tr("Search the workspace"), L10n.tr("Type above to search every\nMarkdown file in this folder."))
+        case (.search, false) where isSearchPartial:
+            state = ("magnifyingglass", L10n.tr("Search timed out"), L10n.tr("Try a simpler pattern."))
         case (.search, false):
             state = ("magnifyingglass", L10n.tr("No matches"), L10n.tr("Nothing in this workspace\ncontains “%@”.", searchField.stringValue))
         case (.backlinks, _):
@@ -257,33 +290,107 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         isSearching = !searchField.stringValue.isEmpty
         selectedTab = .search
         reload()
-        delegate?.workspaceSidebar(self, didSearch: WorkspaceSearchQuery(text: searchField.stringValue))
+        delegate?.workspaceSidebar(self, didSearch: FindQuery(text: searchField.stringValue))
+    }
+
+    /// Runs the current query again after the files it covers change.
+    func refreshSearch() {
+        guard !searchField.stringValue.isEmpty else {
+            isSearchPartial = false
+            searchResults = []
+            return
+        }
+        isSearching = true
+        reload()
+        delegate?.workspaceSidebar(self, didSearch: FindQuery(text: searchField.stringValue))
     }
 
     private func activateSelection() {
         let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
-        guard row >= 0, row < rows.count else { return }
+        guard row >= 0, row < numberOfRows(in: table) else { return }
         let inNewWindow = NSApp.currentEvent?.modifierFlags.contains(.command) ?? false
-        switch rows[row] {
-        case .group: return
-        case .file(let index) where index < entries.count:
-            delegate?.workspaceSidebar(self, didSelect: entries[index].url, range: nil, inNewWindow: inNewWindow)
-        case .result(let index) where index < searchResults.count:
-            let result = searchResults[index]
+        switch selectedTab {
+        case .search:
+            let result = searchResults[row]
             delegate?.workspaceSidebar(self, didSelect: result.url, range: result.range, inNewWindow: inNewWindow)
-        case .backlink(let index) where index < backlinks.count:
-            let backlink = backlinks[index]
+        case .backlinks:
+            let backlink = backlinks[row]
             let url = URL(fileURLWithPath: backlink.sourceFile)
             delegate?.workspaceSidebar(self, didSelect: url, range: backlink.sourceRange, inNewWindow: inNewWindow)
-        default: return
+        case .files: return
+        }
+    }
+
+    @objc private func outlineClicked(_ sender: Any?) {
+        guard !outline.isClickingDisclosure else { return }
+        activateOutlineRow(outline.clickedRow)
+    }
+
+    private func activateOutlineRow(_ row: Int) {
+        guard row >= 0, let item = outline.item(atRow: row) as? WorkspaceTree.Item else { return }
+        if let entry = item.entry {
+            let inNewWindow = NSApp.currentEvent?.modifierFlags.contains(.command) ?? false
+            delegate?.workspaceSidebar(self, didSelect: entry.url, range: nil, inNewWindow: inNewWindow)
+        } else if outline.isItemExpanded(item) {
+            outline.collapseItem(item)
+        } else {
+            outline.expandItem(item)
+        }
+    }
+
+    private func reloadOutline() {
+        isRestoringExpansion = true
+        outline.collapseItem(nil, collapseChildren: true)
+        tree = WorkspaceTree(entries: entries)
+        outline.reloadData()
+        restoreExpandedFolders(in: tree.roots)
+        isRestoringExpansion = false
+        syncOutlineSelection()
+    }
+
+    private func restoreExpandedFolders(in items: [WorkspaceTree.Item]) {
+        for item in items where item.isFolder && expandedFolders.contains(item.relativePath) {
+            outline.expandItem(item)
+            restoreExpandedFolders(in: item.children)
+        }
+    }
+
+    private func syncOutlineSelection() {
+        guard let id = selectedFileID, let item = tree.filesByID[id] else {
+            outline.deselectAll(nil)
+            return
+        }
+        if needsReveal {
+            for folder in tree.ancestors(of: item) { outline.expandItem(folder) }
+        }
+        let row = outline.row(forItem: item)
+        guard row >= 0 else {
+            outline.deselectAll(nil)
+            return
+        }
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        if selectedTab == .files {
+            outline.scrollRowToVisible(row)
+            needsReveal = false
         }
     }
 
     private func applyStyle() {
         titleLabel.textColor = styleSheet.textSecondary
         countLabel.textColor = styleSheet.textFaint
+        folderButton.contentTintColor = styleSheet.textSecondary
         tabControl.styleSheet = styleSheet
-        table.reloadData()
+        if selectedTab == .files {
+            let visibleRows = outline.rows(in: outline.visibleRect)
+            if visibleRows.length > 0 {
+                outline.reloadData(
+                    forRowIndexes: IndexSet(integersIn: visibleRows.location..<NSMaxRange(visibleRows)),
+                    columnIndexes: IndexSet(integer: 0)
+                )
+            }
+        } else {
+            table.reloadData()
+        }
         updateEmptyState()
     }
 
@@ -297,44 +404,83 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
 
 extension WorkspaceSidebarView: NSSearchFieldDelegate {}
 
+extension WorkspaceSidebarView: NSOutlineViewDataSource, NSOutlineViewDelegate {
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        (item as? WorkspaceTree.Item)?.children.count ?? tree.roots.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        let children = (item as? WorkspaceTree.Item)?.children ?? tree.roots
+        return children[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        (item as? WorkspaceTree.Item)?.isFolder == true
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        (item as? WorkspaceTree.Item)?.isFolder == true ? PanelMetrics.listRowHeight : PanelMetrics.detailRowHeight
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        let row = PanelList.selectionRow(in: outlineView, owner: self, styleSheet: styleSheet)
+        row.setAccessibilityLabel((item as? WorkspaceTree.Item)?.name)
+        return row
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let item = item as? WorkspaceTree.Item else { return nil }
+        return makeRow(
+            in: outlineView, id: item.isFolder ? "workspaceFolder" : "workspaceFile",
+            title: item.name, detail: item.entry.map(headingSummary), color: styleSheet.textSecondary
+        )
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard !isRestoringExpansion, let folder = notification.userInfo?["NSObject"] as? WorkspaceTree.Item else { return }
+        expandedFolders.insert(folder.relativePath)
+        isRestoringExpansion = true
+        restoreExpandedFolders(in: folder.children)
+        isRestoringExpansion = false
+    }
+
+    func outlineViewItemWillCollapse(_ notification: Notification) {
+        guard !isRestoringExpansion, collapsingFolder == nil else { return }
+        collapsingFolder = notification.userInfo?["NSObject"] as? WorkspaceTree.Item
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard let folder = notification.userInfo?["NSObject"] as? WorkspaceTree.Item, folder === collapsingFolder else { return }
+        collapsingFolder = nil
+        expandedFolders.remove(folder.relativePath)
+    }
+}
+
 extension WorkspaceSidebarView: NSTableViewDataSource, NSTableViewDelegate {
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        switch selectedTab {
+        case .files: return 0
+        case .search: return searchResults.count
+        case .backlinks: return backlinks.count
+        }
+    }
+
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard row < rows.count else { return PanelMetrics.detailRowHeight }
-        if case .group = rows[row] { return PanelMetrics.groupRowHeight }
-        return PanelMetrics.detailRowHeight
+        PanelMetrics.detailRowHeight
     }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         PanelList.selectionRow(in: tableView, owner: self, styleSheet: styleSheet)
     }
-    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-        guard row < rows.count else { return false }
-        if case .group = rows[row] { return true }
-        return false
-    }
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        guard row < rows.count else { return false }
-        if case .group = rows[row] { return false }
-        return true
-    }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row < rows.count else { return nil }
-        switch rows[row] {
-        case .group(let title):
-            let id = NSUserInterfaceItemIdentifier("workspaceGroup")
-            let cell = tableView.makeView(withIdentifier: id, owner: self) as? PanelGroupRowView ?? PanelGroupRowView(identifier: id)
-            cell.configure(text: title.uppercased(), color: styleSheet.textFaint)
-            return cell
-        case .file(let index) where index < entries.count:
-            let entry = entries[index]
-            return makeRow(in: tableView, id: "workspaceFile", title: entry.relativePath, detail: headingSummary(entry), color: styleSheet.textSecondary)
-        case .result(let index) where index < searchResults.count:
-            let result = searchResults[index]
+        guard row < numberOfRows(in: tableView) else { return nil }
+        switch selectedTab {
+        case .search:
+            let result = searchResults[row]
             return makeRow(in: tableView, id: "workspaceSearch", title: result.relativePath, detail: L10n.tr("Line %lld · %@", result.line, result.contextText), color: styleSheet.textSecondary)
-        case .backlink(let index) where index < backlinks.count:
-            let backlink = backlinks[index]
+        case .backlinks:
+            let backlink = backlinks[row]
             return makeRow(in: tableView, id: "workspaceBacklink", title: URL(fileURLWithPath: backlink.sourceFile).lastPathComponent, detail: backlink.destination, color: styleSheet.textSecondary)
-        default: return nil
+        case .files: return nil
         }
     }
 
@@ -346,7 +492,7 @@ extension WorkspaceSidebarView: NSTableViewDataSource, NSTableViewDelegate {
     /// Reuse rather than a fresh cell per `viewFor`: this table reloads on every
     /// keystroke in the search field.
     private func makeRow(
-        in tableView: NSTableView, id: String, title: String, detail: String, color: NSColor
+        in tableView: NSTableView, id: String, title: String, detail: String?, color: NSColor
     ) -> NSView {
         let identifier = NSUserInterfaceItemIdentifier(id)
         let view = tableView.makeView(withIdentifier: identifier, owner: self) as? WorkspaceSidebarRowView
@@ -378,16 +524,17 @@ private final class WorkspaceSidebarRowView: NSView {
             detailLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
             detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
         ])
-        setAccessibilityRole(.button)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func configure(title: String, detail: String, color: NSColor) {
+    func configure(title: String, detail: String?, color: NSColor) {
         titleLabel.stringValue = title
-        detailLabel.stringValue = detail
+        detailLabel.stringValue = detail ?? ""
+        detailLabel.isHidden = detail == nil
         titleLabel.textColor = color
         detailLabel.textColor = color.withAlphaComponent(0.7)
-        setAccessibilityLabel("\(title). \(detail)")
+        setAccessibilityRole(detail == nil ? .staticText : .button)
+        setAccessibilityLabel(detail.map { "\(title). \($0)" } ?? title)
     }
 }

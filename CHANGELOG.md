@@ -12,6 +12,38 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Added
+
+- Browse Markdown files in the Workspace folder tree and choose which folder it shows.
+- Copy the open file’s full path from the editor menu, document title, File menu, or Command Palette. Copy the file name from the editor or document title menu.
+- **Settings → Editor → Keep tables rendered** leaves a table drawn when you click or select inside it. Editing the table still shows its Markdown. Off by default.
+- **Settings → Editor → Keep single newlines as line breaks** shows each line of a paragraph on its own line, on screen and in HTML and PDF exports. Off by default, and it never changes the file.
+
+### Changed
+
+- Updates arrive on Sparkle's hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed between checks. The titlebar **Update Now** pill works as before.
+- When another process asks Downright to quit with SIGTERM, Downright asks about unsaved edits and saves the open windows for next time.
+
+### Fixed
+
+- Tables show a new line where a cell contains `<br>`, and every line stays visible. HTML exports keep the line breaks too.
+- Reader Profiles keep their width, type size, and motion settings when you switch themes, change appearance, or reopen a document.
+- Reader Profiles opens on the first click after closing. Its form scrolls in short windows so you can reach every control.
+- Reader profiles appear in or disappear from the picker only after the change saves.
+- Tasks, History, Profiles, and Document are available as soon as you open the inspector, which resizes to fit the selected tab. The Document tab starts with the outline.
+- Floating panels are easier to read over document text in light and dark appearances.
+- Scrolling is steadier: switching modes, themes, text size, zoom, folds, and images loading keep the line you were reading. Resizing the window no longer rebuilds the whole document on every step of the drag, and undo no longer jumps to the caret.
+- A complicated regular expression in Find can no longer freeze the app. A search that takes too long stops and says so, in Find, in sibling files, and in the workspace. Replace All won't act on a partial search.
+- Find searches in the background while you type.
+- If Downright can't read your settings or reader profiles, it keeps the original under a `.bad` backup name when possible. If it can't make a backup, it leaves the file alone. Once the file is accessible, reopen Downright or the reader profile picker to load it and resume saving.
+- Document Health and Render Targets refresh their findings if you edit the document before applying a fix. Both panels report how many fixes they applied. Tidy also checks that its proposed edits match the current text.
+- Copy Section includes your latest edits and keeps your clipboard intact if the section disappeared. Copying and bold or italic wrapping also use your latest edits.
+- Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists opens instead of crashing.
+- Large Mermaid diagrams render at a lower resolution when needed. Diagrams that can't be drawn safely still show their source.
+- Compare and History say when a file couldn't be read instead of showing a blank side that looks like an empty document.
+- Themes reload after the Themes folder is moved and restored.
+- With VoiceOver on, the Document and Source buttons no longer report a failure.
+
 ## [1.0.30] - 2026-12-02
 
 ### Fixed

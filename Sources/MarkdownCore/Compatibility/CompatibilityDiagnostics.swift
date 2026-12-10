@@ -32,35 +32,17 @@ public struct CompatibilityDiagnostic: Codable, Hashable, Sendable, Identifiable
     }
 }
 
-/// An optional byte-local edit. `reverseReplacement` makes the proposal
-/// reversible without retaining document state or normalizing line endings.
+/// An optional byte-local edit suggestion, carried on a diagnostic so a
+/// caller can preview or apply it through the normal `TextEdit` path.
 public struct CompatibilityTransformProposal: Codable, Hashable, Sendable {
     public let range: NSRange
     public let replacement: String
-    public let reverseReplacement: String
     public let summary: String
 
-    public init(range: NSRange, replacement: String, reverseReplacement: String, summary: String) {
+    public init(range: NSRange, replacement: String, summary: String) {
         self.range = range
         self.replacement = replacement
-        self.reverseReplacement = reverseReplacement
         self.summary = summary
-    }
-
-    public func applying(to text: String) -> String? {
-        guard range.location >= 0, range.upperBound <= (text as NSString).length else { return nil }
-        let output = NSMutableString(string: text)
-        output.replaceCharacters(in: range, with: replacement)
-        return output as String
-    }
-
-    public func reversing(in transformedText: String) -> String? {
-        let transformedRange = NSRange(location: range.location, length: (replacement as NSString).length)
-        guard transformedRange.location >= 0, transformedRange.upperBound <= (transformedText as NSString).length else { return nil }
-        guard (transformedText as NSString).substring(with: transformedRange) == replacement else { return nil }
-        let output = NSMutableString(string: transformedText)
-        output.replaceCharacters(in: transformedRange, with: reverseReplacement)
-        return output as String
     }
 }
 
@@ -74,28 +56,6 @@ public struct CompatibilityReport: Codable, Hashable, Sendable {
         self.diagnostics = diagnostics
     }
 
-}
-
-/// Side-by-side compatibility result. The source side is retained as a
-/// profile rather than a rendered copy; rendering belongs to MarkdownRender.
-public struct RenderTargetComparison: Codable, Hashable, Sendable {
-    public let source: RenderTargetProfile
-    public let target: RenderTargetProfile
-    public let sourceCapabilities: MarkdownCapabilities
-    public let targetCapabilities: MarkdownCapabilities
-    public let onlyInSource: MarkdownCapabilities
-    public let onlyInTarget: MarkdownCapabilities
-    public let report: CompatibilityReport
-
-    public init(source: RenderTargetProfile, target: RenderTargetProfile, report: CompatibilityReport) {
-        self.source = source
-        self.target = target
-        self.sourceCapabilities = source.capabilities
-        self.targetCapabilities = target.capabilities
-        self.onlyInSource = source.capabilities.subtracting(target.capabilities)
-        self.onlyInTarget = target.capabilities.subtracting(source.capabilities)
-        self.report = report
-    }
 }
 
 public enum MarkdownCompatibility {
@@ -205,7 +165,6 @@ public enum MarkdownCompatibility {
                     let replacement = "[\(shown)](\(destination))"
                     let proposal = CompatibilityTransformProposal(
                         range: span.range, replacement: replacement,
-                        reverseReplacement: (document.text as NSString).substring(with: span.range),
                         summary: "Convert wikilink to a standard Markdown link"
                     )
                     add(.wikilinks, span.range, "Wikilinks are not supported", "The `[[target]]` syntax will remain visible instead of becoming a link.", proposal)
@@ -294,14 +253,6 @@ public enum MarkdownCompatibility {
                 )
             }
         return CompatibilityReport(profile: profile, diagnostics: diagnostics)
-    }
-
-    public static func compare(
-        _ document: ParsedDocument,
-        from source: RenderTargetProfile,
-        to target: RenderTargetProfile
-    ) -> RenderTargetComparison {
-        RenderTargetComparison(source: source, target: target, report: diagnose(document, for: target))
     }
 
     private static func headingAttributes(in document: ParsedDocument, heading: MDBlock) -> NSRange? {

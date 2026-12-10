@@ -44,9 +44,7 @@ public struct SpotlightMetadata: Equatable, Sendable {
 /// parser remains the source of truth and tests can inject text directly.
 @available(macOS 14.0, *)
 public enum SpotlightMetadataImporter {
-    public static let markdownExtensions: Set<String> = [
-        "md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd",
-    ]
+    public static let markdownExtensions: Set<String> = Set(DocumentIO.markdownExtensions)
 
     public static func metadata(forText text: String, url: URL) -> SpotlightMetadata {
         metadata(for: MarkdownParser.parse(text, options: .structureOnly), url: url)

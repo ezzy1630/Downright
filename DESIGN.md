@@ -39,6 +39,10 @@ and drag the density gutter.
   chrome-glass material family. Focus belongs to the containing surface, not
   to a second field bezel nested inside it.
 - Use summonable panels for outline, tasks, find, history, and siblings.
+- The floating inspector opens with Tasks, History, Profiles, and Document
+  available. Give the active panel room to scroll in short windows. Keep a
+  themed wash under inspector content and use an opaque surface when macOS
+  requests Reduce Transparency or Increase Contrast.
 - Align breadcrumb, gutter, and document text to the same text column.
 - Use a folder workspace only when the user opens or asks for it. Do not show
   a vault, graph, or permanent file index.

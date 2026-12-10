@@ -137,26 +137,41 @@ public struct TextEdit: Sendable, Identifiable {
     /// Human-readable description for the diff sheet.
     public var summary: String
     public var rule: TidyRule?
+    /// The text `range` held when this edit was captured.  Deferred edits
+    /// (Tidy previews, health fixes) carry it so an apply site can refuse the
+    /// edit when the document has changed underneath it instead of writing
+    /// the replacement into whatever now occupies the range.  `nil` means an
+    /// immediate edit, planned and applied against the same text, with
+    /// nothing to revalidate.
+    public var expectedOriginal: String?
 
-    public init(id: UUID = UUID(), range: NSRange, replacement: String, summary: String, rule: TidyRule? = nil) {
+    public init(id: UUID = UUID(), range: NSRange, replacement: String, summary: String, rule: TidyRule? = nil, expectedOriginal: String? = nil) {
         self.id = id
         self.range = range
         self.replacement = replacement
         self.summary = summary
         self.rule = rule
+        self.expectedOriginal = expectedOriginal
     }
 }
 
 extension Array where Element == TextEdit {
     /// Applies edits to `text`, back to front so earlier offsets stay valid.
     /// Overlapping edits are resolved by keeping the later-located one and
-    /// dropping the edit that precedes it.
+    /// dropping the edit that precedes it.  An edit carrying an
+    /// `expectedOriginal` is skipped when the live text at its range no
+    /// longer matches what was captured — bounds are checked first, so a
+    /// stale range can never trap the substring comparison.
     public func applied(to text: String) -> String {
         let ns = NSMutableString(string: text)
         var lastStart = Int.max
         for edit in sorted(by: { $0.range.location > $1.range.location }) {
-            guard edit.range.upperBound <= lastStart else { continue }
             guard edit.range.location >= 0, edit.range.upperBound <= ns.length else { continue }
+            if let expectedOriginal = edit.expectedOriginal,
+               !ns.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16) {
+                continue
+            }
+            guard edit.range.upperBound <= lastStart else { continue }
             ns.replaceCharacters(in: edit.range, with: edit.replacement)
             lastStart = edit.range.location
         }

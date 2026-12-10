@@ -170,13 +170,15 @@
 "Check for Updates…" = "检查更新…";
 "Checked" = "已勾选";
 "Checking for updates…" = "正在检查更新…";
-"Checks about every hour, and watches the release feed while the app is open. The menu command still works while this is off." = "大约每小时检查一次，并在应用打开时监听发布动态。关闭后仍可通过菜单手动检查。";
+"Checks about once an hour while Downright is open. You can still choose Check for Updates from the menu when this is off." = "Downright 打开时大约每小时检查一次。关闭后仍可从菜单中选择“检查更新”。";
 "Choose a VS Code or Shiki theme" = "选择一个 VS Code 或 Shiki 主题文件";
 "Choose a character measure, or Full width to use the available window. The default remains 70 characters." = "选择每行字符宽度，或选择“全宽”以铺满可用窗口。默认为 70 字符。";
+"Choose a workspace folder" = "选择工作区文件夹";
 "Choose the image path to use." = "选择要使用的图片路径。";
 "Choose the replacement image." = "选择替换的图片。";
 "Choose two files to compare" = "选择两个要对比的文件";
 "Choose which inspector panel is shown" = "选择要显示的检查器面板";
+"Choose Workspace Folder…" = "选择工作区文件夹…";
 "Chrome density" = "界面紧凑度";
 "Clear Menu" = "清除菜单";
 "Clear Recent Files…" = "清除最近使用的文件…";
@@ -224,10 +226,14 @@
 "Convert to Numbered List" = "转换为有序列表";
 "Convert to Paragraph" = "转换为普通段落";
 "Convert to Task List" = "转换为任务列表";
+"Copied file name" = "已拷贝文件名";
+"Copied file path" = "已拷贝文件路径";
 "Copied to Applications, but the new copy wouldn’t start: %@. Open it from Applications yourself." = "已复制到“应用程序”文件夹，但新副本未能启动：%@。请自行从“应用程序”文件夹打开。";
 "Copy" = "拷贝";
 "Copy Code" = "拷贝代码";
 "Copy Diagnostics" = "拷贝诊断信息";
+"Copy File Name" = "拷贝文件名";
+"Copy File Path" = "拷贝文件路径";
 "Copy Link to Section" = "拷贝章节链接";
 "Copy Path" = "拷贝路径";
 "Copy Section" = "拷贝章节";
@@ -242,6 +248,8 @@
 "Copy diagnostics" = "复制诊断信息";
 "Copy visual debugger summary" = "拷贝可视化调试器摘要";
 "Correct Spelling Automatically" = "自动纠正拼写";
+"Could not read %@. %@" = "无法读取 %@。%@";
+"Could not read this version." = "无法读取此版本。";
 "Couldn't create %@" = "无法创建 %@";
 "Couldn't import that theme" = "无法导入该主题";
 "Couldn't open %@" = "无法打开 %@";
@@ -485,6 +493,10 @@
 "Jump to task" = "跳转到任务";
 "Jump to this section or an ancestor. Path: %@" = "跳转到此章节或上级章节。路径：%@";
 "Keep Mine" = "保留我的";
+"Keep single newlines as line breaks" = "将单个换行显示为换行";
+"Show each line of a paragraph on its own line, here and in exports. Overrides reflow. The file never changes." = "在编辑器和导出内容中，将段落的每一行单独显示为一行。优先于自动重排。文件内容不会被修改。";
+"Keep tables rendered" = "表格保持渲染";
+"Clicking or selecting inside a table leaves it rendered. Typing in it still shows the source; Source and Edit Table… remain available." = "在表格内点击或选择文本时，表格保持渲染外观。在表格内输入时仍会显示源码；源码视图和“编辑表格…”仍可使用。";
 "Keep editing without writing anything" = "继续编辑，暂不写入磁盘";
 "Keep versions for" = "保留历史版本";
 "Keyboard Shortcuts…" = "键盘快捷键…";
@@ -513,7 +525,6 @@
 "Links" = "链接";
 "List" = "列表";
 "List item" = "列表项";
-"Listing the Markdown files\nnext to this document." = "正在扫描此文档所在目录的\nMarkdown 文件。";
 "Ln %lld, Col %lld" = "第 %lld 行，第 %lld 列";
 "Load Remote Images" = "加载远程图片";
 "Load a remote image" = "加载远程图片";
@@ -714,6 +725,7 @@
 "Previous change" = "上一处更改";
 "Previous match" = "上一处匹配";
 "Print…" = "打印…";
+"Profiles" = "配置";
 "Progress by section" = "各章节进度";
 "Promote Heading" = "提升标题级别";
 "Proposed changes" = "建议的更改";
@@ -798,6 +810,7 @@
 "Restore windows from the last session" = "恢复上次会话的窗口";
 "Retry" = "重试";
 "Retry Quit" = "重试退出";
+"Reveal Document in Finder" = "在访达中显示文稿";
 "Reveal Themes Folder" = "在访达中显示主题文件夹";
 "Reveal in Finder" = "在访达中显示";
 "Reveal syntax at every cursor" = "在所有光标处显示语法标记";
@@ -835,6 +848,8 @@
 "Search prefixes: greater-than for commands, at for symbols, hash for headings, hash task for tasks, file colon, link colon, asset colon" = "搜索前缀：大于号搜命令，@ 搜符号，# 搜标题，task: 搜任务，file: 搜文件，link: 搜链接，asset: 搜资源";
 "Search results" = "搜索结果";
 "Search settings" = "搜索设置";
+"Search timed out" = "搜索超时";
+"Try a simpler pattern." = "请尝试更简单的模式。";
 "Search the workspace" = "搜索工作区";
 "Search workspace" = "搜索工作区";
 "Search workspace files" = "搜索工作区文件";
@@ -952,7 +967,9 @@
 "The YAML block has no fields yet.\nAdd one below." = "此 YAML 区块暂无字段，\n请在下方添加。";
 "The current text is replaced with the version from %@. This is an ordinary edit — ⌘Z undoes it." = "当前文本将替换为 %@ 的历史版本。这是一次普通编辑，按 ⌘Z 即可撤销。";
 "The current text will be replaced with the selected version. This is an ordinary edit, so ⌘Z undoes it." = "当前文本将替换为所选历史版本。这是一次普通编辑，按 ⌘Z 即可撤销。";
-"The old file couldn't be kept." = "原文件未能保留。";
+"The original file is still in Downright's Application Support folder. Reopen this picker once the file is accessible." = "原文件仍在 Downright 的“应用程序支持”文件夹中。文件恢复可访问后，请重新打开此面板。";
+"The original file is still in Downright's Application Support folder. Changes made in this session won't be saved. Reopen Downright once the file is accessible." = "原文件仍在 Downright 的“应用程序支持”文件夹中。此次使用期间的设置更改不会保存。文件恢复可访问后，请重新打开 Downright。";
+"Downright couldn't save changes to your custom reader profiles." = "Downright 无法保存对自定义阅读配置的更改。";
 "The old file is kept as %@." = "原文件已备份为 %@。";
 "The original file can’t be saved safely" = "无法安全保存到原文件";
 "The source changed. Run the task again." = "源文档已变更，请重新运行此任务。";
@@ -971,11 +988,9 @@
 "This document already follows every rule Tidy checks." = "此文档已完全符合所有文档整理规则。";
 "This document has no image\nreferences." = "此文档中没有引用任何图片。";
 "This document links nowhere yet." = "此文档尚未包含任何链接。";
-"This folder" = "当前文件夹";
 "This review stays in a local sidecar file." = "此审阅记录仅保存在本地伴随文件中，不会修改原文档。";
 "This update is informational — there is nothing to download. The details are below, or open the full announcement in your browser." = "此条为通知类更新，无需下载。可在下方查看详情，或在浏览器中打开完整公告。";
 "This usually takes a moment." = "通常只需片刻。";
-"This workspace folder has no\nother Markdown documents." = "此工作区文件夹中没有\n其他 Markdown 文档。";
 "Tidy Document" = "整理文档";
 "Tidy Document changes" = "文档整理更改";
 "Tidy Document…" = "整理文档…";
@@ -1072,6 +1087,7 @@
 "You're on the latest version. Last check: %@" = "您使用的已是最新版本。上次检查：%@";
 "Your changes are in effect for now, but they won't survive a restart until Downright can write to its settings file. %@" = "当前更改已即时生效，但在 Downright 能够写入配置文件前，重启后将无法保留。%@";
 "Your changes will be lost if you don't save them." = "如果不保存，您的更改将会丢失。";
+"Your custom reader profiles couldn't be read. Downright is using the built-in profiles. %@" = "无法读取您的自定义阅读配置。Downright 已改用内置配置。%@";
 "Your files are safe. Nothing was changed on disk." = "您的文件安全无恙，磁盘上未做任何改动。";
 "Your keyboard shortcuts file couldn't be read" = "无法读取键盘快捷键配置文件";
 "Your settings file couldn't be read" = "无法读取设置文件";

@@ -732,13 +732,15 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
     }
 
     func showHistoryInspector() {
-        let inspector = historyInspector ?? HistoryInspectorView(styleSheet: activeStyleSheet)
-        if historyInspector == nil {
-            inspector.delegate = self
-            historyInspector = inspector
-        }
-        inspector.versions = markdownDocument.versions()
-        showInInspector(inspector, section: .history)
+        showInInspector(ensureHistoryInspector(), section: .history)
+    }
+
+    func ensureHistoryInspector() -> HistoryInspectorView {
+        if let historyInspector { return historyInspector }
+        let inspector = HistoryInspectorView(styleSheet: activeStyleSheet)
+        inspector.delegate = self
+        historyInspector = inspector
+        return inspector
     }
 
     func refreshToolbarSelectionState() {
@@ -761,9 +763,7 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             switch item.identifier?.rawValue {
             case "overflow.tasks": item.state = self.isTaskPanelFloating ? .on : .off
             case "overflow.history":
-                item.state = floatingSurface != nil && inspectorHost?.selectedSection == .history
-                    ? .on
-                    : .off
+                item.state = self.isInspectorShowing(.history) ? .on : .off
             default: break
             }
         }
