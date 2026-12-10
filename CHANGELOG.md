@@ -21,6 +21,7 @@ every release; Sparkle orders updates by it.
 
 ### Changed
 
+- Rest the pointer on **Update Now** to see everything an update changes, including the versions you skipped. It used to show one or two changes and cut off the rest. **Full notes** opens that version's release page.
 - Updates arrive on Sparkle's hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed between checks. The titlebar **Update Now** pill works as before.
 - When another process asks Downright to quit with SIGTERM, Downright asks about unsaved edits and saves the open windows for next time.
 
@@ -42,6 +43,7 @@ every release; Sparkle orders updates by it.
 - Large Mermaid diagrams render at a lower resolution when needed. Diagrams that can't be drawn safely still show their source.
 - Compare and History say when a file couldn't be read instead of showing a blank side that looks like an empty document.
 - Themes reload after the Themes folder is moved and restored.
+- The update window shows more of what's new, and its "up to date" message is readable.
 - With VoiceOver on, the Document and Source buttons no longer report a failure.
 
 ## [1.0.30] - 2026-12-02

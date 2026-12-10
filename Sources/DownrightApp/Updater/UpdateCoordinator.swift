@@ -983,6 +983,7 @@ extension UpdateMetadata {
             itemDescription: appcastItem.itemDescription,
             releaseNotesURL: appcastItem.releaseNotesURL,
             infoURL: appcastItem.infoURL,
+            fullReleaseNotesURL: appcastItem.fullReleaseNotesURL,
             contentLength: appcastItem.contentLength,
             isInformationOnly: appcastItem.isInformationOnlyUpdate,
             isMajorUpgrade: appcastItem.isMajorUpgrade,
