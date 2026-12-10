@@ -375,6 +375,74 @@ struct WorkspaceTests {
     }
 
     @Test
+    func chosenFolderOutlivesThePanel() throws {
+        _ = NSApplication.shared
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let docs = base.appendingPathComponent("docs", isDirectory: true)
+        let chosen = base.appendingPathComponent("chosen", isDirectory: true)
+        for folder in [docs, chosen] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = docs.appendingPathComponent("a.md")
+        try Data("# A\n".utf8).write(to: file)
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(file, mode: .live)
+
+        func reopenPanel() -> WorkspaceSidebarView {
+            controller.removeWorkspaceSidebar()
+            let panel = WorkspaceSidebarView()
+            controller.workspaceSidebar = panel
+            controller.workspaceIndex = WorkspaceIndex()
+            controller.resetWorkspaceState(for: file)
+            return panel
+        }
+        let first = reopenPanel()
+        #expect(first.root == WorkspaceRoot(url: docs))
+        controller.chooseWorkspaceFolder(chosen, in: first)
+        let second = reopenPanel()
+        #expect(second.root == WorkspaceRoot(url: chosen, isChosen: true))
+
+        try FileManager.default.removeItem(at: chosen)
+        controller.resetWorkspaceState(for: file)
+        #expect(second.root == WorkspaceRoot(url: docs), "an open panel falls back too")
+        #expect(reopenPanel().root == WorkspaceRoot(url: docs), "a deleted folder falls back to the document's own")
+        controller.removeWorkspaceSidebar()
+    }
+
+    @Test
+    func workspaceCommandBringsAHiddenPanelForward() throws {
+        _ = NSApplication.shared
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).md")
+        try Data("# A\n".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(file, mode: .live)
+
+        controller.toggleWorkspaceSidebar()
+        let panel = try #require(controller.workspaceSidebar)
+        controller.inspectorHost?.select(.history)
+        #expect(!controller.isInspectorShowing(.context))
+        controller.toggleWorkspaceSidebar()
+        #expect(controller.workspaceSidebar === panel)
+        #expect(controller.isInspectorShowing(.context))
+        controller.toggleWorkspaceSidebar()
+        #expect(controller.workspaceSidebar == nil)
+    }
+
+    @Test
+    func searchReportsNoMatchesOnlyAfterSearching() {
+        let view = WorkspaceSidebarView()
+        view.selectedTab = .search
+        #expect(view.accessibilityValue() as? String == "")
+        view.setSearchTextForTesting("missing")
+        view.searchResults = []
+        #expect(view.accessibilityValue() as? String == "No matches")
+    }
+
+    @Test
     func automaticRootUsesTheResolvedDirectoryForContainment() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let docs = base.appendingPathComponent("docs", isDirectory: true)
@@ -417,6 +485,41 @@ struct WorkspaceTests {
         view.refreshSearch()
         #expect(delegate.queries.map(\.text) == ["readme", "readme"])
         #expect(view.accessibilityLabel() == "Workspace")
+    }
+
+    @Test
+    func clearingWorkspaceSearchImmediatelyRemovesItsRows() {
+        let view = WorkspaceSidebarView()
+        let delegate = RecordingWorkspaceDelegate()
+        view.delegate = delegate
+        view.setSearchTextForTesting("needle")
+        view.isSearchPartial = true
+        view.searchResults = [SearchHit(
+            fileID: "notes", url: URL(fileURLWithPath: "/workspace/notes.md"),
+            relativePath: "notes.md", displayName: "notes", range: NSRange(location: 0, length: 6),
+            contextRange: NSRange(location: 0, length: 6), contextText: "needle", line: 1, heading: nil
+        )]
+
+        view.setSearchTextForTesting("")
+
+        #expect(view.searchResults.isEmpty)
+        #expect(!view.isSearchPartial)
+        #expect(delegate.queries.map(\.text) == ["needle", ""])
+    }
+
+    @Test
+    func emptyWorkspaceQueryDoesNotReadIndexedFiles() {
+        let source = MultiFileSearch.Source(
+            url: URL(fileURLWithPath: "/workspace/notes.md"), fileID: "notes",
+            relativePath: "notes.md", displayName: "notes", byteCount: 6, indexedHeadings: nil,
+            loadText: {
+                Issue.record("Cleared search read an indexed file")
+                return "needle"
+            }
+        )
+        let outcome = MultiFileSearch.search(FindQuery(), sources: [source], limits: .workspace(), context: .line)
+        #expect(outcome.hits.isEmpty)
+        #expect(!outcome.isPartial)
     }
 
 }

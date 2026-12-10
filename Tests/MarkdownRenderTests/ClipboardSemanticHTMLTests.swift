@@ -58,6 +58,17 @@ struct ClipboardSemanticHTMLTests {
         ) == "**Bold** [link](https://example.com)")
     }
 
+    @Test("a bare bitmap has nothing to paste")
+    func insertablePayload() {
+        let pasteboard = NSPasteboard(name: .init("DownrightClipboardTests.\(UUID())"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setData(Data([0]), forType: .png)
+        #expect(!MarkdownSmartPaste.hasInsertablePayload(on: pasteboard))
+        pasteboard.setString("caption", forType: .string)
+        #expect(MarkdownSmartPaste.hasInsertablePayload(on: pasteboard))
+    }
+
     @Test("RTF and WebArchive payloads use bounded textual fallbacks")
     func safeInboundPayloads() throws {
         let rtf = try NSAttributedString(

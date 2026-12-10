@@ -396,8 +396,13 @@ private final class ThemePreviewView: NSView {
 
     override var intrinsicContentSize: NSSize { NSSize(width: 520, height: 112) }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh()
+    }
+
     private func refresh() {
-        let name = Preferences.shared.values.themeName
+        let name = Preferences.shared.themeName(for: NSApp.effectiveAppearance)
         guard let theme = ThemeStore.shared.themes.first(where: { $0.name == name }) else { return }
         let appearance = NSAppearance(named: theme.appearance == .dark ? .darkAqua : .aqua)
             ?? NSApp.effectiveAppearance
@@ -1068,7 +1073,7 @@ enum PreferencesForms {
                     },
                     set: { index in
                         guard light.indices.contains(index) else { return }
-                        Preferences.shared.update { $0.themeName = light[index] }
+                        Preferences.shared.update { $0.selectTheme(named: light[index], for: .light) }
                     }),
             .choice(L10n.tr("Dark theme"), help: L10n.tr("Used when macOS is in Dark appearance."),
                     options: dark.map(L10n.themeDisplayName),
@@ -1078,12 +1083,16 @@ enum PreferencesForms {
                     },
                     set: { index in
                         guard dark.indices.contains(index) else { return }
-                        Preferences.shared.update { $0.darkThemeName = dark[index] }
+                        Preferences.shared.update { $0.selectTheme(named: dark[index], for: .dark) }
                     }),
             .toggle(L10n.tr("Follow system appearance"),
-                    help: L10n.tr("Switch between the light and dark themes as macOS does. Turn this off to keep the light theme in both."),
+                    help: L10n.tr("Switch between the light and dark themes as macOS does. Turn this off to stay on one; Toggle Light/Dark Theme switches it."),
                     get: { Preferences.shared.values.followsSystemAppearance },
-                    set: { value in Preferences.shared.update { $0.followsSystemAppearance = value } }),
+                    set: { value in
+                        Preferences.shared.update {
+                            $0.setFollowsSystemAppearance(value, showingDark: AppDelegate.isShowingDarkTheme)
+                        }
+                    }),
             .themePreview,
             .note(L10n.tr("Themes live in the Downright folder in Application Support. Import Theme and Reload Themes are on the View menu.")),
         ]

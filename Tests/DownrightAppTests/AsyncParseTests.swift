@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import MarkdownCore
 @testable import DownrightApp
+@testable import MarkdownRender
 
 @Suite(.serialized)
 struct AsyncParseTests {
@@ -163,6 +164,59 @@ struct AsyncParseTests {
         #expect(viewportLocks == 2)
         #expect(reparsesObservedAfterLock == 2)
         #expect(textSeenAtLock == ["two lines\nsecond\n", "one\n"])
+    }
+
+    @Test @MainActor
+    func undoAndRedoKeepIndependentReadingLinesInBothPanes() async throws {
+        let text = (0..<110).map { "Paragraph \($0) is still here.\n\n" }.joined()
+        let inserted = String(repeating: "An inserted line.\n\n", count: 24)
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        let document = controller.markdownDocument
+        document.adopt(text: text, displayURL: nil)
+        controller.primaryContainer.textView.update(document: document.parsed, dirty: .wholesale)
+        controller.toggleSplitView()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let panes = controller.documentPanes
+        try #require(panes.count == 2)
+        for pane in panes { pane.textView.resizeToFitContent() }
+        #expect(document.replace(NSRange(location: 0, length: 0), with: inserted, actionName: "Insert"))
+        document.reparseNow()
+        try #require(await waitForAppKitState("layout after insertion") {
+            panes.allSatisfy { $0.textView.pendingResizeRequestForTesting == nil }
+        })
+
+        let targets = [28, 54].map { (text as NSString).range(of: "Paragraph \($0) ").location }
+        let addedLength = inserted.utf16.count
+        let expandedOffsets = targets.map { $0 + addedLength }
+        for (pane, offset) in zip(panes, expandedOffsets) {
+            pane.textView.resizeToFitContent()
+            let clip = pane.scrollView.contentView
+            let line = clip.convert(try #require(pane.textView.rect(forOffset: offset)), from: pane.textView)
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: line.minY + 2))
+            pane.scrollView.reflectScrolledClipView(clip)
+        }
+        try #require(panes.map { $0.textView.topVisibleOffset } == expandedOffsets)
+
+        document.undoManager.undo()
+        #expect(document.text == text)
+        #expect(panes.map { $0.textView.topVisibleOffset } == targets)
+        await drainTestMainQueue()
+        #expect(panes.map { $0.textView.topVisibleOffset } == targets)
+        try #require(await waitForAppKitState("layout after undo") {
+            panes.allSatisfy { $0.textView.pendingResizeRequestForTesting == nil }
+        })
+        #expect(panes.map { $0.textView.topVisibleOffset } == targets)
+
+        document.undoManager.redo()
+        #expect(document.text == inserted + text)
+        #expect(panes.map { $0.textView.topVisibleOffset } == expandedOffsets)
+        await drainTestMainQueue()
+        #expect(panes.map { $0.textView.topVisibleOffset } == expandedOffsets)
+        try #require(await waitForAppKitState("layout after redo") {
+            panes.allSatisfy { $0.textView.pendingResizeRequestForTesting == nil }
+        })
+        #expect(panes.map { $0.textView.topVisibleOffset } == expandedOffsets)
     }
 
     @Test @MainActor

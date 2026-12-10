@@ -305,6 +305,7 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
 
     func markdownTextView(_ view: MarkdownTextView, wantsContextMenuFor target: ContextTarget) -> NSMenu? {
         let menu = NSMenu()
+        addEditingItems(to: menu, view: view, target: target)
         switch target.kind {
         case .heading(let index):
             menu.addItem(editMarkdownItem(
@@ -383,6 +384,9 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
 
         case .table(let range):
             menu.addItem(editMarkdownItem(view: view, range: range))
+            menu.addItem(actionItem(L10n.tr("Edit Table…")) { [weak self] in
+                self?.presentTableEditor(at: range.location)
+            })
             menu.addItem(.separator())
             menu.addItem(actionItem(L10n.tr("Insert Row")) { [weak self] in
                 self?.tableInsertRow(range, at: target.hitOffset)
@@ -413,9 +417,6 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
             })
 
         case .selection:
-            let copy = NSMenuItem(title: L10n.tr("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "")
-            copy.target = view
-            menu.addItem(copy)
             menu.addItem(editMarkdownItem(view: view, range: target.sourceRange))
             menu.addItem(.separator())
             add(.copyAsMarkdown, to: menu)
@@ -455,6 +456,54 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         return menu.items.isEmpty ? nil : menu
     }
 
+    /// Cut, Copy and Paste, above whatever the clicked thing adds of its own.
+    /// This menu replaces the text view's, so anything left out here is missing
+    /// from the right-click menu altogether.
+    private func addEditingItems(to menu: NSMenu, view: MarkdownTextView, target: ContextTarget) {
+        var items: [NSMenuItem] = []
+        let selection = view.sourceSelectedRange
+        let clickedSelection: Bool
+        if case .selection = target.kind {
+            clickedSelection = true
+        } else {
+            clickedSelection = selection.length > 0
+                && (target.hitOffset.map { selection.contains(offset: $0) } ?? false)
+        }
+
+        func standard(_ title: String, _ action: Selector) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            // The text view validates these, so they dim when they can't act.
+            item.target = view
+            return item
+        }
+
+        if clickedSelection {
+            if view.isEditable { items.append(standard(L10n.tr("Cut"), #selector(NSText.cut(_:)))) }
+            items.append(standard(L10n.tr("Copy"), #selector(NSText.copy(_:))))
+            if view.isEditable { items.append(standard(L10n.tr("Paste"), #selector(NSText.paste(_:)))) }
+        } else if view.isEditable, let offset = target.hitOffset {
+            switch target.kind {
+            case .table, .image:
+                // Drawn objects have no insertion point to paste at.
+                break
+            default:
+                items.append(actionItem(
+                    L10n.tr("Paste"),
+                    isEnabled: { [weak view] in view?.canPasteFromGeneralPasteboard ?? false },
+                    handler: { [weak view] in
+                        guard let view else { return }
+                        view.window?.makeFirstResponder(view)
+                        view.setSourceSelectedRanges([NSRange(location: offset, length: 0)])
+                        view.paste(nil)
+                    }
+                ))
+            }
+        }
+        guard !items.isEmpty else { return }
+        items.forEach(menu.addItem)
+        menu.addItem(.separator())
+    }
+
     func addFileCopyItems(to menu: NSMenu) {
         add(.copyPath, to: menu)
         menu.addItem(actionItem(L10n.tr("Copy File Name")) { [weak self] in
@@ -483,9 +532,13 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         }
     }
 
-    private func actionItem(_ title: String, handler: @escaping () -> Void) -> NSMenuItem {
+    private func actionItem(
+        _ title: String,
+        isEnabled: @escaping () -> Bool = { true },
+        handler: @escaping () -> Void
+    ) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: #selector(BlockActionTarget.run(_:)), keyEquivalent: "")
-        let target = BlockActionTarget(handler: handler)
+        let target = BlockActionTarget(isEnabled: isEnabled, handler: handler)
         item.target = target
         item.representedObject = target  // keeps the target alive with the item
         return item
@@ -494,10 +547,15 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
 
 /// Menu items hold their target weakly, so a closure-backed item needs
 /// something to own the closure for as long as the menu exists.
-final class BlockActionTarget: NSObject {
+final class BlockActionTarget: NSObject, NSMenuItemValidation {
+    private let isEnabled: () -> Bool
     private let handler: () -> Void
-    init(handler: @escaping () -> Void) { self.handler = handler }
+    init(isEnabled: @escaping () -> Bool = { true }, handler: @escaping () -> Void) {
+        self.isEnabled = isEnabled
+        self.handler = handler
+    }
     @objc func run(_ sender: Any?) { handler() }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { isEnabled() }
 }
 
 // MARK: - Panels
@@ -669,6 +727,17 @@ extension DocumentWindowController: ConflictBarDelegate {
     func conflictBarDidRequestTakeTheirs(_ bar: ConflictBarView) {
         guard let conflict = pendingConflict, markdownDocument.resolveConflictTakingTheirs(conflict) else { return }
         dismissConflictBar()
+    }
+
+    func conflictBarDidRequestSaveCopy(_ bar: ConflictBarView) { saveAs() }
+
+    func conflictBarDidRequestRecreateFile(_ bar: ConflictBarView) {
+        guard let url = markdownDocument.url else { return }
+        // A failure reports itself through the save recovery sheet, so the bar
+        // stays up with both ways out still on it.
+        if case .success = markdownDocument.recreateMissingFile(authorizedBy: SaveError.fileMissing(url)) {
+            dismissConflictBar()
+        }
     }
 
     func conflictBarDidRequestDismiss(_ bar: ConflictBarView) { dismissConflictBar() }

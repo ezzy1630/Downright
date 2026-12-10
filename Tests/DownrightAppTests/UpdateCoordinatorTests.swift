@@ -43,7 +43,7 @@ private let informationalMetadata = UpdateMetadata(
 final class FakeUpdateEngine: UpdateEngine {
     private(set) var isRunning = false
 
-    var onBackgroundDownloadCompleted: ((UpdateMetadata) -> Void)?
+    var onBackgroundUpdateStaged: ((UpdateMetadata) -> Void)?
 
     var _canCheckForUpdates = true
     var canCheckForUpdates: Bool { _canCheckForUpdates }
@@ -64,8 +64,8 @@ final class FakeUpdateEngine: UpdateEngine {
     }
 
     // Test scripting helper.
-    func completeBackgroundDownload(_ update: UpdateMetadata) {
-        onBackgroundDownloadCompleted?(update)
+    func stageBackgroundUpdate(_ update: UpdateMetadata) {
+        onBackgroundUpdateStaged?(update)
     }
 }
 
@@ -362,11 +362,12 @@ struct UpdateCoordinatorFlowTests {
         #expect(cancels == 1)
     }
 
-    @Test func retryTerminationIsExactlyOnce() {
+    @Test func retryTerminationEndsWhenTheApplicationQuits() {
         let (coordinator, _) = makeCoordinator()
         var retries = 0
         coordinator.driverDidBeginInstallation(applicationTerminated: false) { retries += 1 }
         coordinator.userDidRetryTermination()
+        coordinator.driverDidBeginInstallation(applicationTerminated: true) { retries += 1 }
         coordinator.userDidRetryTermination()
         #expect(retries == 1)
     }
@@ -518,7 +519,7 @@ struct UpdateCoordinatorFlowTests {
     @Test func backgroundDownloadDrivesUpdateNowPill() {
         let (coordinator, engine) = makeCoordinator()
         #expect(coordinator.pillModel == nil)
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         #expect(coordinator.pillModel == .updateNow(version: "1.1.0", isReady: true))
         #expect(coordinator.downloadedUpdate != nil)
         coordinator.driverDidDismiss()
@@ -530,7 +531,7 @@ struct UpdateCoordinatorFlowTests {
     /// the pill's hover notes read it: the appcast's notes must survive it.
     @Test func backgroundDownloadKeepsTheAppcastReleaseNotes() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         #expect(coordinator.pendingUpdate?.itemDescription == sampleMetadata.itemDescription)
         #expect(coordinator.pendingUpdate?.infoURL == sampleMetadata.infoURL)
     }
@@ -783,34 +784,165 @@ struct UpdateBuildContractTests {
     }
 }
 
-// MARK: - Notes summary
+// MARK: - Release notes
 
 @Suite
-struct UpdateNotesSummaryTests {
-    /// The panel header already names the version, so a leading title line
-    /// would be the same sentence twice.
-    @Test func dropsTheLeadingTitle() {
-        let summary = UpdateNotesSummary.summary(from: "# Downright 1.1.0\n\n- Faster parsing")
-        #expect(!summary.contains("Downright 1.1.0"))
-        #expect(summary.contains("Faster parsing"))
+@MainActor
+struct UpdateNotesTests {
+    private let feed = """
+    # Downright 1.0.31 (build 600)
+
+    Opening line.
+
+    ### Added
+
+    - A **folder tree** with
+      a wrapped line
+
+    ### Fixed
+
+    - First fix
+    - Second fix
+
+    ## 1.0.30
+
+    ### Fixed
+
+    - Older fix
+
+    ## 1.0.9
+
+    - Oldest fix
+
+    _Full history: https://example.com_
+    """
+
+    private var sheet: StyleSheet {
+        StyleSheet(
+            theme: ThemeStore.shared.current, appearance: NSAppearance.current, reduceMotionOverride: true
+        )
     }
 
-    @Test func stopsWellShortOfAWallOfText() {
-        let long = (1...60).map { "- change number \($0)" }.joined(separator: "\n")
-        let summary = UpdateNotesSummary.summary(from: long)
-        #expect(summary.contains("change number 1"))
-        #expect(!summary.contains("change number 40"))
-        #expect(summary.hasSuffix("…"), "a trimmed summary has to say that it was trimmed")
+    private func panel(notes: String?, maximum: CGFloat) -> (view: UpdateNotesContentView, height: CGFloat) {
+        var metadata = sampleMetadata
+        metadata.itemDescription = notes
+        let view = UpdateNotesContentView(metadata: metadata, isReady: true, sheet: sheet)
+        return (view, view.preferredHeight(width: 336, maximum: maximum))
     }
 
-    @Test func handlesNoNotesAtAll() {
-        #expect(UpdateNotesSummary.summary(from: nil).isEmpty)
-        #expect(UpdateNotesSummary.summary(from: "   \n\n  ").isEmpty)
+    /// Hovering "Update Now" used to show the first change and an ellipsis.
+    @Test func hoverPanelListsEveryChange() throws {
+        let changes = (1...60).map { "- Change number \($0) explains what is different for the reader." }
+        let (view, height) = panel(notes: changes.joined(separator: "\n"), maximum: 460)
+        let text = try #require(view.notesScroll.documentView as? NSTextView)
+        for number in 1...60 {
+            #expect(text.string.contains("Change number \(number) "))
+        }
+        #expect(height <= 460)
+        view.setFrameSize(NSSize(width: 336, height: height))
+        view.layoutSubtreeIfNeeded()
+        #expect(text.frame.height > view.notesScroll.contentSize.height, "the rest has to be reachable by scrolling")
     }
 
-    @Test func keepsShortNotesWhole() {
-        let summary = UpdateNotesSummary.summary(from: "- one\n- two")
-        #expect(summary == "- one\n- two")
+    @Test func hoverPanelIsOnlyAsTallAsShortNotesNeed() throws {
+        let (view, height) = panel(notes: "- One change", maximum: 460)
+        let text = try #require(view.notesScroll.documentView as? NSTextView)
+        #expect(height < 160)
+        view.setFrameSize(NSSize(width: 336, height: height))
+        view.layoutSubtreeIfNeeded()
+        #expect(text.frame.height <= view.notesScroll.contentSize.height)
+    }
+
+    @Test func hoverPanelSaysWhenABuildHasNoNotes() {
+        let (view, _) = panel(notes: nil, maximum: 460)
+        #expect((view.notesScroll.documentView as? NSTextField)?.stringValue == "No release notes for this build.")
+    }
+
+    @Test func showsEveryVersionNewerThanTheInstalledOne() {
+        let skipped = UpdateNotes.relevant(from: feed, installed: "1.0.9")
+        #expect(skipped.contains("First fix") && skipped.contains("Older fix"))
+        #expect(!skipped.contains("Oldest fix"))
+        let current = UpdateNotes.relevant(from: feed, installed: "1.0.30")
+        #expect(current.contains("Second fix"))
+        #expect(!current.contains("Older fix"))
+        let unknown = UpdateNotes.relevant(from: feed, installed: nil)
+        #expect(unknown == current)
+    }
+
+    /// The panel header already names the version and links the history.
+    @Test func leavesOutWhatThePanelAlreadySays() {
+        let notes = UpdateNotes.relevant(from: feed, installed: "1.0.0")
+        #expect(!notes.contains("build 600"))
+        #expect(!notes.contains("Full history"))
+        #expect(notes.hasPrefix("Opening line."))
+        #expect(UpdateNotes.relevant(from: nil, installed: "1.0.0").isEmpty)
+        #expect(UpdateNotes.relevant(from: "  \n\n ", installed: "1.0.0").isEmpty)
+    }
+
+    @Test func rendersMarkdownAsPlainReadableText() {
+        let text = UpdateNotes.attributedText(
+            for: UpdateNotes.relevant(from: feed, installed: "1.0.9"), sheet: sheet
+        ).string
+        #expect(text == """
+        Opening line.
+        Added
+        •\tA folder tree with a wrapped line
+        Fixed  2
+        •\tFirst fix
+        •\tSecond fix
+        1.0.30
+        Fixed
+        •\tOlder fix
+        """)
+    }
+
+    @Test func keepsWebLinks() throws {
+        let text = UpdateNotes.attributedText(for: "- See [help](https://example.com/help)", sheet: sheet)
+        let range = (text.string as NSString).range(of: "help")
+        let link = text.attribute(.link, at: range.location, effectiveRange: nil) as? URL
+        #expect(link == URL(string: "https://example.com/help"))
+    }
+}
+
+// MARK: - Update window layout
+
+@Suite
+@MainActor
+struct UpdateWindowLayoutTests {
+    private func panel(height: CGFloat, _ drive: (UpdateCoordinator) -> Void) -> UpdatePanelView {
+        _ = NSApplication.shared
+        let coordinator = UpdateCoordinator(engine: FakeUpdateEngine())
+        coordinator.suppressUIForTesting = true
+        drive(coordinator)
+        let panel = UpdatePanelView(coordinator: coordinator)
+        panel.frame = NSRect(x: 0, y: 0, width: 540, height: height)
+        panel.layoutSubtreeIfNeeded()
+        return panel
+    }
+
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    /// The header used to take whatever height the notes gave up.
+    @Test func releaseNotesGetMostOfTheWindow() throws {
+        let panel = panel(height: 480) {
+            $0.driverDidFindUpdate(sampleMetadata, stage: .notDownloaded) { _ in }
+        }
+        let scroll = try #require(descendants(of: panel).compactMap { $0 as? NSScrollView }.first)
+        #expect(scroll.frame.height > 240)
+    }
+
+    /// The message used to fold into a column as narrow as its icon.
+    @Test func upToDateMessageReadsOnOneLine() throws {
+        let panel = panel(height: 340) {
+            $0.driverDidBeginUserCheck { }
+            $0.driverDidFindNoUpdate(userInitiated: true) { }
+        }
+        let label = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first {
+            $0.stringValue == "Downright is up to date."
+        })
+        #expect(label.frame.height < 30)
     }
 }
 
@@ -853,7 +985,7 @@ struct UpdateNowPressTests {
     /// re-enter Sparkle — and that cycle must stay as silent as the press.
     @Test func pressOnABackgroundDownloadReentersSparkleSilently() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         coordinator.userDidPressUpdateNow()
         #expect(engine.foregroundCheckCount == 1)
         #expect(coordinator.isExpeditedInstall)
@@ -871,7 +1003,7 @@ struct UpdateNowPressTests {
 
     @Test func anExpeditedReadyToRelaunchInstallsImmediately() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         coordinator.userDidPressUpdateNow()
         coordinator.driverDidBeginUserCheck { }
         coordinator.driverDidFindUpdate(sampleMetadata, stage: .notDownloaded, userInitiated: true) { _ in }
@@ -888,7 +1020,7 @@ struct UpdateNowPressTests {
     /// path deliberately drops back to the ordinary panel.
     @Test func anExpeditedFailureFallsBackToThePanel() {
         let (coordinator, engine) = makeCoordinator()
-        engine.completeBackgroundDownload(sampleMetadata)
+        engine.stageBackgroundUpdate(sampleMetadata)
         coordinator.userDidPressUpdateNow()
         coordinator.driverDidBeginUserCheck { }
         coordinator.driverDidEncounterError(
@@ -908,6 +1040,47 @@ struct UpdateNowPressTests {
         #expect(coordinator.pillModel == .restartToUpdate)
         coordinator.userDidPressUpdateNow()
         #expect(retries == 1)
+    }
+
+    @Test func restartCanRetryRepeatedlyAfterClosingThePanel() {
+        let (coordinator, _) = makeCoordinator()
+        var quitRequests = 0
+        coordinator.driverDidBeginInstallation(applicationTerminated: false) { quitRequests += 1 }
+
+        coordinator.userDidDismissPanel()
+        #expect(coordinator.pillModel == .restartToUpdate)
+        coordinator.userDidPressUpdateNow()
+        #expect(quitRequests == 1)
+
+        // Sparkle allows the same retry block to be called multiple times.
+        coordinator.userDidChooseLater()
+        coordinator.userDidDismissPanel()
+        coordinator.userDidPressUpdateNow()
+        #expect(quitRequests == 2)
+        coordinator.userDidRetryTermination()
+        #expect(quitRequests == 3)
+
+        coordinator.driverDidDismiss()
+        coordinator.userDidRetryTermination()
+        #expect(quitRequests == 3)
+    }
+
+    @Test func backgroundDownloadOffersUpdateNowWhenSparkleCanAct() {
+        let (coordinator, engine) = makeCoordinator()
+        engine._canCheckForUpdates = false
+        engine.stageBackgroundUpdate(sampleMetadata)
+        #expect(coordinator.pillModel?.offersInstall != true)
+
+        engine._canCheckForUpdates = true
+        #expect(coordinator.pillModel == .updateNow(version: "1.1.0", isReady: true))
+        coordinator.userDidPressUpdateNow()
+        #expect(engine.foregroundCheckCount == 1)
+
+        var replies: [UpdateUserChoice] = []
+        coordinator.driverDidFindUpdate(sampleMetadata, stage: .installing, userInitiated: true) {
+            replies.append($0)
+        }
+        #expect(replies == [.install])
     }
 
     /// The phases after `.available` carry no metadata of their own; without

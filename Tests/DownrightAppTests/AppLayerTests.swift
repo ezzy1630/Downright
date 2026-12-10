@@ -544,6 +544,7 @@ struct AppLayerTests {
         values.themeName = "Light"
         values.darkThemeName = "Dark"
         values.followsSystemAppearance = false
+        values.usesDarkTheme = true
         values.typography.preset = .working
         values.typography.bodySize = 18
         values.typography.scaleRatio = 1.333
@@ -660,6 +661,61 @@ struct AppLayerTests {
         #expect(values.themeName == "Solarized Light")
         #expect(values.darkThemeName == "Nord")
         #expect(values.followsSystemAppearance)
+    }
+
+    @Test
+    func togglingLightAndDarkKeepsBothChosenThemes() {
+        let isDark: (String) -> Bool? = { ["Nord", "Warm Dark"].contains($0) }
+        var values = Preferences.Values()
+        values.selectTheme(named: "Solarized Light", for: .light)
+        values.selectTheme(named: "Nord", for: .dark)
+
+        values.showTheme(dark: true, isDarkTheme: isDark)
+        #expect(!values.followsSystemAppearance)
+        #expect(values.usesDarkTheme)
+        values.showTheme(dark: false, isDarkTheme: isDark)
+        #expect(!values.usesDarkTheme)
+        #expect(values.themeName == "Solarized Light")
+        #expect(values.darkThemeName == "Nord")
+
+        // Settings written by an earlier toggle hold a dark theme in the light slot.
+        values.themeName = "Nord"
+        values.showTheme(dark: false, isDarkTheme: isDark)
+        #expect(values.themeName == "Paper Light")
+
+        // The System theme shows whatever macOS does, here the opposite.
+        values.darkThemeName = "System"
+        values.showTheme(dark: true, isDarkTheme: { $0 == "System" ? false : nil })
+        #expect(values.darkThemeName == "Warm Dark")
+        // A theme that can't be found right now stays chosen.
+        values.darkThemeName = "Mine"
+        values.showTheme(dark: true, isDarkTheme: { _ in nil })
+        #expect(values.darkThemeName == "Mine")
+    }
+
+    @Test
+    func aFixedAppearanceShowsTheThemeThatWasPicked() {
+        var values = Preferences.Values()
+        values.setFollowsSystemAppearance(false, showingDark: true)
+        #expect(values.usesDarkTheme, "turning off Follow System keeps what is on screen")
+        values.selectTheme(named: "Solarized Light", for: .light)
+        #expect(!values.usesDarkTheme)
+        values.selectTheme(named: "Nord", for: .dark)
+        #expect(values.usesDarkTheme)
+    }
+
+    @Test @MainActor
+    func comparingOneFileUsesTheOpenDocument() {
+        let a = URL(fileURLWithPath: "/tmp/a.md"), b = URL(fileURLWithPath: "/tmp/b.md")
+        func pair(_ chosen: [URL], _ open: URL?) -> [URL]? {
+            AppDelegate.comparisonPair(chosen: chosen, open: open).map { [$0.left, $0.right] }
+        }
+        #expect(pair([a, b], nil) == [a, b])
+        #expect(pair([b], a) == [a, b])
+        #expect(pair([a], a) == nil)
+        #expect(pair([URL(fileURLWithPath: "/tmp/A.md")], a) == nil)
+        #expect(pair([a], nil) == nil)
+        #expect(pair([a, b, a], a) == nil)
     }
 
     // MARK: - Find (§9.4)

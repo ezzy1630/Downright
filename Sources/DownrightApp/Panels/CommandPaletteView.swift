@@ -153,7 +153,7 @@ final class CommandPaletteView: NSView, PanelSurface {
         tableView.delegate = self
         tableView.dataSource = self
         tableView.target = self
-        tableView.doubleAction = #selector(doubleClick(_:))
+        tableView.action = #selector(rowClicked(_:))
         tableView.rowHeight = PanelMetrics.detailRowHeight
         tableView.intercellSpacing = NSSize(width: 0, height: 1)
         tableView.selectionHighlightStyle = .regular
@@ -190,11 +190,12 @@ final class CommandPaletteView: NSView, PanelSurface {
         NSLayoutConstraint.activate([
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            searchField.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            searchField.heightAnchor.constraint(equalToConstant: 32),
+            // An unbezeled search field draws its text at the top but centers
+            // its icon, so any height beyond its own pulls the two apart.
+            searchField.centerYAnchor.constraint(equalTo: topAnchor, constant: 30),
             filterStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             filterStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
-            filterStack.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
+            filterStack.topAnchor.constraint(equalTo: topAnchor, constant: 52),
             filterStack.heightAnchor.constraint(equalToConstant: 20),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -249,7 +250,7 @@ final class CommandPaletteView: NSView, PanelSurface {
         emptyState.configure(
             symbol: "magnifyingglass",
             title: query.isEmpty ? L10n.tr("Nothing to open yet") : L10n.tr("No matches for “%@”", query),
-            subtitle: L10n.tr("Try a prefix: `>` for commands,\n`@` for symbols, `#` for headings."),
+            subtitle: L10n.tr("Try a prefix: > for commands,\n@ for symbols, # for headings."),
             styleSheet: styleSheet
         )
         emptyState.isHidden = false
@@ -279,6 +280,7 @@ final class CommandPaletteView: NSView, PanelSurface {
     }
 
     var searchFieldForTesting: NSSearchField { searchField }
+    var tableViewForTesting: NSTableView { tableView }
     var currentQueryForTesting: String { model.query }
 
     @discardableResult
@@ -313,9 +315,16 @@ final class CommandPaletteView: NSView, PanelSurface {
         delegate?.commandPaletteDidCancel(self)
     }
 
-    @objc private func doubleClick(_ sender: NSTableView) {
-        guard sender.selectedRow >= 0 else { return }
-        model.select(index: sender.selectedRow)
+    @objc private func rowClicked(_ sender: NSTableView) {
+        // The first click already ran it; a double-click must not run it twice.
+        guard (NSApp.currentEvent?.clickCount ?? 1) < 2 else { return }
+        choose(row: sender.clickedRow)
+    }
+
+    /// Runs the result in `row`.  A click below the last row reports -1.
+    func choose(row: Int) {
+        guard model.quickResults.indices.contains(row) else { return }
+        model.select(index: row)
         chooseSelection()
     }
 }

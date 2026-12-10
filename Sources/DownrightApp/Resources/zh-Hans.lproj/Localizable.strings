@@ -179,6 +179,7 @@
 "Choose two files to compare" = "选择两个要对比的文件";
 "Choose which inspector panel is shown" = "选择要显示的检查器面板";
 "Choose Workspace Folder…" = "选择工作区文件夹…";
+"Choose two files to compare, or one to compare with “%@”" = "选择两个要对比的文件，或选择一个与“%@”对比";
 "Chrome density" = "界面紧凑度";
 "Clear Menu" = "清除菜单";
 "Clear Recent Files…" = "清除最近使用的文件…";
@@ -497,6 +498,7 @@
 "Show each line of a paragraph on its own line, here and in exports. Overrides reflow. The file never changes." = "在编辑器和导出内容中，将段落的每一行单独显示为一行。优先于自动重排。文件内容不会被修改。";
 "Keep tables rendered" = "表格保持渲染";
 "Clicking or selecting inside a table leaves it rendered. Typing in it still shows the source; Source and Edit Table… remain available." = "在表格内点击或选择文本时，表格保持渲染外观。在表格内输入时仍会显示源码；源码视图和“编辑表格…”仍可使用。";
+"Compare" = "对比";
 "Keep editing without writing anything" = "继续编辑，暂不写入磁盘";
 "Keep versions for" = "保留历史版本";
 "Keyboard Shortcuts…" = "键盘快捷键…";
@@ -943,7 +945,6 @@
 "Summarize" = "生成摘要";
 "Support Downright" = "支持 Downright";
 "Switch between rendered Document and Source Focus" = "在渲染文档视图与专注源码之间切换";
-"Switch between the light and dark themes as macOS does. Turn this off to keep the light theme in both." = "随 macOS 自动切换浅色与深色主题。关闭后将在两种外观下始终保持浅色主题。";
 "Symbols" = "符号";
 "Syntax" = "语法";
 "System Settings → General → Login Items & Extensions → Quick Look, then tick Downright." = "前往“系统设置 → 通用 → 登录项与扩展 → 快速查看”，勾选 Downright。";
@@ -970,6 +971,9 @@
 "The original file is still in Downright's Application Support folder. Reopen this picker once the file is accessible." = "原文件仍在 Downright 的“应用程序支持”文件夹中。文件恢复可访问后，请重新打开此面板。";
 "The original file is still in Downright's Application Support folder. Changes made in this session won't be saved. Reopen Downright once the file is accessible." = "原文件仍在 Downright 的“应用程序支持”文件夹中。此次使用期间的设置更改不会保存。文件恢复可访问后，请重新打开 Downright。";
 "Downright couldn't save changes to your custom reader profiles." = "Downright 无法保存对自定义阅读配置的更改。";
+"Hold ⌘ while clicking to choose the second file." = "按住 ⌘ 并点按以选择第二个文件。";
+"Save what you see here back to where the file was." = "将当前显示的内容重新保存到文件原来的位置。";
+"Switch between the light and dark themes as macOS does. Turn this off to stay on one; Toggle Light/Dark Theme switches it." = "随 macOS 自动切换浅色与深色主题。关闭后将保持其中一种，可用“切换浅色/深色主题”来切换。";
 "The old file is kept as %@." = "原文件已备份为 %@。";
 "The original file can’t be saved safely" = "无法安全保存到原文件";
 "The source changed. Run the task again." = "源文档已变更，请重新运行此任务。";
@@ -1005,7 +1009,7 @@
 "Transformations" = "转换";
 "Trim trailing whitespace" = "清除行尾多余空格";
 "Trusted Folder" = "受信任文件夹";
-"Try a prefix: `>` for commands,\n`@` for symbols, `#` for headings." = "试试前缀过滤：`>` 命令，\n`@` 符号，`#` 标题。";
+"Try a prefix: > for commands,\n@ for symbols, # for headings." = "试试前缀过滤：> 命令，\n@ 符号，# 标题。";
 "Two Levels (H1–H2)" = "两级标题 (H1–H2)";
 "Two levels" = "两级标题";
 "Two levels — headings through level two" = "两级标题 — 显示一至二级标题";
@@ -1136,8 +1140,6 @@
 "renderMode::Read" = "阅读";
 "renderMode::Source" = "源码";
 "rewritten" = "修改";
-"scope::Document" = "文档";
-"scope::Source" = "源码";
 "selected" = "当前选中";
 "theme preview colors typography sample" = "主题 预览 配色 排版 示例 theme preview colors typography sample";
 "theme::High Contrast" = "高对比度";

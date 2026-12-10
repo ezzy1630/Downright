@@ -2,9 +2,7 @@ import AppKit
 import Foundation
 import Sparkle
 
-/// One-shot Sparkle capability (reply, acknowledgement, cancellation, or
-/// retry closure).  The entire contract of the update UI lives here: call it
-/// or discard it, but never twice, and never leak it past dismissal.
+/// One-shot Sparkle reply, acknowledgement, or cancellation.
 final class Capability<T> {
     private var body: ((T) -> Void)?
     init(_ body: @escaping (T) -> Void) { self.body = body }
@@ -104,9 +102,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     // MARK: - State
 
     private(set) var machine = UpdateStateMachine()
-    /// Set when a *background* (automatic) download completes and the machine
-    /// itself stays idle; drives the "Restart to Update" pill until the
-    /// update is installed, dismissed, or superseded.
+    /// A background update that Sparkle staged for installation on quit.
     private(set) var downloadedUpdate: UpdateMetadata?
 
     /// Whether the current update cycle began from a user action (menu check,
@@ -173,7 +169,11 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
 
     var canCheckForUpdates: Bool {
         guard isConfigured else { return false }
-        return engine?.canCheckForUpdates ?? updater?.canCheckForUpdates ?? (startupFailure != nil)
+        return updateCheckAvailability ?? (startupFailure != nil)
+    }
+
+    private var updateCheckAvailability: Bool? {
+        engine?.canCheckForUpdates ?? updater?.canCheckForUpdates
     }
 
     /// Whether this bundle carries the production Sparkle configuration at all
@@ -186,6 +186,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     /// Sparkle instance this coordinator owns and drives directly.
     private var engine: (any UpdateEngine)?
     private var updater: SPUUpdater?
+    private var checkAvailabilityObservation: NSKeyValueObservation?
     private var isUpdaterRunning = false
     private var panel: UpdateWindowController?
     private var startupFailure: UpdateFailure?
@@ -207,11 +208,11 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     init(engine: (any UpdateEngine)?) {
         self.engine = engine
         super.init()
-        engine?.onBackgroundDownloadCompleted = { [weak self] update in
+        engine?.onBackgroundUpdateStaged = { [weak self] update in
             if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.backgroundDownloadCompleted(update) }
+                MainActor.assumeIsolated { self?.backgroundUpdateStaged(update) }
             } else {
-                Task { @MainActor [weak self] in self?.backgroundDownloadCompleted(update) }
+                Task { @MainActor [weak self] in self?.backgroundUpdateStaged(update) }
             }
         }
     }
@@ -232,10 +233,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         }
         // The coordinator is its own user driver and updater delegate.  The
         // delegate half matters: with automatic downloads enabled, silent
-        // background cycles never present through the user driver, so
-        // `didDownloadUpdate` is the only channel that learns one finished —
-        // without it a staged update would install on quit with no pill and
-        // no panel.
+        // background cycles report staged updates through the updater delegate.
         let updater = SPUUpdater(
             hostBundle: Bundle.main,
             applicationBundle: Bundle.main,
@@ -243,6 +241,9 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
             delegate: self
         )
         self.updater = updater
+        checkAvailabilityObservation = updater.observe(\.canCheckForUpdates) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.notifyStateChanged() }
+        }
         do {
             updater.clearFeedURLFromUserDefaults()  // never override the Info.plist feed
             try updater.start()
@@ -256,6 +257,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         } catch {
             // Startup failure (bad feed, missing signing key): surface once,
             // quietly — the pill carries the warning until the app restarts.
+            checkAvailabilityObservation = nil
             self.updater = nil
             isUpdaterRunning = false
             let failure = UpdateFailure(error: error)
@@ -270,12 +272,13 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     /// discarded, which is the only acceptable way for a teardown to happen.
     func tearDownForTesting() {
         discardAllCapabilities()
-        engine?.onBackgroundDownloadCompleted = nil
+        engine?.onBackgroundUpdateStaged = nil
         machine = UpdateStateMachine()
         downloadedUpdate = nil
         currentCycleUpdate = nil
         panel = nil
         engine = nil
+        checkAvailabilityObservation = nil
         updater = nil
         isUpdaterRunning = false
         startupFailure = nil
@@ -353,7 +356,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         default:
             if readyReply?.isArmed == true || choiceReply?.isArmed == true {
                 userDidChooseInstall()
-            } else if pendingUpdate != nil, isRunning {
+            } else if downloadedUpdate != nil, isRunning, updateCheckAvailability == true {
                 // A background cycle finished without leaving a prompt armed.
                 // Re-entering Sparkle presents the same build for install, and
                 // `isExpeditedInstall` keeps that cycle from opening a window
@@ -445,7 +448,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     }
 
     func userDidRetryTermination() {
-        consume(&retryTermination, value: ())
+        retryTermination?()
     }
 
     func userDidAcknowledge() {
@@ -472,9 +475,6 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
             consume(&readyReply, value: .later)
         } else if acknowledgement?.isArmed == true {
             consume(&acknowledgement, value: ())
-        } else if retryTermination?.isArmed == true {
-            // An install-in-progress keeps going; the panel can go away.
-            discard(&retryTermination)
         } else if checkCancellation?.isArmed == true {
             // Closing the panel mid-check cancels it; Sparkle calls nothing
             // after a cancelled check, so the machine leaves `.checking` here.
@@ -485,10 +485,9 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
             consume(&downloadCancellation, value: ())
             machine.reduce(.downloadCancelled)
         } else {
-            if case .readyToRelaunch = phase {
-                // Keep background downloadedUpdate so the restart titlebar pill remains visible.
-            } else {
-                downloadedUpdate = nil
+            switch phase {
+            case .readyToRelaunch, .waitingForTermination: break
+            default: downloadedUpdate = nil
             }
         }
         notifyStateChanged()
@@ -500,7 +499,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     private var downloadCancellation: Capability<Void>?
     private var choiceReply: Capability<UpdateUserChoice>?
     private var readyReply: Capability<UpdateUserChoice>?
-    private var retryTermination: Capability<Void>?
+    private var retryTermination: (() -> Void)?
     private var acknowledgement: Capability<Void>?
 
     private func discardAllCapabilities() {
@@ -508,7 +507,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         discard(&downloadCancellation)
         discard(&choiceReply)
         discard(&readyReply)
-        discard(&retryTermination)
+        retryTermination = nil
         discard(&self.acknowledgement)
     }
 
@@ -626,10 +625,14 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
 
     // MARK: - SPUUpdaterDelegate
 
-    /// A download finished — including the silent background ones that never
-    /// reach the user driver — so the pill can offer the update everywhere.
-    func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
-        backgroundDownloadCompleted(UpdateMetadata(appcastItem: item))
+    func updater(
+        _ updater: SPUUpdater,
+        willInstallUpdateOnQuit item: SUAppcastItem,
+        immediateInstallationBlock: @escaping () -> Void
+    ) -> Bool {
+        backgroundUpdateStaged(UpdateMetadata(appcastItem: item))
+        // Let Sparkle finish the background session and resume its scheduler.
+        return false
     }
 
     // MARK: - Driver callbacks (the logic above; also the test seam)
@@ -707,6 +710,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
 
     func driverDidEncounterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         releaseNotes = .none
+        retryTermination = nil
         // A press that could not be honoured owes an explanation, so the
         // failure path deliberately drops back to the ordinary panel.
         isExpeditedInstall = false
@@ -778,9 +782,9 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     }
 
     func driverDidBeginInstallation(applicationTerminated: Bool, retryTermination: @escaping () -> Void) {
-        discard(&self.retryTermination)
         discard(&downloadCancellation)
-        self.retryTermination = Capability(retryTermination)
+        // Sparkle permits repeated quit requests while this installation is active.
+        self.retryTermination = applicationTerminated ? nil : retryTermination
         isExpeditedInstall = false
         machine.reduce(.installingUpdate(applicationTerminated: applicationTerminated))
         if !applicationTerminated {
@@ -790,6 +794,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     }
 
     func driverDidFinishInstallation(relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        retryTermination = nil
         discard(&self.acknowledgement)
         self.acknowledgement = Capability(acknowledgement)
         machine.reduce(.updateInstalled(relaunched: relaunched))
@@ -820,11 +825,7 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
 
     // MARK: - Background downloads
 
-    private func backgroundDownloadCompleted(_ update: UpdateMetadata) {
-        // The machine stays idle; remember the download so the pill can offer
-        // "Restart to Update" until the update is installed or dismissed.
-        // Keep the whole appcast item: the pill's hover notes and the panel
-        // read their release notes from it.
+    private func backgroundUpdateStaged(_ update: UpdateMetadata) {
         downloadedUpdate = update
         notifyStateChanged()
     }
@@ -877,7 +878,9 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     var pillModel: UpdatePillModel? {
         switch machine.phase {
         case .idle:
-            guard let downloadedUpdate else { return nil }
+            // Sparkle still owns an active session when it reports a staged
+            // update. The pill can resume it once a new check is allowed.
+            guard let downloadedUpdate, updateCheckAvailability != false else { return nil }
             return .updateNow(version: downloadedUpdate.displayVersionString, isReady: true)
         case .checking:
             return nil
@@ -983,6 +986,7 @@ extension UpdateMetadata {
             itemDescription: appcastItem.itemDescription,
             releaseNotesURL: appcastItem.releaseNotesURL,
             infoURL: appcastItem.infoURL,
+            fullReleaseNotesURL: appcastItem.fullReleaseNotesURL,
             contentLength: appcastItem.contentLength,
             isInformationOnly: appcastItem.isInformationOnlyUpdate,
             isMajorUpgrade: appcastItem.isMajorUpgrade,

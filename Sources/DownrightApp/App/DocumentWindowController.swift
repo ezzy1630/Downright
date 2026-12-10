@@ -150,6 +150,9 @@ final class DocumentWindowController: NSWindowController {
     var speechSourceRange = NSRange(location: 0, length: 0)
     var workspaceIndex: WorkspaceIndex?
     var workspaceSidebar: WorkspaceSidebarView?
+    /// The folder picked for this window's Workspace panel.  The panel closes
+    /// on any click outside it, so the choice has to outlive the panel.
+    var chosenWorkspaceRoot: WorkspaceRoot?
     var workspaceSearch: MultiFileSearchSession?
     var workspaceGraph: WorkspaceLinkGraph = .empty
 
@@ -1549,7 +1552,7 @@ final class DocumentWindowController: NSWindowController {
             toolbarDocumentIdentityView?.documentState = .init(
                 phase: .changedOnDisk, provenance: nil, detail: L10n.tr("File missing")
             )
-            showConflictBar(L10n.tr("File was moved or deleted"))
+            showConflictBar(L10n.tr("File was moved or deleted"), situation: .missing)
 
         case .fileRestored:
             dismissConflictBar()
@@ -1615,7 +1618,7 @@ final class DocumentWindowController: NSWindowController {
         scheduleChangeSummaryDismissal()
     }
 
-    func showConflictBar(_ message: String) {
+    func showConflictBar(_ message: String, situation: ConflictBarView.Situation = .changed) {
         if conflictBar == nil {
             let bar = ConflictBarView()
             bar.delegate = self
@@ -1624,6 +1627,7 @@ final class DocumentWindowController: NSWindowController {
             barStack.addArrangedSubview(bar)
             bar.widthAnchor.constraint(equalTo: barStack.widthAnchor).isActive = true
         }
+        conflictBar?.situation = situation
         conflictBar?.message = message
         conflictBar?.canTakeTheirs = markdownDocument.presentationState.externalReadFailure == nil
         rootView.needsLayout = true
@@ -2255,7 +2259,9 @@ final class DocumentWindowController: NSWindowController {
             historyInspector?.versions = markdownDocument.versions()
         case .context:
             refreshDocumentLens()
-        case .readerProfiles, .search, nil:
+        case .readerProfiles:
+            readerProfilePicker?.reloadSavedProfiles()
+        case .search, nil:
             break
         }
     }
@@ -3044,7 +3050,7 @@ final class DocumentWindowController: NSWindowController {
     @discardableResult
     func confirmPendingChangesBeforeClose(
         markDiscardForWindowClose: Bool,
-        promptVisibilityChanged: (Bool) -> Void = { _ in }
+        presentPrompt: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
     ) -> Bool {
         discardChangesOnClose = false
         // The prompt runs a modal loop during which main-queue work items still
@@ -3059,10 +3065,7 @@ final class DocumentWindowController: NSWindowController {
         alert.addButton(withTitle: L10n.tr("Save"))
         alert.addButton(withTitle: L10n.tr("Discard"))
         alert.addButton(withTitle: L10n.tr("Cancel"))
-        promptVisibilityChanged(true)
-        let response = alert.runModal()
-        promptVisibilityChanged(false)
-        switch response {
+        switch presentPrompt(alert) {
         case .alertFirstButtonReturn:
             return saveDocument()
         case .alertSecondButtonReturn:
