@@ -94,7 +94,7 @@ struct DensityRailTests {
         ) == 296)
     }
 
-    @Test("Hover cards leave the entire rail hit area clear", arguments: [520, 600, 720, 800, 1020, 1400])
+    @Test("Hover cards always show, clear of the rail hit area", arguments: [520, 600, 720, 800, 1020, 1400])
     @MainActor
     func previewDoesNotCoverTheRail(width: Int) throws {
         _ = NSApplication.shared
@@ -110,25 +110,21 @@ struct DensityRailTests {
         ))
         defer { preview.hide() }
 
-        let proseBoundary = rail.maxX + (width <= 800 ? 24 : 180)
-        for allowContentOverlap in [false, true] {
+        // 145 points is what larger text leaves in a default-size window,
+        // a little less than the card and its gap need.
+        for margin: CGFloat in [24, 145, 180] {
+            let proseBoundary = rail.maxX + margin
             preview.show(
                 title: "A section title", snippet: "The opening sentence of the section.",
                 footer: "19 words · 1 min read", beside: rail, pointerY: rail.midY,
                 over: parent, maximumTrailingX: proseBoundary, reduceMotion: true,
-                interactive: true, allowContentOverlap: allowContentOverlap
+                interactive: true
             )
-            let shouldShow = allowContentOverlap || width > 800
-            #expect((preview.parent === parent) == shouldShow)
-            if shouldShow {
-                #expect(!preview.frame.intersects(rail), "Card \(preview.frame) intersects rail \(rail)")
-                #expect(preview.frame.maxX <= parent.frame.maxX)
-                if width <= 800 {
-                    #expect(preview.ignoresMouseEvents)
-                } else {
-                    #expect(preview.frame.maxX <= proseBoundary)
-                }
-            }
+            #expect(preview.parent === parent, "No card with a \(margin)pt margin")
+            #expect(!preview.frame.intersects(rail), "Card \(preview.frame) intersects rail \(rail)")
+            #expect(preview.frame.maxX <= parent.frame.maxX)
+            #expect(preview.ignoresMouseEvents == (margin < 180))
+            if margin >= 180 { #expect(preview.frame.maxX <= proseBoundary) }
             preview.hide()
         }
     }
