@@ -496,8 +496,8 @@ source because a decoration pass failed. Test byte identity, source ranges,
 external writes, dirty-buffer conflicts, scroll anchoring, hidden markers,
 zoom, folding, find, tasks, paths, Quick Look limits, and accessibility.
 
-If a settings or reader profiles file cannot be read or backed up, the app
-holds writes until a fresh load reads or backs up the original. A settings
+If a settings or reader profiles file can be neither read nor backed up, the
+app holds writes until a fresh load reads or backs up the original. A settings
 change can still take effect for the current session. The profile picker
 updates its saved list only after the write succeeds. The themes watcher
 reloads the folder after reattaching so existing theme files load without

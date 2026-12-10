@@ -573,7 +573,8 @@ struct SiblingSearchTests {
         FindEngine.maximumSearchDuration = 0.05
         defer { FindEngine.maximumSearchDuration = saved }
 
-        let slowText = String(repeating: "foo ", count: 600_000)
+        // Found at once, then stuck backtracking.
+        let slowText = "foo " + String(repeating: "a", count: 30) + "!"
         func source(_ name: String, text: String) -> MultiFileSearch.Source {
             MultiFileSearch.Source(
                 url: URL(fileURLWithPath: "/tmp/downright-\(name).md"),
@@ -592,7 +593,7 @@ struct SiblingSearchTests {
         let sources = [source("slow", text: slowText), source("good", text: "foo foo")]
         for context in [MultiFileSearch.ContextStyle.blockOrLine, .line] {
             let outcome = MultiFileSearch.search(
-                FindQuery(text: "foo"), sources: sources, limits: .sibling, context: context
+                FindQuery(text: "foo|(a+)+$", isRegex: true), sources: sources, limits: .sibling, context: context
             )
             #expect(outcome.timedOutFileCount == 1)
             #expect(outcome.isPartial)

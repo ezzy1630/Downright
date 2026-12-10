@@ -7,6 +7,19 @@ import MarkdownRender
 @Suite(.serialized)
 @MainActor
 struct ReaderProfileTests {
+    @Test func movedAsideFileStaysReportedUntilASave() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("profiles-\(UUID()).json")
+        let backup = url.appendingPathExtension("bad")
+        defer { [url, backup].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try Data("not json".utf8).write(to: url)
+        let store = JSONReaderProfileStore(url: url)
+        _ = store.loadCustomProfiles()
+        _ = store.loadCustomProfiles()
+        #expect(store.loadState == .recovered(backup: backup))
+        #expect(store.saveCustomProfiles([]))
+        #expect(store.loadState == .loaded)
+    }
+
     @Test
     func builtInsCoverTheReaderJobs() {
         #expect(ReaderProfile.builtIns.map(\.name) == ["Documentation", "Long-form", "Academic", "Specification", "GitHub", "Presentation"])

@@ -170,7 +170,9 @@ final class JSONReaderProfileStore: ReaderProfileStore {
         do {
             data = try Data(contentsOf: url)
         } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) {
-            if loadState != .recovered(backup: nil) { loadState = .absent }
+            // A file moved aside stays reported until a save replaces it.
+            if case .recovered = loadState { return [] }
+            loadState = .absent
             return []
         } catch {
             return recoverUnreadableFile()

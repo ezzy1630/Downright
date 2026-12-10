@@ -1648,6 +1648,10 @@ public final class MarkdownTextView: NSTextView {
         let clip = scrollView.contentView
         defer {
             if modeSwitchAnchor?.anchor == anchor { modeSwitchAnchor?.clipY = clip.bounds.origin.y }
+            // Landing on the queued anchor is not the reader moving the camera.
+            if pendingResponsiveAnchor == anchor, pendingResponsiveClipY != nil {
+                pendingResponsiveClipY = clip.bounds.origin.y
+            }
         }
         // Preserve the current clip extent when the document frame is
         // transiently stale; otherwise a chrome transition can clamp a valid
@@ -3441,7 +3445,7 @@ public final class MarkdownTextView: NSTextView {
         refreshCaretPresentation(currentCaretPresentation, preservingViewport: viewportAnchor)
         // Carry the newer camera through any queued height repair — unless an
         // undo pixel lock is queued, which the repair must keep.
-        if pendingResizeRequest != nil, pendingResizeViewportY == nil || !undoLockPending {
+        if pendingResizeRequest != nil, !undoLockPending {
             pendingResizeAnchor = viewportAnchor
             pendingResizeViewportY = nil
         }

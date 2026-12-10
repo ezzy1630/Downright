@@ -504,8 +504,11 @@ public struct StyleSheet {
         func isReadable(_ fill: NSColor, opacity: CGFloat) -> Bool {
             [NSColor.black, .white].allSatisfy { backdrop in
                 let composited = ColorResolver.blend(backdrop, fill.withAlphaComponent(1), opacity)
-                return Self.contrastRatio(text, composited) >= 4.5
-                    && Self.contrastRatio(textSecondary, composited) >= 4.5
+                return [text, textSecondary].allSatisfy { color in
+                    let drawn = ColorResolver.blend(
+                        composited, color.withAlphaComponent(1), color.alphaComponent)
+                    return Self.contrastRatio(drawn, composited) >= 4.5
+                }
             }
         }
 
