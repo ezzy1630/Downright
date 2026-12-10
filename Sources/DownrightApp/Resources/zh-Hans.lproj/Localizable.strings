@@ -499,6 +499,9 @@
 "Keep tables rendered" = "表格保持渲染";
 "Clicking or selecting inside a table leaves it rendered. Typing in it still shows the source; Source and Edit Table… remain available." = "在表格内点击或选择文本时，表格保持渲染外观。在表格内输入时仍会显示源码；源码视图和“编辑表格…”仍可使用。";
 "Compare" = "对比";
+"Close Other Tabs" = "关闭其他标签页";
+"Close Tab" = "关闭标签页";
+"Collapse Vertical Tabs" = "折叠垂直标签页";
 "Keep editing without writing anything" = "继续编辑，暂不写入磁盘";
 "Keep versions for" = "保留历史版本";
 "Keyboard Shortcuts…" = "键盘快捷键…";
@@ -974,6 +977,12 @@
 "Hold ⌘ while clicking to choose the second file." = "按住 ⌘ 并点按以选择第二个文件。";
 "Save what you see here back to where the file was." = "将当前显示的内容重新保存到文件原来的位置。";
 "Switch between the light and dark themes as macOS does. Turn this off to stay on one; Toggle Light/Dark Theme switches it." = "随 macOS 自动切换浅色与深色主题。关闭后将保持其中一种，可用“切换浅色/深色主题”来切换。";
+"Edited" = "已编辑";
+"Expand Vertical Tabs" = "展开垂直标签页";
+"Lists this window's open documents beside the page instead of in the tab bar." = "在页面旁列出此窗口中打开的文档，而不是显示在标签页栏中。";
+"Open documents" = "已打开的文档";
+"Side of the window" = "标签页位置";
+"Tabs" = "标签页";
 "The old file is kept as %@." = "原文件已备份为 %@。";
 "The original file can’t be saved safely" = "无法安全保存到原文件";
 "The source changed. Run the task again." = "源文档已变更，请重新运行此任务。";
@@ -1067,6 +1076,8 @@
 "Version Timeline" = "版本时间线";
 "Version history" = "历史版本";
 "Version timeline" = "版本时间线";
+"Vertical Tabs" = "垂直标签页";
+"Vertical tabs" = "垂直标签页";
 "Visual Debugger" = "可视化调试器";
 "Visual debugger details" = "可视化调试器详情";
 "Warning" = "警告";
@@ -1076,6 +1087,7 @@
 "When the last document closes" = "关闭最后一个文档窗口时";
 "Whole Word" = "全字匹配";
 "Whole word" = "全字匹配";
+"Widen the window to show document names" = "加宽窗口以显示文档名称";
 "Working" = "正在处理";
 "Working on this Mac…" = "正在此 Mac 上处理…";
 "Working with agents" = "与编程代理协作";
@@ -1155,4 +1167,6 @@
 "typographyScale::Extra large" = "特大";
 "typographyScale::Large" = "较大";
 "typographyScale::Standard" = "标准";
+"windowSide::Left" = "左侧";
+"windowSide::Right" = "右侧";
 "↑ ↓ Move   Return Open   Esc Close" = "↑ ↓ 移动   Return 打开   Esc 关闭";

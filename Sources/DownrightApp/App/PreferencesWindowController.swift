@@ -757,6 +757,21 @@ enum PreferencesForms {
                         Preferences.shared.update { $0.lastDocumentCloseBehavior = LastDocumentCloseBehavior.allCases[index] }
                     }),
 
+            .section(L10n.tr("Tabs")),
+            .toggle(L10n.tr("Vertical tabs"),
+                    help: L10n.tr("Lists this window's open documents beside the page instead of in the tab bar."),
+                    get: { Preferences.shared.values.verticalTabs.isOn },
+                    set: { value in Preferences.shared.update { $0.verticalTabs.isOn = value } }),
+            .choice(L10n.tr("Side of the window"), help: nil,
+                    options: VerticalTabsSettings.Side.allCases.map(\.title),
+                    get: {
+                        .index(VerticalTabsSettings.Side.allCases.firstIndex(of: Preferences.shared.values.verticalTabs.side) ?? 0)
+                    },
+                    set: { index in
+                        guard VerticalTabsSettings.Side.allCases.indices.contains(index) else { return }
+                        Preferences.shared.update { $0.verticalTabs.side = VerticalTabsSettings.Side.allCases[index] }
+                    }),
+
             .section(L10n.tr("Language")),
             .choice(L10n.tr("Interface language"),
                     help: L10n.tr("Follows macOS by default. Menus, Settings, and new windows update immediately; reopen open documents, and relaunch Downright for system panels and updater dialogs."),

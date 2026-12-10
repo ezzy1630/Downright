@@ -264,6 +264,7 @@ enum MainMenu {
                 .commands([.documentHealth, .renderTargets, .visualDebugger, .reviewPanel]),
                 .commands([.workspace, .localAI]),
                 .commands([.focusMode, .typewriterScrolling, .statusBar]),
+                .commands([.verticalTabs, .collapseVerticalTabs]),
                 .dynamicSubmenu(title: L10n.tr("Theme"), delegate: ThemeMenuDelegate.shared),
                 .commands([.reloadTheme]),
             ]

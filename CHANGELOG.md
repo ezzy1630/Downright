@@ -14,6 +14,7 @@ every release; Sparkle orders updates by it.
 
 ### Added
 
+- **Settings → General → Vertical tabs** lists a window’s open documents beside the page instead of in the tab bar. Put the list on the left or right, or collapse it to icons. Off by default.
 - Browse Markdown files in the Workspace folder tree and choose which folder it shows.
 - Copy the open file’s full path from the editor menu, document title, File menu, or Command Palette. Copy the file name from the editor or document title menu.
 - **Settings → Editor → Keep tables rendered** leaves a table drawn when you click or select inside it. Editing the table still shows its Markdown. Off by default.

@@ -98,6 +98,7 @@ final class Preferences {
         /// a live line-and-column readout while editing, which nothing else in
         /// the app provides.
         var showStatusBar: Bool = false
+        var verticalTabs = VerticalTabsSettings()
         /// Beyond this size Read mode switches to windowed rendering (§15 Q4).
         var largeFileThresholdMegabytes: Int = 5
 
@@ -157,6 +158,7 @@ final class Preferences {
             autosaveEnabled = get(.autosaveEnabled, false)
             revealMarkersAtAllCursors = get(.revealMarkersAtAllCursors, false)
             showStatusBar = get(.showStatusBar, false)
+            verticalTabs = get(.verticalTabs, VerticalTabsSettings())
             largeFileThresholdMegabytes = get(.largeFileThresholdMegabytes, 5)
             launchCount = get(.launchCount, 0)
             hasTakenTour = get(.hasTakenTour, false)
@@ -186,9 +188,14 @@ final class Preferences {
                 L10n.setPreferredLanguage(values.language, syncAppleLanguages: true)
             }
             persist()
-            // Local engagement bookkeeping must not redecorate every document.
+            if values.verticalTabs != oldValue.verticalTabs {
+                NotificationCenter.default.post(name: Preferences.verticalTabsDidChange, object: self)
+            }
+            // Local engagement bookkeeping and the tab list must not
+            // redecorate every document.
             var previousSettings = oldValue
             previousSettings.starPrompt = values.starPrompt
+            previousSettings.verticalTabs = values.verticalTabs
             guard values != previousSettings else { return }
             NotificationCenter.default.post(name: Preferences.didChange, object: self)
         }
@@ -221,6 +228,7 @@ final class Preferences {
     var onPersistenceFailure: ((Error) -> Void)?
 
     static let didChange = Notification.Name("com.ezzy.downright.preferencesDidChange")
+    static let verticalTabsDidChange = Notification.Name("com.ezzy.downright.verticalTabsDidChange")
 
     init(fileURL: URL, publishPreviewAppearance: @escaping (Values) -> Void = { _ in }) {
         self.fileURL = fileURL

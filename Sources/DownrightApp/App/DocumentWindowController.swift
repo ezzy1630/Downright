@@ -156,8 +156,18 @@ final class DocumentWindowController: NSWindowController {
     var workspaceSearch: MultiFileSearchSession?
     var workspaceGraph: WorkspaceLinkGraph = .empty
 
+    // Vertical tabs (opt-in); see DocumentWindowController+VerticalTabs.
+    var verticalTabs: VerticalTabsView?
+    var verticalTabsObserver: DocumentTabObserver?
+    var verticalTabsButton: ToolbarActionButton?
+
     // Layout containers
-    private var rootView: NSView!
+    private(set) var rootView: NSView!
+    /// Where the document and its bars live: all of `rootView`, less the
+    /// vertical tab list on whichever side that is on.
+    let documentArea = NSLayoutGuide()
+    private(set) var documentAreaLeading: NSLayoutConstraint!
+    private(set) var documentAreaTrailing: NSLayoutConstraint!
     var barStack: NSStackView!
     private var windowSplitController: NSSplitViewController!
     /// A surface must never become an arbitrary child of the split view. On
@@ -404,6 +414,7 @@ final class DocumentWindowController: NSWindowController {
         }
         wireDocument()
         observeTheme()
+        installVerticalTabs()
     }
 
     // MARK: - Opening
@@ -773,6 +784,9 @@ final class DocumentWindowController: NSWindowController {
         statusBarView = DocumentStatusBarView(styleSheet: activeStyleSheet)
         statusBarView.isVisible = Preferences.shared.values.showStatusBar
 
+        rootView.addLayoutGuide(documentArea)
+        documentAreaLeading = documentArea.leadingAnchor.constraint(equalTo: rootView.leadingAnchor)
+        documentAreaTrailing = documentArea.trailingAnchor.constraint(equalTo: rootView.trailingAnchor)
         for view in [toolbarGlassBand, primaryContainer, barStack, statusBarView] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(view)
@@ -798,17 +812,22 @@ final class DocumentWindowController: NSWindowController {
         installFloatingSurfaceRetargeting()
 
         NSLayoutConstraint.activate([
-            primaryContainer!.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            primaryContainer.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            documentAreaLeading,
+            documentAreaTrailing,
+            documentArea.topAnchor.constraint(equalTo: rootView.topAnchor),
+            documentArea.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+
+            primaryContainer!.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            primaryContainer.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             primaryContainer.topAnchor.constraint(equalTo: barStack.bottomAnchor),
             primaryContainer.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
 
-            statusBarView.leadingAnchor.constraint(equalTo: primaryContainer!.leadingAnchor),
-            statusBarView.trailingAnchor.constraint(equalTo: primaryContainer.trailingAnchor),
+            statusBarView.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            statusBarView.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             statusBarView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
 
-            barStack.leadingAnchor.constraint(equalTo: primaryContainer!.leadingAnchor),
-            barStack.trailingAnchor.constraint(equalTo: primaryContainer.trailingAnchor),
+            barStack.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            barStack.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             barStack.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
 
             toolbarGlassBand.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
@@ -1125,6 +1144,7 @@ final class DocumentWindowController: NSWindowController {
         breadcrumbView.styleSheet = activeStyleSheet
         densityGutterView.styleSheet = activeStyleSheet
         statusBarView.styleSheet = activeStyleSheet
+        verticalTabs?.styleSheet = activeStyleSheet
         progressRing.styleSheet = activeStyleSheet
         taskPanel?.styleSheet = activeStyleSheet
         floatingSurface?.styleSheet = activeStyleSheet
@@ -2052,7 +2072,7 @@ final class DocumentWindowController: NSWindowController {
             ? topInset + margin
             : target.bounds.height - topInset - height - margin
         return NSRect(
-            x: target.bounds.width - width - margin,
+            x: target.bounds.width + documentAreaTrailing.constant - width - margin,
             y: y,
             width: width,
             height: height
@@ -2446,10 +2466,10 @@ final class DocumentWindowController: NSWindowController {
             NSLayoutConstraint.activate([
                 width,
                 created.widthAnchor.constraint(
-                    lessThanOrEqualTo: rootView.widthAnchor,
+                    lessThanOrEqualTo: documentArea.widthAnchor,
                     constant: -2 * PanelMetrics.inset
                 ),
-                created.centerXAnchor.constraint(equalTo: rootView.centerXAnchor),
+                created.centerXAnchor.constraint(equalTo: documentArea.centerXAnchor),
                 created.topAnchor.constraint(
                     equalTo: rootView.safeAreaLayoutGuide.topAnchor,
                     constant: 14
@@ -2922,8 +2942,8 @@ final class DocumentWindowController: NSWindowController {
             primaryContainer.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(primaryContainer)
             NSLayoutConstraint.activate([
-                primaryContainer.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-                primaryContainer.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+                primaryContainer.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+                primaryContainer.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
                 primaryContainer.topAnchor.constraint(equalTo: barStack.bottomAnchor),
                 primaryContainer.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
             ])
@@ -2968,8 +2988,8 @@ final class DocumentWindowController: NSWindowController {
         split.addArrangedSubview(second)
         rootView.addSubview(split)
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            split.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             split.topAnchor.constraint(equalTo: barStack.bottomAnchor),
             split.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
         ])
@@ -3143,6 +3163,7 @@ final class DocumentWindowController: NSWindowController {
             refreshChangeSummaryTopInset()
             focusModeApplied = false
         }
+        refreshVerticalTabs(animated: false)
         refreshToolbarSelectionState()
     }
 }
@@ -3178,6 +3199,7 @@ extension DocumentWindowController: NSWindowDelegate {
         presentationSwipe.cancelInFlight()
         historySwipe.cancelInFlight()
         updateFocusDimmingViews()
+        refreshVerticalTabs(animated: false)
         refitFloatingSurface()
     }
 
