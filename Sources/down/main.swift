@@ -329,6 +329,14 @@ case .doctor(let json, let appPath):
         print(DownDoctor.humanReadable(report))
     }
     exit(report.hasFailures ? 1 : 0)
+case .link(let path, let line):
+    let expanded = (path as NSString).expandingTildeInPath
+    let absolute = expanded.hasPrefix("/") ? expanded : FileManager.default.currentDirectoryPath + "/" + expanded
+    guard !absolute.hasSuffix("/"),
+          let file = LocalLinkFile.open(absolute, requiresMarkdown: true),
+          let link = DocumentLink.url(path: file.url.path, line: line)
+    else { writeError("\(path): expected an existing local Markdown file", status: 66) }
+    print(link.absoluteString)
 case .open(let options, let paths):
     if options.reveal {
         exit(reveal(paths))

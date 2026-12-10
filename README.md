@@ -215,8 +215,14 @@ Use **Copy File Path** in the File menu, Command Palette, editor context menu,
 or document title menu to copy the open file’s absolute path. The editor and
 title menus also offer **Copy File Name**.
 
+Use **Copy Link to Document** in the File menu or Command Palette to copy a
+link to a saved local file and the current line. Paste it into a note or
+launcher to open the same spot in Downright. See the
+[integration contract](Docs/INTEGRATIONS.md) for the URL format.
+
 ```bash
 down PLAN.md                              # open a file
+down link PLAN.md --line 42               # print a link to a local file and line
 down open --line 42 --review PLAN.md      # open an agent plan at a line for review
 down open --reveal PLAN.md                # reveal a document in Finder
 printf '# Draft\n' | down                 # open piped Markdown

@@ -1,3 +1,4 @@
+import drdownright
 import Foundation
 import MarkdownCore
 
@@ -106,12 +107,18 @@ final class LocalReviewSidecarStore {
         decoder = JSONDecoder()
     }
 
-    func load(for documentURL: URL) throws -> ReviewSidecar {
+    func load(for documentURL: URL, localOnly: Bool = false) throws -> ReviewSidecar {
         let url = Self.sidecarURL(for: documentURL)
-        guard FileManager.default.fileExists(atPath: url.path) else { return ReviewSidecar() }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
+        let data: Data
+        if localOnly {
+            guard let file = LocalLinkFile.open(url.path, requiresMarkdown: false) else { return ReviewSidecar() }
+            data = try file.readData(maximumBytes: Self.maximumBytes + 1)
+        } else {
+            guard FileManager.default.fileExists(atPath: url.path) else { return ReviewSidecar() }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
+        }
         guard data.count <= Self.maximumBytes else { throw CocoaError(.fileReadTooLarge) }
         return try decoder.decode(ReviewSidecar.self, from: data)
     }

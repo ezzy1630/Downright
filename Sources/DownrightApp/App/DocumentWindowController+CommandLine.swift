@@ -4,7 +4,7 @@ import AppKit
 /// layout pass has installed its source text view.
 @MainActor
 extension DocumentWindowController {
-    func applyCommandLineOpen(line: Int?, review: Bool) {
+    func applyCommandLineOpen(line: Int?, review: Bool, localReviewOnly: Bool = false) {
         guard line != nil || review else { return }
         let url = markdownDocument.url
         Task { @MainActor [weak self] in
@@ -12,7 +12,7 @@ extension DocumentWindowController {
             if let line {
                 jumpToLine(line, animated: false)
             }
-            if review { ensureReviewPanelVisible() }
+            if review { ensureReviewPanelVisible(localOnly: localReviewOnly) }
         }
     }
 }

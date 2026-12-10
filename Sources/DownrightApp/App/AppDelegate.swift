@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminationSignal: TerminationSignal?
     private var isConfirmingTermination = false
     private var pendingOpenURLs: [URL] = []
+    private var nextDocumentLinkOpen = ContinuousClock.now
     private var appearanceObservation: NSKeyValueObservation?
     private var warningWindowObserver: NSObjectProtocol?
     private var lastAppliedLanguage: AppLanguage = Preferences.shared.values.language
@@ -192,10 +193,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hasFinishedLaunching = true
         starPrompt.start()
 
+        let launchedForDocumentLink = !pendingOpenURLs.isEmpty
+            && pendingOpenURLs.allSatisfy { $0.scheme?.lowercased() == DocumentLink.scheme }
         // The one-time setup panel: where the download-and-drag user gets their
         // file association, their Quick Look extensions, and `down`.  It never
         // appears when there is nothing left to do.
-        let showingSetup = presentSetupIfNeeded()
+        let showingSetup = !launchedForDocumentLink && presentSetupIfNeeded()
 
         defer {
             terminationSignal = TerminationSignal { [weak self] in
@@ -208,6 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the launch has settled rather than when it was created.
             if showingSetup { setupWindow?.window?.makeKeyAndOrderFront(nil) }
         }
+        // A link that opened nothing leaves an ordinary launch, so the reader
+        // never ends up with Downright running and no window.
         if drainPendingOpenURLs() { return }
         guard windowControllers.isEmpty else { return }
         // Paths on the command line, for running straight out of `.build`
@@ -314,28 +319,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openDeliveredURL(_ url: URL) {
         if url.isFileURL {
             open(url)
+        } else if url.scheme?.lowercased() == DocumentLink.scheme {
+            openDocumentLink(url)
         } else if let request = CommandLineOpenRequest.receive(url) {
             openFromCommandLine(request)
         }
+    }
+
+    private func openDocumentLink(_ url: URL) {
+        // Charge failed attempts too. A sender cannot queue a burst of file
+        // reads, transient windows, or system file access requests.
+        let now = ContinuousClock.now
+        guard now >= nextDocumentLinkOpen else { return }
+        nextDocumentLinkOpen = now.advanced(by: .seconds(2))
+        guard let link = DocumentLink(url: url), let file = link.openLocalFile() else {
+            reportDocumentLinkFailure()
+            return
+        }
+        openHandoff(file.url, edit: link.review, line: link.line, review: link.review, linkFile: file)
+    }
+
+    private func reportDocumentLinkFailure() {
+        guard NSApp.isActive else { return }
+        (activeDocumentWindow?.windowController as? DocumentWindowController)?
+            .announceTransientStatus(L10n.tr("Couldn’t open document link"))
     }
 
     private func openFromCommandLine(_ request: CommandLineOpenRequest) {
         for url in request.urls {
             guard (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]))?
                 .isRegularFile == true else { continue }
-            let mode: RenderMode? = request.edit ? .live : nil
-            guard let destination = open(url, mode: mode) else { continue }
-            if let mode, destination.mode != mode { destination.applyMode(mode) }
-            destination.applyCommandLineOpen(line: request.line, review: request.review)
+            openHandoff(url, edit: request.edit, line: request.line, review: request.review)
         }
     }
 
+    private func openHandoff(_ url: URL, edit: Bool, line: Int?, review: Bool, linkFile: LocalLinkFile? = nil) {
+        let mode: RenderMode? = edit ? .live : nil
+        let origin: StarPromptUsage.OpenOrigin = linkFile == nil ? .user : .externalLink
+        guard let destination = open(url, mode: mode, origin: origin, linkFile: linkFile) else { return }
+        if let mode, destination.mode != mode { destination.applyMode(mode) }
+        destination.applyCommandLineOpen(line: line, review: review, localReviewOnly: linkFile != nil)
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard hasFinishedLaunching else {
-            pendingOpenURLs.append(contentsOf: urls)
-            return
+        var hasLink = !hasFinishedLaunching
+            && pendingOpenURLs.contains { $0.scheme?.lowercased() == DocumentLink.scheme }
+        for url in urls {
+            if url.scheme?.lowercased() == DocumentLink.scheme {
+                guard !hasLink else { continue }
+                hasLink = true
+            }
+            if hasFinishedLaunching {
+                openDeliveredURL(url)
+            } else {
+                pendingOpenURLs.append(url)
+            }
         }
-        for url in urls { openDeliveredURL(url) }
     }
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
@@ -372,7 +411,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         review: Bool = false,
         disposition: DocumentOpenDisposition = .tab,
         tabbingWith explicitHost: NSWindow? = nil,
-        origin: StarPromptUsage.OpenOrigin = .user
+        origin: StarPromptUsage.OpenOrigin = .user,
+        linkFile: LocalLinkFile? = nil
     ) -> DocumentWindowController? {
         // One window per file: reopening a file you already have open should
         // raise it, not give you two buffers over the same bytes.
@@ -389,8 +429,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let controller = DocumentWindowController()
         do {
-            try controller.open(url, mode: mode ?? launchMode ?? Preferences.shared.values.defaultMode)
+            try controller.open(
+                url, mode: mode ?? launchMode ?? Preferences.shared.values.defaultMode,
+                linkData: linkFile?.readData()
+            )
         } catch {
+            if linkFile != nil {
+                reportDocumentLinkFailure()
+                return nil
+            }
             presentOpenFailure(error, url: url)
             // Keep or restore the start window when nothing else is open, including
             // race-deleted recent files clicked while the start window was still up.

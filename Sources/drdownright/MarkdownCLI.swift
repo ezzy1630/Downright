@@ -34,6 +34,7 @@ public enum MarkdownCLI {
 
     public enum Action: Equatable, Sendable {
         case open(OpenOptions, paths: [String])
+        case link(path: String, line: Int?)
         case read(json: Bool, paths: [String])
         case export(format: ExportFormat, output: String?, paths: [String])
         case check(json: Bool, target: BuiltInRenderTarget?, paths: [String])
@@ -133,6 +134,7 @@ public enum MarkdownCLI {
         case "outline": return try parseOutline(Array(arguments.dropFirst()))
         case "doctor": return try parseDoctor(Array(arguments.dropFirst()))
         case "open": return try parseOpen(Array(arguments.dropFirst()))
+        case "link": return try parseLink(Array(arguments.dropFirst()))
         case "notify": return try parseNotify(Array(arguments.dropFirst()))
         case "watch": return try parseWatch(Array(arguments.dropFirst()))
         case "hook": return try parseHook(Array(arguments.dropFirst()))
@@ -146,6 +148,7 @@ public enum MarkdownCLI {
 
         USAGE
           down [open options] [file ...]
+          down link FILE [--line N]
           down read [--json] [file ...]
           down export [--format html] [-o path] [file ...]
           down check [--json] [--target name] [file or folder ...]
@@ -158,6 +161,7 @@ public enum MarkdownCLI {
 
         COMMANDS
           open       Open files in Downright (the default)
+          link       Print a Downright link to a local Markdown file
           read       Write Markdown source to stdout
           export     Write self-contained HTML to stdout or -o a file
           check      Run health and target checks (exit 1 when findings exist)
@@ -232,6 +236,36 @@ public enum MarkdownCLI {
             index += 1
         }
         return .open(options, paths: paths)
+    }
+
+    private static func parseLink(_ arguments: [String]) throws -> Action {
+        var path: String?
+        var line: Int?
+        var parsingOptions = true
+        var iterator = arguments.makeIterator()
+        while let argument = iterator.next() {
+            if parsingOptions, argument == "--" {
+                parsingOptions = false
+                continue
+            }
+            if parsingOptions {
+                switch argument {
+                case "-h", "--help": return .help
+                case "-v", "--version": return .version
+                case "--line" where line == nil:
+                    guard let value = iterator.next() else { throw ParseError.missingValue(argument) }
+                    guard let parsed = DocumentLink.positiveLine(value) else { throw ParseError.invalidLine(value) }
+                    line = parsed
+                    continue
+                default:
+                    if argument.hasPrefix("-") { throw ParseError.unknownOption(argument) }
+                }
+            }
+            guard path == nil else { throw ParseError.unexpectedArgument(argument) }
+            path = argument
+        }
+        guard let path, !path.isEmpty else { throw ParseError.missingValue("link FILE") }
+        return .link(path: path, line: line)
     }
 
     private static func parseDoctor(_ arguments: [String]) throws -> Action {

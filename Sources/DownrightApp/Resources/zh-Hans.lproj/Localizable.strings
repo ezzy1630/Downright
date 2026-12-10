@@ -235,6 +235,10 @@
 "Copy Diagnostics" = "拷贝诊断信息";
 "Copy File Name" = "拷贝文件名";
 "Copy File Path" = "拷贝文件路径";
+"Copy Link to Document" = "拷贝文档链接";
+"Copied link to document" = "已拷贝文档链接";
+"Couldn’t copy document link" = "无法拷贝文档链接";
+"Couldn’t open document link" = "无法打开文档链接";
 "Copy Link to Section" = "拷贝章节链接";
 "Copy Path" = "拷贝路径";
 "Copy Section" = "拷贝章节";

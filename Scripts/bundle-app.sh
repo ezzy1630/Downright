@@ -79,6 +79,11 @@ cat > "$CONTENTS/Info.plist" <<PLIST
             <key>CFBundleTypeRole</key><string>Viewer</string>
             <key>CFBundleURLSchemes</key><array><string>downright-cli</string></array>
         </dict>
+        <dict>
+            <key>CFBundleURLName</key><string>com.ezzy.downright.open</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key><array><string>downright</string></array>
+        </dict>
     </array>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>

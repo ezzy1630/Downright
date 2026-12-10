@@ -3,7 +3,7 @@ import MarkdownCore
 
 @MainActor
 extension DocumentWindowController: ReviewPanelViewDelegate {
-    func showReviewPanel() {
+    func showReviewPanel(localOnly: Bool = false) {
         if let reviewPanel {
             dismissTrailing(reviewPanel)
             self.reviewPanel = nil
@@ -12,15 +12,16 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         let panel = ReviewPanelView(styleSheet: activeStyleSheet)
         panel.delegate = self
         reviewPanel = panel
+        reviewPanelLocalOnly = localOnly
         configureReviewPanel(panel)
         installTrailing(panel, title: Command.reviewPanel.panelTitle)
     }
 
     /// Command-line review requests are idempotent: reopening an already
     /// visible panel should leave it visible rather than toggling it closed.
-    func ensureReviewPanelVisible() {
+    func ensureReviewPanelVisible(localOnly: Bool = false) {
         guard reviewPanel == nil else { return }
-        showReviewPanel()
+        showReviewPanel(localOnly: localOnly)
     }
 
     func configureReviewPanel(_ panel: ReviewPanelView) {
@@ -30,10 +31,10 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
             return
         }
         do {
-            panel.reviews = try reviewStore.load(for: url).reviews
+            panel.reviews = try reviewStore.load(for: url, localOnly: reviewPanelLocalOnly).reviews
         } catch {
             panel.reviews = []
-            presentOperationError("Couldn’t read document reviews", error: error)
+            if !reviewPanelLocalOnly { presentOperationError("Couldn’t read document reviews", error: error) }
         }
     }
 
