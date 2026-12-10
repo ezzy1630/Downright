@@ -191,6 +191,28 @@ struct AsyncParseTests {
         #expect(document.parsed.text == source)
     }
 
+    /// Deferred edits (Tidy plans, health fixes) must be refused by the
+    /// validating apply path when the text they were captured from changed.
+    @Test @MainActor
+    func applyRefusesStaleExpectedOriginalEdits() {
+        let document = MarkdownDocument()
+        let source = "alpha\nbeta\n"
+        document.adopt(text: source, displayURL: nil)
+        let beta = (source as NSString).range(of: "beta")
+        let couldUndoBefore = document.undoManager.canUndo
+
+        document.apply([
+            TextEdit(range: beta, replacement: "BETA", summary: "Shout", expectedOriginal: "gamma"),
+        ], actionName: "Shout")
+        #expect(document.text == source)
+        #expect(document.undoManager.canUndo == couldUndoBefore)
+
+        document.apply([
+            TextEdit(range: beta, replacement: "BETA", summary: "Shout", expectedOriginal: "beta"),
+        ], actionName: "Shout")
+        #expect(document.text == "alpha\nBETA\n")
+    }
+
     @Test
     func defaultWorkerRunsRealParseAndDiff() async {
         let worker = MarkdownParseWorker()

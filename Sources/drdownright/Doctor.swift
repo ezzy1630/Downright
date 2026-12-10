@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MarkdownCore
 import UniformTypeIdentifiers
 
 /// A diagnostic result that is safe to print in a terminal or serialize for a
@@ -52,7 +53,7 @@ public enum DownDoctor {
     private static let bundleIdentifier = "com.ezzy.downright"
     private static let previewIdentifier = "com.ezzy.downright.quicklook"
     private static let thumbnailIdentifier = "com.ezzy.downright.thumbnail"
-    private static let markdownExtensions = ["md", "markdown", "mdown", "mkd", "mdx", "mdc", "qmd", "rmd"]
+    private static let markdownExtensions = DocumentIO.markdownExtensions
     private static let commandDirectories = [
         "/usr/local/bin",
         "/opt/homebrew/bin",

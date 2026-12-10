@@ -243,4 +243,13 @@ import Testing
             "<p>one <span style=\"color:red\">two</span>\t three</p>")
             == "one two three")
     }
+
+    /// A bare trailing `<` has no `>` to close a tag. The plain-text scan
+    /// used to spin on it forever; it now stops, keeping the text before it.
+    @Test func plainTextToleratesTrailingUnclosedTag() {
+        #expect(SmartPaste.plainText(forHTML: "<p>hello<") == "hello")
+        #expect(SmartPaste.plainText(forHTML: "<") == "")
+        #expect(SmartPaste.plainText(forHTML: "<p>hello</p><div") == "hello")
+        #expect(SmartPaste.markdown(forHTML: "<p>hello<") == "hello")
+    }
 }

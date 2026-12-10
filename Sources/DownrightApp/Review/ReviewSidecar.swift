@@ -91,12 +91,7 @@ struct ReviewSidecar: Codable, Equatable {
     var reviews: [ReviewItem] = []
 }
 
-protocol ReviewSidecarStore: AnyObject {
-    func load(for documentURL: URL) throws -> ReviewSidecar
-    func save(_ sidecar: ReviewSidecar, for documentURL: URL) throws
-}
-
-final class LocalReviewSidecarStore: ReviewSidecarStore {
+final class LocalReviewSidecarStore {
     /// Sidecars are repository-controlled input. Bound the read before JSON
     /// decoding so a checkout cannot make opening a small Markdown file pull
     /// an arbitrarily large adjacent review file into memory.

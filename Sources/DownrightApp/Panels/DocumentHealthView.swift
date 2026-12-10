@@ -5,7 +5,8 @@ import MarkdownRender
 @MainActor
 protocol DocumentHealthViewDelegate: AnyObject {
     func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic)
-    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit])
+    /// Applies the fixes through the validating path; returns how many landed.
+    func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) -> Int
     func documentHealthViewWantsSourceMode(_ view: DocumentHealthView)
 }
 
@@ -198,6 +199,8 @@ final class DocumentHealthView: NSView, PanelSurface {
 
     func applySafeFixesForTesting() { applySafeFixes() }
 
+    var actionStatusForTesting: String? { actionStatus }
+
     func ignoreSelectionForTesting() { ignoreSelection() }
 
     private var visibleDiagnostics: [Int] {
@@ -302,13 +305,16 @@ final class DocumentHealthView: NSView, PanelSurface {
     private func applySafeFixes() {
         let fixes = safeFixes
         guard !fixes.isEmpty else { return }
-        // Say what happened.  Rows vanishing is not feedback (§11.4).
-        actionStatus = fixes.count == 1
-            ? L10n.tr("Applied 1 safe fix.")
-            : L10n.tr("Applied %lld safe fixes.", fixes.count)
+        // Say what happened.  Rows vanishing is not feedback (§11.4).  The
+        // count is what the validating apply accepted, not the count captured:
+        // fixes whose expected text no longer matches are refused there, and
+        // announcing them as applied would overclaim an all-stale batch.
         isApplyingFixes = true
         defer { isApplyingFixes = false }
-        delegate?.documentHealthView(self, didApply: fixes)
+        let applied = delegate?.documentHealthView(self, didApply: fixes) ?? 0
+        actionStatus = applied == 1
+            ? L10n.tr("Applied 1 safe fix.")
+            : L10n.tr("Applied %lld safe fixes.", applied)
         reloadPreview()
     }
 

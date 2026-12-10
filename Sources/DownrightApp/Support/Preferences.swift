@@ -149,8 +149,9 @@ final class Preferences {
     enum Load: Equatable {
         case absent
         case loaded
-        /// The file existed but could not be decoded.  The original was moved
-        /// aside so the user can inspect or repair it.
+        /// The file existed but could not be read or decoded.  The original
+        /// was moved aside so the user can inspect or repair it; a nil
+        /// backup means even that failed and the file is still in place.
         case recovered(backup: URL?)
     }
 
@@ -197,10 +198,25 @@ final class Preferences {
 
     static let didChange = Notification.Name("com.ezzy.downright.preferencesDidChange")
 
+    /// While true, `persist()` refuses to write: the settings file exists,
+    /// could not be read, and could not be moved aside either, so writing
+    /// would destroy the only copy of the user's settings.  A change beyond
+    /// automatic bookkeeping clears the hold, mirroring `KeybindingStore`:
+    /// recording a settings change is the user choosing new values over the
+    /// unreadable file, after `onLoadFault` has already told them what
+    /// happened.  Bookkeeping alone never clears it — the launch-count
+    /// increment runs through `update` at startup, before `onLoadFault` is
+    /// even installed, so treating it as the user's choice would overwrite
+    /// the unreadable file with defaults before anyone could be told.
+    private var preservesUnreadableFile = false
+
     private init() {
         lastPersistenceError = nil
         let (loaded, load) = Preferences.read(contentsOf: AppPaths.preferencesFile)
         self.load = load
+        if case .recovered(let backup) = load, backup == nil {
+            preservesUnreadableFile = true
+        }
         if let loaded {
             values = loaded
         } else {
@@ -223,24 +239,42 @@ final class Preferences {
     }
 
     /// Reads the settings file, preserving a file that exists but cannot be
-    /// decoded.  Returning the outcome rather than swallowing it is the whole
-    /// point: silently reverting to defaults loses every setting the user has
-    /// ever changed, and the next change writes that loss to disk.
-    private static func read(contentsOf url: URL) -> (Values?, Load) {
-        guard let data = try? Data(contentsOf: url) else { return (nil, .absent) }
+    /// read or decoded.  Returning the outcome rather than swallowing it is
+    /// the whole point: silently reverting to defaults loses every setting
+    /// the user has ever changed, and the next change writes that loss to
+    /// disk.  Only a genuinely missing file counts as absent — any other
+    /// read failure (permissions, a directory in its place, an I/O error)
+    /// takes the same recovered path as a decode failure.
+    static func read(contentsOf url: URL) -> (Values?, Load) {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            let cocoa = error as NSError
+            let missing = cocoa.domain == NSCocoaErrorDomain
+                && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(cocoa.code)
+            guard !missing else { return (nil, .absent) }
+            return (nil, .recovered(backup: moveAside(url)))
+        }
         if let decoded = try? JSONDecoder().decode(Values.self, from: data) {
             return (decoded, .loaded)
         }
         return (nil, .recovered(backup: moveAside(url)))
     }
 
-    /// Moves an undecodable settings file to `preferences.json.bad` so the next
-    /// write does not destroy it.  Returns where it went, or nil if even that
-    /// failed — in which case the caller still reports the fault.
+    /// Moves an unreadable settings file to `preferences.json.bad` (or the
+    /// next free `bad.N` name, so an earlier backup is never destroyed) so
+    /// the next write does not destroy it.  Returns where it went, or nil
+    /// if even that failed — in which case `preservesUnreadableFile` keeps
+    /// `persist()` from overwriting the original.
     private static func moveAside(_ url: URL) -> URL? {
-        let backup = url.appendingPathExtension("bad")
         let manager = FileManager.default
-        try? manager.removeItem(at: backup)
+        var backup = url.appendingPathExtension("bad")
+        var counter = 1
+        while manager.fileExists(atPath: backup.path) {
+            backup = url.appendingPathExtension("bad.\(counter)")
+            counter += 1
+        }
         do {
             try manager.moveItem(at: url, to: backup)
             return backup
@@ -249,17 +283,41 @@ final class Preferences {
         }
     }
 
+    /// Whether replacing `old` with `new` is the user choosing new values
+    /// over an unreadable settings file, as opposed to automatic
+    /// bookkeeping the app records on its own behalf: the launch count, the
+    /// star-prompt usage counters, and where the bundle was last registered.
+    /// Only the first may clear `preservesUnreadableFile`; bookkeeping
+    /// updates stay in memory until a real settings change persists them
+    /// together with the user's choice.
+    static func clearsUnreadableFileHold(old: Values, new: Values) -> Bool {
+        var oldWithoutBookkeeping = old
+        oldWithoutBookkeeping.launchCount = new.launchCount
+        oldWithoutBookkeeping.starPrompt = new.starPrompt
+        oldWithoutBookkeeping.lastRegisteredBundlePath = new.lastRegisteredBundlePath
+        return oldWithoutBookkeeping != new
+    }
+
     /// Single mutation point, so persistence and the change notification can
     /// never be forgotten at a call site.
     func update(_ mutate: (inout Values) -> Void) {
         var copy = values
         mutate(&copy)
+        // A settings change is an explicit instruction to write the file,
+        // so it clears a stale "do not touch this file" hold (see
+        // `preservesUnreadableFile`).  Bookkeeping-only changes do not:
+        // the launch-count increment at startup must never be the update
+        // that overwrites the one unreadable copy with defaults.
+        if Self.clearsUnreadableFileHold(old: values, new: copy) {
+            preservesUnreadableFile = false
+        }
         values = copy
         SnapshotStore.shared.maximumAge = TimeInterval(copy.historyMaximumDays) * 86_400
         SnapshotStore.shared.maximumBytes = copy.historyMaximumMegabytes * 1024 * 1024
     }
 
     private func persist() {
+        guard !preservesUnreadableFile else { return }
         AppPaths.ensure(AppPaths.supportDirectory)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

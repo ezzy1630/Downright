@@ -1,7 +1,4 @@
 {
-  "Tests/DownrightAppTests/ReleaseWatchProbeTests.swift": {
-    "test-double": 1
-  },
   "Tests/DownrightAppTests/RenderSmokeTests.swift": {
     "known-issue": 1
   },

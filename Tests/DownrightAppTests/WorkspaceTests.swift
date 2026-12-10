@@ -120,12 +120,24 @@ struct WorkspaceTests {
             frontMatter: [], links: [], byteCount: 28
         )
         let snapshot = WorkspaceIndexSnapshot(rootURL: URL(fileURLWithPath: "/workspace"), revision: 1, entries: [entry])
-        let results = WorkspaceSearch.search(WorkspaceSearchQuery(text: "release"), in: snapshot)
+        let results = WorkspaceSearch.search(FindQuery(text: "release"), in: snapshot)
         let result = try #require(results.first)
         #expect(result.range == entry.text.nsRange(of: "release"))
         #expect(result.contextText == "Ship the release.")
         #expect(result.line == 3)
         #expect(result.heading == "Intro")
+    }
+
+    @Test
+    func searchCapsHitsPerFileAtOneHundred() throws {
+        let text = String(repeating: "needle ", count: 105)
+        let entry = WorkspaceIndexEntry(
+            url: URL(fileURLWithPath: "/workspace/many.md"), relativePath: "many.md",
+            text: text, headings: [], frontMatter: [], links: [], byteCount: Int64(text.utf8.count)
+        )
+        let snapshot = WorkspaceIndexSnapshot(rootURL: URL(fileURLWithPath: "/workspace"), revision: 1, entries: [entry])
+        let results = WorkspaceSearch.search(FindQuery(text: "needle"), in: snapshot)
+        #expect(results.count == 100)
     }
 
     @Test(arguments: [
@@ -163,7 +175,7 @@ struct WorkspaceTests {
 
         let entry = try #require(index.snapshot.entries.first { $0.relativePath == "target.md" })
         #expect(entry.byteCount == Int64(bytes.count))
-        let results = WorkspaceSearch.search(WorkspaceSearchQuery(text: "needle"), in: index.snapshot)
+        let results = WorkspaceSearch.search(FindQuery(text: "needle"), in: index.snapshot)
         try #require(results.count == 1)
         let result = results[0]
         #expect(result.line == 5)
@@ -209,7 +221,7 @@ struct WorkspaceTests {
         let snapshot = index.snapshot
         #expect(snapshot.entries.map(\.relativePath) == ["target.md"])
         #expect(snapshot.skippedFiles == 1)
-        let query = WorkspaceSearchQuery(text: "needle")
+        let query = FindQuery(text: "needle")
         #expect(WorkspaceSearch.search(query, in: snapshot).count == 1)
 
         try oversized.write(to: target)
@@ -350,8 +362,8 @@ private final class WorkspaceReadGate: @unchecked Sendable {
 
 @MainActor
 private final class RecordingWorkspaceDelegate: WorkspaceSidebarViewDelegate {
-    var queries: [WorkspaceSearchQuery] = []
+    var queries: [FindQuery] = []
 
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSelect url: URL, range: NSRange?, inNewWindow: Bool) {}
-    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: WorkspaceSearchQuery) { queries.append(query) }
+    func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) { queries.append(query) }
 }

@@ -65,15 +65,14 @@ import Testing
         #expect(report.diagnostics.allSatisfy { !$0.explanation.isEmpty })
     }
 
-    @Test func wikilinkProposalIsByteLocalAndReversible() throws {
+    @Test func wikilinkProposalIsByteLocal() throws {
         let source = "See [[Design Notes|the notes]].\n"
         let document = MarkdownParser.parse(source)
         let report = MarkdownCompatibility.diagnose(document, for: .gitHub)
         let proposal = try #require(report.diagnostics.first?.proposal)
-        let transformed = try #require(proposal.applying(to: source))
-        #expect(transformed == "See [the notes](<Design Notes>).\n")
-        #expect(proposal.reversing(in: transformed) == source)
-        #expect(proposal.reversing(in: "other text") == nil)
+        #expect(document.substring(proposal.range) == "[[Design Notes|the notes]]")
+        #expect(proposal.replacement == "[the notes](<Design Notes>)")
+        #expect(proposal.summary == "Convert wikilink to a standard Markdown link")
     }
 
     @Test func customProfileRoundTripsThroughCodable() throws {
@@ -109,12 +108,4 @@ import Testing
         #expect(first.diagnostics.map(\.capability) == [.strikethrough, .wikilinks, .strikethrough, .wikilinks])
     }
 
-    @Test func sideBySideComparisonExposesCapabilityDelta() {
-        let source = MarkdownParser.parse("# H\n\n- [ ] task\n")
-        let result = MarkdownCompatibility.compare(source, from: .downright, to: .commonMark)
-        #expect(result.source.name == "Downright")
-        #expect(result.target.name == "CommonMark")
-        #expect(result.onlyInSource.contains(.taskLists))
-        #expect(result.report.diagnostics.contains { $0.capability == .taskLists })
-    }
 }

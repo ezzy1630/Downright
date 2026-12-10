@@ -471,6 +471,28 @@ resize camera while retaining the height repair; already-visible no-ops leave
 queued repairs intact. Applying a resize camera retires an animated scroll's
 obsolete pixel target before restoring the source anchor.
 
+The default capture is line-accurate: it names the first laid-out visible line,
+falling back to the containing paragraph only before TextKit has laid the
+viewport out. A restore that moves the clip interrupts any in-flight scroll
+spring; a no-op restore does not. Semantic anchors are the only restore in
+chrome repairs — no raw pixel Y is layered over them. The undo pixel lock
+suppresses caret re-anchoring and typewriter trips until its commit, and gets
+the same deferred repair as a local edit; a typewriter spring in flight at a
+reparse commit is retargeted against the new display map instead of keeping
+its pre-reparse pixel target. Theme and text-size changes restore
+synchronously like configuration changes. Zoom, fold, and search-unfold
+capture and restore around the elision rebuild, and a fold settles the frame
+height with that anchor. Above the eager-layout budget, a restore whose
+target would clamp against the estimated frame height first measures the
+laid-out document end (one bounded range at EOF) and extends the clamp to it.
+A responsive measure change takes effect in the container immediately but
+coalesces its wholesale rebuild to the end of the live resize (with a short
+idle debounce for divider drags); inline image arrivals debounce into one
+rebuild per burst, and block-image arrivals refresh through the coalesced
+viewport-scoped pass rather than a full-document layout. The scroll-settle
+coalesce is retired by explicit navigation and document replacement, and
+caret reveal invalidates only the discrete old and new caret paragraphs.
+
 Activated-app acceptance writes a per-run `.xcresult` under its scratch directory.
 CI retains that result bundle so screenshots and native interaction evidence can
 be reviewed against the exact tested host.
