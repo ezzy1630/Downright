@@ -1,5 +1,4 @@
 import AppKit
-import MarkdownCore
 import MarkdownRender
 
 /// The glass panel that unfurls under "Update Now" while the pointer rests on
@@ -39,12 +38,11 @@ final class UpdateNotesPopover {
         /// window, so the pointer is still "inside" while crossing it.
         static let bridgeHeight: CGFloat = 6
         static let inset: CGFloat = 14
+        static let screenMargin: CGFloat = 12
         static let notesMinimumHeight: CGFloat = 54
-        /// Notes render at the app's own document type scale — this is
-        /// Downright reading its own release notes — so the cap is set in
-        /// lines rather than pixels: about ten of them, which is an opening
-        /// worth reading and still a panel rather than a window.
-        static let notesMaximumHeight: CGFloat = 244
+        /// Tall enough for a typical release in one view, short enough to stay
+        /// a panel.  Longer notes scroll.
+        static let maximumHeight: CGFloat = 460
         /// Room inside the window for the body's shadow to fall.
         static let shadowMargin = PanelMetrics.floatingShadowMargin
     }
@@ -60,6 +58,7 @@ final class UpdateNotesPopover {
 
     private let panel: NSPanel
     private let surface: UpdateNotesSurface
+    private let content: UpdateNotesContentView
     private weak var anchor: NSView?
     private var pointerTimer: Timer?
     /// Body plus bridge in window coordinates — what the pointer has to stay
@@ -111,7 +110,16 @@ final class UpdateNotesPopover {
         self.anchor = anchor
 
         let content = UpdateNotesContentView(metadata: metadata, isReady: isReady, sheet: sheet)
-        let bodyHeight = content.preferredHeight(width: Layout.width)
+        let anchorFrame = anchor.convert(anchor.bounds, to: nil)
+        let anchorOnScreen = window.convertToScreen(anchorFrame)
+        // Fit in the room below the pill so the panel never covers it.
+        let room = window.screen.map {
+            anchorOnScreen.minY - $0.visibleFrame.minY - Layout.bridgeHeight - Layout.screenMargin
+        }
+        let bodyHeight = content.preferredHeight(
+            width: Layout.width, maximum: min(Layout.maximumHeight, room ?? Layout.maximumHeight)
+        )
+        self.content = content
         surface = UpdateNotesSurface(content: content, sheet: sheet)
 
         // The window carries the bridge strip above the body and shadow room
@@ -120,8 +128,6 @@ final class UpdateNotesPopover {
             width: Layout.width + Layout.shadowMargin * 2,
             height: bodyHeight + Layout.bridgeHeight + Layout.shadowMargin
         )
-        let anchorFrame = anchor.convert(anchor.bounds, to: nil)
-        let anchorOnScreen = window.convertToScreen(anchorFrame)
         // Trailing edges align; the window's top edge meets the pill's bottom.
         var origin = NSPoint(
             x: anchorOnScreen.maxX - Layout.width - Layout.shadowMargin,
@@ -130,7 +136,7 @@ final class UpdateNotesPopover {
         if let screen = window.screen {
             let visible = screen.visibleFrame
             origin.x = min(max(origin.x, visible.minX - Layout.shadowMargin), visible.maxX - windowSize.width + Layout.shadowMargin)
-            origin.y = max(origin.y, visible.minY)
+            origin.y = max(origin.y, visible.minY - Layout.shadowMargin)
         }
 
         panel = NSPanel(
@@ -187,6 +193,7 @@ final class UpdateNotesPopover {
         panel.orderFront(nil)
         surface.refreshGlassAfterWindowAttach()
         surface.present()
+        content.flashScrollersIfNeeded()
         startPointerTracking()
     }
 
@@ -407,9 +414,9 @@ private final class UpdateNotesSurface: Motion.SpringSurfaceView {
 /// Markdown and `UpdateMetadata.itemDescription` has it the moment the update
 /// is found.  This panel costs no network request of its own.
 @MainActor
-private final class UpdateNotesContentView: NSView {
+final class UpdateNotesContentView: NSView {
     private let stack = NSStackView()
-    private let notesScroll = NSScrollView()
+    let notesScroll = NSScrollView()
     private let metadata: UpdateMetadata
     private let sheet: StyleSheet
     private var notesHeight: NSLayoutConstraint!
@@ -426,8 +433,8 @@ private final class UpdateNotesContentView: NSView {
         stack.spacing = 8
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UpdateNotesPopover.Layout.inset),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UpdateNotesPopover.Layout.inset),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
@@ -471,10 +478,8 @@ private final class UpdateNotesContentView: NSView {
         )
         notesHeight.isActive = true
 
-        // The footer is the honest half of "capped": the panel shows an
-        // opening, and says plainly where the rest of it lives.
-        if let infoURL = metadata.infoURL, infoURL.scheme == "https" {
-            let link = UpdateNotesLinkButton(title: L10n.tr("Full notes"), url: infoURL, sheet: sheet)
+        if let notesURL = metadata.fullReleaseNotesURL ?? metadata.infoURL, notesURL.scheme == "https" {
+            let link = UpdateNotesLinkButton(title: L10n.tr("Full notes"), url: notesURL, sheet: sheet)
             stack.addArrangedSubview(link)
         }
     }
@@ -482,63 +487,42 @@ private final class UpdateNotesContentView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     /// Lays the notes out at the real width, then reports the height the panel
-    /// should take: as tall as the notes need, inside the cap.
-    func preferredHeight(width: CGFloat) -> CGFloat {
-        let notesWidth = width - 28
-        let summary = UpdateNotesSummary.summary(from: metadata.itemDescription)
-        if summary.isEmpty {
+    /// should take: as tall as the notes need, inside the cap.  Longer notes
+    /// scroll; nothing is left out.
+    func preferredHeight(width: CGFloat, maximum: CGFloat) -> CGFloat {
+        let notesWidth = width - UpdateNotesPopover.Layout.inset * 2
+        let notes = UpdateNotes.relevant(from: metadata.itemDescription)
+        if notes.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: L10n.tr("No release notes for this build."))
             empty.font = PanelFont.row
             empty.textColor = sheet.textFaint
             empty.preferredMaxLayoutWidth = notesWidth
-            notesScroll.documentView = empty
             empty.frame = NSRect(
                 x: 0, y: 0, width: notesWidth, height: empty.fittingSize.height
             )
-            notesHeight.constant = UpdateNotesPopover.Layout.notesMinimumHeight
+            notesScroll.documentView = empty
         } else {
-            let cap = UpdateNotesPopover.Layout.notesMaximumHeight
-            // The factory lays out at a zero width; it is re-run below at the
-            // real one so every measurement reflects the shown width.
-            // Drop whole lines until the notes fit, rather than letting the
-            // scroll view clip the last one. A hover panel that has to be
-            // scrolled to finish a sentence is worse than one that stops
-            // cleanly and says where the rest is — which the footer does.
-            var text = summary
-            var measured = Self.measure(text, width: notesWidth, sheet: sheet)
-            var guardCount = 0
-            while measured > cap, guardCount < 12,
-                  let shorter = UpdateNotesSummary.droppingLastLine(text) {
-                text = shorter
-                measured = Self.measure(text, width: notesWidth, sheet: sheet)
-                guardCount += 1
-            }
-            // A fresh view for the one that is shown: the measuring views were
-            // re-laid out repeatedly, and reusing one leaves the discarded
-            // candidates' fragments drawn beneath the final text.
-            let textView = UpdateNotesView.markdownTextView(for: text, sheet: sheet)
-            textView.frame = NSRect(x: 0, y: 0, width: notesWidth, height: max(measured, 1))
-            textView.update(document: MarkdownParser.parse(text), dirty: .wholesale)
-            notesScroll.documentView = textView
-            notesHeight.constant = min(
-                max(measured, UpdateNotesPopover.Layout.notesMinimumHeight), cap
-            )
+            notesScroll.documentView = UpdateNotes.textView(for: notes, width: notesWidth, sheet: sheet)
         }
+        let needed = ceil(notesScroll.documentView?.frame.height ?? 0)
+        notesHeight.constant = needed
         widthAnchor.constraint(equalToConstant: width).isActive = true
+        layoutSubtreeIfNeeded()
+        let natural = ceil(fittingSize.height)
+        guard natural > maximum else { return natural }
+        notesHeight.constant = max(
+            needed - (natural - maximum), UpdateNotesPopover.Layout.notesMinimumHeight
+        )
         layoutSubtreeIfNeeded()
         return ceil(fittingSize.height)
     }
 
-    /// Lays `text` out at `width` and reports the height it needs.
-    private static func measure(_ text: String, width: CGFloat, sheet: StyleSheet) -> CGFloat {
-        let textView = UpdateNotesView.markdownTextView(for: text, sheet: sheet)
-        textView.frame = NSRect(x: 0, y: 0, width: width, height: 1)
-        textView.update(document: MarkdownParser.parse(text), dirty: .wholesale)
-        guard let layoutManager = textView.textLayoutManager else {
-            return UpdateNotesPopover.Layout.notesMaximumHeight
-        }
-        layoutManager.ensureLayout(for: layoutManager.documentRange)
-        return ceil(layoutManager.usageBoundsForTextContainer.height) + 12
+    /// The panel can hold less than all of the notes; show that there is more.
+    func flashScrollersIfNeeded() {
+        guard let document = notesScroll.documentView,
+              document.frame.height > notesScroll.contentSize.height + 1
+        else { return }
+        notesScroll.flashScrollers()
     }
 
     private static func statusText(_ metadata: UpdateMetadata, isReady: Bool) -> String {
@@ -547,63 +531,6 @@ private final class UpdateNotesContentView: NSView {
         return L10n.formatByteCount(Int64(metadata.contentLength))
     }
 
-}
-
-/// Trims the embedded release notes to what a hover can honestly show.
-///
-/// The panel disappears when the pointer leaves it, so it is the wrong
-/// surface for a wall of text: it stops early and lets the "Full notes" link
-/// carry the rest.  The leading `#` title is dropped because the panel header
-/// above it already names the version it would repeat.
-enum UpdateNotesSummary {
-    static func summary(from markdown: String?) -> String {
-        guard let markdown else { return "" }
-        let maximumLines = 10
-        let maximumCharacters = 700
-        var kept: [String] = []
-        var characters = 0
-        var truncated = false
-        var seenContent = false
-        for line in markdown.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if !seenContent {
-                if trimmed.isEmpty { continue }
-                if trimmed.hasPrefix("# ") { seenContent = true; continue }
-                seenContent = true
-            }
-            if kept.count >= maximumLines || characters + trimmed.count > maximumCharacters {
-                truncated = !trimmed.isEmpty
-                break
-            }
-            kept.append(line)
-            characters += trimmed.count
-        }
-        while let last = kept.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
-            kept.removeLast()
-        }
-        guard !kept.isEmpty else { return "" }
-        if truncated { kept.append("") ; kept.append("…") }
-        return kept.joined(separator: "\n")
-    }
-
-    /// Drops one content line, keeping (or adding) the trailing marker that
-    /// says the notes were cut.  `nil` once there is nothing left to drop.
-    static func droppingLastLine(_ text: String) -> String? {
-        var lines = text.components(separatedBy: "\n")
-        func dropTrailingNoise() {
-            while let last = lines.last {
-                let trimmed = last.trimmingCharacters(in: .whitespaces)
-                guard trimmed.isEmpty || trimmed == "…" else { return }
-                lines.removeLast()
-            }
-        }
-        dropTrailingNoise()
-        guard lines.count > 1 else { return nil }
-        lines.removeLast()
-        dropTrailingNoise()
-        guard !lines.isEmpty else { return nil }
-        return lines.joined(separator: "\n") + "\n\n…"
-    }
 }
 
 // MARK: - Footer link

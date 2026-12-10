@@ -429,6 +429,10 @@ jobs:
           # proved the section exists before any build started.
           python3 Scripts/release-notes.py "$MARKETING_VERSION" "$BUILD" \
             "${{ github.repository }}" > artifacts/RELEASE-NOTES.md
+          # The app shows someone who skipped releases every version they
+          # missed, so the feed carries the earlier ones too.
+          python3 Scripts/release-notes.py "$MARKETING_VERSION" "$BUILD" \
+            "${{ github.repository }}" --history 10 > "$RUNNER_TEMP/UPDATE-NOTES.md"
           echo "APP_BASENAME=Downright-$TAG.zip" >> "$GITHUB_ENV"
 
       - name: Fetch Sparkle signing tools (pinned version)
@@ -476,7 +480,7 @@ jobs:
         run: |
           set -euo pipefail
           # Release notes sit next to the archive so they are embedded.
-          cp artifacts/RELEASE-NOTES.md "/tmp/appcast-input/Downright-$TAG.md"
+          cp "$RUNNER_TEMP/UPDATE-NOTES.md" "/tmp/appcast-input/Downright-$TAG.md"
           # The private key is fed through standard input; it is never written
           # to disk and never echoed (masked secret).
           # Trailing slash on the URL prefix is REQUIRED: it is used as a base

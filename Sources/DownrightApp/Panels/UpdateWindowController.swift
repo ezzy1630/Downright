@@ -218,7 +218,12 @@ private final class UpdatePanelHeader: NSView {
         versionsLabel.font = PanelFont.secondary
         addSubview(versionsLabel)
 
+        // The header is as tall as its icon. Without this it and the content
+        // below it are both free to grow, and the header took the slack.
+        let iconHeight = bottomAnchor.constraint(equalTo: iconView.bottomAnchor)
+        iconHeight.priority = .defaultHigh
         NSLayoutConstraint.activate([
+            iconHeight,
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
             iconView.topAnchor.constraint(equalTo: topAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 44),
@@ -580,8 +585,11 @@ final class UpdateNotesView: NSView {
             failed.textColor = sheet.textFaint
             stack.addArrangedSubview(failed)
         case .none:
-            if let markdown = metadata?.itemDescription, !markdown.isEmpty {
-                scroll.documentView = UpdateNotesView.markdownTextView(for: markdown, sheet: sheet)
+            let notes = UpdateNotes.relevant(from: metadata?.itemDescription)
+            if !notes.isEmpty {
+                let textView = UpdateNotes.textView(for: notes, width: scroll.contentSize.width, sheet: sheet)
+                textView.textContainerInset = NSSize(width: 6, height: 8)
+                scroll.documentView = textView
             } else if let url = metadata?.releaseNotesURL {
                 let loading = NSTextField(wrappingLabelWithString: L10n.tr("Loading release notes from %@…", url.host ?? ""))
                 loading.font = PanelFont.row
@@ -879,8 +887,9 @@ private final class UpdateStatusMessageView: NSView {
 
             stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -24),
+            // Fixed, not "at most": left free, the wrapping labels fold into a
+            // column as narrow as the icon above them.
+            stack.widthAnchor.constraint(equalTo: container.widthAnchor, constant: -48),
             container.heightAnchor.constraint(greaterThanOrEqualToConstant: 132),
         ])
     }
