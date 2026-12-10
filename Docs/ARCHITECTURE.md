@@ -321,6 +321,10 @@ redecorates the affected paragraphs. Clearing search highlights in the normal
 unfolded view preserves the layout of the rest of the document. Find in Selection
 captures the active pane's source selection before the field takes focus. An edit crossing a selection boundary invalidates the
 scope until the user selects text again or turns off Find in Selection.
+Single Replace uses the pending Find's starting position while it is still
+searching the same source snapshot. If a regex search stops at its deadline
+or with an internal error, Find marks the search incomplete, Replace All
+applies no edits, and cross-file search skips that file.
 
 Tidy binds its preview to the document revision. If the source changes, Apply
 refreshes the preview and waits for a second Apply.
@@ -443,6 +447,8 @@ panel. An untitled document can browse a chosen folder.
 The workspace index and search decode bounded file reads using the editor's
 decoder. Result ranges use the editor's UTF-16 source offsets, and line numbers
 count LF, CRLF, and lone CR in mixed-ending files.
+Clearing the workspace query removes its results immediately and cancels the
+active search without starting another scan.
 
 Path tokens resolve relative to the document directory and then the git root.
 Existing files open in the user's editor at the requested line. Missing paths
@@ -527,11 +533,15 @@ The default capture is line-accurate: it names the first laid-out visible line,
 falling back to the containing paragraph only before TextKit has laid the
 viewport out. A restore that moves the clip interrupts any in-flight scroll
 spring; a no-op restore does not. Semantic anchors are the only restore in
-chrome repairs — no raw pixel Y is layered over them. The undo pixel lock
-suppresses caret re-anchoring and typewriter trips until its commit, and gets
-the same deferred repair as a local edit; a typewriter spring in flight at a
-reparse commit is retargeted against the new display map instead of keeping
-its pre-reparse pixel target. Theme and text-size changes restore
+chrome repairs — no raw pixel Y is layered over them. Undo and redo capture
+each pane's anchor before storage changes and project it through the inverse
+edits. The undo lock suppresses caret re-anchoring and typewriter trips. It
+restores the projected anchor when edits shift the reading offset, and uses
+the previous pixel position when the offset stays fixed or a whole-buffer
+replacement removes the anchor. Both get the same deferred repair as a local
+edit. A typewriter spring in flight at a reparse commit is retargeted against
+the new display map instead of keeping its pre-reparse pixel target. Theme
+and text-size changes restore
 synchronously like configuration changes. Zoom, fold, and search-unfold
 capture and restore around the elision rebuild, and a fold settles the frame
 height with that anchor. Above the eager-layout budget, a restore whose

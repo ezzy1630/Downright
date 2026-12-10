@@ -229,6 +229,8 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
             countLabel.stringValue = isBusy
                 ? L10n.tr("Scanning…")
                 : root == nil ? "" : (entries.count == 1 ? L10n.tr("1 file") : L10n.tr("%lld files", entries.count))
+        case .search where searchField.stringValue.isEmpty:
+            countLabel.stringValue = ""
         case .search:
             countLabel.stringValue = isBusy
                 ? L10n.tr("Searching…")
@@ -286,11 +288,16 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         if let editor = searchField.currentEditor() as? NSTextView, editor.hasMarkedText() {
             return
         }
-        guard selectedTab == .search || !searchField.stringValue.isEmpty else { return }
-        isSearching = !searchField.stringValue.isEmpty
-        selectedTab = .search
-        reload()
-        delegate?.workspaceSidebar(self, didSearch: FindQuery(text: searchField.stringValue))
+        let query = FindQuery(text: searchField.stringValue)
+        if query.isEmpty {
+            isSearchPartial = false
+            searchResults = []
+        } else {
+            isSearching = true
+            selectedTab = .search
+            reload()
+        }
+        delegate?.workspaceSidebar(self, didSearch: query)
     }
 
     /// Runs the current query again after the files it covers change.

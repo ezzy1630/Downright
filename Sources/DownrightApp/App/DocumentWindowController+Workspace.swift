@@ -117,7 +117,11 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     }
 
     func workspaceSidebar(_ view: WorkspaceSidebarView, didSearch query: FindQuery) {
-        guard let index = workspaceIndex else { return }
+        guard workspaceSidebar === view, let index = workspaceIndex else { return }
+        guard !query.isEmpty else {
+            workspaceSearch?.cancel()
+            return
+        }
         let entries = index.snapshot.entries
         workspaceSearch?.start(
             query: query,

@@ -27,6 +27,8 @@ every release; Sparkle orders updates by it.
 
 ### Fixed
 
+- Replace All leaves the document alone if a regular expression search stops early. Replace picks the same match while Find is still running, and clearing Workspace Search clears old results immediately.
+- Undo and redo keep your reading line when text above it is added or removed, in both split panes.
 - Tables show a new line where a cell contains `<br>`, and every line stays visible. HTML exports keep the line breaks too.
 - Reader Profiles keep their width, type size, and motion settings when you switch themes, change appearance, or reopen a document.
 - Reader Profiles opens on the first click after closing. Its form scrolls in short windows so you can reach every control.

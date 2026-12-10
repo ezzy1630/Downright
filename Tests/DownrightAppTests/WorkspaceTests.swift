@@ -419,6 +419,41 @@ struct WorkspaceTests {
         #expect(view.accessibilityLabel() == "Workspace")
     }
 
+    @Test
+    func clearingWorkspaceSearchImmediatelyRemovesItsRows() {
+        let view = WorkspaceSidebarView()
+        let delegate = RecordingWorkspaceDelegate()
+        view.delegate = delegate
+        view.setSearchTextForTesting("needle")
+        view.isSearchPartial = true
+        view.searchResults = [SearchHit(
+            fileID: "notes", url: URL(fileURLWithPath: "/workspace/notes.md"),
+            relativePath: "notes.md", displayName: "notes", range: NSRange(location: 0, length: 6),
+            contextRange: NSRange(location: 0, length: 6), contextText: "needle", line: 1, heading: nil
+        )]
+
+        view.setSearchTextForTesting("")
+
+        #expect(view.searchResults.isEmpty)
+        #expect(!view.isSearchPartial)
+        #expect(delegate.queries.map(\.text) == ["needle", ""])
+    }
+
+    @Test
+    func emptyWorkspaceQueryDoesNotReadIndexedFiles() {
+        let source = MultiFileSearch.Source(
+            url: URL(fileURLWithPath: "/workspace/notes.md"), fileID: "notes",
+            relativePath: "notes.md", displayName: "notes", byteCount: 6, indexedHeadings: nil,
+            loadText: {
+                Issue.record("Cleared search read an indexed file")
+                return "needle"
+            }
+        )
+        let outcome = MultiFileSearch.search(FindQuery(), sources: [source], limits: .workspace(), context: .line)
+        #expect(outcome.hits.isEmpty)
+        #expect(!outcome.isPartial)
+    }
+
 }
 
 private func workspaceEntry(_ path: String, heading: String? = nil) -> WorkspaceIndexEntry {
