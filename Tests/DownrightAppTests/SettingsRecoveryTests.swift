@@ -65,7 +65,7 @@ struct SettingsRecoveryTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test func secondRecoveryKeepsTheFirstBackup() throws {
+    @Test @MainActor func secondRecoveryKeepsTheFirstBackup() throws {
         let url = tempURL("reader-profiles.json")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -91,7 +91,7 @@ struct SettingsRecoveryTests {
         #expect((try? Data(contentsOf: second)) == Data("garbage two".utf8))
     }
 
-    @Test func unreadableReaderProfilesFileIsRecoveredAsideNotAbsent() throws {
+    @Test @MainActor func unreadableReaderProfilesFileIsRecoveredAsideNotAbsent() throws {
         let url = tempURL("reader-profiles.json")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -109,7 +109,7 @@ struct SettingsRecoveryTests {
     /// still the only copy, so a save must be held — not written over it —
     /// even once the directory is writable again.  The hold reports through
     /// the same edge-triggered persistence failure as a failed write.
-    @Test func saveIsHeldWhileTheUnmovedProfilesFileIsTheOnlyCopy() throws {
+    @Test @MainActor func saveIsHeldWhileTheUnmovedProfilesFileIsTheOnlyCopy() throws {
         let url = tempURL("reader-profiles.json")
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -137,8 +137,8 @@ struct SettingsRecoveryTests {
         // only the hold should stop it.
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
         let profile = ReaderProfile.custom(name: "Keep Me")
-        #expect(!store.saveCustomProfiles([profile]))
-        #expect(!store.saveCustomProfiles([profile]))
+        #expect(store.save(.upsert(profile)) == nil)
+        #expect(store.save(.upsert(profile)) == nil)
 
         #expect((try? Data(contentsOf: url)) == Data("garbage profiles".utf8))
         #expect(store.loadState == .recovered(backup: nil))
@@ -146,7 +146,7 @@ struct SettingsRecoveryTests {
         #expect(failureReports == 1)
     }
 
-    @Test func missingReaderProfilesFileIsAbsent() {
+    @Test @MainActor func missingReaderProfilesFileIsAbsent() {
         let url = tempURL("reader-profiles.json")
         let store = JSONReaderProfileStore(url: url)
         #expect(store.loadCustomProfiles().isEmpty)
@@ -175,7 +175,7 @@ struct SettingsRecoveryTests {
         }
     }
 
-    @Test func untraversableProfilesDirectoryDoesNotPermitReplacingItsFile() throws {
+    @Test @MainActor func untraversableProfilesDirectoryDoesNotPermitReplacingItsFile() throws {
         let original = ReaderProfile.custom(name: "Original")
         let bytes = try JSONEncoder().encode([original])
         try withBlockedDirectory(file: "reader-profiles.json", contents: bytes) { url, restoreAccess in
@@ -185,11 +185,11 @@ struct SettingsRecoveryTests {
 
             try restoreAccess()
             let new = ReaderProfile.custom(name: "New")
-            #expect(!store.saveCustomProfiles([new]))
+            #expect(store.save(.upsert(new)) == nil)
             #expect(try Data(contentsOf: url) == bytes)
             let loaded = store.loadCustomProfiles()
             #expect(loaded == [original])
-            #expect(store.saveCustomProfiles(loaded + [new]))
+            #expect(store.save(.upsert(new)) == [original, new])
             #expect(store.loadCustomProfiles() == [original, new])
         }
     }

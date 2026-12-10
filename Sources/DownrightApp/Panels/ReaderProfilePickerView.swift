@@ -97,12 +97,16 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
     func prepareForPresentation(profile: ReaderProfile?) {
         previewProfile = profile
         initialProfile = profile
-        customProfiles = store.loadCustomProfiles()
         saveFailed = false
-        reloadProfileList()
+        reloadSavedProfiles()
         updateRevertState()
         scrollView.contentView.scroll(to: .zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    func reloadSavedProfiles() {
+        customProfiles = store.loadCustomProfiles()
+        reloadProfileList()
     }
 
     private func updatePreview() {
@@ -322,7 +326,7 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
         profile.id = UUID().uuidString
         profile.name = name.isEmpty ? "Custom" : name
         profile.isBuiltIn = false
-        guard saveProfiles(customProfiles + [profile]) else { return }
+        guard saveProfileChange(.upsert(profile)) else { return }
         previewProfile = profile
         reloadProfileList()
         updatePreview()
@@ -330,19 +334,19 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
 
     @objc private func deleteCustom(_ sender: Any?) {
         guard !selectedProfile.isBuiltIn else { return }
-        let remainingProfiles = customProfiles.filter { $0.id != selectedProfile.id }
-        guard saveProfiles(remainingProfiles) else { return }
+        guard saveProfileChange(.remove(id: selectedProfile.id)) else { return }
         previewProfile = builtIns[0]
         reloadProfileList()
         updatePreview()
     }
 
-    private func saveProfiles(_ profiles: [ReaderProfile]) -> Bool {
-        saveFailed = !store.saveCustomProfiles(profiles)
-        if saveFailed {
+    private func saveProfileChange(_ change: ReaderProfileChange) -> Bool {
+        guard let profiles = store.save(change) else {
+            saveFailed = true
             updateRecoveryNotice()
             return false
         }
+        saveFailed = false
         customProfiles = profiles
         return true
     }

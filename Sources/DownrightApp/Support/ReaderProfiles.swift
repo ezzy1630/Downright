@@ -119,9 +119,29 @@ struct ReaderProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
     }
 }
 
+enum ReaderProfileChange {
+    case upsert(ReaderProfile)
+    case remove(id: String)
+
+    func apply(to profiles: inout [ReaderProfile]) {
+        switch self {
+        case .upsert(let profile):
+            guard !profile.isBuiltIn else { return }
+            if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+                profiles[index] = profile
+            } else {
+                profiles.append(profile)
+            }
+        case .remove(let id):
+            profiles.removeAll { $0.id == id }
+        }
+    }
+}
+
+@MainActor
 protocol ReaderProfileStore: AnyObject {
     func loadCustomProfiles() -> [ReaderProfile]
-    func saveCustomProfiles(_ profiles: [ReaderProfile]) -> Bool
+    func save(_ change: ReaderProfileChange) -> [ReaderProfile]?
     /// How the last load ended, so callers can tell the user when an
     /// unreadable profiles file was moved aside (`recovered`).
     var loadState: JSONReaderProfileStore.LoadState { get }
@@ -190,24 +210,25 @@ final class JSONReaderProfileStore: ReaderProfileStore {
         return []
     }
 
-    func saveCustomProfiles(_ profiles: [ReaderProfile]) -> Bool {
-        // A fresh load must read or back up the original before a save
-        // can replace it. Restoring write access does not clear the hold.
+    func save(_ change: ReaderProfileChange) -> [ReaderProfile]? {
+        // Apply each change to the shared file on the main actor. If the last
+        // load couldn't make a backup, reopening the picker must retry the load.
+        var profiles = loadState == .recovered(backup: nil) ? [] : loadCustomProfiles()
         guard loadState != .recovered(backup: nil) else {
             recordPersistenceFailure(CocoaError(.fileWriteUnknown))
-            return false
+            return nil
         }
-        let custom = profiles.filter { !$0.isBuiltIn }
+        change.apply(to: &profiles)
         do {
-            let data = try JSONEncoder().encode(custom)
+            let data = try JSONEncoder().encode(profiles)
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
             lastPersistenceError = nil
             loadState = .loaded
-            return true
+            return profiles
         } catch {
             recordPersistenceFailure(error)
-            return false
+            return nil
         }
     }
 

@@ -340,6 +340,7 @@ final class UpdateStatusPill: NSButton {
         refreshAppearance()
         guard changed else { return }
         let visible = model != UpdatePillModel.hidden
+        isEnabled = visible
         if !(model?.offersInstall ?? false) { dismissNotesPopover(animated: true) }
         // "Landed while you were sitting here" is the only case that earns
         // emphasis. A pill built for a window that is opening now, or one
