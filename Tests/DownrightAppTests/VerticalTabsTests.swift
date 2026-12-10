@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MarkdownCore
 @testable import MarkdownRender
 import Testing
 
@@ -18,8 +19,11 @@ struct DocumentTabListTests {
         expected.isOn = true
         #expect(try decode(#"{"verticalTabs":{"isOn":true,"side":"above","isCollapsed":3}}"#) == expected)
 
+        #expect(try decode(#"{"verticalTabs":{"isOn":true,"width":9000}}"#).width == 360)
+
         expected.side = .right
         expected.isCollapsed = true
+        expected.width = 300
         var values = Preferences.Values()
         values.verticalTabs = expected
         let saved = try JSONEncoder().encode(values)
@@ -41,12 +45,32 @@ struct DocumentTabListTests {
     }
 
     @Test(arguments: [
-        ("README.md", "R"), ("design-tokens.md", "DT"), ("2026-12-10-standup.md", "S"),
-        ("2026-12-10.md", "21"), ("日记.md", "日"), (".md", "M"), ("", "#"), ("---.md", "#"),
+        ("README.md", "README"), ("notes.v2.MD", "notes.v2"), ("page.mdx", "page.mdx"), ("log.txt", "log.txt"),
+        ("Untitled", "Untitled"), (".md", ".md"),
     ])
-    func everyDocumentGetsAMonogram(name: String, expected: String) {
+    func rowsLeaveOffOnlyTheUsualExtension(name: String, expected: String) {
         let tab = DocumentTab(id: ObjectIdentifier(NSNull()), name: name, isEdited: false)
-        #expect(tab.monogram == expected)
+        #expect(tab.displayName == expected)
+    }
+
+    @Test func anIconIsDrawnFromTheDocumentsOwnFirstLines() {
+        func kinds(_ markdown: String) -> [DocumentSketch.Kind] {
+            DocumentSketch(MarkdownParser.parse(markdown)).rows.map(\.kind)
+        }
+        #expect(kinds("") == [])
+        #expect(kinds("# Plan\n\nShort.\n\n## Next\n\n- [x] a\n- [ ] b\n- c\n") == [
+            .title, .text, .heading, .task(isDone: true), .task(isDone: false), .item,
+        ])
+        #expect(kinds("[![a](a.png)](b) ![c](c.png)\n\n![d](d.png)\n\nText.") == [.picture, .text])
+        #expect(kinds("```\nlet a = 1\nlet b = 2\n```\n\n> Quote\n\n> [!TIP]\n> Tip\n") == [
+            .code, .code, .quote, .callout(.tip),
+        ])
+        #expect(kinds("| a | b |\n|---|---|\n| 1 | 2 |\n") == [.table, .table])
+
+        let prose = DocumentSketch(MarkdownParser.parse(String(repeating: "word ", count: 500)))
+        #expect(prose.rows.count == 3, "one paragraph leaves room for what follows it")
+        #expect(prose.rows.allSatisfy { $0.width > 0 && $0.width <= 1 })
+        #expect(kinds(String(repeating: "# H\n\n", count: 100)).count == 12)
     }
 
     @Test func reorderingLandsOnTheRightTabWithoutMovingTheSelectedOne() {
@@ -280,6 +304,94 @@ struct VerticalTabsWindowTests {
         group.resize(to: NSSize(width: 1000, height: 500))
         #expect(group.list?.isCollapsed == false)
         #expect(first.canCollapseVerticalTabs)
+    }
+
+    @Test(arguments: [VerticalTabsSettings.Side.left, .right])
+    func draggingTheEdgeSetsTheWidth(side: VerticalTabsSettings.Side) throws {
+        let group = try Group(["a.md"]) { $0.isOn = true; $0.side = side }
+        defer { group.close() }
+        let first = group.first
+        let list = try #require(group.list)
+        func saved() -> VerticalTabsSettings { Preferences.shared.values.verticalTabs }
+        func drag(to width: CGFloat, isFinal: Bool) {
+            first.verticalTabs(list, resizeTo: width, isFinal: isFinal)
+            first.window?.layoutIfNeeded()
+        }
+
+        drag(to: 290, isFinal: false)
+        #expect(list.frame.width == 290)
+        #expect(saved().width == VerticalTabsView.Metrics.expandedWidth, "nothing is saved until the edge is let go")
+        drag(to: 300, isFinal: true)
+        #expect(list.frame.width == 300)
+        #expect(saved().width == 300)
+
+        // Past either end, and shut and open again without losing the width.
+        drag(to: 2_000, isFinal: false)
+        #expect(list.frame.width == VerticalTabsSettings.widths.upperBound)
+        drag(to: 150, isFinal: false)
+        #expect(list.frame.width == VerticalTabsSettings.widths.lowerBound)
+        drag(to: 40, isFinal: true)
+        #expect(list.isCollapsed && saved().isCollapsed)
+        #expect(list.frame.width == VerticalTabsView.Metrics.railWidth)
+        #expect(first.perform(.collapseVerticalTabs))
+        #expect(saved().width == 300)
+
+        // The page keeps its least width; the list gives up some of its own.
+        group.resize(to: NSSize(width: 760, height: 600))
+        #expect(!list.isCollapsed && list.frame.width == 248)
+        #expect(saved().width == 300)
+
+        first.verticalTabsResetWidth(list)
+        #expect(saved().width == VerticalTabsView.Metrics.expandedWidth)
+    }
+
+    @Test func aLiveResizeLeavesTheButtonAlone() throws {
+        let group = try Group(["a.md"])
+        defer { group.close() }
+        let button = try #require(group.first.verticalTabsButton)
+        let image = try #require(button.image)
+        for width in stride(from: 1000, to: 900, by: -10) as StrideTo<CGFloat> {
+            group.resize(to: NSSize(width: width, height: 700))
+        }
+        #expect(button.image === image)
+        group.update { $0.side = .right }
+        #expect(button.image !== image)
+        #expect(button.accessibilityLabel() == L10n.tr("Collapse Vertical Tabs"))
+    }
+
+    @Test func theListOffersANewTabWithoutAddingARow() throws {
+        let group = try Group(["a.md"])
+        defer { group.close() }
+        let list = try #require(group.list)
+        #expect(list.table.numberOfRows == 1)
+        let button = try #require(list.subviews.first { $0.accessibilityRole() == .menuButton })
+        #expect(button.accessibilityLabel() == L10n.tr("New Tab"))
+        list.layoutSubtreeIfNeeded()
+        #expect(button.frame.width == list.bounds.width && button.frame.minY > 0)
+        let titles = group.first.verticalTabsNewTabMenu(list).items.map(\.title)
+        #expect(Array(titles.prefix(2)) == [Command.open.title, Command.newDocument.title])
+    }
+
+    @Test func aLongNameTakesASecondLine() throws {
+        let list = VerticalTabsView(styleSheet: .current)
+        list.frame = NSRect(x: 0, y: 0, width: list.expandedWidth, height: 400)
+        let ids = [NSObject(), NSObject()]
+        list.update(tabs: [
+            DocumentTab(id: ObjectIdentifier(ids[0]), name: "short.md", isEdited: false),
+            DocumentTab(id: ObjectIdentifier(ids[1]), name: "a-very-long-planning-document-name-for-the-team-q3.md", isEdited: true),
+        ], activeID: ObjectIdentifier(ids[0]), animated: false)
+        func name(_ row: Int) throws -> NSTextField {
+            let cell = try #require(list.table.view(atColumn: 0, row: row, makeIfNecessary: true))
+            cell.layoutSubtreeIfNeeded()
+            return try #require(cell.subviews.compactMap { $0 as? NSTextField }.first)
+        }
+        let short = try name(0), long = try name(1)
+        #expect(long.frame.height > short.frame.height * 1.5)
+        #expect(long.stringValue.contains("…") && long.stringValue.hasSuffix("q3"))
+        #expect(short.stringValue == "short")
+        #expect(long.frame.minY >= 0 && long.frame.maxY <= VerticalTabsView.Metrics.rowHeight)
+        list.setCollapsed(true)
+        #expect(short.isHidden && long.isHidden)
     }
 
     @Test func focusModeAndSplitViewKeepTheirRoom() throws {

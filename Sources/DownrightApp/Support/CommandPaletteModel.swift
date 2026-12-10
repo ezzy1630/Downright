@@ -321,6 +321,7 @@ private enum CommandPaletteSynonyms {
         .copyAsMarkdown: ["copy source", "markdown"],
         .copyAsRichText: ["copy formatted", "rich text"],
         .copyAsPlainText: ["copy text", "plain"],
+        .copyComments: ["review", "feedback", "suggestions", "agent"],
         .revealInFinder: ["show file", "folder", "locate"],
         .versionTimeline: ["history", "versions", "snapshots", "revert"],
         .preferences: ["settings", "options", "configuration"],

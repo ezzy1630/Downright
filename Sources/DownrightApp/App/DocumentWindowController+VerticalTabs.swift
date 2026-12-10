@@ -7,6 +7,8 @@ extension DocumentWindowController {
     /// panes at their minimum width.
     private static let minimumDocumentWidth: CGFloat = 512
     private static let minimumWindowWidth: CGFloat = 520
+    /// Dragged narrower than this, the list snaps shut to its icons.
+    private static let collapseWidth: CGFloat = 120
 
     func installVerticalTabs() {
         NotificationCenter.default.addObserver(
@@ -20,16 +22,17 @@ extension DocumentWindowController {
         refreshVerticalTabs(animated: window?.occlusionState.contains(.visible) == true)
     }
 
-    private var hasRoomForTabNames: Bool {
-        rootView.bounds.width >= VerticalTabsView.Metrics.expandedWidth + Self.minimumDocumentWidth
-    }
+    /// The most the list can be wide before the page is too narrow.
+    private var roomForVerticalTabs: CGFloat { rootView.bounds.width - Self.minimumDocumentWidth }
+
+    private var hasRoomForTabNames: Bool { roomForVerticalTabs >= VerticalTabsSettings.widths.lowerBound }
 
     var canCollapseVerticalTabs: Bool { verticalTabs != nil && hasRoomForTabNames }
 
     /// Brings the window in line with the settings, focus mode and its own
     /// width. Safe to call at any time; it does nothing when nothing changed.
     func refreshVerticalTabs(animated: Bool) {
-        let settings = Preferences.shared.values.verticalTabs
+        let settings = verticalTabsDrag ?? Preferences.shared.values.verticalTabs
         guard settings.isOn else {
             if verticalTabs != nil { removeVerticalTabs() }
             return
@@ -38,12 +41,18 @@ extension DocumentWindowController {
         if list.superview == nil || list.side != settings.side { place(list, on: settings.side) }
 
         let isCollapsed = settings.isCollapsed || !hasRoomForTabNames
+        if hasRoomForTabNames { list.expandedWidth = min(settings.width, roomForVerticalTabs) }
         let width = focusModeApplied ? 0
-            : isCollapsed ? VerticalTabsView.Metrics.railWidth : VerticalTabsView.Metrics.expandedWidth
+            : isCollapsed ? VerticalTabsView.Metrics.railWidth : list.expandedWidth
+        let curtain = animated && !activeStyleSheet.reduceMotion && !focusModeApplied
+            && list.isCollapsed != isCollapsed
+            ? VerticalTabsCurtain(over: list, isOpening: !isCollapsed, paper: activeStyleSheet.background) : nil
         list.isHidden = focusModeApplied
-        list.setCollapsed(isCollapsed, animated: animated && !activeStyleSheet.reduceMotion)
+        list.canResize = hasRoomForTabNames
+        list.setCollapsed(isCollapsed)
         setVerticalTabsWidth(width)
         refreshVerticalTabsButton()
+        curtain?.run(in: rootView)
     }
 
     private func addVerticalTabs() -> VerticalTabsView {
@@ -64,6 +73,7 @@ extension DocumentWindowController {
         }
         reloadVerticalTabs()
         verticalTabsButton = makeVerticalTabsButton()
+        verticalTabsButton?.styleSheet = activeStyleSheet
         toolbarDocumentIdentityView?.leadingAccessory = verticalTabsButton
         return list
     }
@@ -111,7 +121,11 @@ extension DocumentWindowController {
         documentAreaLeading.constant = leading
         documentAreaTrailing.constant = trailing
         rootView.layoutSubtreeIfNeeded()
-        documentPanes.forEach { $0.textView.flushResponsiveMeasure() }
+        // Following a moving edge, the page reflows the way it does for a
+        // window's; once the edge has stopped it has to be right at once.
+        if verticalTabsDrag == nil, window?.inLiveResize != true {
+            documentPanes.forEach { $0.textView.flushResponsiveMeasure() }
+        }
         updateFocusDimmingViews()
         refitFloatingSurfaceAfterContentChange()
     }
@@ -141,12 +155,13 @@ extension DocumentWindowController {
         let settings = Preferences.shared.values.verticalTabs
         let title = !hasRoomForTabNames ? L10n.tr("Widen the window to show document names")
             : settings.isCollapsed ? L10n.tr("Expand Vertical Tabs") : L10n.tr("Collapse Vertical Tabs")
-        button.styleSheet = activeStyleSheet
         button.isEnabled = hasRoomForTabNames
-        button.image = NSImage(
-            systemSymbolName: settings.side == .left ? "sidebar.left" : "sidebar.right",
-            accessibilityDescription: title
-        )?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        // A live resize asks on every tick.
+        let symbol = settings.side == .left ? "sidebar.left" : "sidebar.right"
+        guard button.toolTip != title || button.identifier?.rawValue != symbol else { return }
+        button.identifier = NSUserInterfaceItemIdentifier(symbol)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         button.toolTip = title
         button.setAccessibilityLabel(title)
         button.setAccessibilityHelp(title)
@@ -206,6 +221,57 @@ extension DocumentWindowController: VerticalTabsViewDelegate {
         target.setFrameTopLeftPoint(NSPoint(x: screenPoint.x - 120, y: screenPoint.y + 20))
     }
 
+    func verticalTabs(_ view: VerticalTabsView, resizeTo width: CGFloat, isFinal: Bool) {
+        var settings = Preferences.shared.values.verticalTabs
+        settings.isCollapsed = width < Self.collapseWidth
+        if !settings.isCollapsed {
+            settings.width = min(VerticalTabsSettings.clamped(width), max(0, roomForVerticalTabs)).rounded()
+        }
+        verticalTabsDrag = isFinal ? nil : settings
+        if isFinal, settings != Preferences.shared.values.verticalTabs {
+            Preferences.shared.update { $0.verticalTabs = settings }
+        } else {
+            refreshVerticalTabs(animated: false)
+        }
+        if isFinal { documentPanes.forEach { $0.textView.flushResponsiveMeasure() } }
+    }
+
+    func verticalTabsResetWidth(_ view: VerticalTabsView) {
+        Preferences.shared.update {
+            $0.verticalTabs.isCollapsed = false
+            $0.verticalTabs.width = VerticalTabsSettings().width
+        }
+    }
+
+    /// Every document here is a file, so a new tab starts by choosing one.
+    func verticalTabsNewTabMenu(_ view: VerticalTabsView) -> NSMenu {
+        let delegate = NSApp.delegate as? AppDelegate
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(Self.item(Command.open.title) { delegate?.showOpenPanel() })
+        menu.addItem(Self.item(Command.newDocument.title) { delegate?.newDocument() })
+        let open = Set(verticalTabs?.tabs.compactMap(\.path) ?? [])
+        let recents = DocumentStateStore.shared.recents(limit: 15)
+            .filter { !open.contains(($0.path as NSString).abbreviatingWithTildeInPath) }.prefix(8)
+        guard !recents.isEmpty else { return menu }
+        menu.addItem(.sectionHeader(title: L10n.tr("Open Recent")))
+        for recent in recents {
+            let item = Self.item(recent.displayName) { delegate?.open(URL(fileURLWithPath: recent.path)) }
+            item.toolTip = recent.path
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private static func item(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
+        let action = ButtonAction(run)
+        let item = NSMenuItem(title: title, action: #selector(ButtonAction.fire(_:)), keyEquivalent: "")
+        item.target = action
+        // The item's target is weak.
+        item.representedObject = action
+        return item
+    }
+
     func verticalTabs(_ view: VerticalTabsView, menuFor id: DocumentTab.ID) -> NSMenu? {
         guard let target = documentWindow(id), let controller = target.windowController as? DocumentWindowController
         else { return nil }
@@ -213,10 +279,7 @@ extension DocumentWindowController: VerticalTabsViewDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, isEnabled: Bool = true, _ run: @escaping () -> Void) {
-            let action = ButtonAction(run)
-            let item = NSMenuItem(title: title, action: #selector(ButtonAction.fire(_:)), keyEquivalent: "")
-            item.target = action
-            item.representedObject = action
+            let item = Self.item(title, run)
             item.isEnabled = isEnabled
             menu.addItem(item)
         }
@@ -234,5 +297,63 @@ extension DocumentWindowController: VerticalTabsViewDelegate {
             menu.addItem(item)
         }
         return menu
+    }
+}
+
+/// Draws the list's edge in or out over a page that has already reflowed, so
+/// opening and closing move without the text moving more than once.
+@MainActor
+private final class VerticalTabsCurtain: NSView {
+    private let isOpening: Bool
+    private let side: VerticalTabsSettings.Side
+
+    /// Made before the width changes, while the list can still be pictured.
+    init(over list: VerticalTabsView, isOpening: Bool, paper: NSColor) {
+        self.isOpening = isOpening
+        side = list.side
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        let rail = VerticalTabsView.Metrics.railWidth
+        let names = NSRect(
+            x: side == .left ? rail : 0, y: 0,
+            width: list.expandedWidth - rail, height: list.bounds.height - list.safeAreaInsets.top
+        )
+        if isOpening {
+            layer?.backgroundColor = paper.cgColor
+        } else if let picture = list.bitmapImageRepForCachingDisplay(in: names) {
+            list.cacheDisplay(in: names, to: picture)
+            layer?.contents = picture.cgImage
+            layer?.contentsScale = list.window?.backingScaleFactor ?? 2
+            // The names slide under the icons.
+            layer?.contentsGravity = side == .left ? .right : .left
+        }
+        setFrameSize(names.size)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func run(in root: NSView) {
+        root.subviews.filter { $0 is VerticalTabsCurtain }.forEach { $0.removeFromSuperview() }
+        let rail = VerticalTabsView.Metrics.railWidth
+        let full = frame.width
+        let isLeft = side == .left
+        let start = NSRect(
+            x: isLeft ? rail : root.bounds.width - rail - full, y: root.isFlipped ? root.bounds.height - frame.height : 0,
+            width: full, height: frame.height
+        )
+        var end = start
+        end.size.width = 0
+        // Opening uncovers the names outward from the icons.
+        if isOpening == isLeft { end.origin.x += full }
+        frame = start
+        root.addSubview(self)
+        Motion.run(reduceMotion: false, duration: Motion.standard, changes: { _ in
+            animator().frame = end
+        }, completion: { [weak self] in
+            MainActor.assumeIsolated { self?.removeFromSuperview() }
+        })
     }
 }

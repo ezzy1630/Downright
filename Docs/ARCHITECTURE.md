@@ -418,6 +418,12 @@ coalesces title, edited-state, and tab-group changes into one reload per turn.
 These settings post `Preferences.verticalTabsDidChange` instead of `didChange`,
 which would restyle every open document.
 
+A row's icon draws a `DocumentSketch`, the kinds and lengths of the first dozen
+blocks in the parse the document already has. It is taken with the rest of the
+row on those reloads, so typing does no icon work and an icon catches up on
+save or when another tab comes forward. Dragging the list's edge saves its
+width only when it is let go.
+
 The collapse button is inside `ToolbarDocumentIdentityView`. Toolbars sharing an
 identifier mirror inserts and removals by position, so a toolbar item for it
 would drop other windows’ items.

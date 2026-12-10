@@ -10,6 +10,10 @@ protocol VerticalTabsViewDelegate: AnyObject {
     func verticalTabs(_ view: VerticalTabsView, move id: DocumentTab.ID, to index: Int) -> Bool
     func verticalTabs(_ view: VerticalTabsView, tearOff id: DocumentTab.ID, at screenPoint: NSPoint)
     func verticalTabs(_ view: VerticalTabsView, menuFor id: DocumentTab.ID) -> NSMenu?
+    /// The edge is being dragged; `isFinal` when it is let go.
+    func verticalTabs(_ view: VerticalTabsView, resizeTo width: CGFloat, isFinal: Bool)
+    func verticalTabsResetWidth(_ view: VerticalTabsView)
+    func verticalTabsNewTabMenu(_ view: VerticalTabsView) -> NSMenu
 }
 
 /// The vertical list of this window's tabs. Collapsed, it is the same list
@@ -17,16 +21,15 @@ protocol VerticalTabsViewDelegate: AnyObject {
 @MainActor
 final class VerticalTabsView: NSView {
     enum Metrics {
-        static let expandedWidth: CGFloat = 232
+        static let expandedWidth = VerticalTabsSettings().width
         static let railWidth: CGFloat = 56
-        static let rowHeight: CGFloat = 38
+        static let rowHeight: CGFloat = 40
         static let listInset: CGFloat = 8
-        static let pageSize = NSSize(width: 20, height: 24)
-        static let pageX = (railWidth - pageSize.width) / 2
-        static let textX = pageX + pageSize.width + 10
+        static let pageX = (railWidth - DocumentTabIcon.pageSize.width) / 2
+        static let textX = pageX + DocumentTabIcon.pageSize.width + 10
         static let closeSide: CGFloat = 22
-        static let closeX = expandedWidth - listInset - closeSide - 5
-        static let dotSide: CGFloat = 7
+        static let closeInset = listInset + 5
+        static let resizeEdge: CGFloat = 6
     }
 
     weak var delegate: VerticalTabsViewDelegate?
@@ -37,7 +40,20 @@ final class VerticalTabsView: NSView {
 
     /// The edge the page is on, which gets the separating hairline.
     var side: VerticalTabsSettings.Side = .left {
-        didSet { needsDisplay = true }
+        didSet {
+            needsDisplay = true
+            needsLayout = true
+        }
+    }
+
+    /// How wide the list is with its names showing. Rows are laid out to this
+    /// whatever the current width, so collapsing clips a name in place.
+    var expandedWidth = Metrics.expandedWidth {
+        didSet { if expandedWidth != oldValue { refreshAllRows() } }
+    }
+
+    var canResize = true {
+        didSet { if canResize != oldValue { resizeEdge.isHidden = !canResize } }
     }
 
     private(set) var tabs: [DocumentTab] = []
@@ -46,6 +62,8 @@ final class VerticalTabsView: NSView {
 
     let table = VerticalTabsTableView()
     private lazy var scroll = PanelList.makeScrollView(documentView: table)
+    private let newTabButton: NewTabButton
+    private let resizeEdge = ResizeEdge()
     private var hoveredRow = -1 {
         didSet {
             guard hoveredRow != oldValue else { return }
@@ -60,6 +78,7 @@ final class VerticalTabsView: NSView {
 
     init(styleSheet: StyleSheet) {
         self.styleSheet = styleSheet
+        newTabButton = NewTabButton(styleSheet: styleSheet)
         super.init(frame: .zero)
         clipsToBounds = true
 
@@ -94,11 +113,27 @@ final class VerticalTabsView: NSView {
         scroll.scrollerStyle = .overlay
         scroll.contentInsets = NSEdgeInsets(top: Metrics.listInset, left: 0, bottom: Metrics.listInset, right: 0)
         addSubview(scroll)
+        newTabButton.menuProvider = { [weak self] in
+            guard let self else { return nil }
+            return self.delegate?.verticalTabsNewTabMenu(self)
+        }
+        newTabButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(newTabButton)
+        resizeEdge.onDrag = { [weak self] in self?.resize(to: $0, isFinal: $1) }
+        resizeEdge.onReset = { [weak self] in
+            guard let self else { return }
+            self.delegate?.verticalTabsResetWidth(self)
+        }
+        addSubview(resizeEdge)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: newTabButton.topAnchor),
+            newTabButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            newTabButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            newTabButton.heightAnchor.constraint(equalToConstant: Metrics.rowHeight),
+            newTabButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Metrics.listInset),
         ])
 
         setAccessibilityElement(true)
@@ -128,6 +163,15 @@ final class VerticalTabsView: NSView {
     override func layout() {
         super.layout()
         table.sizeLastColumnToFit()
+        resizeEdge.frame = NSRect(
+            x: side == .left ? bounds.maxX - Metrics.resizeEdge : 0, y: 0,
+            width: Metrics.resizeEdge, height: bounds.height - safeAreaInsets.top
+        )
+    }
+
+    private func resize(to windowX: CGFloat, isFinal: Bool) {
+        let x = convert(NSPoint(x: windowX, y: 0), from: nil).x
+        delegate?.verticalTabs(self, resizeTo: side == .left ? x : bounds.width - x, isFinal: isFinal)
     }
 
     // MARK: - Contents
@@ -159,14 +203,11 @@ final class VerticalTabsView: NSView {
         if !changes.isEmpty { revealActiveRow() }
     }
 
-    func setCollapsed(_ collapsed: Bool, animated: Bool) {
+    func setCollapsed(_ collapsed: Bool) {
         guard collapsed != isCollapsed else { return }
         isCollapsed = collapsed
-        // Collapsing clips the names at once; expanding fades them in.
-        let animated = animated && !collapsed
-        Motion.run(reduceMotion: !animated, duration: Motion.standard) { _ in
-            refreshAllRows(animated: animated)
-        }
+        newTabButton.isCollapsed = collapsed
+        refreshAllRows()
     }
 
     private var activeRow: Int? { tabs.firstIndex { $0.id == activeID } }
@@ -190,18 +231,18 @@ final class VerticalTabsView: NSView {
         table.updateHover()
     }
 
-    private func refreshAllRows(animated: Bool = false) {
-        for row in 0..<table.numberOfRows { refreshRow(row, animated: animated) }
+    private func refreshAllRows() {
+        for row in 0..<table.numberOfRows { refreshRow(row) }
     }
 
-    private func refreshRow(_ row: Int, animated: Bool = false) {
+    private func refreshRow(_ row: Int) {
         guard let tab = tabs.element(at: row), row < table.numberOfRows else { return }
         let isActive = tab.id == activeID
         if let rowView = table.rowView(atRow: row, makeIfNecessary: false) as? VerticalTabRowView {
             configure(rowView, row: row, isActive: isActive)
         }
         if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? VerticalTabCell {
-            configure(cell, tab: tab, row: row, isActive: isActive, animated: animated)
+            configure(cell, tab: tab, row: row, isActive: isActive)
         }
     }
 
@@ -211,7 +252,7 @@ final class VerticalTabsView: NSView {
         rowView.showsFocus = isActive && table.window?.firstResponder === table
     }
 
-    private func configure(_ cell: VerticalTabCell, tab: DocumentTab, row: Int, isActive: Bool, animated: Bool) {
+    private func configure(_ cell: VerticalTabCell, tab: DocumentTab, row: Int, isActive: Bool) {
         cell.onClose = { [weak self] in
             guard let self else { return }
             self.delegate?.verticalTabs(self, close: tab.id)
@@ -222,7 +263,7 @@ final class VerticalTabsView: NSView {
         }
         cell.configure(
             tab, styleSheet: styleSheet, isActive: isActive,
-            isHovered: row == hoveredRow, isCollapsed: isCollapsed, animated: animated
+            isHovered: row == hoveredRow, isCollapsed: isCollapsed, expandedWidth: expandedWidth
         )
     }
 
@@ -258,6 +299,7 @@ final class VerticalTabsView: NSView {
 
     private func applyStyle() {
         needsDisplay = true
+        newTabButton.styleSheet = styleSheet
         refreshAllRows()
     }
 
@@ -296,7 +338,7 @@ extension VerticalTabsView: NSTableViewDataSource, NSTableViewDelegate {
         let identifier = NSUserInterfaceItemIdentifier("verticalTabCell")
         let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? VerticalTabCell ?? VerticalTabCell()
         cell.identifier = identifier
-        configure(cell, tab: tab, row: row, isActive: tab.id == activeID, animated: false)
+        configure(cell, tab: tab, row: row, isActive: tab.id == activeID)
         return cell
     }
 
@@ -423,22 +465,18 @@ final class VerticalTabRowView: NSTableRowView {
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 
-    private var surface: NSBezierPath {
-        NSBezierPath(
-            roundedRect: bounds.insetBy(dx: VerticalTabsView.Metrics.listInset, dy: 1),
-            xRadius: PanelMetrics.rowSurfaceRadius, yRadius: PanelMetrics.rowSurfaceRadius
-        )
-    }
-
     override func drawBackground(in dirtyRect: NSRect) {
         guard isHovered, !isSelected else { return }
-        styleSheet.text.withAlphaComponent(styleSheet.increaseContrast ? 0.12 : 0.055).setFill()
-        surface.fill()
+        Self.drawSurface(in: bounds, styleSheet.text.withAlphaComponent(styleSheet.increaseContrast ? 0.12 : 0.055))
     }
 
+    /// Quiet, because the icon carries the accent: the page beside the list is
+    /// the selection, and a blue slab would outshout it.
     override func drawSelection(in dirtyRect: NSRect) {
-        styleSheet.selection.setFill()
-        surface.fill()
+        Self.drawSurface(
+            in: bounds,
+            styleSheet.increaseContrast ? styleSheet.selection : styleSheet.text.withAlphaComponent(0.08)
+        )
         guard showsFocus || styleSheet.increaseContrast else { return }
         styleSheet.accent.setStroke()
         let outline = NSBezierPath(
@@ -447,6 +485,14 @@ final class VerticalTabRowView: NSTableRowView {
         )
         outline.lineWidth = 2
         outline.stroke()
+    }
+
+    static func drawSurface(in bounds: NSRect, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(
+            roundedRect: bounds.insetBy(dx: VerticalTabsView.Metrics.listInset, dy: 1),
+            xRadius: PanelMetrics.rowSurfaceRadius, yRadius: PanelMetrics.rowSurfaceRadius
+        ).fill()
     }
 }
 
@@ -458,10 +504,11 @@ final class VerticalTabCell: NSTableCellView {
     var onPress: (() -> Void)?
     var onClose: (() -> Void)?
 
-    private let page = DocumentPageIcon()
-    private let nameLabel = NSTextField(labelWithString: "")
+    private let icon = DocumentTabIcon()
+    private let nameLabel = NSTextField(wrappingLabelWithString: "")
     private let folderLabel = NSTextField(labelWithString: "")
-    private let dot = EditedDot()
+    private var expandedWidth = Metrics.expandedWidth
+    private var name = ""
     private lazy var closeAction = ButtonAction { [weak self] in self?.onClose?() }
     private lazy var closeButton = PanelButton.symbol(
         "xmark", label: L10n.tr("Close Tab"), action: closeAction, pointSize: 9, weight: .semibold
@@ -469,12 +516,12 @@ final class VerticalTabCell: NSTableCellView {
 
     init() {
         super.init(frame: .zero)
-        nameLabel.font = .systemFont(ofSize: 12.5)
-        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.isSelectable = false
+        nameLabel.cell?.truncatesLastVisibleLine = true
         folderLabel.font = .systemFont(ofSize: 10.5)
         folderLabel.lineBreakMode = .byTruncatingHead
         closeButton.translatesAutoresizingMaskIntoConstraints = true
-        for view in [page, nameLabel, folderLabel, dot, closeButton] as [NSView] {
+        for view in [icon, nameLabel, folderLabel, closeButton] as [NSView] {
             addSubview(view)
             view.setAccessibilityElement(false)
         }
@@ -488,27 +535,24 @@ final class VerticalTabCell: NSTableCellView {
 
     func configure(
         _ tab: DocumentTab, styleSheet: StyleSheet, isActive: Bool,
-        isHovered: Bool, isCollapsed: Bool, animated: Bool
+        isHovered: Bool, isCollapsed: Bool, expandedWidth: CGFloat
     ) {
-        page.configure(
-            monogram: tab.monogram, styleSheet: styleSheet,
-            isActive: isActive, isEdited: tab.isEdited && isCollapsed
-        )
-        nameLabel.stringValue = tab.name
+        self.expandedWidth = expandedWidth
+        icon.configure(tab, styleSheet: styleSheet, isActive: isActive)
+        name = tab.displayName
+        nameLabel.stringValue = name
+        nameLabel.font = .systemFont(ofSize: 12.5, weight: isActive ? .semibold : .regular)
+        // A long name takes the line a folder would have.
+        nameLabel.maximumNumberOfLines = tab.folder == nil ? 2 : 1
+        nameLabel.lineBreakMode = tab.folder == nil ? .byWordWrapping : .byTruncatingMiddle
         nameLabel.textColor = isActive || isHovered || styleSheet.increaseContrast
-            ? styleSheet.text : styleSheet.textSecondary
+            ? styleSheet.text : styleSheet.text.withAlphaComponent(0.8)
+        nameLabel.isHidden = isCollapsed
         folderLabel.stringValue = tab.folder ?? ""
-        folderLabel.isHidden = tab.folder == nil
+        folderLabel.isHidden = isCollapsed || tab.folder == nil
         folderLabel.textColor = styleSheet.increaseContrast ? styleSheet.text : styleSheet.textSecondary
         closeButton.isHidden = isCollapsed || !isHovered
         closeButton.contentTintColor = styleSheet.text
-        dot.isHidden = isCollapsed || isHovered || !tab.isEdited
-        dot.color = styleSheet.accent
-
-        for label in [nameLabel, folderLabel] {
-            let alpha: CGFloat = isCollapsed ? 0 : 1
-            if animated { label.animator().alphaValue = alpha } else { label.alphaValue = alpha }
-        }
 
         // The rail shows no names, so there the tip has to say one.
         toolTip = [isCollapsed || tab.path == nil ? tab.name : nil, tab.path]
@@ -535,28 +579,42 @@ final class VerticalTabCell: NSTableCellView {
     override func layout() {
         super.layout()
         let middle = bounds.midY
-        let badge = DocumentPageIcon.badgeOverhang
-        page.frame = NSRect(
-            x: Metrics.pageX - badge, y: middle - Metrics.pageSize.height / 2 - badge,
-            width: Metrics.pageSize.width + 2 * badge, height: Metrics.pageSize.height + 2 * badge
-        )
+        let page = DocumentTabIcon.pageSize
+        icon.frame = NSRect(
+            x: Metrics.pageX, y: middle - page.height / 2, width: page.width, height: page.height
+        ).insetBy(dx: -DocumentTabIcon.overhang, dy: -DocumentTabIcon.overhang)
         closeButton.frame = NSRect(
-            x: Metrics.closeX, y: middle - Metrics.closeSide / 2,
+            x: expandedWidth - Metrics.closeInset - Metrics.closeSide, y: middle - Metrics.closeSide / 2,
             width: Metrics.closeSide, height: Metrics.closeSide
         )
-        dot.frame = NSRect(
-            x: closeButton.frame.midX - Metrics.dotSide / 2, y: middle - Metrics.dotSide / 2,
-            width: Metrics.dotSide, height: Metrics.dotSide
-        )
         // The close button's room is always kept, so hovering a long name
-        // doesn't re-truncate it.
-        let width = Metrics.closeX - 4 - Metrics.textX
-        let nameHeight = ceil(nameLabel.intrinsicContentSize.height)
-        let folderHeight = folderLabel.isHidden ? 0 : ceil(folderLabel.intrinsicContentSize.height)
+        // doesn't re-wrap it.
+        let width = closeButton.frame.minX - 4 - Metrics.textX
+        let fit = NSRect(x: 0, y: 0, width: width, height: bounds.height)
+        if nameLabel.maximumNumberOfLines > 1 { shortenName(toFit: fit) }
+        let nameHeight = ceil(nameLabel.cell?.cellSize(forBounds: fit).height ?? 0)
+        let folderHeight = folderLabel.stringValue.isEmpty ? 0 : ceil(folderLabel.intrinsicContentSize.height)
         nameLabel.frame = NSRect(
             x: Metrics.textX, y: middle - (nameHeight + folderHeight) / 2, width: width, height: nameHeight
         )
         folderLabel.frame = NSRect(x: Metrics.textX, y: nameLabel.frame.maxY, width: width, height: folderHeight)
+    }
+
+    /// Takes the middle out of a name too long for its lines. Names that start
+    /// alike, as drafts and dated notes do, differ at the end.
+    private func shortenName(toFit bounds: NSRect) {
+        let lines = nameLabel.maximumNumberOfLines
+        nameLabel.maximumNumberOfLines = 0
+        defer { nameLabel.maximumNumberOfLines = lines }
+        let tall = NSRect(x: 0, y: 0, width: bounds.width, height: .greatestFiniteMagnitude)
+        func fits(_ text: String) -> Bool {
+            nameLabel.stringValue = text
+            return nameLabel.cell.map { $0.cellSize(forBounds: tall).height <= bounds.height } ?? true
+        }
+        guard !fits(name) else { return }
+        var kept = name.count
+        repeat { kept -= 1 } while kept > 2
+            && !fits("\(name.prefix(kept - kept / 2))…\(name.suffix(kept / 2))")
     }
 
     override var draggingImageComponents: [NSDraggingImageComponent] {
@@ -571,81 +629,100 @@ final class VerticalTabCell: NSTableCellView {
     }
 }
 
-/// "This document has unsaved changes", in the place its close button appears.
-private final class EditedDot: NSView {
-    var color = NSColor.controlAccentColor { didSet { needsDisplay = true } }
+// MARK: - New tab
+
+/// The last row: not a document, so it stays out of the table and its drags.
+private final class NewTabButton: NSButton {
+    private typealias Metrics = VerticalTabsView.Metrics
+
+    var menuProvider: (() -> NSMenu?)?
+    var styleSheet: StyleSheet { didSet { needsDisplay = true } }
+    var isCollapsed = false { didSet { needsDisplay = true } }
+    private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
+    private var hoverTracking: NSTrackingArea?
+
+    init(styleSheet: StyleSheet) {
+        self.styleSheet = styleSheet
+        super.init(frame: .zero)
+        isBordered = false
+        title = L10n.tr("New Tab")
+        target = self
+        action = #selector(showMenu)
+        sendAction(on: .leftMouseDown)
+        toolTip = title
+        setAccessibilityLabel(title)
+        // Not a plain button: every button in the list is a document.
+        setAccessibilityRole(.menuButton)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func showMenu() {
+        guard let menu = menuProvider?() else { return }
+        isHovered = true
+        menu.popUp(positioning: nil, at: NSPoint(x: Metrics.listInset, y: 0), in: self)
+        isHovered = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshTrackingArea(&hoverTracking, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect])
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func drawFocusRingMask() {
+        VerticalTabRowView.drawSurface(in: bounds, .black)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
-        color.setFill()
-        NSBezierPath(ovalIn: bounds).fill()
+        let contrast = styleSheet.increaseContrast
+        if isHovered {
+            VerticalTabRowView.drawSurface(in: bounds, styleSheet.text.withAlphaComponent(contrast ? 0.12 : 0.055))
+        }
+        let color = isHovered || contrast ? styleSheet.text : styleSheet.textSecondary
+        let plus = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(
+            .init(pointSize: 13, weight: .medium).applying(.init(paletteColors: [color]))
+        )
+        if let plus {
+            plus.draw(in: NSRect(
+                x: Metrics.railWidth / 2 - plus.size.width / 2, y: bounds.midY - plus.size.height / 2,
+                width: plus.size.width, height: plus.size.height
+            ))
+        }
+        guard !isCollapsed else { return }
+        let text = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: color,
+        ])
+        // A label insets its text by this much.
+        text.draw(at: NSPoint(x: Metrics.textX + 2, y: bounds.midY - text.size().height / 2))
     }
 }
 
-/// A small page carrying the document's initials.
-private final class DocumentPageIcon: NSView {
-    /// Room around the page for the unsaved badge on its corner.
-    static let badgeOverhang: CGFloat = 4
+// MARK: - Resizing
 
-    private var monogram = ""
-    private var styleSheet = StyleSheet.current
-    private var isActive = false
-    private var isEdited = false
+/// The list's edge with the page.
+private final class ResizeEdge: NSView {
+    /// The pointer's place across the window, and whether it was let go.
+    var onDrag: ((CGFloat, Bool) -> Void)?
+    var onReset: (() -> Void)?
+    private var didDrag = false
 
-    func configure(monogram: String, styleSheet: StyleSheet, isActive: Bool, isEdited: Bool) {
-        self.monogram = monogram
-        self.styleSheet = styleSheet
-        self.isActive = isActive
-        self.isEdited = isEdited
-        needsDisplay = true
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        didDrag = false
+        if event.clickCount == 2 { onReset?() }
     }
 
-    override var isFlipped: Bool { true }
+    override func mouseDragged(with event: NSEvent) {
+        didDrag = true
+        onDrag?(event.locationInWindow.x, false)
+    }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let overhang = Self.badgeOverhang
-        let page = bounds.insetBy(dx: overhang + 0.5, dy: overhang + 0.5)
-        let radius: CGFloat = 3.5
-        let fold: CGFloat = 5.5
-        let outline = NSBezierPath()
-        outline.move(to: NSPoint(x: page.minX + radius, y: page.minY))
-        outline.line(to: NSPoint(x: page.maxX - fold, y: page.minY))
-        outline.line(to: NSPoint(x: page.maxX, y: page.minY + fold))
-        outline.appendArc(from: NSPoint(x: page.maxX, y: page.maxY), to: NSPoint(x: page.minX, y: page.maxY), radius: radius)
-        outline.appendArc(from: NSPoint(x: page.minX, y: page.maxY), to: NSPoint(x: page.minX, y: page.minY), radius: radius)
-        outline.appendArc(from: NSPoint(x: page.minX, y: page.minY), to: NSPoint(x: page.maxX, y: page.minY), radius: radius)
-        outline.close()
-
-        (isActive ? styleSheet.accent : styleSheet.surface).setFill()
-        outline.fill()
-        let edge = isActive ? styleSheet.accent
-            : styleSheet.increaseContrast ? styleSheet.textSecondary
-            : styleSheet.textFaint.withAlphaComponent(0.55)
-        edge.setStroke()
-        outline.stroke()
-
-        let corner = NSBezierPath()
-        corner.move(to: NSPoint(x: page.maxX - fold, y: page.minY))
-        corner.line(to: NSPoint(x: page.maxX - fold, y: page.minY + fold))
-        corner.line(to: NSPoint(x: page.maxX, y: page.minY + fold))
-        corner.lineJoinStyle = .round
-        (isActive ? styleSheet.onAccent.withAlphaComponent(0.6) : edge).setStroke()
-        corner.stroke()
-
-        let size: CGFloat = monogram.count > 1 ? 8.5 : 10.5
-        let base = NSFont.systemFont(ofSize: size, weight: .bold)
-        let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
-        let text = NSAttributedString(string: monogram, attributes: [
-            .font: font,
-            .foregroundColor: isActive ? styleSheet.onAccent : styleSheet.textSecondary,
-        ])
-        let extent = text.size()
-        text.draw(at: NSPoint(x: page.midX - extent.width / 2, y: page.midY + 2 - extent.height / 2))
-
-        guard isEdited else { return }
-        let badge = NSRect(x: page.maxX - 4, y: page.minY - 3.5, width: 8, height: 8)
-        (isActive ? styleSheet.selection : VerticalTabsView.fill(styleSheet)).setFill()
-        NSBezierPath(ovalIn: badge.insetBy(dx: -1.5, dy: -1.5)).fill()
-        styleSheet.accent.setFill()
-        NSBezierPath(ovalIn: badge).fill()
+    override func mouseUp(with event: NSEvent) {
+        if didDrag { onDrag?(event.locationInWindow.x, true) }
     }
 }
