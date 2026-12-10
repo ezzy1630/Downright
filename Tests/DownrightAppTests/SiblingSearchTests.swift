@@ -896,7 +896,6 @@ private final class BlockingSearch: @unchecked Sendable {
     private let proceed = DispatchSemaphore(value: 0)
     private let stateLock = NSLock()
     private var hasStarted = false
-    private var hasBlocked = false
     private var hasReleased = false
 
     init(query: String) {
@@ -909,13 +908,15 @@ private final class BlockingSearch: @unchecked Sendable {
         _ shouldCancel: @escaping @Sendable () -> Bool
     ) -> [SearchHit] {
         let shouldBlock = stateLock.withLock {
-            guard query.text == blockedQuery, !hasBlocked else { return false }
-            hasBlocked = true
+            guard query.text == blockedQuery else { return false }
             hasStarted = true
             return true
         }
         if shouldBlock {
+            // The folder scan can finish late and repeat the query, so every
+            // pass waits; each one lets the next through.
             proceed.wait()
+            proceed.signal()
         }
         return siblingSearch(query, in: urls, shouldCancel: shouldCancel)
     }
