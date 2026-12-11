@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import CryptoKit
 
 /// Watches a single file for external rewrites (§8.1).
@@ -11,9 +11,10 @@ import CryptoKit
 /// match on filename, and we re-stat the file after every event rather than
 /// trusting any handle we held before it.
 ///
-/// A slow mtime poll runs alongside as a safety net.  FSEvents is reliable on
-/// local volumes but degrades on network and virtualised filesystems, and
-/// people keep agent output in Dropbox folders whether or not we sync (§2).
+/// A file on an ordinary local disk costs nothing while nobody writes to it:
+/// FSEvents reports every write there, and coming back to the app checks once
+/// more.  Network and virtualised filesystems do not report other machines'
+/// writes, so files there are also polled.
 final class FileWatcher {
     struct Snapshot: Equatable {
         var modified: Date
@@ -62,6 +63,7 @@ final class FileWatcher {
     private var stream: FSEventStreamRef?
     private var streamContext: StreamContext?
     private var pollTimer: DispatchSourceTimer?
+    private var activationObserver: NSObjectProtocol?
     private var lastSnapshot: Snapshot
     private var coalesceWorkItem: DispatchWorkItem?
     /// A filesystem event is a strong signal that content should be checked
@@ -124,6 +126,10 @@ final class FileWatcher {
     /// `MarkdownDocument.handleExternalWrite`.
     private let coalesceInterval: TimeInterval = 0.30
     private let pollInterval: TimeInterval = 1.5
+    /// The first event after a quiet spell arrives at once; this only spaces
+    /// out the ones behind it, so a build in the same folder wakes the app four
+    /// times a second instead of twenty.
+    private let streamLatency: CFTimeInterval = 0.25
 
     init(
         url: URL,
@@ -139,16 +145,43 @@ final class FileWatcher {
         self.lastSnapshot = FileWatcher.snapshot(of: self.url)
         queue.setSpecific(key: queueKey, value: ())
         start()
+        guard !watchesDirectory else { return }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async { self.scheduleCheck() }
+        }
     }
 
-    deinit { stop() }
+    deinit {
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        stop()
+    }
 
     // MARK: - Lifecycle
 
     private func start() {
         startStream()
-        startPolling()
+        if stream == nil || !FileWatcher.reportsEveryWrite(in: watchedDirectory) { startPolling() }
     }
+
+    private var watchedDirectory: URL { watchesDirectory ? url : url.deletingLastPathComponent() }
+
+    /// Whether FSEvents alone is enough in this folder.  Unknown filesystems
+    /// answer no, which costs a poll rather than a missed change.
+    private static func reportsEveryWrite(in directory: URL) -> Bool {
+        var info = statfs()
+        guard statfs(directory.path, &info) == 0,
+              info.f_flags & UInt32(MNT_LOCAL) != 0
+        else { return false }
+        let type = withUnsafeBytes(of: info.f_fstypename) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return type == "apfs" || type == "hfs"
+    }
+
+    var isPollingForTesting: Bool { onQueue { pollTimer != nil } }
 
     func stop() {
         onQueue { stopOnQueue() }
@@ -204,7 +237,15 @@ final class FileWatcher {
             // A save that never acknowledged must not mute the watcher
             // forever: fail open after a generous multiple of the caller's
             // expectation, floored well above any honest slow volume.
-            ownWriteWatchdogDeadline = Date().addingTimeInterval(max(5.0, interval * 4))
+            let patience = max(5.0, interval * 4)
+            ownWriteWatchdogDeadline = Date().addingTimeInterval(patience)
+            let writeGeneration = ownWriteGeneration
+            queue.asyncAfter(deadline: .now() + patience) { [weak self] in
+                guard let self, self.ownWriteInFlight,
+                      self.ownWriteGeneration == writeGeneration
+                else { return }
+                self.check(forceContentDigest: true)
+            }
         }
     }
 
@@ -234,6 +275,9 @@ final class FileWatcher {
             // The write has landed; the very next observation reconciles.
             ownWriteInFlight = false
             settleGraceUntil = Date().addingTimeInterval(0.25)
+            // Settle the suppression state once the grace has passed, whether
+            // or not a late event from this write ever arrives.
+            scheduleCheck()
         }
     }
 
@@ -258,7 +302,7 @@ final class FileWatcher {
     // MARK: - FSEvents
 
     private func startStream() {
-        let directory = (watchesDirectory ? url : url.deletingLastPathComponent()).path
+        let directory = watchedDirectory.path
         let box = StreamContext()
         box.watcher = self
         streamContext = box
@@ -277,7 +321,7 @@ final class FileWatcher {
             copyDescription: nil
         )
 
-        let callback: FSEventStreamCallback = { _, info, count, eventPaths, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
             guard let info else { return }
             let box = Unmanaged<StreamContext>.fromOpaque(info).takeUnretainedValue()
             guard let watcher = box.watcher else { return }
@@ -285,9 +329,16 @@ final class FileWatcher {
             // C array of UTF-8 path pointers. Bridging the raw pointer itself
             // as an NSArray is undefined behaviour and crashes in objc_msgSend.
             let pointers = eventPaths.assumingMemoryBound(to: UnsafePointer<CChar>?.self)
+            // The system may stop naming files and say only "something under
+            // here changed".  The watched path is one of those files.
+            let unnamed = UInt32(
+                kFSEventStreamEventFlagMustScanSubDirs
+                    | kFSEventStreamEventFlagRootChanged
+            )
             var paths: [String] = []
             paths.reserveCapacity(count)
             for index in 0..<count {
+                if eventFlags[index] & unnamed != 0 { paths.append(watcher.url.path) }
                 guard let path = pointers[index] else { continue }
                 paths.append(String(cString: path))
             }
@@ -304,7 +355,7 @@ final class FileWatcher {
             kCFAllocatorDefault, callback, &context,
             [directory] as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            0.05, flags
+            streamLatency, flags
         ) else { return }
 
         FSEventStreamSetDispatchQueue(stream, queue)
@@ -326,9 +377,16 @@ final class FileWatcher {
 
         // Match on filename, not on identity: after an atomic write the path
         // is the same file to the user and a different inode to the kernel.
+        // The name is compared first because a build running in the same
+        // folder can report thousands of other files at once.  Case is ignored
+        // because the event names the file as it is on disk, and the reader
+        // may have opened README.md as readme.md.
+        let name = "/" + url.lastPathComponent
         let target = url.standardizedFileURL.path
         let matches = paths.contains { path in
-            URL(fileURLWithPath: path).standardizedFileURL.path == target
+            path.range(of: name, options: [.caseInsensitive, .anchored, .backwards]) != nil
+                && URL(fileURLWithPath: path).standardizedFileURL.path
+                    .caseInsensitiveCompare(target) == .orderedSame
         }
         guard matches else { return }
         recordCurrentSnapshotIfSuppressed()
@@ -405,8 +463,8 @@ final class FileWatcher {
     }
 
     /// Synchronous filesystem probe used by deterministic integration tests.
-    /// Production notifications still arrive through FSEvents and the polling
-    /// safety net; this hook only avoids making race tests depend on scheduler
+    /// Production notifications still arrive through FSEvents, or through polling
+    /// where FSEvents is not enough; this hook only avoids making race tests depend on scheduler
     /// timing.
     func checkNowForTesting() {
         onQueue { check(forceContentDigest: true) }

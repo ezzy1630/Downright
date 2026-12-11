@@ -89,6 +89,37 @@ struct FileWatcherTests {
         #expect(events.isChanged(at: 0))
     }
 
+    @Test("a local file is not polled, and an outside write still arrives")
+    func localFileIsNotPolled() async throws {
+        let fixture = try Fixture(contents: "before")
+        defer { fixture.remove() }
+        let events = EventCollector()
+        let watcher = FileWatcher(url: fixture.url) { events.append($0) }
+        defer { watcher.stop() }
+
+        #expect(!watcher.isPollingForTesting)
+        try fixture.atomicReplace(Data("after".utf8))
+        try await expectEventCount(events, 1)
+        #expect(events.isChanged(at: 0))
+    }
+
+    @Test("a file opened under a different letter case still reports writes")
+    func differentLetterCaseStillReports() async throws {
+        let fixture = try Fixture(contents: "before")
+        defer { fixture.remove() }
+        let typed = fixture.url.deletingLastPathComponent()
+            .appendingPathComponent(fixture.url.lastPathComponent.uppercased())
+        // A case-sensitive disk has no such file, and nothing to check.
+        guard FileManager.default.fileExists(atPath: typed.path) else { return }
+        let events = EventCollector()
+        let watcher = FileWatcher(url: typed) { events.append($0) }
+        defer { watcher.stop() }
+
+        try fixture.atomicReplace(Data("after".utf8))
+        try await expectEventCount(events, 1)
+        #expect(events.isChanged(at: 0))
+    }
+
     @Test("same-size, same-metadata rewrites are detected by content")
     func sameMetadataRewriteIsDetected() async throws {
         let fixture = try Fixture(contents: "aaaa")

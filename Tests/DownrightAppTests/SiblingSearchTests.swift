@@ -207,7 +207,7 @@ struct SiblingSearchTests {
 
         try fixture.write("The live needle moved here.\n", to: "ADDED.md")
         try fixture.write("No match remains in notes.\n", to: "NOTES.md")
-        controller.scanner?.scan(synchronously: true, computeChanges: false)
+        controller.scanner?.scan(synchronously: true)
         #expect(await eventually {
             !results.isSearching
                 && results.searchedFileCount == 3
@@ -215,7 +215,7 @@ struct SiblingSearchTests {
         })
 
         try fixture.delete("ADDED.md")
-        controller.scanner?.scan(synchronously: true, computeChanges: false)
+        controller.scanner?.scan(synchronously: true)
         #expect(await eventually {
             !results.isSearching
                 && results.searchedFileCount == 2
@@ -352,7 +352,7 @@ struct SiblingSearchTests {
 
         try fixture.write("No match remains in notes.\n", to: "NOTES.md")
         try fixture.write("The returning needle moved here.\n", to: "ADDED.md")
-        controller.scanner?.scan(synchronously: true, computeChanges: false)
+        controller.scanner?.scan(synchronously: true)
 
         controller.dismissTrailing(context)
         #expect(controller.inspectorHost?.selectedSection == .search)

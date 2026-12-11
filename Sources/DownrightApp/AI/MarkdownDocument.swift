@@ -365,7 +365,7 @@ final class MarkdownDocument: NSObject {
 
     // MARK: - Opening and saving
 
-    func open(_ fileURL: URL, linkData: Data? = nil) throws {
+    func open(_ fileURL: URL, linkData: Data? = nil, load: DocumentLoad? = nil) throws {
         // Canonicalise once, up front.  A `.atomic` write renames a new file
         // over the destination, which would *replace a symlink with a regular
         // file* while the link's target kept its stale content.  Resolving here
@@ -376,10 +376,13 @@ final class MarkdownDocument: NSObject {
         // Read before touching any state: a file that vanishes between the
         // link-follow and the read must leave the document exactly as the
         // caller's `close()` left it, not half-torn-down.
+        let loaded = try load?.wait()
         let snapshot: (text: String, fidelity: ByteFidelity, data: Data)
         if let linkData {
             let decoded = try DocumentIO.decodeSnapshot(linkData, sourceURL: canonical)
             snapshot = (decoded.text, decoded.fidelity, linkData)
+        } else if let loaded {
+            snapshot = loaded.snapshot
         } else {
             snapshot = try DocumentIO.readSnapshot(contentsOf: canonical)
         }
@@ -415,7 +418,7 @@ final class MarkdownDocument: NSObject {
         // tree here and a full tree immediately afterward duplicated the AST,
         // decoration, and maps during the highest-memory part of an open.
         // Publish full semantics once; subsequent typing still parses off-main.
-        let document = MarkdownParser.parse(text)
+        let document = loaded?.parsed ?? MarkdownParser.parse(text)
         lastParse = document
         lastCompletedParseRevision = revision
 
@@ -1286,7 +1289,10 @@ final class MarkdownDocument: NSObject {
             watcher = nil
             return
         }
-        startWatching(url)
+        // Most settings have nothing to do with watching. A new watcher reads
+        // the whole file again, and starts from what it finds, so it would
+        // also miss a write the old one had not reported yet.
+        if watcher == nil { startWatching(url) }
     }
 
     private func cancelPendingExternalWrite() {

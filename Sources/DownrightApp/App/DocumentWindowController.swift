@@ -384,9 +384,11 @@ final class DocumentWindowController: NSWindowController {
         )
     }
 
+    private static let initialContentSize = NSSize(width: 1020, height: 728)
+
     convenience init() {
         let window = DocumentWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 780),
+            contentRect: NSRect(origin: .zero, size: Self.initialContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
@@ -405,8 +407,12 @@ final class DocumentWindowController: NSWindowController {
         window.applyThemeAppearance(for: ThemeStore.shared.current)
         window.backgroundColor = activeStyleSheet.background
         window.delegate = self
+        // Chrome and size first, while the window is empty. Either one lays
+        // out everything already in the window.
+        buildToolbar()
+        window.setContentSize(Self.initialContentSize)
         buildInterface()
-        window.setContentSize(NSSize(width: 1020, height: 728))
+        window.setContentSize(Self.initialContentSize)
         if let screen = window.screen ?? NSScreen.main {
             _ = window.cascadeTopLeft(from: NSPoint(x: screen.visibleFrame.minX + 80, y: screen.visibleFrame.maxY - 60))
         } else {
@@ -419,7 +425,7 @@ final class DocumentWindowController: NSWindowController {
 
     // MARK: - Opening
 
-    func open(_ url: URL, mode: RenderMode, linkData: Data? = nil) throws {
+    func open(_ url: URL, mode: RenderMode, linkData: Data? = nil, load: DocumentLoad? = nil) throws {
         isOpeningDocument = true
         defer { isOpeningDocument = false }
         resetTransientChrome()
@@ -428,7 +434,7 @@ final class DocumentWindowController: NSWindowController {
         implicitSaveSuppressed = false
         setSplitView(false)
         let previousProfile = markdownDocument.state.readerProfile
-        try markdownDocument.open(url, linkData: linkData)
+        try markdownDocument.open(url, linkData: linkData, load: load)
         reviewPanelLocalOnly = linkData != nil
         if markdownDocument.state.readerProfile != previousProfile {
             refreshReaderProfilePresentation()
@@ -475,10 +481,7 @@ final class DocumentWindowController: NSWindowController {
 
         scheduleDerivedUIRefresh(immediate: true)
         setSplitView(markdownDocument.state.splitViewEnabled)
-        scanner = SiblingScanner(
-            documentURL: url,
-            extraDirectories: Preferences.shared.values.siblingScanDirectories
-        )
+        rebuildSiblingScanner(for: url)
         if let bar = visibleFindBar, !siblingSearchActive {
             runFind(bar.currentQuery, scrollToMatch: false)
         }
@@ -807,7 +810,6 @@ final class DocumentWindowController: NSWindowController {
         let document = NSSplitViewItem(viewController: documentController)
         split.addSplitViewItem(document)
         windowSplitController = split
-        window?.contentViewController = split
         // Layer 3: the split and the floating lane share one window stage.
         // The surface itself is never mounted on the split view.
         installFloatingOverlayHost()
@@ -837,8 +839,6 @@ final class DocumentWindowController: NSWindowController {
             toolbarGlassBand.topAnchor.constraint(equalTo: rootView.topAnchor),
             toolbarGlassBand.bottomAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
         ])
-
-        buildToolbar()
     }
 
     // MARK: Morph chip: Layer 3 container
@@ -849,7 +849,9 @@ final class DocumentWindowController: NSWindowController {
     private func installFloatingOverlayHost() {
         guard let hostWindow = window, let split = windowSplitController else { return }
 
-        let stage = NSView()
+        // Installing a content view resizes the window to it, so it starts at
+        // the size the window already has.
+        let stage = NSView(frame: NSRect(origin: .zero, size: hostWindow.contentView?.frame.size ?? .zero))
         stage.wantsLayer = false
         let splitView = split.view
         splitView.translatesAutoresizingMaskIntoConstraints = false
@@ -1122,21 +1124,37 @@ final class DocumentWindowController: NSWindowController {
             configureLocalAssetAccess(for: splitContainer.textView, documentURL: newURL)
         }
         pathResolver = PathResolver(documentURL: newURL)
-        scanner = SiblingScanner(
-            documentURL: newURL,
-            extraDirectories: Preferences.shared.values.siblingScanDirectories
-        )
+        rebuildSiblingScanner(for: newURL)
         dismissConflictBar()
         showChangeSummary("Renamed to \(newURL.lastPathComponent)")
     }
 
-    /// The scanner is otherwise built only in `open(_:mode:)`, so editing the
-    /// extra-folder list in Settings appeared to do nothing until the document
-    /// was reopened.
+    /// Sibling search is the only thing that lists or watches the folder, so a
+    /// window has no scanner until that search first opens.
+    func makeSiblingScannerIfNeeded() {
+        guard scanner == nil, let url = markdownDocument.url else { return }
+        scanner = SiblingScanner(
+            documentURL: url,
+            extraDirectories: Preferences.shared.values.siblingScanDirectories
+        )
+    }
+
+    /// Points an existing scanner at the file and folders that are now current.
+    private func rebuildSiblingScanner(for url: URL) {
+        guard scanner != nil else { return }
+        scanner = SiblingScanner(
+            documentURL: url,
+            extraDirectories: Preferences.shared.values.siblingScanDirectories
+        )
+    }
+
+    /// Without this, editing the extra-folder list in Settings would do
+    /// nothing until the document was reopened.
     private func rebuildSiblingScannerIfFoldersChanged() {
-        let folders = Preferences.shared.values.siblingScanDirectories
-        guard let url = markdownDocument.url, scanner?.extraDirectories != folders else { return }
-        scanner = SiblingScanner(documentURL: url, extraDirectories: folders)
+        guard let scanner, let url = markdownDocument.url,
+              scanner.extraDirectories != Preferences.shared.values.siblingScanDirectories
+        else { return }
+        rebuildSiblingScanner(for: url)
     }
 
     func applyStyleSheet() {

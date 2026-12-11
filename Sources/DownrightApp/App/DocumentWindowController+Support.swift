@@ -339,6 +339,7 @@ extension DocumentWindowController {
     }
 
     func showSiblingSearch() {
+        makeSiblingScannerIfNeeded()
         guard scanner != nil else { return }
         showFindInspector(replace: false)
         // The header names the surface that opened (§7.2): with results
