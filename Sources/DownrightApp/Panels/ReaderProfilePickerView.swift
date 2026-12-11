@@ -37,7 +37,7 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
     private let store: ReaderProfileStore
     private let builtIns = ReaderProfile.builtIns
     private let backdrop: PanelBackdrop
-    private let detailLabel = NSTextField(labelWithString: L10n.tr("Presentation settings only"))
+    private let detailLabel = NSTextField(labelWithString: L10n.tr("Changes how documents look, not what’s in them"))
     /// Shows read and write failures beside the affected profile list.
     private let recoveryLabel = NSTextField(wrappingLabelWithString: "")
     private let form = ReaderProfileFormView()
@@ -180,9 +180,9 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
         customActions.spacing = 8
         addFormRow(customActions, minimumHeight: 28)
 
-        addControl(label: L10n.tr("Typography scale"), titles: ReaderTypographyScale.allCases.map(\.title))
-        addControl(label: L10n.tr("Measure width"), titles: measureChoices.map { L10n.measureTitle(CGFloat($0)) })
-        addControl(label: L10n.tr("Chrome density"), titles: ReaderChromeDensity.allCases.map(\.title))
+        addControl(label: L10n.tr("Text size"), titles: ReaderTypographyScale.allCases.map(\.title))
+        addControl(label: L10n.tr("Line width"), titles: measureChoices.map { L10n.measureTitle(CGFloat($0)) })
+        addControl(label: L10n.tr("Interface density"), titles: ReaderChromeDensity.allCases.map(\.title))
         addControl(label: L10n.tr("Motion"), titles: ReaderMotionPreference.allCases.map(\.title))
 
         // Every control above writes straight into the live style sheet, so the

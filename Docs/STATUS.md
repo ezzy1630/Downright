@@ -233,7 +233,7 @@ large-document peak-memory limitation.
 
 `Scripts/check.sh` reports the executed test count and fails on zero tests or
 unexpected known-issue suppressions. Activated-app acceptance runs separately
-through `Scripts/check-app.sh`.
+through `Scripts/check-app.sh` on hosted CI.
 
 | Suite | Covers |
 |---|---|

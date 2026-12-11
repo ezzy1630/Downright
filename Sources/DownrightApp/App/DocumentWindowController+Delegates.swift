@@ -73,11 +73,10 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
     func markdownTextView(
         _ view: MarkdownTextView, didRequestHeadingLevel level: Int?, headingIndex: Int
     ) {
-        markdownDocument.ensureParsedCurrent()
-        guard markdownDocument.parsed.headings.indices.contains(headingIndex) else { return }
+        guard markdownDocument.currentParse().headings.indices.contains(headingIndex) else { return }
         if let level {
             let edits = Restructure.setHeadingLevel(
-                markdownDocument.parsed, headingIndex: headingIndex, level: level
+                markdownDocument.currentParse(), headingIndex: headingIndex, level: level
             )
             guard !edits.isEmpty else { return }
             // The heading chip is a rendered control, not an insertion gesture.
@@ -86,18 +85,18 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
             applyInPlaceDocumentEdits(
                 edits,
                 actionName: "Set Heading \(level)",
-                anchorOffset: markdownDocument.parsed.headings[headingIndex].range.location
+                anchorOffset: markdownDocument.currentParse().headings[headingIndex].range.location
             )
             return
         }
         let edits = Restructure.headingToBodyText(
-            markdownDocument.parsed, headingIndex: headingIndex
+            markdownDocument.currentParse(), headingIndex: headingIndex
         )
         guard !edits.isEmpty else { return }
         applyInPlaceDocumentEdits(
             edits,
             actionName: "Body Text",
-            anchorOffset: markdownDocument.parsed.headings[headingIndex].range.location
+            anchorOffset: markdownDocument.currentParse().headings[headingIndex].range.location
         )
     }
     func markdownTextView(_ view: MarkdownTextView, didActivateImage source: String, at range: NSRange) {
@@ -196,8 +195,8 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         _ view: MarkdownTextView, didActivateHeadingAnchor headingIndex: Int,
         modifiers: NSEvent.ModifierFlags
     ) {
-        guard headingIndex < markdownDocument.parsed.headings.count else { return }
-        let heading = markdownDocument.parsed.headings[headingIndex]
+        guard headingIndex < markdownDocument.currentParse().headings.count else { return }
+        let heading = markdownDocument.currentParse().headings[headingIndex]
         if modifiers.contains(.option) {
             // ⌥-click folds the section (§7.1).
             var folds = view.foldedHeadingSlugs
@@ -246,7 +245,7 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         noteVisibleChangeMarks()
         let visible = view.enclosingScrollView?.documentVisibleRect ?? view.visibleRect
         let current = visibleHeadingIndex(at: view.topVisibleOffset).map {
-            markdownDocument.parsed.headings[$0]
+            markdownDocument.lastParse.headings[$0]
         }
         if let current,
            let headingRect = view.rect(forOffset: current.range.location),
@@ -310,7 +309,7 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
         case .heading(let index):
             menu.addItem(editMarkdownItem(
                 view: view,
-                range: markdownDocument.parsed.headings[index].range
+                range: markdownDocument.lastParse.headings[index].range
             ))
             menu.addItem(.separator())
             add(.copySection, to: menu)
@@ -409,9 +408,8 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
             }
             menu.addItem(actionItem(L10n.tr("Realign Source")) { [weak self] in
                 guard let self else { return }
-                self.markdownDocument.ensureParsedCurrent()
                 self.markdownDocument.apply(
-                    Restructure.realignTable(self.markdownDocument.parsed, tableRange: range),
+                    Restructure.realignTable(self.markdownDocument.currentParse(), tableRange: range),
                     actionName: "Realign Table"
                 )
             })
@@ -437,7 +435,7 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
             add(.convertToBlockquote, to: menu)
 
         case .plain:
-            let blockRange = markdownDocument.parsed.root.block(at: target.sourceRange.location)?.range
+            let blockRange = markdownDocument.currentParse().root.block(at: target.sourceRange.location)?.range
                 ?? target.sourceRange
             menu.addItem(editMarkdownItem(view: view, range: blockRange))
             menu.addItem(.separator())
@@ -527,8 +525,8 @@ extension DocumentWindowController: MarkdownTextViewDelegate {
 
     private func richTextSectionItem(index: Int) -> NSMenuItem {
         actionItem(L10n.tr("Copy Section as Rich Text")) { [weak self] in
-            guard let self, index < self.markdownDocument.parsed.headings.count else { return }
-            self.copy(range: self.markdownDocument.parsed.headings[index].sectionRange, flavour: .richText)
+            guard let self, index < self.markdownDocument.currentParse().headings.count else { return }
+            self.copy(range: self.markdownDocument.currentParse().headings[index].sectionRange, flavour: .richText)
         }
     }
 
@@ -574,14 +572,12 @@ extension DocumentWindowController: TaskPanelDelegate {
     }
 
     func taskPanel(_ panel: TaskPanelView, didRequestNewTask text: String, headingIndex: Int?) {
-        markdownDocument.ensureParsedCurrent()
-        let edits = Restructure.insertTask(markdownDocument.parsed, text: text, headingIndex: headingIndex)
+        let edits = Restructure.insertTask(markdownDocument.currentParse(), text: text, headingIndex: headingIndex)
         commitTaskEdits(edits, actionName: "Add Task")
     }
 
     func taskPanel(_ panel: TaskPanelView, didMoveTask taskIndex: Int, before targetIndex: Int?) {
-        markdownDocument.ensureParsedCurrent()
-        let edits = Restructure.moveTask(markdownDocument.parsed, taskIndex: taskIndex, before: targetIndex)
+        let edits = Restructure.moveTask(markdownDocument.currentParse(), taskIndex: taskIndex, before: targetIndex)
         commitTaskEdits(edits, actionName: "Move Task")
     }
 
@@ -604,7 +600,7 @@ extension DocumentWindowController: TaskPanelDelegate {
 
 extension DocumentWindowController: DensityGutterDelegate {
     func densityGutter(_ gutter: DensityGutterView, didRequestScrollToFraction fraction: CGFloat) {
-        let offset = Int(fraction * CGFloat(markdownDocument.parsed.length))
+        let offset = Int(fraction * CGFloat(markdownDocument.lastParse.length))
         containerTextView.scroll(
             toOffset: offset,
             position: .top,
@@ -616,26 +612,26 @@ extension DocumentWindowController: DensityGutterDelegate {
     func densityGutter(
         _ gutter: DensityGutterView, previewAtFraction fraction: CGFloat
     ) -> (title: String, snippet: String, context: String)? {
-        let offset = Int(fraction * CGFloat(markdownDocument.parsed.length))
-        guard let index = markdownDocument.parsed.headings.lastIndex(where: { $0.range.location <= offset }) else {
+        let offset = Int(fraction * CGFloat(markdownDocument.lastParse.length))
+        guard let index = markdownDocument.lastParse.headings.lastIndex(where: { $0.range.location <= offset }) else {
             return (L10n.tr("Document start"), "", densityGutterView.metricsSummary)
         }
-        let heading = markdownDocument.parsed.headings[index]
-        let sectionPosition = L10n.tr("Section %lld of %lld", index + 1, markdownDocument.parsed.headings.count)
+        let heading = markdownDocument.lastParse.headings[index]
+        let sectionPosition = L10n.tr("Section %lld of %lld", index + 1, markdownDocument.lastParse.headings.count)
         let context = heading.wordCount > 0
             ? L10n.tr("%@ · %lld words", sectionPosition, heading.wordCount)
             : sectionPosition
         if containerTextView.mode == .source || containerTextView.sourceFocus == .document {
-            let snippetLength = min(160, max(0, markdownDocument.parsed.length - offset))
+            let snippetLength = min(160, max(0, markdownDocument.lastParse.length - offset))
             return (
                 heading.title,
-                markdownDocument.parsed.substring(NSRange(location: offset, length: snippetLength)),
+                markdownDocument.lastParse.substring(NSRange(location: offset, length: snippetLength)),
                 context
             )
         }
         return (
             heading.title,
-            StructuralZoom.sectionPreview(markdownDocument.parsed, headingIndex: index) ?? L10n.tr("Section overview"),
+            StructuralZoom.sectionPreview(markdownDocument.lastParse, headingIndex: index) ?? L10n.tr("Section overview"),
             context
         )
     }
@@ -643,8 +639,8 @@ extension DocumentWindowController: DensityGutterDelegate {
 
 extension DocumentWindowController: BreadcrumbDelegate {
     func breadcrumb(_ view: BreadcrumbView, didSelectHeadingAt index: Int) {
-        guard index < markdownDocument.parsed.headings.count else { return }
-        jump(to: markdownDocument.parsed.headings[index].range.location, label: markdownDocument.parsed.headings[index].title)
+        guard index < markdownDocument.currentParse().headings.count else { return }
+        jump(to: markdownDocument.currentParse().headings[index].range.location, label: markdownDocument.currentParse().headings[index].title)
     }
 
 }
@@ -748,6 +744,15 @@ extension DocumentWindowController: ChangeSummaryBarDelegate {
         perform(forward ? .nextChange : .previousChange)
     }
 
+    func changeSummaryBar(_ bar: ChangeSummaryBarView, didSelectChange id: UUID) {
+        guard let mark = markdownDocument.changes.decoratedMarks.first(where: { $0.id == id }) else { return }
+        jump(to: mark.range.location, label: "Change")
+    }
+
+    func changeSummaryBar(_ bar: ChangeSummaryBarView, isHovered: Bool) {
+        if isHovered { changeSummaryDismissWorkItem?.cancel() } else { scheduleChangeSummaryDismissal() }
+    }
+
     func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView) {
         markdownDocument.changes.clear()
         dismissChangeSummary()
@@ -761,7 +766,7 @@ extension DocumentWindowController: TidySheetDelegate {
         guard tidySheetWindow?.contentView === sheet else { return }
         markdownDocument.ensureParsedCurrent()
         guard sheet.sourceRevision == markdownDocument.revision else {
-            let parsed = markdownDocument.parsed
+            let parsed = markdownDocument.currentParse()
             sheet.updatePreview(document: parsed, revision: markdownDocument.revision, edits: TidyDocument.plan(parsed))
             return
         }

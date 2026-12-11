@@ -39,19 +39,37 @@ This file contains Downright-specific context, invariants, and evidence gates. F
 
 - CI must retain source-test progress and collect diagnostics only from the gate’s descendant processes. Diagnostic collection must preserve test exit status and existing budgets.
 - PRs have no required review or CI checks. Keep unfinished work in draft; Cubic reviews non-draft PRs once. Assess reachable failures against invariants, batch confirmed fixes, and request another review only for a specific unresolved concern or material new risk. See `cubic.yaml` and `Docs/CI.md`.
-- For code changes, use focused tests while iterating, then run `Scripts/check.sh` as the authoritative source gate. For documentation-only changes, inspect content, links, and referenced commands without rebuilding the app. Do not substitute bare `swift test`; zero executed tests or a masked pipeline failure is a failed gate.
+- For code changes, use focused tests while iterating, then run `Scripts/check.sh` as the authoritative source gate, on hosted CI rather than Ezzy's Mac. For documentation-only changes, inspect content, links, and referenced commands without rebuilding the app. Do not substitute bare `swift test`; zero executed tests or a masked pipeline failure is a failed gate.
 - Run integration validation after review fixes settle. Before reporting a PR ready, run `python3 Scripts/check-pr-ci.py --pr NUMBER`; reviewer approval is not source/native validation. Pushes and merges do not publish; release dispatch validates its selected commit. Cadence, commands, and coverage boundaries belong in `Docs/CI.md`.
 - Give concurrent checks unique scratch/build locations using the supported variables in `Docs/CI.md`. If source, `HEAD`, or relevant outputs change during validation, discard the affected evidence and rerun on the intended snapshot. Caches accelerate builds; they never replace required checks.
 - After verification, stop owned processes and verify owned paths are idle before removing task-created builds, scratch, fixtures/profiles, logs/screenshots, and downloaded test assets, including outside this checkout. Preserve source, credentials, installed apps, shared caches, other owners' work, deliverables, and minimal evidence. Report cleanup deferred while artifacts remain in use.
 - `Scripts/bundle-app.sh` is appropriate for host-only iteration but does not prove Finder extensions. Use `Scripts/bundle-xcode-app.sh` and `Scripts/check-app.sh` for Quick Look, thumbnails, Finder integration, or production-shaped app acceptance. Development/ad-hoc bundles do not prove production Sparkle behavior. Every nested Mach-O must support all architectures of its host; universal release archives must include Intel and Apple Silicon CLI and Spotlight binaries.
 - When the installed app is the acceptance surface, install the intended artifact explicitly with `APP_SOURCE=... Scripts/install.sh`, stop stale Downright instances when safe, and verify bundle path, version/build, executable identity, signature, embedded components, and running process before exercising the feature.
 - Use a disposable document copy for destructive editing, Replace All, task toggles, metadata, save/discard, or conflict QA. Restore task-created preferences/state afterward.
+- Keep test runs off Ezzy's screen. Use `UIDriver` and hosted CI for every journey below; launch an app locally, or set `DOWNRIGHT_SHOW_ON_SCREEN=1`, only when he asked for that in this task.
 - For changed visual or interaction behavior, verify the relevant journey in the exact app: launch, first visible frame, transition, settled state, real pointer/keyboard interaction, dismissal, rapid reopen or interruption, and resize. Check only the relevant light/dark and accessibility states.
 - For glass/material work, verify document sampling, crisp foreground content, no first-frame material swap, and working pointer, keyboard, focus, outside-click, and fallback behavior.
 - When the report concerns clicking, caret placement, hover, drag, scrolling, or a close/checkbox control, use a real native input path. Accessibility actions, `performClick`, screenshots, hashes, and direct method calls are supporting evidence, not substitutes.
 - Quick Look preview and Finder thumbnail are separate acceptance surfaces. Use the packaged installed extensions, verify current registration, test an actual Finder Spacebar preview after startup settles, and generate a fresh thumbnail. Do not infer one from the other or from `qlmanage` generation alone.
 - Report performance by the layer measured: edit/storage response, parse/semantic convergence, TextKit layout, and visible frame/scroll stability are different claims. Pair performance-sensitive editor changes with the repository budgets and a real large-document exercise.
 - Strengthen existing evidence, bundle, and public-update scripts when failures recur; retain the original failing journey as regression coverage. Avoid parallel success checks or more instruction paragraphs. Acceptance records and resource ownership belong in `Docs/CI.md`.
+
+## Repeated mistakes
+
+When Ezzy corrects you, fix the mistake and add its rule here. If the rule is already here and nothing enforces it, add the check in the same change. Delete a rule once its mistake can't happen.
+
+| Rule | What enforces it |
+| --- | --- |
+| Nothing an agent runs appears on Ezzy's screen | `NativeUITestBridge.m` hides every test window; `ScreenPermission.swift` and `check-app.sh` refuse other launches |
+| A command acts on the text as it is now | `MarkdownDocument.currentParse()`; the old `parsed` does not compile |
+| A file that can't be read is never treated as missing, then overwritten | `SavedFile.read`; `Scripts/lint-sources.py` |
+| A push compiles | `Scripts/pre-push.py` |
+| A change to the app brings its release notes | `Scripts/pre-push.py`, unless a commit message says `changelog: none` |
+| A test waits for a real event and exercises the real code | `Scripts/lint-tests.py`; an exception needs a reason, an expiry date, and Ezzy's approval |
+| Text on screen goes through `L10n` | `Scripts/lint-localization.py`, except `MarkdownRender`, which has no localization yet |
+| Every copy of the Sparkle version matches | `packageAndXcodeProjectDeclareSparkleExactly` in `UpdateCoordinatorTests` |
+| A new test fails on the bug it covers | Nothing. Run it against the old code and say so in the commit. |
+| Only `MarkdownTextView` restores a reading position | Nothing. Extend its one scroll owner; don't add a second correction. |
 
 ## Plans and Release Evidence
 

@@ -14,8 +14,12 @@ every release; Sparkle orders updates by it.
 
 ### Added
 
+- **Settings → General → Vertical tabs** lists a window’s open documents beside the page instead of in the tab bar. Each icon is a tiny picture of its document. Put the list on the left or right, drag its edge to resize it, collapse it to icons, or open another file from **New Tab**. Off by default.
+- **Copy Comments** in the Review panel and the Edit menu copies a document’s open comments and suggestions with their passages and line numbers, ready to paste to a colleague or a coding agent.
+- After an update, a small notice says which version you're on. **What's New** lists every change since the version you had, even offline. Reopen it any time from **Help → What's New in Downright**.
 - Browse Markdown files in the Workspace folder tree and choose which folder it shows.
 - Copy the open file’s full path from the editor menu, document title, File menu, or Command Palette. Copy the file name from the editor or document title menu.
+- Use **Copy Link to Document** or `down link` to jump back to a local Markdown file and line from a note, terminal, or launcher.
 - **Settings → Editor → Keep tables rendered** leaves a table drawn when you click or select inside it. Editing the table still shows its Markdown. Off by default.
 - **Settings → Editor → Keep single newlines as line breaks** shows each line of a paragraph on its own line, on screen and in HTML and PDF exports. Off by default, and it never changes the file.
 
@@ -26,15 +30,39 @@ every release; Sparkle orders updates by it.
 - One click runs a Command Palette result. Each command shows the menu it's in.
 - **Compare Files…** compares the open document with one file you choose, and tells you when it needs a second file.
 - Open the Workspace from the toolbar's **···** menu. It reopens on the folder you chose for that window.
+- **Settings → Updates** shows your version, whether an update is ready, and when Downright last checked.
+- Click the notice about changes made outside Downright to go to the first one. It stays up while your pointer is on it.
+- The Document inspector's Structure list shows the paragraphs, lists, tables, and code between your headings, named by their first words.
+- Plainer names: Asset Doctor is now **Check Images**, Render Targets is **Compatibility**, and Visual Debugger is **Selection Details**. The Command Palette still finds the old names.
+- Settings explains each option right under it, in text that's easier to read.
 - Updates arrive on Sparkle's hourly check, or right away when you choose **Check for Updates**. Downright no longer watches the update feed between checks.
 - When another process asks Downright to quit with SIGTERM, Downright asks about unsaved edits and saves the open windows for next time.
 
 ### Fixed
 
+- Reopening Downright keeps your tabs in the order you left them.
+- Two-finger swipes between **Document** and **Source** start moving the page as soon as the swipe catches, even on long documents. Let go early and the page returns to the same reading position.
+- Editing a link reference definition updates its links elsewhere in the document right away.
+- Inline formulas and other attachments keep their positions while you edit nearby text.
+- Saving a UTF-8 file preserves a leading zero-width character after its encoding marker.
+- An underlined heading leaves the next heading visible and separately navigable.
+- Footnotes leave the unindented text that follows them visible.
+- Task checkboxes inside blockquotes appear in the document and can be toggled.
+- **Keep Mine** and **Take Theirs** ask again if the text on disk changes while you are deciding. Unsaved edits stay in the editor until you choose.
+- Undo and redo after an external change use the latest saved version to tell you whether you have unsaved edits. If you undo your own changes while Downright is reading an external edit, a clean buffer can reload it.
+- A new rewrite still needs review when it replaces earlier text of the same length. Review suggestions leave duplicated passages alone when they cannot tell which copy you meant.
+- Find refreshes when you change between composed and decomposed Unicode spellings in a regular expression.
+- Moving, adding or realigning table columns keeps quoted tables intact. Column edits preserve the spaces after closing pipes.
+- Smart Paste makes a working link when the selected text ends in a backslash.
+- The notice about changes made outside Downright no longer hides under the toolbar.
+- The update window's icon no longer sits under the close button.
+- The inspector's empty pages say what belongs there instead of showing a blank list, and panel names no longer appear twice.
+- Search results show file names as written and keep the matched word readable.
 - Replace All leaves the document alone if a regular expression search stops early. Replace picks the same match while Find is still running, and clearing Workspace Search clears old results immediately.
 - Undo and redo keep your reading line when text above it is added or removed, in both split panes.
 - When an open file is moved or deleted, the bar offers **Save a Copy…** and **Recreate File** in place of buttons that did nothing.
 - **Toggle Light/Dark Theme** keeps the light and dark themes you picked, and picking a theme shows it when Downright isn't following the system.
+- Hovering the section rail shows its preview at every text size and window width. It used to show nothing when the margin was narrow.
 - Workspace search no longer says "No matches" before you type.
 - The Command Palette's search icon lines up with its text.
 - Tables show a new line where a cell contains `<br>`, and every line stays visible. HTML exports keep the line breaks too.
@@ -50,8 +78,10 @@ every release; Sparkle orders updates by it.
 - A complicated regular expression in Find can no longer freeze the app. A search that takes too long stops and says so, in Find, in sibling files, and in the workspace. Replace All won't act on a partial search.
 - Find searches in the background while you type.
 - If Downright can't read your settings or reader profiles, it keeps the original under a `.bad` backup name when possible. If it can't make a backup, it leaves the file alone. Once the file is accessible, reopen Downright or the reader profile picker to load it and resume saving.
-- Document Health and Render Targets refresh their findings if you edit the document before applying a fix. Both panels report how many fixes they applied. Tidy also checks that its proposed edits match the current text.
+- If your recent files, saved windows, or a document's reading position can't be read, Downright keeps the original under a `.bad` backup name. Turning on **Open agent edits in Downright** never replaces a Claude Code settings file it can't read.
+- Document Health and Compatibility refresh their findings if you edit the document before applying a fix. Both panels report how many fixes they applied. Tidy also checks that its proposed edits match the current text.
 - Copy Section includes your latest edits and keeps your clipboard intact if the section disappeared. Copying and bold or italic wrapping also use your latest edits.
+- Saving or opening a code block, or copying a section as rich text, right after typing includes what you just typed.
 - Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists opens instead of crashing.
 - Large Mermaid diagrams render at a lower resolution when needed. Diagrams that can't be drawn safely still show their source.
 - Compare and History say when a file couldn't be read instead of showing a blank side that looks like an empty document.

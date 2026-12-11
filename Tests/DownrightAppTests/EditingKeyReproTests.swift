@@ -677,18 +677,18 @@ struct EditingKeyReproTests {
             let settled = await waitForAppKitState("word deletion to commit and finish viewport repair") {
                 document.lastCompletedParseRevision.map { $0 > beforeRevision } == true
                     && document.lastCompletedParseRevision == document.revision
-                    && view.parsedDocument === document.parsed
+                    && view.parsedDocument === document.lastParse
                     && view.pendingResizeRequestForTesting == nil
             }
             try #require(settled, """
                 Stuck after word deletion: revision \(document.revision.rawValue) (before \(beforeRevision.rawValue)), \
                 parsed \(String(describing: document.lastCompletedParseRevision)), \
-                snapshot adopted \(view.parsedDocument === document.parsed), \
+                snapshot adopted \(view.parsedDocument === document.lastParse), \
                 pending resize \(String(describing: view.pendingResizeRequestForTesting))
                 """)
             let converged = view.parsedDocument.text == controller.markdownDocument.text
             #expect(converged,
-                    "the edit never reached its parsed presentation; source revision=\(document.revision.rawValue), parsed revision=\(String(describing: document.lastCompletedParseRevision)), snapshot matches=\(view.parsedDocument === document.parsed)")
+                    "the edit never reached its parsed presentation; source revision=\(document.revision.rawValue), parsed revision=\(String(describing: document.lastCompletedParseRevision)), snapshot matches=\(view.parsedDocument === document.lastParse)")
             let settledRect = try #require(view.rect(forOffset: caret))
             let settledY = clip.convert(settledRect, from: view).minY - clip.bounds.minY
             #expect(abs(settledY - screenY) < 1,
@@ -823,7 +823,7 @@ struct EditingKeyReproTests {
             right.flushResponsiveMeasure()
         }
         try #require(await waitForAppKitState("external edit and both pane layouts") {
-            controller.markdownDocument.parsed.text == incoming &&
+            controller.markdownDocument.lastParse.text == incoming &&
                 left.pendingResizeRequestForTesting == nil && right.pendingResizeRequestForTesting == nil
         })
         #expect(left.sourceSelectedRange == NSRange(location: caret.location + prefix.utf16.count, length: 0))
@@ -1050,9 +1050,9 @@ struct EditingKeyReproTests {
         let view = controller.primaryContainer.textView
         view.resizeToFitContent()
         let headingIndex = try #require(
-            controller.markdownDocument.parsed.headings.firstIndex { $0.title == "Section 20" }
+            controller.markdownDocument.lastParse.headings.firstIndex { $0.title == "Section 20" }
         )
-        let offset = controller.markdownDocument.parsed.headings[headingIndex].range.location
+        let offset = controller.markdownDocument.lastParse.headings[headingIndex].range.location
         view.scroll(toOffset: offset, position: .center, animated: false)
         let clip = controller.primaryContainer.scrollView.contentView
         let before = try #require(view.rect(forOffset: offset)).minY - clip.bounds.origin.y
@@ -1060,7 +1060,7 @@ struct EditingKeyReproTests {
         controller.markdownTextView(view, didRequestHeadingLevel: 3, headingIndex: headingIndex)
         controller.window?.layoutIfNeeded()
 
-        #expect(controller.markdownDocument.parsed.headings[headingIndex].level == 3)
+        #expect(controller.markdownDocument.lastParse.headings[headingIndex].level == 3)
         let after = try #require(view.rect(forOffset: offset)).minY - clip.bounds.origin.y
         #expect(abs(after - before) < 2, "the picker moved its clicked heading")
     }

@@ -19,7 +19,7 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
         }
         let panel = WorkspaceSidebarView(styleSheet: activeStyleSheet)
         panel.delegate = self
-        installTrailing(panel, title: Command.workspace.panelTitle)
+        installTrailing(panel)
         workspaceSidebar = panel
         let index = WorkspaceIndex()
         workspaceIndex = index

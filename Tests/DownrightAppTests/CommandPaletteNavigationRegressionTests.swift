@@ -17,7 +17,7 @@ struct CommandPaletteNavigationRegressionTests {
         primary.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
         primary.layoutSubtreeIfNeeded()
         let active = primary.textView
-        active.update(document: document.parsed, dirty: .wholesale)
+        active.update(document: document.lastParse, dirty: .wholesale)
         let sibling = MarkdownContainerView(
             storage: document.storage, styleSheet: active.styleSheet, sharingPresentationOf: active)
         sibling.frame = primary.frame

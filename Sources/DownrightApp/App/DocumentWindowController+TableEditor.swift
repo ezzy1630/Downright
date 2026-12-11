@@ -2,14 +2,15 @@ import AppKit
 import MarkdownCore
 
 extension DocumentWindowController: TableEditorDelegate {
-    var caretIsInTable: Bool { tableIndex(at: caretOffset()) != nil }
+    /// Menu validation asks this, so it must not force a reparse.
+    var caretIsInTable: Bool { tableIndex(in: markdownDocument.lastParse, at: caretOffset()) != nil }
     /// Opens the table at `offset`, or the one holding the caret.
     func presentTableEditor(at offset: Int? = nil) {
         guard let window, tableEditorWindow == nil else { return }
-        markdownDocument.ensureParsedCurrent()
-        let index = tableIndex(at: offset ?? caretOffset()) ?? 0
+        let parsed = markdownDocument.currentParse()
+        let index = tableIndex(in: parsed, at: offset ?? caretOffset()) ?? 0
         let editor = TableEditorView(
-            document: markdownDocument.parsed,
+            document: parsed,
             sourceRevision: markdownDocument.revision,
             tableIndex: index,
             styleSheet: currentStyleSheet
@@ -87,7 +88,7 @@ extension DocumentWindowController: TableEditorDelegate {
         guard tableEditorWindow?.contentView === editor else { return false }
         // The storage delegate can report a character edit on a later turn.
         guard editor.sourceRevision == markdownDocument.revision,
-              markdownDocument.parsed.text.utf16.elementsEqual(markdownDocument.text.utf16) else {
+              markdownDocument.lastParse.text.utf16.elementsEqual(markdownDocument.text.utf16) else {
             editor.showSourceChanged()
             return false
         }
@@ -100,10 +101,10 @@ extension DocumentWindowController: TableEditorDelegate {
         sheetWindow.sheetParent?.endSheet(sheetWindow)
     }
 
-    private func tableIndex(at offset: Int) -> Int? {
+    private func tableIndex(in parsed: ParsedDocument, at offset: Int) -> Int? {
         var index = 0
         var result: Int?
-        markdownDocument.parsed.root.walk { block in
+        parsed.root.walk { block in
             guard case .table = block.content else { return }
             if result == nil, block.range.touches(offset: offset) { result = index }
             index += 1

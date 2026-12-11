@@ -19,10 +19,10 @@ enum DocumentLensTab: String, CaseIterable, Identifiable, Sendable {
         case .structure: L10n.tr("Structure")
         case .health: L10n.tr("Health")
         case .links: L10n.tr("Links")
-        case .assets: L10n.tr("Assets")
+        case .assets: L10n.tr("Images")
         case .tasks: L10n.tr("Tasks")
         case .changes: L10n.tr("Changes")
-        case .renderTarget: L10n.tr("Render Target")
+        case .renderTarget: L10n.tr("Compatibility")
         }
     }
 }
@@ -153,32 +153,59 @@ struct DocumentLensModel: Sendable {
         sections.first { $0.tab == tab } ?? DocumentLensSection(tab: tab, groups: [])
     }
 
+    /// The headings, and what's between them.  A block is named by how it
+    /// starts, so a document with few headings still lists something to
+    /// recognise; what's inside a list or a quote belongs to it.
     private static func structure(_ document: ParsedDocument) -> DocumentLensSection {
-        var items: [DocumentLensItem] = []
-        var blockOrdinal = 0
-        var representedRanges = Set<String>()
-        for block in document.root.flattened() where block.contentRange.length > 0 {
-            let rangeKey = "\(block.range.location):\(block.range.length)"
-            guard representedRanges.insert(rangeKey).inserted else { continue }
-            switch block.content {
-            case .heading(let level):
-                let title = document.substring(block.contentRange).trimmingCharacters(in: .whitespacesAndNewlines)
-                items.append(DocumentLensItem(
-                    id: "heading:\(block.range.location)", title: title.isEmpty ? L10n.tr("Untitled heading") : title,
-                    detail: "H\(level)", range: block.range, kind: .heading
-                ))
-            case .document:
-                continue
-            default:
-                let detail = blockLabel(block.content)
-                items.append(DocumentLensItem(
-                    id: "block:\(block.range.location):\(blockOrdinal)", title: detail,
-                    detail: "", range: block.range, kind: .block
-                ))
-                blockOrdinal += 1
+        let items = document.root.children
+            .filter { $0.contentRange.length > 0 }
+            .compactMap { block -> DocumentLensItem? in
+                switch block.content {
+                case .heading(let level):
+                    let title = opening(of: block, in: document)
+                    return DocumentLensItem(
+                        id: "heading:\(block.range.location)", title: title.isEmpty ? L10n.tr("Untitled heading") : title,
+                        detail: "H\(level)", range: block.range, kind: .heading
+                    )
+                case .document, .thematicBreak:
+                    return nil
+                default:
+                    let image = soleImage(in: block)
+                    let label = image == nil ? blockLabel(block.content) : L10n.tr("Image")
+                    let title = image ?? opening(of: block, in: document)
+                    return DocumentLensItem(
+                        id: "block:\(block.range.location)", title: title.isEmpty ? label : title,
+                        detail: title.isEmpty ? "" : label, range: block.range, kind: .block
+                    )
+                }
             }
-        }
         return DocumentLensSection(tab: .structure, groups: [DocumentLensGroup(id: "structure", title: L10n.tr("Document", context: "lensGroup"), items: items)])
+    }
+
+    /// A paragraph that's only an image is named by the image.
+    private static func soleImage(in block: MDBlock) -> String? {
+        guard case .paragraph = block.content, block.inlines.count == 1,
+              case .image(let source, let alt) = block.inlines[0].kind else { return nil }
+        return alt.isEmpty ? (source as NSString).lastPathComponent : alt
+    }
+
+    /// A block's first words, without the Markdown around them.
+    private static func opening(of block: MDBlock, in document: ParsedDocument) -> String {
+        let text: String
+        switch block.content {
+        case .codeBlock(_, _, let code):
+            text = document.substring(code).trimmingCharacters(in: .whitespacesAndNewlines)
+                .components(separatedBy: .newlines).first ?? ""
+        case .list:
+            text = block.children.first.map(document.plainText) ?? ""
+        case .table(let table):
+            text = table.headerRow?.cells
+                .map { document.substring($0.contentRange).trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }.joined(separator: ", ") ?? ""
+        default:
+            text = document.plainText(of: block)
+        }
+        return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(120))
     }
 
     private static func health(_ diagnostics: [DocumentHealthDiagnostic]) -> DocumentLensSection {
@@ -263,7 +290,7 @@ struct DocumentLensModel: Sendable {
         let groups = items.isEmpty ? [] : [DocumentLensGroup(id: "assets", title: L10n.tr("Images"), items: items)]
         return DocumentLensSection(
             tab: .assets,
-            groups: groups.isEmpty ? [DocumentLensGroup(id: "assets", title: L10n.tr("No asset issues"), items: [])] : groups
+            groups: groups.isEmpty ? [DocumentLensGroup(id: "assets", title: L10n.tr("Images"), items: [])] : groups
         )
     }
 

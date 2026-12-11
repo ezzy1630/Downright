@@ -385,7 +385,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         // Finder's compact Quick Look panel leaves no usable side margin for a
         // 320pt card. Opt into the rail's compact, translucent overlay fallback
         // so hover still communicates the target section instead of vanishing.
-        gutter.allowsPreviewContentOverlap = true
         gutter.bands = DensityGutterView.bands(for: document, changes: [], searchHits: [])
 
         let wordCount = Metrics.documentWordCount(document)

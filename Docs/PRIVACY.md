@@ -68,6 +68,13 @@ unsandboxed so it can watch arbitrary paths, resolve sibling files, and open a
 path in the user's editor. It does not scan unrelated folders in the
 background.
 
+Other apps can hand Downright a `downright://` link to a local Markdown file.
+The link requests an ordinary document open and can select a line or show
+Review. It grants no file or folder trust, enables no remote images, and
+sends nothing back to the caller. Copied links contain the file’s absolute
+path and may include the caret line. See the
+[integration contract](INTEGRATIONS.md) for accepted paths and options.
+
 Quick Look receives only the file requested by Finder. It uses the same local
 render path and keeps a memory limit. A preview does not send file data over
 the network.

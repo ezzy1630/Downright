@@ -86,6 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         },
         openRepository: { [weak self] in self?.openProjectPage(nil) }
     )
+    private var whatsNewWindow: WhatsNewWindowController?
+    private lazy var whatsNew = WhatsNewCoordinator(
+        preferences: .shared,
+        window: { [weak self] in self?.windowForWhatsNewNotice },
+        showChanges: { [weak self] previous in self?.showWhatsNew(since: previous) }
+    )
     private let servicesProvider = DownrightServicesProvider()
     /// Set by `down --edit`; applies to the documents opened in this launch only.
     private var launchMode: RenderMode?
@@ -104,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminationSignal: TerminationSignal?
     private var isConfirmingTermination = false
     private var pendingOpenURLs: [URL] = []
+    private var nextDocumentLinkOpen = ContinuousClock.now
     private var appearanceObservation: NSKeyValueObservation?
     private var warningWindowObserver: NSObjectProtocol?
     private var lastAppliedLanguage: AppLanguage = Preferences.shared.values.language
@@ -191,11 +198,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hasFinishedLaunching = true
         starPrompt.start()
+        whatsNew.start()
 
+        let launchedForDocumentLink = !pendingOpenURLs.isEmpty
+            && pendingOpenURLs.allSatisfy { $0.scheme?.lowercased() == DocumentLink.scheme }
         // The one-time setup panel: where the download-and-drag user gets their
         // file association, their Quick Look extensions, and `down`.  It never
         // appears when there is nothing left to do.
-        let showingSetup = presentSetupIfNeeded()
+        let showingSetup = !launchedForDocumentLink && presentSetupIfNeeded()
 
         defer {
             terminationSignal = TerminationSignal { [weak self] in
@@ -208,6 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the launch has settled rather than when it was created.
             if showingSetup { setupWindow?.window?.makeKeyAndOrderFront(nil) }
         }
+        // A link that opened nothing leaves an ordinary launch, so the reader
+        // never ends up with Downright running and no window.
         if drainPendingOpenURLs() { return }
         guard windowControllers.isEmpty else { return }
         // Paths on the command line, for running straight out of `.build`
@@ -255,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         starPrompt.stop()
+        whatsNew.stop()
         if let warningWindowObserver {
             NotificationCenter.default.removeObserver(warningWindowObserver)
             self.warningWindowObserver = nil
@@ -314,28 +327,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openDeliveredURL(_ url: URL) {
         if url.isFileURL {
             open(url)
+        } else if url.scheme?.lowercased() == DocumentLink.scheme {
+            openDocumentLink(url)
         } else if let request = CommandLineOpenRequest.receive(url) {
             openFromCommandLine(request)
         }
+    }
+
+    private func openDocumentLink(_ url: URL) {
+        // Charge failed attempts too. A sender cannot queue a burst of file
+        // reads, transient windows, or system file access requests.
+        let now = ContinuousClock.now
+        guard now >= nextDocumentLinkOpen else { return }
+        nextDocumentLinkOpen = now.advanced(by: .seconds(2))
+        guard let link = DocumentLink(url: url), let file = link.openLocalFile() else {
+            reportDocumentLinkFailure()
+            return
+        }
+        openHandoff(file.url, edit: link.review, line: link.line, review: link.review, linkFile: file)
+    }
+
+    private func reportDocumentLinkFailure() {
+        guard NSApp.isActive else { return }
+        (activeDocumentWindow?.windowController as? DocumentWindowController)?
+            .announceTransientStatus(L10n.tr("Couldn’t open document link"))
     }
 
     private func openFromCommandLine(_ request: CommandLineOpenRequest) {
         for url in request.urls {
             guard (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]))?
                 .isRegularFile == true else { continue }
-            let mode: RenderMode? = request.edit ? .live : nil
-            guard let destination = open(url, mode: mode) else { continue }
-            if let mode, destination.mode != mode { destination.applyMode(mode) }
-            destination.applyCommandLineOpen(line: request.line, review: request.review)
+            openHandoff(url, edit: request.edit, line: request.line, review: request.review)
         }
     }
 
+    private func openHandoff(_ url: URL, edit: Bool, line: Int?, review: Bool, linkFile: LocalLinkFile? = nil) {
+        let mode: RenderMode? = edit ? .live : nil
+        let origin: StarPromptUsage.OpenOrigin = linkFile == nil ? .user : .externalLink
+        guard let destination = open(url, mode: mode, origin: origin, linkFile: linkFile) else { return }
+        if let mode, destination.mode != mode { destination.applyMode(mode) }
+        destination.applyCommandLineOpen(line: line, review: review, localReviewOnly: linkFile != nil)
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard hasFinishedLaunching else {
-            pendingOpenURLs.append(contentsOf: urls)
-            return
+        var hasLink = !hasFinishedLaunching
+            && pendingOpenURLs.contains { $0.scheme?.lowercased() == DocumentLink.scheme }
+        for url in urls {
+            if url.scheme?.lowercased() == DocumentLink.scheme {
+                guard !hasLink else { continue }
+                hasLink = true
+            }
+            if hasFinishedLaunching {
+                openDeliveredURL(url)
+            } else {
+                pendingOpenURLs.append(url)
+            }
         }
-        for url in urls { openDeliveredURL(url) }
     }
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
@@ -372,7 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         review: Bool = false,
         disposition: DocumentOpenDisposition = .tab,
         tabbingWith explicitHost: NSWindow? = nil,
-        origin: StarPromptUsage.OpenOrigin = .user
+        origin: StarPromptUsage.OpenOrigin = .user,
+        linkFile: LocalLinkFile? = nil
     ) -> DocumentWindowController? {
         // One window per file: reopening a file you already have open should
         // raise it, not give you two buffers over the same bytes.
@@ -389,8 +437,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let controller = DocumentWindowController()
         do {
-            try controller.open(url, mode: mode ?? launchMode ?? Preferences.shared.values.defaultMode)
+            try controller.open(
+                url, mode: mode ?? launchMode ?? Preferences.shared.values.defaultMode,
+                linkData: linkFile?.readData()
+            )
         } catch {
+            if linkFile != nil {
+                reportDocumentLinkFailure()
+                return nil
+            }
             presentOpenFailure(error, url: url)
             // Keep or restore the start window when nothing else is open, including
             // race-deleted recent files clicked while the start window was still up.
@@ -398,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return nil
         }
         adopt(controller)
-        let parsed = controller.markdownDocument.parsed
+        let parsed = controller.markdownDocument.currentParse()
         // Keep the importer's bounded large-file path. Ordinary documents can
         // index the same immutable snapshot the editor just opened.
         let openedURL = controller.markdownDocument.url ?? url
@@ -561,6 +616,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Help → What's New, and the notice after an update.  Without a version
+    /// to count from, it shows what the running one changed.
+    private func showWhatsNew(since previous: String?) {
+        guard let notes = WhatsNew.bundled else { return }
+        whatsNewWindow?.close()
+        let controller = WhatsNewWindowController(
+            notes: notes, running: WhatsNew.runningVersion, since: previous
+        )
+        whatsNewWindow = controller
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window the notice may appear over: the start window, or a document
+    /// with nothing else asking for attention in the same corner.
+    private var windowForWhatsNewNotice: NSWindow? {
+        if let window = startWindow?.window, window.isKeyWindow { return window }
+        guard let controller = windowControllers.first(where: { $0.window?.isKeyWindow == true }),
+              !controller.isFocusModeEnabled, controller.findBar == nil, controller.conflictBar == nil,
+              controller.changeSummaryBar == nil, controller.inspectorHost?.selectedSection == nil,
+              controller.documentPanes.allSatisfy({ !$0.textView.hasMarkedText() })
+        else { return nil }
+        return controller.window
+    }
+
     // MARK: - System integration (§10)
 
     /// Shows the first-run setup panel, once.
@@ -690,10 +770,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func restoreSession() -> Bool {
-        guard let data = try? Data(contentsOf: AppPaths.sessionFile),
-              let windows = try? JSONDecoder().decode([SessionWindow].self, from: data),
-              !windows.isEmpty
-        else { return false }
+        guard let windows = SavedFile.readOrMoveAside(AppPaths.sessionFile, decode: {
+            try JSONDecoder().decode([SessionWindow].self, from: $0)
+        }), !windows.isEmpty else { return false }
 
         var restored = 0
         var missing: [String] = []
@@ -725,7 +804,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if entry.fullScreen == true, let restoredWindow = controller.window {
                 DispatchQueue.main.async { restoredWindow.toggleFullScreen(nil) }
             }
-            if let group = entry.tabGroup, groupHosts[group] == nil, let window = controller.window {
+            // Each tab goes in right after its host, so the host is the last one.
+            if let group = entry.tabGroup, let window = controller.window {
                 groupHosts[group] = window
             }
             if entry.selectedTab == true, let window = controller.window {
@@ -975,6 +1055,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard UpdateCoordinator.shared.canCheckForUpdates else { return true }
             UpdateCoordinator.shared.checkForUpdates()
             return true
+        case .whatsNew: showWhatsNew(since: nil); return true
         case .toggleLightDark:
             toggleLightDarkTheme()
             return true

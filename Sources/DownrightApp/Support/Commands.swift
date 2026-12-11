@@ -10,7 +10,7 @@ import AppKit
 enum Command: String, CaseIterable, Codable {
     // Modes and views
     case sourceMode, splitView, pinWindow, focusMode, typewriterScrolling
-    case statusBar
+    case statusBar, verticalTabs, collapseVerticalTabs
     case taskPanel, versionTimeline, compareFiles
     case frontMatterEditor, tableEditor, assetDoctor
     case commandPalette, documentLens, readerProfiles, loadRemoteImages
@@ -48,12 +48,14 @@ enum Command: String, CaseIterable, Codable {
     case indentList, outdentList, toggleTaskAtCaret
 
     // Files and export (§9.5)
-    case newDocument, open, save, saveAs, revealInFinder, openInEditor, copyPath, close
+    case newDocument, open, save, saveAs, revealInFinder, openInEditor, copyPath, copyDocumentLink, close
     /// Previews the file the caret is on — a path token, or a link to a local
     /// file — in the system Quick Look panel, the same affordance Space gives
     /// in Finder.  Embedded images take the app's own lightbox instead.
     case quickLook
     case copyAsMarkdown, copyAsRichText, copyAsPlainText, copySection, copySectionLink
+    /// The document’s open comments and suggestions, for someone else to act on.
+    case copyComments
     case printDocument, exportHTML, exportPDF, exportSelectionAsImage
     /// Hands the document to the system share sheet — Mail, Messages, AirDrop,
     /// Notes.  Two commands rather than one submenu because a share sheet is
@@ -65,7 +67,7 @@ enum Command: String, CaseIterable, Codable {
     case speakDocument, stopSpeaking
 
     // App
-    case preferences, reloadTheme, showKeybindings, checkForUpdates
+    case preferences, reloadTheme, showKeybindings, checkForUpdates, whatsNew
     /// Toggles between the light and dark theme without opening Settings.
     case toggleLightDark
     /// Jumps to a line number in the document.
@@ -83,19 +85,21 @@ enum Command: String, CaseIterable, Codable {
         case .focusMode: return "Focus Mode"
         case .typewriterScrolling: return "Typewriter Scrolling"
         case .statusBar: return "Status Bar"
+        case .verticalTabs: return "Vertical Tabs"
+        case .collapseVerticalTabs: return "Collapse Vertical Tabs"
         case .taskPanel: return "Tasks"
         case .versionTimeline: return "Version Timeline"
         case .compareFiles: return "Compare Files…"
         case .frontMatterEditor: return "Front Matter"
         case .tableEditor: return "Edit Table…"
-        case .assetDoctor: return "Asset Doctor"
+        case .assetDoctor: return "Check Images"
         case .commandPalette: return "Command Palette…"
         case .documentLens: return "Contents / Outline"
         case .readerProfiles: return "Reader Profiles"
         case .loadRemoteImages: return "Load Remote Images"
         case .documentHealth: return "Document Health"
-        case .renderTargets: return "Render Targets"
-        case .visualDebugger: return "Visual Debugger"
+        case .renderTargets: return "Compatibility"
+        case .visualDebugger: return "Selection Details"
         case .reviewPanel: return "Review"
         case .workspace: return "Workspace"
         case .localAI: return "On-Device AI"
@@ -167,6 +171,7 @@ enum Command: String, CaseIterable, Codable {
         case .quickLook: return "Quick Look"
         case .revealInFinder: return "Reveal in Finder"
         case .copyPath: return "Copy File Path"
+        case .copyDocumentLink: return "Copy Link to Document"
         case .openInEditor: return "Open in Editor"
         case .close: return "Close"
         case .copyAsMarkdown: return "Copy as Markdown"
@@ -174,6 +179,7 @@ enum Command: String, CaseIterable, Codable {
         case .copyAsPlainText: return "Copy as Plain Text"
         case .copySection: return "Copy Section"
         case .copySectionLink: return "Copy Link to Section"
+        case .copyComments: return "Copy Comments"
         case .printDocument: return "Print…"
         case .exportHTML: return "Export HTML…"
         case .exportPDF: return "Export PDF…"
@@ -189,6 +195,7 @@ enum Command: String, CaseIterable, Codable {
         case .reloadTheme: return "Reload Themes"
         case .showKeybindings: return "Keyboard Shortcuts…"
         case .checkForUpdates: return "Check for Updates…"
+        case .whatsNew: return "What's New in Downright"
         case .toggleLightDark: return "Toggle Light/Dark Theme"
         case .goToLine: return "Go to Line…"
         }
@@ -221,12 +228,12 @@ enum Command: String, CaseIterable, Codable {
 
     var menu: Menu {
         switch self {
-        case .newDocument, .open, .save, .saveAs, .close, .revealInFinder, .openInEditor, .copyPath,
+        case .newDocument, .open, .save, .saveAs, .close, .revealInFinder, .openInEditor, .copyPath, .copyDocumentLink,
              .printDocument, .exportHTML, .exportPDF, .exportSelectionAsImage, .compareFiles,
              .versionTimeline, .share, .shareAsPDF, .quickLook:
             return .file
         case .copyAsMarkdown, .copyAsRichText, .copyAsPlainText, .copySection, .copySectionLink,
-             .find, .findNext, .findPrevious, .findReplace, .findInSiblings, .useSelectionForFind,
+             .copyComments, .find, .findNext, .findPrevious, .findReplace, .findInSiblings, .useSelectionForFind,
              .speakDocument, .stopSpeaking:
             return .edit
         case .toggleBold, .toggleItalic, .insertLink, .toggleStrikethrough, .toggleInlineCode,
@@ -237,7 +244,7 @@ enum Command: String, CaseIterable, Codable {
             return .format
         case .sourceMode, .zoomLevel1, .zoomLevel2, .zoomLevel3, .zoomLevel4,
              .zoomLevel5, .zoomIn, .zoomOut, .increaseTextSize, .decreaseTextSize, .resetTextSize,
-             .focusMode, .typewriterScrolling, .statusBar, .taskPanel,
+             .focusMode, .typewriterScrolling, .statusBar, .verticalTabs, .collapseVerticalTabs, .taskPanel,
              .reloadTheme, .commandPalette, .documentLens,
              .readerProfiles, .loadRemoteImages, .documentHealth, .renderTargets, .visualDebugger,
              .reviewPanel, .workspace, .localAI:
@@ -262,6 +269,8 @@ enum Command: String, CaseIterable, Codable {
             return .application
         case .goToLine:
             return .navigate
+        case .whatsNew:
+            return .help
         }
     }
 
@@ -282,7 +291,7 @@ enum Command: String, CaseIterable, Codable {
     var requires: CommandPrecondition {
         switch self {
         case .newDocument, .open, .preferences, .showKeybindings,
-             .reloadTheme, .compareFiles, .toggleLightDark:
+             .reloadTheme, .compareFiles, .toggleLightDark, .whatsNew:
             return .always
         case .checkForUpdates:
             return .updateCheck
@@ -296,9 +305,13 @@ enum Command: String, CaseIterable, Codable {
             return .forwardHistory
         case .stopSpeaking:
             return .speaking
+        case .collapseVerticalTabs:
+            return .collapsibleTabs
+        case .copyComments:
+            return .openComments
         case .tableEditor:
             return .tableAtCaret
-        case .revealInFinder, .openInEditor, .copyPath, .versionTimeline, .copySectionLink, .findInSiblings:
+        case .revealInFinder, .openInEditor, .copyPath, .copyDocumentLink, .versionTimeline, .copySectionLink, .findInSiblings:
             return .documentWithFile
         case .useSelectionForFind, .exportSelectionAsImage:
             return .selection
@@ -358,6 +371,10 @@ enum CommandPrecondition: String, CaseIterable {
     case changeMarks
     /// Needs the caret to be on something with a file behind it.
     case quickLookTarget
+    /// Needs vertical tabs on, in a window wide enough to show names.
+    case collapsibleTabs
+    /// Needs at least one comment or suggestion nobody has dealt with.
+    case openComments
 
     func isSatisfied(in context: CommandContext) -> Bool {
         switch self {
@@ -375,6 +392,8 @@ enum CommandPrecondition: String, CaseIterable {
         case .speaking: return context.hasDocument && context.isSpeaking
         case .tableAtCaret: return context.hasDocument && context.caretIsInTable
         case .quickLookTarget: return context.hasDocument && context.hasQuickLookTarget
+        case .collapsibleTabs: return context.hasDocument && context.canCollapseTabs
+        case .openComments: return context.hasDocument && context.hasOpenComments
         }
     }
 }
@@ -396,6 +415,10 @@ struct CommandContext: Equatable {
     var hasChangeMarks: Bool
     /// The caret or selection is on a link, path token, or image.
     var hasQuickLookTarget: Bool
+    /// Vertical tabs are showing and the window has room for both widths.
+    var canCollapseTabs: Bool
+    /// The document's review file has an open comment or suggestion.
+    var hasOpenComments: Bool
 
     init(
         hasDocument: Bool = false,
@@ -409,7 +432,9 @@ struct CommandContext: Equatable {
         isSpeaking: Bool = false,
         caretIsInTable: Bool = false,
         hasChangeMarks: Bool = false,
-        hasQuickLookTarget: Bool = false
+        hasQuickLookTarget: Bool = false,
+        canCollapseTabs: Bool = false,
+        hasOpenComments: Bool = false
     ) {
         self.hasDocument = hasDocument
         self.documentHasFile = documentHasFile
@@ -423,6 +448,8 @@ struct CommandContext: Equatable {
         self.caretIsInTable = caretIsInTable
         self.hasChangeMarks = hasChangeMarks
         self.hasQuickLookTarget = hasQuickLookTarget
+        self.canCollapseTabs = canCollapseTabs
+        self.hasOpenComments = hasOpenComments
     }
 
     /// No document anywhere — what the app menu sees while only the start

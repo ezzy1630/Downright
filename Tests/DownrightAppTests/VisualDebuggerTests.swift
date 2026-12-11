@@ -93,8 +93,8 @@ struct VisualDebuggerViewTests {
             selection: NSRange(location: 0, length: 0),
             mode: .read
         ))
-        #expect(view.accessibilityLabel() == "Visual Debugger")
-        #expect(view.summaryTextForTesting().contains("Visual Debugger"))
+        #expect(view.accessibilityLabel() == "Selection Details")
+        #expect(view.summaryTextForTesting().contains("Selection Details"))
 
         // Copy into a named pasteboard: the view must route through the
         // injectable target, so nothing it does reaches the user's real
@@ -105,6 +105,6 @@ struct VisualDebuggerViewTests {
         view.pasteboardForTesting = scratch
         defer { view.pasteboardForTesting = .general }
         view.copySummaryForTesting()
-        #expect(scratch.string(forType: .string)?.contains("Visual Debugger") == true)
+        #expect(scratch.string(forType: .string)?.contains("Selection Details") == true)
     }
 }

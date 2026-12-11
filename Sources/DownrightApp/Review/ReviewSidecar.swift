@@ -1,3 +1,4 @@
+import drdownright
 import Foundation
 import MarkdownCore
 
@@ -106,14 +107,34 @@ final class LocalReviewSidecarStore {
         decoder = JSONDecoder()
     }
 
-    func load(for documentURL: URL) throws -> ReviewSidecar {
+    func load(for documentURL: URL, localOnly: Bool = false) throws -> ReviewSidecar {
         let url = Self.sidecarURL(for: documentURL)
-        guard FileManager.default.fileExists(atPath: url.path) else { return ReviewSidecar() }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
+        let data: Data
+        if localOnly {
+            guard let file = LocalLinkFile.open(url.path, requiresMarkdown: false) else { return ReviewSidecar() }
+            data = try file.readData(maximumBytes: Self.maximumBytes + 1)
+        } else {
+            guard FileManager.default.fileExists(atPath: url.path) else { return ReviewSidecar() }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
+        }
         guard data.count <= Self.maximumBytes else { throw CocoaError(.fileReadTooLarge) }
         return try decoder.decode(ReviewSidecar.self, from: data)
+    }
+
+    private var openReviews: (url: URL, localOnly: Bool, modified: Date, isAny: Bool)?
+
+    /// Asked for every menu item, so the file is only read when it changed.
+    func hasOpenReviews(for documentURL: URL, localOnly: Bool = false) -> Bool {
+        let url = Self.sidecarURL(for: documentURL)
+        guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        else { return false }
+        if let openReviews, openReviews.url == url, openReviews.localOnly == localOnly,
+           openReviews.modified == modified { return openReviews.isAny }
+        let isAny = (try? load(for: documentURL, localOnly: localOnly))?.reviews.contains { $0.state == .open } ?? false
+        openReviews = (url, localOnly, modified, isAny)
+        return isAny
     }
 
     func save(_ sidecar: ReviewSidecar, for documentURL: URL) throws {

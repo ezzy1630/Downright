@@ -196,9 +196,11 @@ layout. Each parse commit drains presentation temporaries before the next
 commit can begin.
 Source decoration begins with its final uniform typography rather than rewriting
 all attribute dictionaries a second time. Scoped source lenses retain their
-local edge spacing. Rail and swipe transitions capture existing layers at half
-resolution; their temporary still does not redraw TextKit or own another text
-surface.
+local edge spacing. A swipe moves the live viewport without changing the text
+presentation until release. Committed swipe and rail transitions capture
+existing viewport layers at backing resolution and reveal the new presentation
+in the same TextKit surface. An abandoned swipe returns the live viewport to
+rest without a rebuild or any change in reading position.
 
 ## Text and editing
 
@@ -329,7 +331,7 @@ applies no edits, and cross-file search skips that file.
 Tidy binds its preview to the document revision. If the source changes, Apply
 refreshes the preview and waits for a second Apply.
 
-Document Health and Render Targets apply fixes only to the source used for the
+Document Health and Compatibility apply fixes only to the source used for the
 displayed report. If the source changes, Apply refreshes the report. Apply the
 new fixes after reviewing the refreshed report.
 
@@ -403,6 +405,34 @@ or accept the quit. The prompt disables the watchdog for the rest of that quit
 attempt, including synchronous saves. Approved quits save the window session
 through the same callback as Cmd-Q and Sparkle.
 
+## Vertical tabs
+
+AppKit owns the tabs. With **Vertical tabs** on, each `DocumentWindow` hides the
+tab bar AppKit mounts as a bottom titlebar accessory, and its
+`DocumentWindowController` shows a `VerticalTabsView` of the window’s tab group.
+Switching, reordering, moving between windows, full screen, and session restore
+stay with AppKit. Turning the setting off unhides the same accessory.
+
+`rootView.documentArea` is the part of the window the page, split view, status
+bar, and Find use. The list changes only that guide’s leading or trailing
+constant. `DocumentTabObserver` exists only while the setting is on and
+coalesces title, edited-state, and tab-group changes into one reload per turn.
+These settings post `Preferences.verticalTabsDidChange` instead of `didChange`,
+which would restyle every open document.
+
+A row's icon draws a `DocumentSketch`, the kinds and lengths of the first dozen
+blocks in the parse the document already has. It is taken with the rest of the
+row on those reloads, so typing does no icon work and an icon catches up on
+save or when another tab comes forward. Dragging the list's edge saves its
+width only when it is let go.
+
+The collapse button is inside `ToolbarDocumentIdentityView`. Toolbars sharing an
+identifier mirror inserts and removals by position, so a toolbar item for it
+would drop other windows’ items.
+
+Re-inserting a tab group’s selected window makes AppKit select and show another
+one. `DocumentTabs.move` steps the neighbours over a selected tab instead.
+
 ## Workspace and path resolution
 
 Local document links resolve URL encoding and heading fragments separately from
@@ -431,7 +461,11 @@ handoff file does nothing. When `down` itself runs inside an App Sandbox
 (spawned by a sandboxed app or agent), its temporary directory is its
 container's `Data/tmp`. The URL then also names that container ID, and the app
 looks only in `~/Library/Containers/<id>/Data/tmp`, with the same checks.
-Go to Line and the app's command-line line handler use the parsed source's
+The public `downright://` handler validates the URL and opens the local file
+through the same registry. The initial document read uses the validated
+descriptor, and Review reads a sidecar only after the same local-file checks.
+See [Integration contracts](INTEGRATIONS.md) for the public URL rules.
+Go to Line and both handoff handlers use the parsed source's
 one-based line index, which recognizes LF, CRLF, and lone CR even within the
 same document.
 

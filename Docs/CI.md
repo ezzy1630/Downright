@@ -61,7 +61,8 @@ Its `Scripts/verify-downright.sh OWNER/REPO BRANCH EXPECTED_SHA` command starts
 and waits for hosted CI. Use `--fast` for local lint only.
 
 - `Scripts/check-fast.sh`: version consistency, contrast, shell/Python syntax,
-  test honesty, and pinned Actionlint validation.
+  test honesty, source patterns that have shipped the same bug twice
+  (`Scripts/lint-sources.py`), and pinned Actionlint validation.
 - `Scripts/test.sh [--filter REGEX]`: serial Swift tests with CLT framework
   flags when needed and a fresh Application Support sandbox each run. A filter
   that matches zero executed tests fails. Use the same `SCRATCH` as the source
@@ -71,14 +72,21 @@ and waits for hosted CI. Use `--fast` for local lint only.
   always enforces the release performance budgets.
 - `Scripts/install-hooks.sh`: install the tracked pre-push hook while preserving
   an existing custom hook. Each proposed commit is archived into a disposable
-  directory and checked there, including pushes from a dirty checkout. Deleted
+  directory and checked there, including pushes from a dirty checkout. A commit
+  that changes compiled code must also build with its tests, in an incremental
+  cache at `.git/push-build` shared by every worktree. A branch that changes
+  `Sources/` must also change `CHANGELOG.md`, or say `changelog: none` in a
+  commit message. Deleted
   refs have no tree to check. Snapshot initialization and checks clear Git's
   repository-local hook environment so linked worktrees cannot redirect them
   into the real repository. The hook never pushes or modifies the proposed
   commit, and never substitutes for full integration checks.
 - `RUN_DRBENCH=1 Scripts/check.sh`: authoritative complete source gate and
   unchanged release performance budgets.
-- `Scripts/check-app.sh`: build, verify, and drive an exact native bundle.
+- `Scripts/check-app.sh`: build, verify, and drive an exact native bundle. It
+  takes over the screen, so it runs on hosted CI and refuses
+  locally unless `DOWNRIGHT_SHOW_ON_SCREEN=1` is set for a run the owner asked for.
+  `--build-only` builds and verifies the bundle without driving it.
   Main native acceptance runs the complete existing suite.
 
 ## Writing tests
@@ -103,7 +111,9 @@ in for an external process or service while the actual client handles its
 input, output, and failure. The stdlib linter checks Swift and Python for
 fixed waits, common assertion retries, time-limit overrides, undocumented
 `withKnownIssue` calls, and common behavior-replacing test types. The
-`Scripts/test-lint-allowlist.json` counts are exact for each file and rule.
+`Scripts/test-lint-allowlist.json` counts are exact for each file and rule, and
+each entry gives its reason, who approved it, and an expiry date, after which
+it fails.
 Remove or lower the entry when resolving violations. The linter covers
 recognizable source patterns, so review still needs to assess test behavior.
 
@@ -213,8 +223,8 @@ cannot establish hosted cache savings.
 ## Coverage boundaries
 
 Disabled real-window tests use Swift Testing's enabled trait and appear as
-skipped coverage. Setting `RUN_REAL_WINDOW_PERF=1` enables the bounded display
-cycle tests; missing window-server support then fails instead of returning
+skipped coverage. Setting `RUN_REAL_WINDOW_PERF=1` and `DOWNRIGHT_SHOW_ON_SCREEN=1`
+enables the bounded display cycle tests; missing window-server support then fails instead of returning
 success. The exhaustive case additionally requires `RUN_REAL_WINDOW_50K=1`.
 These synchronous layout/display checks do not establish compositor frame rate.
 

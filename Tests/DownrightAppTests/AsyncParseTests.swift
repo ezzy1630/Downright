@@ -11,7 +11,7 @@ struct AsyncParseTests {
         let document = MarkdownDocument()
         defer { document.close() }
         document.adopt(text: "# Old\n\nOriginal paragraph.\n", displayURL: nil)
-        weak var previousRoot = document.parsed.root
+        weak var previousRoot = document.lastParse.root
         #expect(document.replace(NSRange(location: 2, length: 3), with: "New", actionName: "Edit"))
         var committed = false
         document.onReparse = { _, _ in
@@ -32,7 +32,7 @@ struct AsyncParseTests {
         defer { document.close() }
         try document.open(file)
         #expect(document.text == text)
-        #expect(document.parsed.pathTokens.map(\.token.rawPath) == ["src/main.swift"])
+        #expect(document.lastParse.pathTokens.map(\.token.rawPath) == ["src/main.swift"])
     }
 
     @Test @MainActor
@@ -77,15 +77,15 @@ struct AsyncParseTests {
             hunks: TextDiff.hunks(old: original, new: incoming)
         )
         try #require(await absorbed.wait(), "External absorb never committed the incoming revision")
-        #expect(document.parsed.text == incoming)
+        #expect(document.lastParse.text == incoming)
 
         document.undoManager.undo()
         #expect(document.text == original)
-        #expect(document.parsed.text == original)
+        #expect(document.lastParse.text == original)
 
         document.undoManager.redo()
         #expect(document.text == incoming)
-        #expect(document.parsed.text == incoming)
+        #expect(document.lastParse.text == incoming)
 
         // Drain the delegate callbacks from absorb, undo, and redo. The next
         // edit must still be treated as a user mutation after all of them.
@@ -108,7 +108,7 @@ struct AsyncParseTests {
 
         try #require(await reparsed.wait(), "The local edit following undo/redo never committed")
         await drainTestMainQueue()
-        #expect(document.parsed.text == document.text)
+        #expect(document.lastParse.text == document.text)
         #expect(reparseCount == 1)
     }
 
@@ -127,7 +127,7 @@ struct AsyncParseTests {
         document.toggleTask(atMarkOffset: 2)
 
         #expect(document.text == "- [x] task\n")
-        #expect(document.parsed.text == document.text)
+        #expect(document.lastParse.text == document.text)
     }
 
     @Test @MainActor
@@ -156,11 +156,11 @@ struct AsyncParseTests {
 
         document.undoManager.undo()
         #expect(document.text == "one\n")
-        #expect(document.parsed.text == document.text)
+        #expect(document.lastParse.text == document.text)
 
         document.undoManager.redo()
         #expect(document.text == "two lines\nsecond\n")
-        #expect(document.parsed.text == document.text)
+        #expect(document.lastParse.text == document.text)
         #expect(viewportLocks == 2)
         #expect(reparsesObservedAfterLock == 2)
         #expect(textSeenAtLock == ["two lines\nsecond\n", "one\n"])
@@ -174,7 +174,7 @@ struct AsyncParseTests {
         defer { controller.close() }
         let document = controller.markdownDocument
         document.adopt(text: text, displayURL: nil)
-        controller.primaryContainer.textView.update(document: document.parsed, dirty: .wholesale)
+        controller.primaryContainer.textView.update(document: document.lastParse, dirty: .wholesale)
         controller.toggleSplitView()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         let panes = controller.documentPanes
@@ -242,7 +242,7 @@ struct AsyncParseTests {
         #expect(viewportLocks == 1)
         #expect(editLocks == 0)
         #expect(document.text == source)
-        #expect(document.parsed.text == source)
+        #expect(document.lastParse.text == source)
     }
 
     /// Deferred edits (Tidy plans, health fixes) must be refused by the
@@ -318,7 +318,7 @@ struct AsyncParseTests {
         await gate.waitForRequestCount(2)
         await gate.releaseNext()
         await committed.wait()
-        #expect(document.parsed.text == "three\n")
+        #expect(document.lastParse.text == "three\n")
         #expect(concurrency.maximum == 1)
     }
 
@@ -362,7 +362,7 @@ struct AsyncParseTests {
         await gate.waitForRequestCount(2)
         await gate.releaseNext()
         await committed.wait()
-        #expect(document.parsed.text == "four\n")
+        #expect(document.lastParse.text == "four\n")
     }
 
     @Test @MainActor
@@ -403,7 +403,7 @@ struct AsyncParseTests {
         document.close()
         await gate.releaseNext()
         for _ in 0..<4 { await Task.yield() }
-        #expect(document.parsed.text == "one\n")
+        #expect(document.lastParse.text == "one\n")
     }
 
     @Test @MainActor
@@ -425,7 +425,7 @@ struct AsyncParseTests {
         document.flushScheduledReparse()
         await committed.wait()
 
-        #expect(document.parsed.text == "three\n")
+        #expect(document.lastParse.text == "three\n")
     }
 
     /// The architectural P0 invariant: the synchronous edit path never parses.

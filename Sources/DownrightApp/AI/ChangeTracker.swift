@@ -33,6 +33,7 @@ final class ChangeTracker {
         /// there is nothing in the new text to point at and the UI has to draw
         /// the missing text itself.
         var deletedText: String
+        var sourceHash: String?
         var created: Date
         /// Dimmed rather than removed.  Still drawn, still navigable.
         var visited: Bool
@@ -49,7 +50,8 @@ final class ChangeTracker {
             deletedText: String = "",
             created: Date = Date(),
             visited: Bool = false,
-            firstSeen: Date? = nil
+            firstSeen: Date? = nil,
+            sourceHash: String? = nil
         ) {
             self.id = id
             self.kind = kind
@@ -59,6 +61,7 @@ final class ChangeTracker {
             self.created = created
             self.visited = visited
             self.firstSeen = firstSeen
+            self.sourceHash = sourceHash
         }
     }
 
@@ -134,8 +137,8 @@ final class ChangeTracker {
     /// to be clamped into the new text, and the removed bytes have to be lifted
     /// out of the old one.
     ///
-    /// Review progress is carried across: a mark whose kind and range are
-    /// unchanged keeps its identity, its creation date, and its visited flag.
+    /// A mark whose kind, range, and source bytes are unchanged keeps its
+    /// identity, creation date, and visited flag.
     /// That is what lets an agent write five times in three seconds without
     /// resetting the reader's place in the review.
     func apply(
@@ -145,7 +148,8 @@ final class ChangeTracker {
         replacingExisting: Bool = true
     ) {
         let now = Date()
-        let newLength = (newText as NSString).length
+        let newNS = newText as NSString
+        let newLength = newNS.length
         let oldNS = oldText as NSString
         let carried = Dictionary(
             marks.map { (MarkIdentity($0), $0) },
@@ -159,9 +163,17 @@ final class ChangeTracker {
             let deleted = hunk.kind == .deleted && hunk.oldRange.upperBound <= oldNS.length
                 ? oldNS.substring(with: hunk.oldRange)
                 : ""
+            let sourceHash: String?
+            if hunk.kind == .deleted {
+                sourceHash = DocumentIO.contentHash(deleted)
+            } else if !newText.isEmpty, hunk.newRange.location >= 0, hunk.newRange.upperBound <= newLength {
+                sourceHash = DocumentIO.contentHash(newNS.substring(with: hunk.newRange))
+            } else {
+                sourceHash = nil
+            }
             var mark = Mark(
                 kind: hunk.kind, range: range, wordRanges: hunk.wordRanges,
-                deletedText: deleted, created: now
+                deletedText: deleted, created: now, sourceHash: sourceHash
             )
             if let previous = carried[MarkIdentity(mark)] {
                 mark.id = previous.id
@@ -225,6 +237,7 @@ final class ChangeTracker {
         var deletedText: String
         var created: Date
         var visited: Bool
+        var sourceHash: String? = nil
     }
 
     var persistedMarks: [PersistedMark] {
@@ -236,7 +249,8 @@ final class ChangeTracker {
                 wordRanges: $0.wordRanges.map(PersistedRange.init),
                 deletedText: $0.deletedText,
                 created: $0.created,
-                visited: $0.visited
+                visited: $0.visited,
+                sourceHash: $0.sourceHash
             )
         }
     }
@@ -248,17 +262,17 @@ final class ChangeTracker {
     /// through it.  A stored mark claims a computed one when both describe the
     /// same kind of edit over the same bytes — exact when the file has not moved
     /// since the window closed, and correctly silent when it has.
-    func merge(persisted: [PersistedMark]) {
+    func merge(persisted: [PersistedMark], allowLegacy: Bool = false) {
         guard !persisted.isEmpty, !marks.isEmpty else { return }
         let stored = Dictionary(
-            persisted.map { ("\($0.kind):\($0.range.location):\($0.range.length)", $0) },
+            persisted.map { (MarkIdentity(kind: $0.kind, range: $0.range.range, sourceHash: $0.sourceHash), $0) },
             uniquingKeysWith: { first, _ in first }
         )
         var changed = false
         for index in marks.indices {
             let mark = marks[index]
-            let key = "\(mark.kind.rawValue):\(mark.range.location):\(mark.range.length)"
-            guard let match = stored[key] else { continue }
+            let legacy = MarkIdentity(kind: mark.kind.rawValue, range: mark.range, sourceHash: nil)
+            guard let match = stored[MarkIdentity(mark)] ?? (allowLegacy ? stored[legacy] : nil) else { continue }
             marks[index].id = match.id
             marks[index].created = match.created
             marks[index].visited = match.visited
@@ -290,7 +304,8 @@ final class ChangeTracker {
                 wordRanges: stored.wordRanges.map(\.range).filter { $0.upperBound <= textLength },
                 deletedText: stored.deletedText,
                 created: stored.created,
-                visited: stored.visited
+                visited: stored.visited,
+                sourceHash: stored.sourceHash
             )
         }
         marks.sort { $0.range.location < $1.range.location }
@@ -392,13 +407,17 @@ final class ChangeTracker {
     /// else about them is stable.
     private struct MarkIdentity: Hashable {
         let kind: String
-        let location: Int
-        let length: Int
+        let range: NSRange
+        let sourceHash: String?
+
+        init(kind: String, range: NSRange, sourceHash: String?) {
+            self.kind = kind
+            self.range = range
+            self.sourceHash = sourceHash
+        }
 
         init(_ mark: Mark) {
-            kind = mark.kind.rawValue
-            location = mark.range.location
-            length = mark.range.length
+            self.init(kind: mark.kind.rawValue, range: mark.range, sourceHash: mark.sourceHash)
         }
     }
 

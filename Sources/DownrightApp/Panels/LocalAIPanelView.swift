@@ -19,6 +19,7 @@ final class LocalAIPanelView: NSView, PanelSurface {
     var preferredWidth: CGFloat { PanelMetrics.detailWidth }
 
     private let backdrop: PanelBackdrop
+    private weak var applyButton: NSButton?
     private let titleLabel = NSTextField(labelWithString: Command.localAI.panelTitle)
     private let taskPopup = NSPopUpButton()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
@@ -63,6 +64,8 @@ final class LocalAIPanelView: NSView, PanelSurface {
         let apply = PanelButton.text(L10n.tr("Apply Preview"), action: applyAction)
         let cancel = PanelButton.text(L10n.tr("Close"), action: cancelAction)
 
+        apply.isEnabled = false
+        applyButton = apply
         let buttonRow = NSStackView(views: [cancel, apply])
         buttonRow.orientation = .horizontal
         buttonRow.alignment = .centerY
@@ -117,6 +120,7 @@ final class LocalAIPanelView: NSView, PanelSurface {
     }
 
     private func updateResult() {
+        applyButton?.isEnabled = result?.preview != nil
         guard let result else { previewLabel.stringValue = L10n.tr("Select a task to preview a result."); return }
         if let preview = result.preview {
             previewLabel.stringValue = L10n.tr("Original:\n%@\n\nProposed:\n%@", preview.originalSource, preview.proposedSource)

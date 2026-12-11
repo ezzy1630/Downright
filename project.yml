@@ -36,6 +36,8 @@ targets:
         buildPhase: resources
       - path: Resources/Welcome.md
         buildPhase: resources
+      - path: CHANGELOG.md
+        buildPhase: resources
       - path: Resources/AppIcon.icns
         buildPhase: resources
       - path: Resources/PrivacyInfo.xcprivacy

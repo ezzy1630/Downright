@@ -1,151 +1,263 @@
 import AppKit
 import MarkdownRender
 
-/// Whether the two-finger swipe can afford to drag the *next* presentation in
-/// under the fingers, for the document currently in front of the reader.
-///
-/// It is a question about this document on this machine, not a constant.
-/// Source has to be rendered before it can be dragged, and that rebuild is
-/// proportional to document length: measured on Apple silicon in release, a
-/// hundred lines costs single-digit milliseconds and four thousand costs a
-/// fifth of a second.  Below the budget the reader gets the real thing; above
-/// it they get the page's give, which promises less and always answers.
-///
-/// Both are smooth.  What is never acceptable is the third option — engaging
-/// the drag and then stalling — which is what the first version of this
-/// gesture did, and what the budget exists to prevent.
+/// Moves the live scroll surface until the switch is committed. Only a
+/// committed switch captures the outgoing viewport, at its backing scale.
 @MainActor
-enum PresentationSwitchBudget {
-    /// Three frames at 60 Hz.  Past that, the hand notices that the surface
-    /// has stopped answering, and a gesture that stops answering at the moment
-    /// it catches is worse than one that never promised to.
-    static let engagement: Double = 50
+final class PanePresentationTrack {
+    private var surfaces: [Surface] = []
+    private var animationGeneration = 0
 
-    /// What the drag pays regardless of document length: one half-resolution
-    /// still of the outgoing page, and the layout pass the switch leaves
-    /// behind.  Measured at ~3 ms and ~8 ms respectively, rounded up.
-    static let fixedCost: Double = 14
+    private(set) var isSettling = false
+    var isEngaged: Bool { !surfaces.isEmpty }
 
-    /// Seeded from a release-build sweep — ~0.03 ms per line of the document,
-    /// consistent from four hundred lines to nine thousand — and refined by
-    /// every switch the app actually performs, because a constant calibrated
-    /// on one Mac is wrong on the next, and wrong in the direction that
-    /// matters: a slower machine would otherwise keep promising a drag it
-    /// cannot deliver.
-    ///
-    /// Lines here means lines of the file, which is what `lineStarts` counts —
-    /// not paragraphs, and not the line count of some corpus the number was
-    /// first measured against. Getting that wrong once already made this
-    /// refuse documents it could comfortably have dragged.
-    private(set) static var millisecondsPerLine: Double = 0.030
-
-    /// Fold a real switch into the estimate.  Short documents are ignored:
-    /// their cost is mostly the fixed overhead, so dividing it by a small line
-    /// count produces a per-line figure that describes nothing.
-    static func record(cost: Double, lines: Int) {
-        guard lines >= 200, cost > 0, cost.isFinite else { return }
-        let sample = cost / Double(lines)
-        millisecondsPerLine = millisecondsPerLine * 0.7 + sample * 0.3
-    }
-
-    static func estimatedCost(lines: Int) -> Double {
-        fixedCost + millisecondsPerLine * Double(max(0, lines))
-    }
-
-    static func allowsDrag(lines: Int) -> Bool {
-        estimatedCost(lines: lines) <= engagement
-    }
-
-    /// Test seam: the estimate is process-wide state, so a test that pushes it
-    /// has to be able to put it back.
-    static func resetCalibrationForTesting(millisecondsPerLine value: Double = 0.030) {
-        millisecondsPerLine = value
-    }
-}
-
-// MARK: - One pane
-
-/// One pane's drag: the presentation being left, as a still, travelling over
-/// the live surface that has already become the presentation being entered.
-///
-/// Only one still, not two.  The incoming side does not need capturing because
-/// it is the real text view — the mode change happens behind the still at the
-/// top of the gesture, so by the time the reader has moved a finger the live
-/// surface underneath is already showing what they are pulling in.
-///
-/// The still is captured at half resolution through `CALayer.render`, which
-/// composites what is already rasterised rather than re-running TextKit:
-/// 3 ms against 30 ms for a full-resolution `cacheDisplay`.  It is the page
-/// *leaving* the screen, in motion, for a fifth of a second.
-@MainActor
-final class PaneDrag {
-    private(set) weak var pane: MarkdownContainerView?
-    private let still = CALayer()
-    private let wasMasking: Bool
-    let width: CGFloat
-
-    /// Half.  A quarter measured barely faster and starts to show on text.
-    private static let stillScale: CGFloat = 0.5
-
-    init?(pane: MarkdownContainerView) {
-        guard pane.bounds.width > 1, pane.bounds.height > 1 else { return nil }
-        pane.wantsLayer = true
-        pane.scrollView.wantsLayer = true
-        guard let paneLayer = pane.layer,
-              let scrollLayer = pane.scrollView.layer,
-              let image = PresentationStill.capture(of: pane.scrollView, scale: PaneDrag.stillScale)
-        else { return nil }
-
-        self.pane = pane
-        width = pane.scrollView.bounds.width
-        wasMasking = paneLayer.masksToBounds
-        paneLayer.masksToBounds = true
-
-        still.contents = image
-        still.contentsGravity = .resize
-        still.frame = pane.scrollView.frame
-        // Opaque, because the live surface underneath has already changed mode
-        // and must not show through the page that is still covering it.
-        still.isOpaque = true
-        still.backgroundColor = pane.styleSheet.background.cgColor
-        still.zPosition = scrollLayer.zPosition + 1
-        paneLayer.addSublayer(still)
-    }
-
-    /// `translation` is where the outgoing page has travelled; `direction` is
-    /// its sign, so the incoming surface can be placed exactly one pane away
-    /// and the two tile with no seam.
-    func place(translation: CGFloat, direction: CGFloat) {
-        guard let scrollLayer = pane?.scrollView.layer else { return }
-        let travel = min(max(translation, -width), width)
+    func takeHold(_ panes: [MarkdownContainerView]) {
+        if surfaces.isEmpty { surfaces = panes.compactMap(Surface.init) }
+        animationGeneration &+= 1
+        isSettling = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        still.transform = CATransform3DMakeTranslation(travel, 0, 0)
-        scrollLayer.transform = CATransform3DMakeTranslation(travel - direction * width, 0, 0)
+        for surface in surfaces { surface.takeHold() }
+        CATransaction.commit()
+    }
+
+    func place(distance: CGFloat, direction: CGFloat) {
+        guard isEngaged else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for surface in surfaces { surface.place(distance: distance, direction: direction) }
+        CATransaction.commit()
+    }
+
+    /// Let the compositor continue the hand's movement while the next
+    /// presentation is being prepared. The old page keeps covering the
+    /// viewport if the rebuild takes longer than this movement.
+    func carryRelease(direction: CGFloat) {
+        isSettling = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for surface in surfaces { surface.carryRelease(direction: direction) }
+        CATransaction.commit()
+    }
+
+    func commit(direction: CGFloat, velocity: CGFloat = 0, switchPresentation: () -> Void) {
+        guard isEngaged else {
+            switchPresentation()
+            return
+        }
+        let captures = surfaces.map { $0.capture() }
+        guard captures.allSatisfy({ $0 != nil }) else {
+            release()
+            switchPresentation()
+            return
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        switchPresentation()
+        for surface in surfaces { surface.prepareForDisplay() }
+        // Sample after layout: CA could have moved the old viewport while
+        // TextKit was busy. The new page tiles against that current position.
+        for (surface, capture) in zip(surfaces, captures) {
+            if let capture { surface.install(capture, direction: direction) }
+        }
+        settle(velocity: velocity)
+        CATransaction.commit()
+    }
+
+    func settle(velocity: CGFloat) {
+        guard isEngaged else { return }
+        isSettling = true
+        animationGeneration &+= 1
+        let generation = animationGeneration
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            Task { @MainActor in
+                guard let self, self.animationGeneration == generation else { return }
+                self.release()
+            }
+        }
+        for surface in surfaces { surface.settle(velocity: velocity) }
         CATransaction.commit()
     }
 
     func release() {
+        guard isEngaged else { return }
+        animationGeneration &+= 1
+        isSettling = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        still.removeFromSuperlayer()
-        pane?.scrollView.layer?.transform = CATransform3DIdentity
-        pane?.layer?.masksToBounds = wasMasking
+        for surface in surfaces { surface.release() }
+        surfaces.removeAll()
         CATransaction.commit()
     }
-
 }
 
-/// Bounded layer capture shared by rail and swipe transitions.
+extension PanePresentationTrack {
+    @MainActor
+    private final class Surface {
+        private static let animationKey = "presentation-slide"
+
+        private weak var pane: MarkdownContainerView?
+        private let parent: CALayer
+        private let live: CALayer
+        private let content: [CALayer]
+        private let wasMasking: Bool
+        private let width: CGFloat
+        private var still: CALayer?
+        private var stillDisplacement: CGFloat = 0
+        private var heldOffset: CGFloat = 0
+
+        init?(_ pane: MarkdownContainerView) {
+            guard pane.scrollView.bounds.width > 1, pane.scrollView.bounds.height > 1 else { return nil }
+            pane.wantsLayer = true
+            let views = pane.presentationContentViews
+            for view in views where view.layer == nil { view.wantsLayer = true }
+            guard let parent = pane.layer, let live = pane.scrollView.layer else { return nil }
+            self.pane = pane
+            self.parent = parent
+            self.live = live
+            content = views.compactMap(\.layer)
+            width = pane.scrollView.bounds.width
+            wasMasking = parent.masksToBounds
+            parent.masksToBounds = true
+        }
+
+        func takeHold() {
+            heldOffset = offset
+            stopAnimating()
+            setOffset(heldOffset)
+        }
+
+        func place(distance: CGFloat, direction: CGFloat) {
+            let travel = direction * PresentationSwipePolicy.pageTravel(distance: distance, paneWidth: width)
+            setOffset(min(width, max(-width, heldOffset + travel)))
+        }
+
+        func carryRelease(direction: CGFloat) {
+            let start = offset
+            let destination = start + direction * min(32, max(0, width * 0.35 - abs(start)))
+            animate(from: start, to: destination, duration: Motion.deliberate)
+        }
+
+        func capture() -> CALayer? {
+            guard let pane else { return nil }
+            let scale = pane.window?.backingScaleFactor ?? 2
+            let frame = pane.scrollView.frame
+            let views = pane.presentationContentViews
+            guard let image = PresentationStill.capture(frame: frame, views: views, scale: scale) else { return nil }
+            let capture = CALayer()
+            capture.contents = image
+            capture.contentsScale = scale
+            capture.frame = frame
+            capture.backgroundColor = pane.styleSheet.background.cgColor
+            return capture
+        }
+
+        func prepareForDisplay() {
+            pane?.layoutSubtreeIfNeeded()
+            pane?.textView.prepareForDisplay()
+            pane?.displayIfNeeded()
+        }
+
+        func install(_ capture: CALayer, direction: CGFloat) {
+            let outgoingOffset = offset
+            stopAnimating()
+            still?.removeFromSuperlayer()
+            still = capture
+            stillDisplacement = direction * width
+            if let top = parent.sublayers?.last(where: { layer in content.contains { $0 === layer } }) {
+                capture.zPosition = top.zPosition
+                parent.insertSublayer(capture, above: top)
+            } else {
+                parent.addSublayer(capture)
+            }
+            setOffset(outgoingOffset - stillDisplacement)
+        }
+
+        func settle(velocity: CGFloat) {
+            // After installing the still the model holds both pages at the
+            // handoff. Precompute the shared spring so CA can play it without
+            // a main-thread display link.
+            let start = live.transform.m41
+            setOffset(0)
+            guard start != 0 else { return }
+            var spring = Motion.SpringScalar(value: start)
+            spring.target(0)
+            if start * velocity < 0 {
+                spring.kick(min(abs(velocity), abs(start) * 12) * (start < 0 ? 1 : -1))
+            }
+            let interval = 1.0 / 120
+            var positions = [start]
+            while spring.advance(dt: interval) { positions.append(spring.value) }
+            positions.append(0)
+            for layer in content { animate(layer, positions: positions, interval: interval) }
+            if let still {
+                animate(still, positions: positions.map { $0 + stillDisplacement }, interval: interval)
+            }
+        }
+
+        func release() {
+            stopAnimating()
+            still?.removeFromSuperlayer()
+            still = nil
+            setOffset(0)
+            parent.masksToBounds = wasMasking
+        }
+
+        private var offset: CGFloat {
+            guard live.animation(forKey: Self.animationKey) != nil else { return live.transform.m41 }
+            return live.presentation()?.transform.m41 ?? live.transform.m41
+        }
+
+        private func stopAnimating() {
+            for layer in content { layer.removeAnimation(forKey: Self.animationKey) }
+            still?.removeAnimation(forKey: Self.animationKey)
+        }
+
+        private func setOffset(_ x: CGFloat) {
+            let transform = CATransform3DMakeTranslation(x, 0, 0)
+            for layer in content { layer.transform = transform }
+            still?.transform = CATransform3DMakeTranslation(x + stillDisplacement, 0, 0)
+        }
+
+        private func animate(from start: CGFloat, to destination: CGFloat, duration: TimeInterval) {
+            setOffset(destination)
+            guard start != destination else { return }
+            for layer in content {
+                animate(layer, from: start, to: destination, duration: duration)
+            }
+            if let still {
+                animate(still, from: start + stillDisplacement, to: destination + stillDisplacement,
+                        duration: duration)
+            }
+        }
+
+        private func animate(_ layer: CALayer, positions: [CGFloat], interval: TimeInterval) {
+            let slide = CAKeyframeAnimation(keyPath: "transform.translation.x")
+            slide.values = positions
+            slide.duration = Double(positions.count - 1) * interval
+            layer.add(slide, forKey: Self.animationKey)
+        }
+
+        private func animate(_ layer: CALayer, from start: CGFloat, to end: CGFloat, duration: TimeInterval) {
+            let slide = CABasicAnimation(keyPath: "transform.translation.x")
+            slide.fromValue = start
+            slide.toValue = end
+            slide.duration = duration
+            slide.timingFunction = Motion.timing(.decelerate)
+            layer.add(slide, forKey: Self.animationKey)
+        }
+    }
+}
+
+/// Capture existing viewport layers without asking TextKit to draw a second time.
 @MainActor
 enum PresentationStill {
-    /// `NSGraphicsContext` rather than a bare `CGContext`: AppKit owns the
-    /// flipped-geometry convention these layers were built under, and going
-    /// through it is what keeps the still the right way up.
-    static func capture(of view: NSView, scale: CGFloat) -> CGImage? {
-        guard let layer = view.layer else { return nil }
-        let pixelsWide = Int((view.bounds.width * scale).rounded())
-        let pixelsHigh = Int((view.bounds.height * scale).rounded())
+    static func capture(frame: CGRect, views: [NSView], scale: CGFloat) -> CGImage? {
+        let pixelsWide = Int((frame.width * scale).rounded())
+        let pixelsHigh = Int((frame.height * scale).rounded())
         guard pixelsWide > 1, pixelsHigh > 1,
               let representation = NSBitmapImageRep(
                 bitmapDataPlanes: nil,
@@ -158,134 +270,20 @@ enum PresentationStill {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = context
-        if view.isFlipped {
-            context.cgContext.translateBy(x: 0, y: CGFloat(pixelsHigh))
-            context.cgContext.scaleBy(x: scale, y: -scale)
-        } else {
-            context.cgContext.scaleBy(x: scale, y: scale)
+        let graphics = context.cgContext
+        graphics.translateBy(x: 0, y: CGFloat(pixelsHigh))
+        graphics.scaleBy(x: scale, y: -scale)
+        for view in views where !view.isHidden {
+            guard let layer = view.layer else { continue }
+            graphics.saveGState()
+            graphics.translateBy(x: view.frame.minX - frame.minX, y: view.frame.minY - frame.minY)
+            if !view.isFlipped {
+                graphics.translateBy(x: 0, y: view.frame.height)
+                graphics.scaleBy(x: 1, y: -1)
+            }
+            layer.render(in: graphics)
+            graphics.restoreGState()
         }
-        layer.render(in: context.cgContext)
         return representation.cgImage
-    }
-}
-
-// MARK: - Every pane
-
-/// Every pane's drag at once, plus the spring that finishes it.
-///
-/// Mirrors `PaneGiveTrack` deliberately: the two are alternatives chosen by
-/// budget, and a coordinator should be able to drive either without caring
-/// which it got.
-@MainActor
-final class PaneDragTrack {
-    private var surfaces: [PaneDrag] = []
-    private var driver: Motion.SpringDriver?
-    /// Critically damped.  An overshoot here does not read as bounce, it reads
-    /// as a sliver of the wrong page arriving from the opposite edge.
-    private var offset = Motion.SpringScalar(
-        value: 0,
-        perceptualDuration: Motion.springStandard
-    )
-    private var direction: CGFloat = 1
-    private var landing: (() -> Void)?
-    private var pendingLanding = false
-
-    deinit { driver?.park() }
-
-    private(set) var isSettling = false
-    var isEngaged: Bool { !surfaces.isEmpty }
-
-    /// The travel a completed drag ends on: the widest pane, so a narrower one
-    /// clamps to its own edge rather than stopping short of it.
-    private var completedTravel: CGFloat {
-        direction * (surfaces.map(\.width).max() ?? 0)
-    }
-
-    /// Capture every pane and take hold.  Returns `false` if no pane could be
-    /// captured, in which case the caller must fall back to the give — the
-    /// stills are the whole mechanism and there is no drag without them.
-    @discardableResult
-    func engage(_ panes: [MarkdownContainerView], direction: CGFloat) -> Bool {
-        release()
-        self.direction = direction < 0 ? -1 : 1
-        surfaces = panes.compactMap(PaneDrag.init(pane:))
-        offset.snap(to: 0)
-        return !surfaces.isEmpty
-    }
-
-    func place(_ value: CGFloat) {
-        offset.snap(to: value)
-        for surface in surfaces { surface.place(translation: value, direction: direction) }
-    }
-
-    /// Finish the drag: `committed` flies the outgoing page all the way off and
-    /// leaves the live surface at rest, otherwise it comes home.  `completion`
-    /// runs once the panes have arrived, and is where the caller undoes a mode
-    /// change it made speculatively.
-    func settle(committed: Bool, velocity: CGFloat, completion: @escaping () -> Void) {
-        guard !surfaces.isEmpty else {
-            completion()
-            return
-        }
-        isSettling = true
-        landing = completion
-        let destination = committed ? completedTravel : 0
-        offset.target(destination)
-        // Carry the hand's speed, but only when it already points at the
-        // destination: a kick the other way pushes even a critically damped
-        // spring past its landing, and past the landing is the wrong page.
-        let remaining = destination - offset.value
-        if remaining != 0, (velocity < 0) == (remaining < 0) { offset.kick(velocity) }
-
-        guard let anchor = surfaces.first?.pane, anchor.window != nil else {
-            land(at: destination)
-            return
-        }
-        let driver = self.driver ?? Motion.SpringDriver(
-            view: anchor,
-            advance: { [weak self] dt in self?.tick(dt: dt) ?? false },
-            apply: { [weak self] in self?.apply() }
-        )
-        self.driver = driver
-        if !driver.arm() { land(at: destination) }
-    }
-
-    func release() {
-        isSettling = false
-        pendingLanding = false
-        landing = nil
-        driver?.park()
-        let finishing = surfaces
-        surfaces = []
-        for surface in finishing { surface.release() }
-    }
-
-    private func land(at destination: CGFloat) {
-        offset.snap(to: destination)
-        pendingLanding = false
-        for surface in surfaces { surface.place(translation: destination, direction: direction) }
-        finish()
-    }
-
-    private func tick(dt: CGFloat) -> Bool {
-        let moving = offset.advance(dt: dt)
-        if !moving { pendingLanding = true }
-        return moving
-    }
-
-    private func apply() {
-        for surface in surfaces { surface.place(translation: offset.value, direction: direction) }
-        if pendingLanding {
-            pendingLanding = false
-            finish()
-        }
-    }
-
-    private func finish() {
-        isSettling = false
-        driver?.park()
-        let completion = landing
-        landing = nil
-        completion?()
     }
 }

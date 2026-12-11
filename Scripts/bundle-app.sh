@@ -79,6 +79,11 @@ cat > "$CONTENTS/Info.plist" <<PLIST
             <key>CFBundleTypeRole</key><string>Viewer</string>
             <key>CFBundleURLSchemes</key><array><string>downright-cli</string></array>
         </dict>
+        <dict>
+            <key>CFBundleURLName</key><string>com.ezzy.downright.open</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key><array><string>downright</string></array>
+        </dict>
     </array>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -163,6 +168,9 @@ cp "$ROOT/Resources/AppIcon.png" "$RESOURCES/AppIcon.png"
 # window's guide action when it is absent, so a bundle without this file is
 # degraded but not broken.
 cp "$ROOT/Resources/Welcome.md" "$RESOURCES/Welcome.md"
+# What's New reads its notes from here, so they work offline.  Without it the
+# app just has nothing to announce.
+cp "$ROOT/CHANGELOG.md" "$RESOURCES/CHANGELOG.md"
 # Privacy manifest: required-reason APIs (UserDefaults, file timestamps) must
 # be declared per bundle.  Xcode builds get this via project.yml resources;
 # the SwiftPM bundle copies it here so both pipelines ship the same manifest.

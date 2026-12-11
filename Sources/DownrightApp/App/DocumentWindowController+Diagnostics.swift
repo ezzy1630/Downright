@@ -20,7 +20,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func configureDocumentHealth(_ panel: DocumentHealthView) {
-        let parsed = markdownDocument.parsed
+        let parsed = markdownDocument.lastParse
         panel.delegate = self
         panel.styleSheet = activeStyleSheet
         panel.sourceText = parsed.text
@@ -42,7 +42,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     func configureRenderTargets(_ panel: RenderTargetsView) {
         panel.delegate = self
         panel.styleSheet = activeStyleSheet
-        panel.document = markdownDocument.parsed
+        panel.document = markdownDocument.lastParse
     }
 
     func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic) {
@@ -60,7 +60,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func renderTargetsView(_ view: RenderTargetsView, didSelect profile: RenderTargetProfile) {
-        view.document = markdownDocument.parsed
+        view.document = markdownDocument.lastParse
     }
 
     func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic) {

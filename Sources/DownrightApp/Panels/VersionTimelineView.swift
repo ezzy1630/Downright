@@ -227,8 +227,11 @@ final class VersionTimelineView: NSView {
         let knob = NSRect(x: position - 5, y: track.midY - 5, width: 10, height: 10)
         NSBezierPath(ovalIn: knob).fill()
 
+        // The exact time gives way first; how long ago is what tells versions apart.
+        let full = "\(kindLabel(record.kind))  ·  \(RelativeTime.stamp(record.date))  ·  \(RelativeTime.long(record.date))"
+        let fits = (full as NSString).size(withAttributes: [.font: PanelFont.secondary]).width <= track.width
         drawCaption(
-            "\(kindLabel(record.kind))  ·  \(RelativeTime.stamp(record.date))  ·  \(RelativeTime.long(record.date))",
+            fits ? full : "\(kindLabel(record.kind))  ·  \(RelativeTime.long(record.date))",
             at: position, color: styleSheet.text
         )
     }

@@ -13,7 +13,8 @@
 # Env:
 #   OUT_DIR   where the DMG lands (default: $ROOT/dist)
 #   VOLNAME   volume name override (default: "Install Downright")
-#   DMG_LAYOUT set to 0 to skip the optional Finder window arrangement
+#   DMG_LAYOUT 1 arranges the Finder window, which opens on screen. Default: 1
+#             on CI or with DOWNRIGHT_SHOW_ON_SCREEN=1, otherwise 0.
 #
 # Produces OUT_DIR/Downright-<MARKETING_VERSION>.dmg containing the app and an
 # /Applications symlink, so double-click → drag to Applications. For release,
@@ -44,7 +45,12 @@ OUT_DIR="${OUT_DIR:-$ROOT/dist}"
 VOLNAME="${VOLNAME:-Install Downright}"
 DMG="$OUT_DIR/Downright-$MARKETING_VERSION.dmg"
 RW_DMG="$OUT_DIR/.Downright-$MARKETING_VERSION-rw.dmg"
-DMG_LAYOUT="${DMG_LAYOUT:-1}"
+if [ "${CI:-}" = true ] || [ "${DOWNRIGHT_SHOW_ON_SCREEN:-}" = 1 ]; then
+    DMG_LAYOUT="${DMG_LAYOUT:-1}"
+else
+    DMG_LAYOUT="${DMG_LAYOUT:-0}"
+    echo "Finder window layout is off, because arranging it opens Finder on this screen." >&2
+fi
 DMG_BACKGROUND="${DMG_BACKGROUND:-$ROOT/Scripts/dmg-background.svg}"
 
 echo "==> Packaging $APP"

@@ -51,13 +51,13 @@ struct ChangeReviewTests {
     @Test("A single kind reads as a sentence, several read as a breakdown")
     func headlineWording() {
         let added = ChangeSummaryBarView.Summary(marks: [mark(.inserted, at: 0)], documentLength: 100)
-        #expect(added.headline == "1 change added")
+        #expect(added.headline == "1 passage added")
 
         let rewritten = ChangeSummaryBarView.Summary(
             marks: [mark(.modified, at: 0), mark(.modified, at: 10)],
             documentLength: 100
         )
-        #expect(rewritten.headline == "2 changes rewritten")
+        #expect(rewritten.headline == "2 passages rewritten")
 
         let mixed = ChangeSummaryBarView.Summary(
             marks: [mark(.inserted, at: 0), mark(.modified, at: 10), mark(.deleted, at: 20)],
@@ -170,7 +170,7 @@ struct ChangeReviewTests {
             documentLength: 100
         )
         let spoken = summary.accessibilityDescription
-        #expect(spoken.contains("2 changes added"))
+        #expect(spoken.contains("2 passages added"))
         #expect(spoken.contains("Clustered near the end"))
     }
 
@@ -222,6 +222,62 @@ struct ChangeReviewTests {
         let early = mark(.modified, at: 100, length: 0)
         let summary = ChangeSummaryBarView.Summary(marks: [late, early], documentLength: 1000)
         #expect(summary.positions.map(\.id) == [early.id, late.id])
+    }
+
+    // MARK: - Clicking it
+
+    /// Records what the notice asks for, in place of a document window.
+    private final class Clicks: ChangeSummaryBarDelegate {
+        var shown: [UUID] = []
+        func changeSummaryBar(_ bar: ChangeSummaryBarView, didRequestJump forward: Bool) {}
+        func changeSummaryBar(_ bar: ChangeSummaryBarView, didSelectChange id: UUID) { shown.append(id) }
+        func changeSummaryBar(_ bar: ChangeSummaryBarView, isHovered: Bool) {}
+        func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView) {}
+        func changeSummaryBarDidRequestDismiss(_ bar: ChangeSummaryBarView) {}
+    }
+
+    private func click(_ bar: ChangeSummaryBarView, at point: NSPoint) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            if type == .leftMouseDown { bar.mouseDown(with: event) } else { bar.mouseUp(with: event) }
+        }
+    }
+
+    @Test("Clicking the notice shows each change in turn")
+    func clickingShowsEachChange() throws {
+        let bar = ChangeSummaryBarView()
+        bar.frame = NSRect(x: 0, y: 0, width: 240, height: ChangeSummaryBarView.toastHeight)
+        let late = mark(.inserted, at: 900)
+        let early = mark(.modified, at: 100)
+        bar.configure(summary: ChangeSummaryBarView.Summary(marks: [late, early], documentLength: 1000))
+        let clicks = Clicks()
+        bar.delegate = clicks
+
+        // Its words are part of the target, not a hole in it.
+        #expect(bar.hitTest(NSPoint(x: 40, y: 19)) === bar)
+        try click(bar, at: NSPoint(x: 40, y: 19))
+        try click(bar, at: NSPoint(x: 40, y: 19))
+        #expect(bar.accessibilityPerformPress())
+        #expect(clicks.shown == [early.id, late.id, early.id])
+        // Letting go somewhere else changes nothing.
+        try click(bar, at: NSPoint(x: 400, y: 19))
+        #expect(clicks.shown.count == 3)
+        #expect(bar.accessibilityRole() == .button)
+    }
+
+    @Test("A notice with nothing to show isn't a button")
+    func noticeWithoutChangesIsNotClickable() throws {
+        let bar = ChangeSummaryBarView()
+        bar.frame = NSRect(x: 0, y: 0, width: 240, height: ChangeSummaryBarView.toastHeight)
+        bar.configure(message: "Renamed", summary: ChangeSummaryBarView.Summary(marks: [], documentLength: 100))
+        let clicks = Clicks()
+        bar.delegate = clicks
+        #expect(!bar.accessibilityPerformPress())
+        #expect(bar.accessibilityRole() == .group)
+        #expect(clicks.shown.isEmpty)
     }
 
     // MARK: - Action hierarchy

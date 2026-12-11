@@ -74,9 +74,12 @@ public enum SmartPaste {
 
         let label = selection.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty else { return "<\(normalized)>" }
-        let escaped = label
+        var escaped = label
             .replacingOccurrences(of: "[", with: "\\[")
             .replacingOccurrences(of: "]", with: "\\]")
+        // A lone backslash at the end would escape the link's closing bracket.
+        // Earlier ones are the document's own Markdown escapes; leave those.
+        if !label.reversed().prefix(while: { $0 == "\\" }).count.isMultiple(of: 2) { escaped += "\\" }
         let destination = normalized.contains(where: { $0 == "(" || $0 == ")" })
             ? "<\(normalized)>" : normalized
         return "[\(escaped)](\(destination))"

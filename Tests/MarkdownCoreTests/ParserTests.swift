@@ -324,6 +324,15 @@ import Testing
         #expect(doc.substring(heading.contentRange) == "Title")
     }
 
+    @Test func setextHeadingStopsBeforeAnAdjacentHeading() throws {
+        let doc = MarkdownParser.parse("a\n-\n# b")
+        let first = try #require(doc.root.children.first)
+        let second = try #require(doc.root.children.dropFirst().first)
+        #expect(first.trailingMarkerRange.map(doc.substring) == "-", "only the underline is a marker")
+        #expect(first.range.upperBound < second.range.location, "the two headings have disjoint ranges")
+        #expect(doc.root.block(at: second.range.location) === second, "navigation reaches the second heading")
+    }
+
     @Test func closingHashesBecomeATrailingMarker() {
         let doc = MarkdownParser.parse("## Heading ##\n")
         let heading = doc.root.children.first!
@@ -344,6 +353,15 @@ import Testing
         #expect(doc.substring(content) == "let x = 1\n")
         #expect(doc.substring(block.markerRange!) == "```swift\n")
         #expect(doc.substring(block.trailingMarkerRange!) == "```")
+    }
+
+    @Test func emptyUnclosedFenceKeepsItsBodyInsideTheBlock() throws {
+        let doc = MarkdownParser.parse("~~~\n")
+        let block = try #require(doc.root.children.first)
+        let marker = try #require(block.markerRange)
+        #expect(block.contentRange == NSRange(location: block.range.upperBound, length: 0),
+                "the empty body starts at the end of the code block")
+        #expect(marker.upperBound == block.contentRange.location, "the opening marker stops at the empty body")
     }
 
     @Test func fenceCanOpenOnTheSameLineAsAListItem() throws {
@@ -497,6 +515,17 @@ import Testing
         )
         #expect(doc.footnotes["inner"] == nil)
         #expect(doc.root.children.count == 1, "the whole construct is one code block")
+    }
+
+    @Test(arguments: ["[^a]: b\n", "[^a]: b\r\n    continued\r\n"])
+    func footnoteDefinitionDoesNotInheritFollowingProse(definition: String) throws {
+        let doc = MarkdownParser.parse(definition + "**💡**")
+        let footnote = try #require(doc.footnotes["a"], "the definition still resolves")
+        let paragraph = try #require(doc.root.children.last, "the following paragraph survives")
+        #expect(footnote.range.upperBound < paragraph.range.location,
+                "the footnote covers only its marker and defined body")
+        let strong = try #require(paragraph.inlines.first, "the following emphasis survives parsing")
+        #expect(doc.substring(strong.contentRange) == "💡", "the bold span addresses the following line")
     }
 
     /// Regression: when a footnote definition's body parses as a bare URL,

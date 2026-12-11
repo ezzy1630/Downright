@@ -312,18 +312,22 @@ private enum CommandPaletteSynonyms {
         .toggleTaskAtCaret: ["check", "tick", "checkbox", "done"],
         .frontMatterEditor: ["metadata", "yaml", "toml", "properties"],
         .tableEditor: ["tables", "grid", "cells", "rows", "columns"],
-        .assetDoctor: ["images", "links", "missing files", "media"],
+        .assetDoctor: ["asset doctor", "assets", "links", "missing files", "media"],
+        .renderTargets: ["render targets", "github", "commonmark", "support"],
+        .visualDebugger: ["visual debugger", "debug", "inspect", "block"],
         .find: ["search", "locate"],
         .findReplace: ["search and replace", "substitute"],
         .tidyDocument: ["format", "clean", "lint", "fix"],
         .copyAsMarkdown: ["copy source", "markdown"],
         .copyAsRichText: ["copy formatted", "rich text"],
         .copyAsPlainText: ["copy text", "plain"],
+        .copyComments: ["copy review", "feedback", "suggestions", "agent"],
         .revealInFinder: ["show file", "folder", "locate"],
         .versionTimeline: ["history", "versions", "snapshots", "revert"],
         .preferences: ["settings", "options", "configuration"],
         .showKeybindings: ["shortcuts", "keys", "keyboard"],
         .checkForUpdates: ["update", "updates", "upgrade", "refresh"],
+        .whatsNew: ["changelog", "release notes", "changes", "version"],
     ]
 }
 

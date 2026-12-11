@@ -129,6 +129,9 @@ final class HistorySwipeCoordinator: ScrollGestureHandler {
         /// a page that gives and then does nothing reads as a bug, and Back at
         /// the start of a session is the commonest way to find one.
         var canMove: (HistorySwipePolicy.Direction) -> Bool
+        /// The swipe is about to move the page, so anything else moving it
+        /// has to let go first.
+        var takePage: () -> Void = {}
         /// Take the step.  Called once, on release, and never speculatively.
         var move: (HistorySwipePolicy.Direction) -> Void
         /// The detent when the swipe passes the point where releasing would
@@ -305,6 +308,7 @@ final class HistorySwipeCoordinator: ScrollGestureHandler {
         // From here the coast after the fingers lift belongs to this gesture,
         // whichever way it ends.
         swallowsMomentum = true
+        host.takePage()
         if !host.styleSheet().reduceMotion {
             gives.engage(host.panes())
         }
