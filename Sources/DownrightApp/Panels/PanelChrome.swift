@@ -1521,10 +1521,6 @@ final class PanelCheckbox: NSView {
         applyVisual(animated: false)
     }
 
-    func setChecked(_ checked: Bool, animated: Bool) {
-        setState(checked ? .on : .off, animated: animated)
-    }
-
     func setState(_ newState: CheckState, animated: Bool) {
         guard newState != state else { return }
         state = newState
@@ -1966,6 +1962,13 @@ final class PanelEmptyStateView: NSView {
         subtitleLabel.textColor = styleSheet.textSecondary
         setAccessibilityRole(.group)
         setAccessibilityLabel(subtitle.isEmpty ? title : "\(title): \(subtitle)")
+    }
+
+    /// Takes the place of an empty list, and gives it back once it has rows.
+    func show(_ isEmpty: Bool, insteadOf list: NSView, symbol: String, title: String, subtitle: String, styleSheet: StyleSheet) {
+        isHidden = !isEmpty
+        list.isHidden = isEmpty
+        if isEmpty { configure(symbol: symbol, title: title, subtitle: subtitle, styleSheet: styleSheet) }
     }
 
     /// Centre the state over `list` and hide it.  Every panel installs it the

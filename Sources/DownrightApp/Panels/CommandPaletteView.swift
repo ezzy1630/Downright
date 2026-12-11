@@ -39,14 +39,13 @@ final class CommandPaletteView: NSView, PanelSurface {
     private var actions: [ButtonAction] = []
 
     convenience init() {
-        self.init(styleSheet: .current, recentStore: UserDefaultsCommandPaletteRecentStore())
+        self.init(styleSheet: .current, recentStore: CommandPaletteRecentStore())
     }
 
     init(
         styleSheet: StyleSheet,
         recentStore: CommandPaletteRecentStore,
-        model: CommandPaletteModel? = nil,
-        providers: [any QuickOpenProvider] = []
+        model: CommandPaletteModel? = nil
     ) {
         self.styleSheet = styleSheet
         self.backdrop = PanelBackdrop(
@@ -55,7 +54,7 @@ final class CommandPaletteView: NSView, PanelSurface {
             blendingMode: .withinWindow
         )
         self.recentStore = recentStore
-        self.model = model ?? CommandPaletteModel(recentCommands: recentStore.recentCommands(), providers: providers)
+        self.model = model ?? CommandPaletteModel(recentCommands: recentStore.recentCommands())
         super.init(frame: .zero)
         buildInterface()
         reloadResults()

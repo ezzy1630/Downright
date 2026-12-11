@@ -251,7 +251,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     /// surrogate is involved: native material, rounded shape, and eventual
     /// panel are one view for the whole trip.
     func prepareAnchorPresentation(from anchor: NSRect) {
-        guard Self.isUsableAnchor(anchor) else {
+        guard Self.isUsableFrame(anchor) else {
             isAnchorMorphing = false
             setRestingFrame(restingWindowFrame)
             return
@@ -268,12 +268,12 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         applyReveal()
     }
 
-    func startAnchorPresentation(animated: Bool) {
+    func startAnchorPresentation() {
         // The controller schedules this on the next run-loop turn. A close
         // can arrive before that turn; never let the stale opening callback
         // retarget a panel that is already travelling back to its anchor.
         guard isAnchorMorphing, !isDismissing else { return }
-        guard animated, !styleSheet.reduceMotion else {
+        guard !styleSheet.reduceMotion else {
             frameSpring.snap(to: restingWindowFrame)
             revealSpring.snap(to: restingWindowFrame.height)
             applyFrame(restingWindowFrame)
@@ -288,7 +288,7 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     }
 
     func dismissToAnchor(_ anchor: NSRect, animated: Bool) {
-        guard Self.isUsableAnchor(anchor) else {
+        guard Self.isUsableFrame(anchor) else {
             dismissToSliver(animated: animated)
             return
         }
@@ -421,15 +421,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
     private static func clampedUnit(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return 0 }
         return min(1, max(0, value))
-    }
-
-    private static func isUsableAnchor(_ rect: NSRect) -> Bool {
-        rect.origin.x.isFinite
-            && rect.origin.y.isFinite
-            && rect.width.isFinite
-            && rect.height.isFinite
-            && rect.width > 1
-            && rect.height > 1
     }
 
     private static func isUsableFrame(_ rect: NSRect) -> Bool {

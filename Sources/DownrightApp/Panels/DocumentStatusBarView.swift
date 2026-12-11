@@ -10,11 +10,8 @@ import MarkdownRender
 /// nothing else in the app reports — line and column while editing — plus the
 /// unsaved marker.
 ///
-/// Word count and reading time used to sit on the right of this bar.  They were
-/// removed rather than restyled: `DensityGutterView` already owns them, and its
-/// own note says they belong in its hover summary "rather than as permanent
-/// chrome".  Two surfaces reporting one number is how a calm app stops being
-/// one.
+/// Word count and reading time belong to `DensityGutterView`'s hover summary,
+/// not here.
 ///
 /// The bar never takes the first responder and never scrolls — it is pinned to
 /// the bottom of the document root view, just above the window's bottom edge.

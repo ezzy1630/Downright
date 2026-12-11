@@ -47,33 +47,6 @@ enum AssetProposalKind: String, Sendable {
     case rename
 }
 
-/// A reversible source edit.  Applying it validates the source before it
-/// changes anything, so a stale proposal cannot overwrite a newer edit.
-struct AssetSourceProposal: Sendable {
-    let kind: AssetProposalKind
-    let range: NSRange
-    let expectedSource: String
-    let replacement: String
-    let inverseReplacement: String
-
-    func apply(to source: String) -> String? {
-        let text = source as NSString
-        guard range.location >= 0, range.upperBound <= text.length,
-              text.substring(with: range) == expectedSource else { return nil }
-        let result = NSMutableString(string: source)
-        result.replaceCharacters(in: range, with: replacement)
-        return result as String
-    }
-
-    func inverse(in source: String) -> String? {
-        let inverse = AssetSourceProposal(
-            kind: kind, range: range, expectedSource: replacement,
-            replacement: inverseReplacement, inverseReplacement: expectedSource
-        )
-        return inverse.apply(to: source)
-    }
-}
-
 private func markdownSafeDestination(_ source: String) -> String {
     source.replacingOccurrences(of: "%", with: "%25")
         .replacingOccurrences(of: " ", with: "%20")
@@ -178,23 +151,14 @@ struct AssetDoctor {
         return diagnostics
     }
 
-    static func relinkProposal(for reference: AssetReference, to replacement: String) -> AssetSourceProposal {
-        AssetSourceProposal(
-            kind: .relink,
+    static func proposal(
+        _ kind: AssetProposalKind, for reference: AssetReference, to replacement: String
+    ) -> SourceEditProposal {
+        SourceEditProposal(
             range: reference.destinationRange,
-            expectedSource: reference.sourceText,
             replacement: markdownSafeDestination(replacement),
-            inverseReplacement: reference.sourceText
-        )
-    }
-
-    static func renameProposal(for reference: AssetReference, to replacement: String) -> AssetSourceProposal {
-        AssetSourceProposal(
-            kind: .rename,
-            range: reference.destinationRange,
-            expectedSource: reference.sourceText,
-            replacement: markdownSafeDestination(replacement),
-            inverseReplacement: reference.sourceText
+            summary: kind == .relink ? "Relink Image" : "Rename Image",
+            expected: reference.sourceText
         )
     }
 

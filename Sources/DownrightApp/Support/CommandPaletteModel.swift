@@ -18,15 +18,8 @@ struct CommandPaletteEntry: Identifiable, Equatable {
     var searchCandidates: [String] { [title] + synonyms }
 }
 
-/// A persistence seam for command history.  The palette does not know where
-/// history lives, which keeps tests deterministic and avoids disk work while
-/// the user types.
-protocol CommandPaletteRecentStore: AnyObject {
-    func recentCommands() -> [Command]
-    func record(_ command: Command)
-}
-
-final class UserDefaultsCommandPaletteRecentStore: CommandPaletteRecentStore {
+/// Recently used commands.
+final class CommandPaletteRecentStore {
     private let defaults: UserDefaults
     private let key: String
     private let limit: Int

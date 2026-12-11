@@ -955,6 +955,7 @@
 "Source change preview" = "源码变更预览";
 "Source change preview: replace %@ with %@" = "源码变更预览：将 %@ 替换为 %@";
 "Source edit is not available" = "源码编辑不可用";
+"Source range %lld–%lld" = "源码范围 %lld–%lld";
 "Speak Selection or Document" = "朗读所选内容或整篇文档";
 "Speech" = "语音";
 "Spelling and Grammar" = "拼写和语法";

@@ -67,17 +67,9 @@ final class ChangeTracker {
 
     /// How long a mark stays on the page before it expires (§8.1).
     ///
-    /// Expiry is what keeps this a review queue instead of an archive.  It was
-    /// documented and measured but never actually applied to the decorations:
-    /// `unreadMarks` filtered on it for the *counts*, the fade timer computed a
-    /// cutoff and then only asked for a redraw of the same undiminished set, and
-    /// the decorator was handed `marks` whole.  Nothing dropped a mark but the
-    /// user pressing Mark Reviewed on a bar that is only raised by a live
-    /// external write — so a file an agent rewrote and a reader came back to an
-    /// hour later reopened with every changed word still lit, restored from disk
-    /// by `restore(_:textLength:)`, with no visible way to put it out.  A
-    /// document rewritten wholesale then reads as a wall of highlight, which is
-    /// the same as no highlight at all.
+    /// Expiry is what keeps this a review queue instead of an archive: a
+    /// document rewritten wholesale and reopened an hour later would otherwise
+    /// be a wall of highlight, which is the same as no highlight at all.
     var lifetime: TimeInterval = 600
     /// How long a mark has to sit in the viewport before it counts as read.
     var dwell: TimeInterval = 1.5
@@ -105,8 +97,7 @@ final class ChangeTracker {
     /// The backing store is pruned by the fade timer, but only every thirty
     /// seconds and only while a document is open, so this is the filter that
     /// actually decides what reaches the page.  Nothing that draws a mark or
-    /// jumps to one may read `marks` directly — that is how the fade came to be
-    /// a documented behaviour with no implementation.
+    /// jumps to one may read `marks` directly.
     var decoratedMarks: [Mark] {
         let cutoff = Date().addingTimeInterval(-lifetime)
         return marks.filter { $0.created > cutoff }
@@ -136,8 +127,7 @@ final class ChangeTracker {
     func apply(
         hunks: [ChangeHunk],
         newText: String = "",
-        oldText: String = "",
-        replacingExisting: Bool = true
+        oldText: String = ""
     ) {
         let now = Date()
         let newNS = newText as NSString
@@ -176,8 +166,7 @@ final class ChangeTracker {
             return mark
         }
 
-        marks = replacingExisting ? fresh : (marks + fresh)
-        marks.sort { $0.range.location < $1.range.location }
+        marks = fresh.sorted { $0.range.location < $1.range.location }
         scheduleFadeCheck()
         onChange?()
     }

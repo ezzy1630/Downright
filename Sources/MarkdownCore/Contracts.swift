@@ -144,24 +144,32 @@ public struct TextEdit: Sendable, Identifiable {
 }
 
 extension Array where Element == TextEdit {
-    /// Applies edits to `text`, back to front so earlier offsets stay valid.
-    /// Overlapping edits are resolved by keeping the later-located one and
+    /// The edits that can land on `text`, in the order to apply them: back to
+    /// front, so earlier offsets stay valid. Overlapping edits are resolved by keeping the later-located one and
     /// dropping the edit that precedes it.  An edit carrying an
     /// `expectedOriginal` is skipped when the live text at its range no
     /// longer matches what was captured — bounds are checked first, so a
     /// stale range can never trap the substring comparison.
-    public func applied(to text: String) -> String {
-        let ns = NSMutableString(string: text)
+    public func accepted(in text: String) -> [TextEdit] {
+        let ns = text as NSString
         var lastStart = Int.max
-        for edit in sorted(by: { $0.range.location > $1.range.location }) {
-            guard edit.range.location >= 0, edit.range.upperBound <= ns.length else { continue }
+        return sorted { $0.range.location > $1.range.location }.filter { edit in
+            guard edit.range.location >= 0, edit.range.upperBound <= ns.length else { return false }
             if let expectedOriginal = edit.expectedOriginal,
                !ns.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16) {
-                continue
+                return false
             }
-            guard edit.range.upperBound <= lastStart else { continue }
-            ns.replaceCharacters(in: edit.range, with: edit.replacement)
+            guard edit.range.upperBound <= lastStart else { return false }
             lastStart = edit.range.location
+            return true
+        }
+    }
+
+    /// `text` with every edit `accepted(in:)` lets through.
+    public func applied(to text: String) -> String {
+        let ns = NSMutableString(string: text)
+        for edit in accepted(in: text) {
+            ns.replaceCharacters(in: edit.range, with: edit.replacement)
         }
         return ns as String
     }

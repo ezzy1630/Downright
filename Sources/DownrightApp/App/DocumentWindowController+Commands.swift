@@ -44,10 +44,7 @@ extension DocumentWindowController: CommandResponder {
         )
     }
 
-    /// Wires the text view's `keyDown` into the binding store — the one layer
-    /// that previously had zero call sites, leaving the bare 1–5 zoom keys,
-    /// the read-mode `space`/`n`/`p` keys, `⌥↓`/`⌥↑` change jumps, and the vim
-    /// layer unreachable.  The scope mirrors the surface's real state: an
+    /// Wires the text view's `keyDown` into the binding store.  The scope mirrors the surface's real state: an
     /// editable surface has a caret, so bare single-letter read bindings defer
     /// to typing there and only modified chords run; a read-only surface uses
     /// `.read`, where those bare keys are exactly what §7.2 spends them on.

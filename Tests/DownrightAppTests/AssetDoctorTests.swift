@@ -57,14 +57,13 @@ struct AssetDoctorTests {
     }
 
     @Test
-    func proposalRequiresExpectedSourceAndCanReverse() throws {
+    func proposalRequiresExpectedSource() throws {
         let text = "![alt](old.png)\n"
         let document = MarkdownParser.parse(text)
         let reference = try #require(AssetDoctor.references(in: document).first)
-        let proposal = AssetDoctor.relinkProposal(for: reference, to: "new.png")
-        #expect(proposal.apply(to: text) == "![alt](new.png)\n")
-        #expect(proposal.apply(to: "![alt](changed.png)\n") == nil)
-        #expect(proposal.inverse(in: "![alt](new.png)\n") == text)
+        let proposal = AssetDoctor.proposal(.relink, for: reference, to: "new.png")
+        #expect(proposal.applying(to: text) == "![alt](new.png)\n")
+        #expect(proposal.applying(to: "![alt](changed.png)\n") == nil)
     }
 
     @Test
@@ -105,8 +104,8 @@ struct AssetDoctorTests {
         let document = MarkdownParser.parse(text)
         let refs = AssetDoctor.references(in: document)
         #expect(refs.count == 2)
-        let proposal = AssetDoctor.relinkProposal(for: try #require(refs.first), to: "assets/new.png")
-        #expect(proposal.apply(to: text) == "![one][hero]\n![two][hero]\n\n[hero]: assets/new.png \"Hero\"\n")
+        let proposal = AssetDoctor.proposal(.relink, for: try #require(refs.first), to: "assets/new.png")
+        #expect(proposal.applying(to: text) == "![one][hero]\n![two][hero]\n\n[hero]: assets/new.png \"Hero\"\n")
     }
 
     @Test
@@ -127,7 +126,7 @@ struct AssetDoctorTests {
     func proposalPercentEncodesMarkdownDelimiters() throws {
         let document = MarkdownParser.parse("![alt](old.png)\n")
         let reference = try #require(AssetDoctor.references(in: document).first)
-        let proposal = AssetDoctor.relinkProposal(for: reference, to: "new file (copy).png")
-        #expect(proposal.apply(to: "![alt](old.png)\n") == "![alt](new%20file%20%28copy%29.png)\n")
+        let proposal = AssetDoctor.proposal(.relink, for: reference, to: "new file (copy).png")
+        #expect(proposal.applying(to: "![alt](old.png)\n") == "![alt](new%20file%20%28copy%29.png)\n")
     }
 }

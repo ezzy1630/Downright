@@ -1876,7 +1876,7 @@ final class DocumentWindowController: NSWindowController {
                 guard let self, let child, let surface,
                       self.floatingSurface === surface else { return }
                 child.alphaValue = 1
-                surface.startAnchorPresentation(animated: true)
+                surface.startAnchorPresentation()
                 DispatchQueue.main.asyncAfter(deadline: .now() + Motion.deliberate * 0.58) {
                     [weak self, weak surface] in
                     guard let self, let surface, self.floatingSurface === surface else { return }

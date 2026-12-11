@@ -10,20 +10,13 @@ import MarkdownRender
 /// produced by the same native renderers the app draws with.  The exported file
 /// looks like the app because it *is* the app's output, and it opens anywhere
 /// with nothing to fetch.
-/// Supplies rendered bitmaps for fragments a browser can't draw itself.
-/// Injected rather than imported so the exporter stays testable and still works
-/// (minus pictures) with no renderer attached.
-protocol FragmentImageProvider {
-    func image(forMath latex: String, display: Bool, pointSize: CGFloat, color: NSColor) -> NSImage?
-    func image(forMermaid source: String, theme: Theme) -> NSImage?
-}
-
 struct HTMLExporter {
     var document: ParsedDocument
     var theme: Theme
     var title: String
     var baseDirectory: URL?
-    var imageProvider: FragmentImageProvider?
+    /// Draws the math and diagrams a browser can't; without one they stay source.
+    var imageProvider: NativeFragmentImageProvider?
     /// Render a single source newline as `<br>` instead of HTML's space.
     var preserveSoftLineBreaks: Bool = false
     /// Print-oriented stylesheet: a document set for paper, not a screenshot of
@@ -111,7 +104,7 @@ struct HTMLExporter {
 
         case .mermaid(let sourceRange):
             let source = document.substring(sourceRange)
-            if let image = imageProvider?.image(forMermaid: source, theme: theme),
+            if let image = imageProvider?.image(forMermaid: source),
                let uri = dataURI(for: image) {
                 return "<figure class=\"diagram\"><img src=\"\(uri)\" alt=\"Diagram\"></figure>\n"
             }

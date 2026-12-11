@@ -711,13 +711,6 @@ final class MarkdownDocument: NSObject {
     /// absorb never reverts the user's trailing-newline edit. Clean buffers
     /// still adopt the exact incoming text.
     private func finalNewlineDifferenceOnly(_ a: String, _ b: String) -> Bool {
-        Self.finalNewlineDifferenceOnlyValue(a, b)
-    }
-
-    nonisolated private static func finalNewlineDifferenceOnlyValue(
-        _ a: String,
-        _ b: String
-    ) -> Bool {
         func strippedNewline(_ s: String) -> String {
             // CRLF is one Swift Character, even though it has two UTF-16 units.
             if s.hasSuffix("\r\n") { return String(s.dropLast()) }
@@ -932,28 +925,10 @@ final class MarkdownDocument: NSObject {
     /// automatic repair together (§6.4: indenting renumbers ordered lists).
     func apply(_ edits: [TextEdit], actionName: String, tidyRules: Set<TidyRule>? = nil) {
         guard !edits.isEmpty else { return }
-        // Back to front so earlier offsets stay valid, matching
-        // `[TextEdit].applied(to:)`.  This acceptance pass is the validating
-        // path every deferred edit (Tidy plans, health fixes) travels:
-        // bounds first, then any captured `expectedOriginal` must still
-        // match the live text at the range, so a stale edit is refused here
-        // instead of landing in whatever now occupies the range.  Checking
-        // against the start-of-batch text is sound because edits land back
-        // to front and cannot disturb a range below them.
-        let ordered = edits.sorted { $0.range.location > $1.range.location }
-        let liveText = storage.string as NSString
-        var accepted: [TextEdit] = []
-        var lastStart = Int.max
-        for edit in ordered {
-            guard edit.range.location >= 0, edit.range.upperBound <= storage.length else { continue }
-            if let expectedOriginal = edit.expectedOriginal,
-               !liveText.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16) {
-                continue
-            }
-            guard edit.range.upperBound <= lastStart else { continue }
-            accepted.append(edit)
-            lastStart = edit.range.location
-        }
+        // This acceptance pass is the validating path every deferred edit
+        // (Tidy plans, health fixes) travels, so a stale edit is refused here
+        // instead of landing in whatever now occupies its range.
+        let accepted = edits.accepted(in: storage.string)
         guard !accepted.isEmpty else { return }
 
         noteMutation(actionName)
@@ -971,21 +946,8 @@ final class MarkdownDocument: NSObject {
             reparseSynchronously(notifying: false, wholesale: false)
             // The plan was just taken from this parse of the live storage,
             // so its expected text matches by construction; check anyway so
-            // this loop honours the same refusal rule as the acceptance
-            // pass above (back-to-front landing keeps lower ranges intact).
-            let tidyLiveText = storage.string as NSString
-            var tidyLastStart = Int.max
-            for edit in TidyDocument.plan(lastParse, rules: tidyRules)
-                .sorted(by: { $0.range.location > $1.range.location }) {
-                guard edit.range.location >= 0,
-                      edit.range.upperBound <= tidyLastStart,
-                      edit.range.upperBound <= storage.length
-                else { continue }
-                if let expectedOriginal = edit.expectedOriginal,
-                   !tidyLiveText.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16) {
-                    continue
-                }
-                tidyLastStart = edit.range.location
+            // it honours the same refusal rule.
+            for edit in TidyDocument.plan(lastParse, rules: tidyRules).accepted(in: storage.string) {
                 replace(edit.range, with: edit.replacement, actionName: nil)
             }
         }

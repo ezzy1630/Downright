@@ -186,7 +186,7 @@ final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
         syncTabControl()
         table.reloadData()
         restoreSelection()
-        updateEmptyState(section: section)
+        updateEmptyState()
     }
 
     /// Reselect the same item, wherever the reparse moved it to.
@@ -203,20 +203,14 @@ final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     }
 
-    private func updateEmptyState(section: DocumentLensSection) {
-        guard rows.isEmpty else {
-            emptyState.isHidden = true
-            scroll.isHidden = false
-            return
-        }
-        emptyState.configure(
+    private func updateEmptyState() {
+        emptyState.show(
+            rows.isEmpty, insteadOf: scroll,
             symbol: Self.emptySymbol(for: selectedTab),
             title: Self.emptyTitle(for: selectedTab),
             subtitle: Self.emptySubtitle(for: selectedTab),
             styleSheet: styleSheet
         )
-        emptyState.isHidden = false
-        scroll.isHidden = true
     }
 
     private static func emptySymbol(for tab: DocumentLensTab) -> String {
@@ -324,9 +318,7 @@ extension DocumentLensView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard row < rows.count else { return PanelMetrics.detailRowHeight }
-        if case .group = rows[row] { return PanelMetrics.groupRowHeight }
-        return PanelMetrics.detailRowHeight
+        self.tableView(tableView, isGroupRow: row) ? PanelMetrics.groupRowHeight : PanelMetrics.detailRowHeight
     }
 
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
@@ -336,9 +328,7 @@ extension DocumentLensView: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        guard row < rows.count else { return false }
-        if case .group = rows[row] { return false }
-        return true
+        !self.tableView(tableView, isGroupRow: row)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

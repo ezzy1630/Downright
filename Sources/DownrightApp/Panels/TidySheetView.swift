@@ -170,19 +170,13 @@ final class TidySheetView: NSView {
     }
 
     private func updateEmptyState() {
-        guard proposals.isEmpty else {
-            emptyState.isHidden = true
-            scroll.isHidden = false
-            return
-        }
-        emptyState.configure(
+        emptyState.show(
+            proposals.isEmpty, insteadOf: scroll,
             symbol: "checkmark.seal",
             title: L10n.tr("Nothing to tidy"),
             subtitle: L10n.tr("This document already follows every\ntidy rule."),
             styleSheet: styleSheet
         )
-        emptyState.isHidden = false
-        scroll.isHidden = true
     }
 
     private func toggleExpansion(_ index: Int) {
@@ -205,15 +199,10 @@ final class TidySheetView: NSView {
         for (index, proposal) in proposals.enumerated() {
             byRule[proposal.edit.rule, default: []].append(index)
         }
-        for rule in TidyRule.allCases {
-            guard let indices = byRule[rule], !indices.isEmpty else { continue }
+        for rule in TidyRule.allCases.map(Optional.some) + [nil] {
+            guard let indices = byRule[rule] else { continue }
             rows.append(.group(rule))
-            rows.append(contentsOf: indices.map { Row.proposal($0) })
-        }
-        let unruled: TidyRule? = nil
-        if let others = byRule[unruled], !others.isEmpty {
-            rows.append(.group(nil))
-            rows.append(contentsOf: others.map { Row.proposal($0) })
+            rows.append(contentsOf: indices.map(Row.proposal))
         }
     }
 
