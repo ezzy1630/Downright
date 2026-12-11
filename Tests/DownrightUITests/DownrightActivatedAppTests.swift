@@ -417,7 +417,8 @@ final class DownrightActivatedAppTests: XCTestCase {
     }
 
     private func verticalTabRows(in list: XCUIElement) -> [XCUIElement] {
-        list.buttons.allElementsBoundByAccessibilityElement.sorted { $0.frame.minY < $1.frame.minY }
+        list.buttons.matching(identifier: "verticalTabCell").allElementsBoundByAccessibilityElement
+            .sorted { $0.frame.minY < $1.frame.minY }
     }
 
     private func verticalTabCenter(_ name: String, in list: XCUIElement) -> XCUICoordinate {
