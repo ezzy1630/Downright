@@ -38,7 +38,9 @@ extension DocumentWindowController: CommandResponder {
             hasChangeMarks: !markdownDocument.changes.decoratedMarks.isEmpty,
             hasQuickLookTarget: hasQuickLookTarget,
             canCollapseTabs: canCollapseVerticalTabs,
-            hasOpenComments: markdownDocument.url.map(reviewStore.hasOpenReviews) ?? false
+            hasOpenComments: markdownDocument.url.map {
+                reviewStore.hasOpenReviews(for: $0, localOnly: reviewPanelLocalOnly)
+            } ?? false
         )
     }
 

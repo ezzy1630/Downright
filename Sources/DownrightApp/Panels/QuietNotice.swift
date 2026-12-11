@@ -93,7 +93,7 @@ class QuietNotice: NSObject {
         ) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.panel.isKeyWindow else { return }
-                guard self.dismissesWhenInactive || NSApp.isActive else { return }
+                guard self.dismissesWhenInactive || NSApp.isActive, !self.isIgnoringOutsideClicks else { return }
                 self.dismiss()
             }
         })
@@ -108,15 +108,17 @@ class QuietNotice: NSObject {
                     self.dismiss()
                     return true
                 }
-                guard event.window !== self.panel,
-                      ProcessInfo.processInfo.systemUptime - self.shownAt >= self.ignoresOutsideClicksFor
-                else { return false }
+                guard event.window !== self.panel, !self.isIgnoringOutsideClicks else { return false }
                 self.dismiss()
                 return false // Keep the outside click's original action live.
             }
             return consume ? nil : event
         }
         NSAccessibility.post(element: panel, notification: .created)
+    }
+
+    private var isIgnoringOutsideClicks: Bool {
+        ProcessInfo.processInfo.systemUptime - shownAt < ignoresOutsideClicksFor
     }
 
     func dismiss() {

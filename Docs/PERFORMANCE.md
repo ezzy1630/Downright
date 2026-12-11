@@ -11,7 +11,7 @@ pipeline. Do not replace a failed measurement with a claim.
 | Keystroke response, 5,000-line file | <8 ms | Source edit, paragraph map, dirty decoration (`drbench`, release) | p95 below target |
 | Scroll | 120 fps on ProMotion | Long-document scroll trace | No sustained frame drop · *manual release gate* |
 | Structural zoom | <300 ms | Level 1–5 transition trace | Anchor stays fixed; no dropped frames · *manual release gate* |
-| Document↔Source swipe, engage and abandon | <8 ms | `PresentationSwipeBudgetTests`, 240-, 2,000-, and 10,000-line files | Below target with zero captures or rebuilds |
+| Document↔Source swipe, engage and abandon | <8 ms | `PresentationSwipeBudgetTests`, 240-, 2,000-, and 10,000-line files | Below target; abandoning leaves the presentation unchanged |
 | Document↔Source swipe, per tracking frame | <1 ms | `PresentationSwipeBudgetTests` | Below target |
 | Quick Look preview | <400 ms | Preview extension render | p95 below target · *no automated measurement yet — manual* |
 | Quick Look peak memory | <60 MB | Resident memory polling | Never exceeds target |

@@ -114,7 +114,7 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         guard let url = markdownDocument.url else { return false }
         let reviews: [ReviewItem]
         do {
-            reviews = try reviewStore.load(for: url).reviews
+            reviews = try reviewStore.load(for: url, localOnly: reviewPanelLocalOnly).reviews
         } catch {
             presentOperationError("Couldn’t read document reviews", error: error)
             return false

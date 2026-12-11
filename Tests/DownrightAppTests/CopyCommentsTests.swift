@@ -145,6 +145,25 @@ struct CopyCommentsTests {
         #expect(try !button().isEnabled)
     }
 
+    @Test func aDocumentOpenedFromALinkReadsOnlyAnOrdinaryReviewFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("copy-comments-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("guide.md")
+        try Data(source.utf8).write(to: file)
+        // Reading it would wait forever for something to write to it.
+        try #require(mkfifo(LocalReviewSidecarStore.sidecarURL(for: file).path, 0o600) == 0)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(file, mode: .live, linkData: Data(source.utf8))
+        #expect(!Command.copyComments.isEnabled(in: controller.commandContext))
+        #expect(!controller.copyComments(to: pasteboard))
+        #expect(pasteboard.string(forType: .string) == nil)
+    }
+
     @Test func theMenuAndPaletteOfferIt() throws {
         _ = NSApplication.shared
         let edit = try #require(MainMenu.build().items.compactMap(\.submenu).first { $0.title == "Edit" })
@@ -152,6 +171,8 @@ struct CopyCommentsTests {
         var palette = CommandPaletteModel(bindings: { _ in [] })
         palette.updateQuery("Copy Comments")
         #expect(palette.results.first?.command == .copyComments)
+        palette.updateQuery("review")
+        #expect(palette.results.first?.command == .reviewPanel)
     }
 
     @Test(arguments: ["en", "zh-Hans"])

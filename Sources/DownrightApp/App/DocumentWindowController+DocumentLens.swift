@@ -23,7 +23,7 @@ extension DocumentWindowController: DocumentLensViewDelegate {
     }
 
     func configureDocumentLens(_ panel: DocumentLensView) {
-        let parsed = markdownDocument.lastParse
+        let parsed = markdownDocument.currentParse()
         let health = DocumentHealth.analyze(parsed)
         let context = AssetResolutionContext(
             documentURL: markdownDocument.url,

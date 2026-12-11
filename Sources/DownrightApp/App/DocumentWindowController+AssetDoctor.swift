@@ -44,7 +44,7 @@ extension DocumentWindowController: AssetDoctorViewDelegate {
             workspaceRoot: markdownDocument.url?.deletingLastPathComponent()
         )
         view.diagnostics = AssetDoctor.diagnose(
-            markdownDocument.lastParse,
+            markdownDocument.currentParse(),
             context: context,
             probe: localAssetProbe()
         )

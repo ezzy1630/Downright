@@ -1638,7 +1638,7 @@ final class DocumentWindowController: NSWindowController {
         rootView.needsLayout = true
         rootView.layoutSubtreeIfNeeded()
         animateChangeSummaryInIfNeeded()
-        scheduleChangeSummaryDismissal()
+        if changeSummaryBar?.isHovered != true { scheduleChangeSummaryDismissal() }
     }
 
     func showConflictBar(_ message: String, situation: ConflictBarView.Situation = .changed) {
