@@ -331,8 +331,9 @@ private struct HealthPass {
             for inline in block.inlines { inspect(inline, out: &out) }
         }
         for definition in referenceDefinitions().values {
-            guard let match = firstMatch(#"^\s*\[[^\]]+\]:\s*(\S+)"#, in: source.substring(with: definition.range)) else { continue }
-            inspectURL(source.substring(with: match.captureRange(1)), range: definition.range, isImage: false, out: &out)
+            let line = source.substring(with: definition.range)
+            guard let match = firstMatch(#"^\s*\[[^\]]+\]:\s*(\S+)"#, in: line) else { continue }
+            inspectURL((line as NSString).substring(with: match.captureRange(1)), range: definition.range, isImage: false, out: &out)
         }
     }
 
