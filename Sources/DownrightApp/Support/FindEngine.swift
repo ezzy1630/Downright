@@ -526,6 +526,7 @@ enum MultiFileSearch {
             byteCount: size.map(Int64.init),
             indexedHeadings: nil,
             loadText: {
+                // unreadable-ok: search skips what it cannot read and never writes.
                 guard let result = try? DocumentIO.read(contentsOf: url) else { return nil }
                 return result.text
             }

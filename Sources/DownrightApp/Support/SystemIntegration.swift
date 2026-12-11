@@ -187,6 +187,7 @@ enum SystemIntegration {
     private static func loginPathDirectories() -> Set<String> {
         var result: Set<String> = []
         func absorb(_ url: URL) {
+            // unreadable-ok: system PATH files, never written here.
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
             for line in text.split(separator: "\n") {
                 let entry = line.trimmingCharacters(in: .whitespaces)

@@ -657,6 +657,7 @@ final class FileWatcher {
             guard let before = metadata(of: url) else { return .missing }
             guard includeContentDigest || before != .missing else { return .missing }
             guard includeContentDigest else { return before }
+            // unreadable-ok: the metadata alone still identifies the file.
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
                 return before
             }

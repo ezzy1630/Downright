@@ -145,6 +145,7 @@ public enum DownDoctor {
 
     private static func infoDictionary(for app: URL) -> [String: Any]? {
         let infoURL = app.appendingPathComponent("Contents/Info.plist")
+        // unreadable-ok: `down doctor` reports the missing value.
         guard let data = try? Data(contentsOf: infoURL),
               let object = try? PropertyListSerialization.propertyList(from: data, format: nil),
               let info = object as? [String: Any] else {
