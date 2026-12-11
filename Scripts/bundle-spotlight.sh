@@ -33,6 +33,7 @@ HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || true)"
     echo "error: cannot read host architectures from $APP/Contents/MacOS/Downright" >&2
     exit 1
 }
+read -r -a HOST_ARCH_LIST <<< "$HOST_ARCHS"
 
 echo "==> Building Spotlight importer ($SPOTLIGHT_CONFIGURATION) for $HOST_ARCHS"
 SOURCE="$SPOTLIGHT_SCRATCH-universal/libDownrightSpotlightImporter.dylib"
@@ -42,7 +43,7 @@ SOURCE="$SPOTLIGHT_SCRATCH-universal/libDownrightSpotlightImporter.dylib"
     "$SPOTLIGHT_CONFIGURATION" \
     "$SPOTLIGHT_SCRATCH" \
     "$SOURCE" \
-    $HOST_ARCHS
+    "${HOST_ARCH_LIST[@]}"
 
 IMPORTER="$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter"
 EXECUTABLE="$IMPORTER/Contents/MacOS/DownrightSpotlight"
