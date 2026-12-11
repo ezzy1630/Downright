@@ -78,7 +78,9 @@ and waits for hosted CI. Use `--fast` for local lint only.
   commit, and never substitutes for full integration checks.
 - `RUN_DRBENCH=1 Scripts/check.sh`: authoritative complete source gate and
   unchanged release performance budgets.
-- `Scripts/check-app.sh`: build, verify, and drive an exact native bundle.
+- `Scripts/check-app.sh`: build, verify, and drive an exact native bundle. It
+  takes over the screen, so it runs on hosted CI and refuses locally.
+  `--build-only` builds and verifies the bundle without driving it.
   Main native acceptance runs the complete existing suite.
 
 ## Writing tests
@@ -213,8 +215,8 @@ cannot establish hosted cache savings.
 ## Coverage boundaries
 
 Disabled real-window tests use Swift Testing's enabled trait and appear as
-skipped coverage. Setting `RUN_REAL_WINDOW_PERF=1` enables the bounded display
-cycle tests; missing window-server support then fails instead of returning
+skipped coverage. Setting `RUN_REAL_WINDOW_PERF=1` and `DOWNRIGHT_SHOW_ON_SCREEN=1`
+enables the bounded display cycle tests; missing window-server support then fails instead of returning
 success. The exhaustive case additionally requires `RUN_REAL_WINDOW_50K=1`.
 These synchronous layout/display checks do not establish compositor frame rate.
 

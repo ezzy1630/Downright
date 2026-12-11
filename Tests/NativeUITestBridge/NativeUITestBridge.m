@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <stdlib.h>
+#include <string.h>
 
 
 // Preferences mirrors Quick Look settings into the user's global defaults on load
@@ -27,6 +28,61 @@ void CFPreferencesSetValue(CFStringRef key, CFPropertyListRef value, CFStringRef
 }
 
 #import <objc/runtime.h>
+
+// Tests run on the Mac someone is working on. Keep every window this process
+// creates invisible and out of the pointer's way, and never take focus, however
+// a test shows it. Windows still order, lay out, and receive sent events.
+// DOWNRIGHT_SHOW_ON_SCREEN=1 turns this off for runs the owner asked to watch.
+typedef NSWindow *(*DRWindowInit)(NSWindow * __attribute__((ns_consumed)), SEL, NSRect, NSWindowStyleMask,
+                                  NSBackingStoreType, BOOL) __attribute__((ns_returns_retained));
+static DRWindowInit originalWindowInit;
+static void (*originalSetAlpha)(NSWindow *, SEL, CGFloat);
+
+static NSWindow *DRHiddenWindowInit(NSWindow * __attribute__((ns_consumed)) self, SEL selector, NSRect frame,
+                                    NSWindowStyleMask style, NSBackingStoreType backing, BOOL defer)
+    __attribute__((ns_returns_retained)) {
+    NSWindow *window = originalWindowInit(self, selector, frame, style, backing, defer);
+    window.alphaValue = 0;
+    window.ignoresMouseEvents = YES;
+    return window;
+}
+
+static void DRStayTransparent(NSWindow *self, SEL selector, CGFloat alpha) {
+    originalSetAlpha(self, selector, 0);
+}
+
+// A nonactivating panel takes the keyboard even from an inactive process.
+static void (*originalMakeKey)(NSWindow *, SEL);
+static void (*originalMakeKeyAndOrderFront)(NSWindow *, SEL, id);
+
+static void DRMakeKeyUnlessPanel(NSWindow *self, SEL selector) {
+    if (!(self.styleMask & NSWindowStyleMaskNonactivatingPanel)) originalMakeKey(self, selector);
+}
+
+static void DRShowPanelWithoutKey(NSWindow *self, SEL selector, id sender) {
+    if (self.styleMask & NSWindowStyleMaskNonactivatingPanel) [self orderFront:sender];
+    else originalMakeKeyAndOrderFront(self, selector, sender);
+}
+
+static void DRStayInactive(NSApplication *self, SEL selector, BOOL ignoringOtherApps) {}
+
+__attribute__((constructor)) static void DRKeepTestsOffScreen(void) {
+    const char *show = getenv("DOWNRIGHT_SHOW_ON_SCREEN");
+    if (show && strcmp(show, "1") == 0) return;
+    Method init = class_getInstanceMethod(NSWindow.class, @selector(initWithContentRect:styleMask:backing:defer:));
+    originalWindowInit = (DRWindowInit)method_setImplementation(init, (IMP)DRHiddenWindowInit);
+    Method alpha = class_getInstanceMethod(NSWindow.class, @selector(setAlphaValue:));
+    originalSetAlpha = (void *)method_setImplementation(alpha, (IMP)DRStayTransparent);
+    Method makeKey = class_getInstanceMethod(NSWindow.class, @selector(makeKeyWindow));
+    originalMakeKey = (void *)method_setImplementation(makeKey, (IMP)DRMakeKeyUnlessPanel);
+    Method makeKeyFront = class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:));
+    originalMakeKeyAndOrderFront = (void *)method_setImplementation(makeKeyFront, (IMP)DRShowPanelWithoutKey);
+    for (NSString *name in @[@"activate", @"activateIgnoringOtherApps:"]) {
+        Method activate = class_getInstanceMethod(NSApplication.class, NSSelectorFromString(name));
+        if (!activate) abort();
+        method_setImplementation(activate, (IMP)DRStayInactive);
+    }
+}
 
 void DRSendWindowMouseGesture(NSWindow *window, NSEvent *down, NSArray<NSEvent *> *tracking) {
     SEL selector = @selector(nextEventMatchingMask:untilDate:inMode:dequeue:);
