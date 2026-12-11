@@ -53,8 +53,8 @@ extension DocumentWindowController: CommandResponder {
     /// `.read`, where those bare keys are exactly what §7.2 spends them on.
     @MainActor
     func wireKeyEventHandler(_ textView: MarkdownTextView) {
-        textView.keyEventHandler = { [weak self] event in
-            guard let self else { return false }
+        textView.keyEventHandler = { [weak self, weak textView] event in
+            guard let self, let textView else { return false }
             return self.dispatchKeyEvent(event, in: textView)
         }
     }
