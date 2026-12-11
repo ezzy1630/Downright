@@ -78,9 +78,6 @@ jobs:
       # the grants it needs — this job must not, being the one that handles
       # every signing secret.
 
-    env:
-      MARKETING_VERSION_FILE: Config/version.env
-
     steps:
       # ---------------------------------------------------------------- gates
       - name: Checkout full history
@@ -211,18 +208,7 @@ jobs:
             rm -rf "$APP/Contents/Frameworks/Sparkle.framework"
             cp -R "$FW" "$APP/Contents/Frameworks/"
           fi
-          # Xcode emits SwiftPM resource bundles as deep bundles
-          # (Contents/Resources/…), while the runtime resource resolvers and
-          # the bundle contract use the flat layout. Flatten every bundle,
-          # including the nested SwiftMath font bundle, before anything is
-          # signed. The final verify-bundle call runs after signing because it
-          # also checks the Quick Look sandbox entitlements.
-          while IFS= read -r bundle; do
-            deep="$bundle/Contents/Resources"
-            [ -d "$deep" ] || continue
-            ditto "$deep" "$bundle"
-            rm -rf "$bundle/Contents"
-          done < <(find "$APP" -type d -name "*.bundle")
+          Scripts/flatten-resource-bundles.sh "$APP"
           # The manual embed above put Sparkle in place; prove it.
           test -d "$APP/Contents/Frameworks/Sparkle.framework"
           # A classic MDImporter is nested code too. Build it from the same
