@@ -50,6 +50,16 @@ import Testing
         #expect(!findings.contains { $0.id == "link.missing" })
         #expect(!findings.contains { $0.id == "url.unsafe-scheme" })
     }
+
+    @Test func readsADefinitionsURLFromItsOwnLine() {
+        let text = "# Title\n\nSee [it][x].\n\n[x]: javascript:alert(1)\n"
+        let line = (text as NSString).range(of: "[x]: javascript:alert(1)")
+        let finding = DocumentHealth.analyze(text).first {
+            $0.id == "url.unsafe-scheme" && $0.range.location == line.location
+        }
+        #expect(finding != nil)
+    }
+
     @Test func catchesUnclosedFenceAndIgnoresItsContents() {
         let text = "# Title\n\n```swift\nlet x = 1\n\n![diagram](/tmp/diagram.png)\n"
         let findings = DocumentHealth.analyze(text)

@@ -12,6 +12,12 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Document Health checks the address in a link definition (`[name]: address`) wherever it sits in the file. It used to read the wrong text unless the definition was on the first line, so it missed bad addresses.
+- If a version can't be saved to a file's history, such as when the disk is full, the timeline no longer lists a version it can't open, and Downright tries again the next time.
+- `down check` stops as soon as piped text passes its 10 MB limit, instead of reading everything first.
+
 ## [1.0.31] - 2026-12-10
 
 ### Added
