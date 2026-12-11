@@ -321,6 +321,8 @@ final class DownrightActivatedAppTests: XCTestCase {
         retainVerticalTabScreenshot(window, "Another tab selected")
 
         let expandedWidth = list.frame.width
+        // Accessibility reports the centered text column, not the scroll view's edge.
+        let expandedPageLeft = page.frame.minX
         let collapse = window.buttons["Collapse Vertical Tabs"].firstMatch
         let expand = window.buttons["Expand Vertical Tabs"].firstMatch
         XCTAssertTrue(collapse.waitForExistence(timeout: 5))
@@ -396,7 +398,9 @@ final class DownrightActivatedAppTests: XCTestCase {
         waitForVerticalTabs("AppKit's tab bar to return") {
             !list.exists && names.allSatisfy { self.nativeTab($0, in: window).isHittable }
         }
-        XCTAssertLessThan(page.frame.minX, window.frame.minX + expandedWidth / 2)
+        waitForVerticalTabs("the page to take back the list's space") {
+            page.frame.minX <= expandedPageLeft - expandedWidth / 2 + 1
+        }
         retainVerticalTabScreenshot(window, "Native tab bar after turning off vertical tabs")
 
         toggleVerticalTabSetting()
