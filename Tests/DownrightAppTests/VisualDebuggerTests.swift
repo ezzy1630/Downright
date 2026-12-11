@@ -96,9 +96,6 @@ struct VisualDebuggerViewTests {
         #expect(view.accessibilityLabel() == "Selection Details")
         #expect(view.summaryTextForTesting().contains("Selection Details"))
 
-        // Copy into a named pasteboard: the view must route through the
-        // injectable target, so nothing it does reaches the user's real
-        // clipboard by construction.
         let scratch = NSPasteboard(name: NSPasteboard.Name("downright.test.visual-debugger"))
         scratch.clearContents()
         scratch.setString("sentinel", forType: .string)

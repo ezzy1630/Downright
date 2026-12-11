@@ -1,33 +1,16 @@
 import AppKit
 import MarkdownRender
 
-/// The first-run setup panel.
-///
-/// Everything here could be left to the user to find in System Settings, and
-/// that is exactly what made the old install bad: an app downloaded from a
-/// website and dragged into Applications had no file association, no `down`,
-/// and Quick Look extensions the system had never been told to enable.  One
-/// panel, two checkboxes, one button — and the parts that need no decision
-/// (registering the extensions, resetting the icon cache) just happen.
-///
-/// It is shown once.  "Not Now" is an answer, and the panel does not come back
-/// uninvited; Settings → General keeps every step available afterwards.
 @MainActor
 final class SetupWindowController: NSWindowController {
-    /// Called once the panel is finished with, whatever the user chose.
     var onFinish: (() -> Void)?
 
     private enum Layout {
         static let windowWidth: CGFloat = 520
         static let inset: CGFloat = 34
-        /// Width available to a step's wrapped detail line, which hangs under
-        /// the checkbox label rather than under its box.
         static let detailWidth = windowWidth - inset * 2 - 22
     }
 
-    /// A step the user can decline.  Quick Look is not one of these: it needs
-    /// no decision and carries no cost, so it runs regardless and is reported
-    /// rather than offered.
     enum Step: CaseIterable {
         case moveToApplications
         case defaultApplication
@@ -65,13 +48,8 @@ final class SetupWindowController: NSWindowController {
             }
         }
 
-        /// Steps start ticked, because every one of them is a registration this
-        /// app is asking to make on its own behalf — except the agent hook,
-        /// which edits *another* tool's configuration file.  Turning that on by
-        /// default would be helping yourself to somebody else's settings.
         var isPreselected: Bool { self != .agentIntegration }
 
-        /// Whether this step is worth showing at all on this Mac right now.
         var isApplicable: Bool {
             switch self {
             case .moveToApplications:
@@ -84,9 +62,6 @@ final class SetupWindowController: NSWindowController {
                 return SystemIntegration.commandLineToolIsBundled
                     && !SystemIntegration.isCommandLineToolInstalled
             case .agentIntegration:
-                // The hook runs `down`, so it is only offerable once the CLI
-                // exists — either already installed, or about to be by the step
-                // above, which runs first.
                 return (SystemIntegration.isCommandLineToolInstalled || Step.commandLineTool.isApplicable)
                     && !AgentIntegration.isInstalled
             }
@@ -104,12 +79,8 @@ final class SetupWindowController: NSWindowController {
     private var sheet: StyleSheet
     private var isWorking = false
 
-    /// Nil when there is nothing left to set up — the caller skips the panel
-    /// entirely rather than showing a card with an empty checklist.
     static func makeIfNeeded() -> SetupWindowController? {
         let applicable = Step.allCases.filter(\.isApplicable)
-        // A move is never the only reason to interrupt someone: if the app is
-        // already where it belongs and the rest is done, there is no panel.
         guard !applicable.isEmpty else { return nil }
         return SetupWindowController(steps: applicable)
     }
@@ -131,9 +102,6 @@ final class SetupWindowController: NSWindowController {
         window.isRestorable = false
         super.init(window: window)
 
-        // The card is painted in theme colours but its buttons are drawn by
-        // AppKit, so the appearance has to be settled before anything reads a
-        // colour — including the sheet the labels below are built from.
         let theme = ThemeStore.shared.current
         window.applyThemeAppearance(for: theme)
         sheet = StyleSheet(theme: theme, appearance: window.effectiveAppearance)
@@ -142,9 +110,6 @@ final class SetupWindowController: NSWindowController {
         let content = buildContent()
         window.contentView = content
 
-        // Height follows the checklist.  Two steps and no Quick Look line is a
-        // shorter panel than three and one, and a fixed height leaves the
-        // difference as dead air above the buttons.
         content.layoutSubtreeIfNeeded()
         let size = NSSize(width: Layout.windowWidth, height: ceil(content.fittingSize.height))
         window.setContentSize(size)
@@ -157,12 +122,8 @@ final class SetupWindowController: NSWindowController {
 
     required init?(coder: NSCoder) { nil }
 
-    // MARK: - Building
-
     private func buildContent() -> NSView {
         let root = NSView()
-        // A fixed width, so every wrapping label resolves a real intrinsic
-        // height and `fittingSize` can be trusted.
         root.widthAnchor.constraint(equalToConstant: Layout.windowWidth).isActive = true
 
         let brand = NSImageView()
@@ -200,9 +161,6 @@ final class SetupWindowController: NSWindowController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.setCustomSpacing(18, after: header)
 
-        // Quick Look gets a status line rather than a checkbox: there is no
-        // sensible reason to decline it and no cost to leaving it on, so
-        // presenting it as a decision would be a decision made for show.
         if SystemIntegration.quickLookExtensionsAreBundled {
             stack.addArrangedSubview(makeQuickLookRow())
         }
@@ -233,9 +191,6 @@ final class SetupWindowController: NSWindowController {
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Layout.inset),
             stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 30),
 
-            // An unbroken top-to-bottom chain: without it the root view has no
-            // height to fit to and the window falls back to whatever it was
-            // created with.
             buttons.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 26),
             buttons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Layout.inset),
             buttons.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Layout.inset),
@@ -274,8 +229,6 @@ final class SetupWindowController: NSWindowController {
         detail.textColor = sheet.textFaint
         detail.translatesAutoresizingMaskIntoConstraints = false
 
-        // Wrapping, not single-line: some outcomes need a whole sentence, and
-        // the one that names a System Settings path needs two.
         let status = NSTextField(wrappingLabelWithString: "")
         status.font = .systemFont(ofSize: 11, weight: .medium)
         status.textColor = sheet.textSecondary
@@ -290,7 +243,6 @@ final class SetupWindowController: NSWindowController {
         column.setCustomSpacing(4, after: detail)
         column.translatesAutoresizingMaskIntoConstraints = false
 
-        // The detail line hangs under the checkbox label, not under its box.
         detail.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 22).isActive = true
         status.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 22).isActive = true
         detail.widthAnchor.constraint(equalToConstant: Layout.detailWidth).isActive = true
@@ -332,8 +284,6 @@ final class SetupWindowController: NSWindowController {
         }
     }
 
-    // MARK: - Actions
-
     @objc private func declineSetup() {
         finish()
     }
@@ -341,9 +291,6 @@ final class SetupWindowController: NSWindowController {
     @objc private func runSetup() {
         guard !isWorking else { return }
 
-        // A move invalidates every path the other steps would write, so it runs
-        // alone: copy, relaunch, and let the fresh instance — which sees an
-        // unanswered setup — offer the rest from its permanent home.
         if isChecked(.moveToApplications) {
             performMove()
             return
@@ -377,8 +324,6 @@ final class SetupWindowController: NSWindowController {
                 installCommandLineTool()
             }
 
-            // After the CLI, never before: the hook stores an absolute path to
-            // `down`, and there is nothing to point at until the symlink exists.
             if isChecked(.agentIntegration) {
                 installAgentIntegration()
             }
@@ -397,8 +342,6 @@ final class SetupWindowController: NSWindowController {
         spinner.startAnimation(nil)
         primaryButton.title = L10n.tr("Moving…")
         do {
-            // Terminates this process once the copy is running; nothing after
-            // that point executes.
             try SystemIntegration.moveToApplications { [weak self] error in
                 self?.reportMoveFailure(
                     L10n.tr("Copied to Applications, but the new copy wouldn’t start: %@. Open it from Applications yourself.", error.localizedDescription)
@@ -416,8 +359,6 @@ final class SetupWindowController: NSWindowController {
         setControlsEnabled(true)
         primaryButton.title = L10n.tr("Continue")
         report(.moveToApplications, success: false, successText: "", failureText: text)
-        // Unticked so a second Continue proceeds with the steps that can still
-        // work from where the app is, rather than retrying the move forever.
         checkboxes[.moveToApplications]?.state = .off
     }
 
@@ -436,8 +377,6 @@ final class SetupWindowController: NSWindowController {
                 return
             }
             let names = result.linked.joined(separator: L10n.tr(" and "))
-            // Reporting a success the terminal will contradict is worse than
-            // reporting the caveat, so an off-PATH directory says so.
             let text = result.isOnPath
                 ? L10n.tr("Installed %@ in %@.", names, result.directory.path)
                 : L10n.tr("Installed in %@ — add it to your PATH to use %@.", result.directory.path, names)
@@ -459,9 +398,6 @@ final class SetupWindowController: NSWindowController {
                 failureText: ""
             )
         } catch {
-            // The most likely failure is the CLI step above having failed, which
-            // has already reported itself; say what this step needs rather than
-            // repeating that.
             report(
                 .agentIntegration, success: false, successText: "",
                 failureText: error.localizedDescription
@@ -485,8 +421,6 @@ final class SetupWindowController: NSWindowController {
             quickLookStatus.stringValue =
                 L10n.tr("Quick Look previews and Finder icons are on. Press space on a .md file to try it.")
         } else {
-            // The extension is installed but the system has not switched it on,
-            // which only the user can do — so say where, precisely.
             quickLookIcon.image = NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: nil)
             quickLookIcon.contentTintColor = sheet.textSecondary
             quickLookStatus.stringValue =
@@ -508,8 +442,6 @@ final class SetupWindowController: NSWindowController {
     @objc private func finishFromButton() {
         finish()
     }
-
-    // MARK: - Plumbing
 
     private func isChecked(_ step: Step) -> Bool {
         checkboxes[step]?.state == .on
@@ -537,13 +469,10 @@ final class SetupWindowController: NSWindowController {
 
 extension SetupWindowController: NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // Closing the panel mid-run would leave half a setup behind with no
-        // way to see how it ended.
         !isWorking
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Covers the red button, which never reaches `finish()`.
         guard !Preferences.shared.values.hasAnsweredSetup else { return }
         Preferences.shared.update { $0.hasAnsweredSetup = true }
         onFinish?()

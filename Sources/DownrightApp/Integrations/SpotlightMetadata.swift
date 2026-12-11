@@ -3,16 +3,10 @@ import DownrightSpotlightMetadata
 import Foundation
 import UniformTypeIdentifiers
 
-// Keep the app-facing names stable for integrations and tests while the
-// parser-backed implementation lives in the platform-neutral target shared
-// with the mdimporter bundle.
 public typealias SpotlightMetadataKey = DownrightSpotlightMetadata.SpotlightMetadataKey
 public typealias SpotlightMetadata = DownrightSpotlightMetadata.SpotlightMetadata
 public typealias SpotlightMetadataImporter = DownrightSpotlightMetadata.SpotlightMetadataImporter
 
-/// Adds documents that the user opens to the local Core Spotlight index. The
-/// filesystem importer covers unopened Markdown; this path gives an opened
-/// document immediate results before the system index catches up.
 @available(macOS 14.0, *)
 public enum SpotlightIndexer {
     public static func indexOpenedDocument(at url: URL, metadata: SpotlightMetadata? = nil) {

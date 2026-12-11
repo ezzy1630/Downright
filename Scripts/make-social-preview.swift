@@ -1,10 +1,6 @@
 #!/usr/bin/env swift
 import AppKit
 
-// Builds the GitHub social preview card from the same brand master the app
-// bundle and README use.  Deriving the card from Resources/AppIcon.png keeps
-// the repository link card, the app icon, and the README hero in sync.
-//
 // The card is 1280x640, which is what GitHub asks for; it renders the link
 // card at 640x320 and as small as 320x160, so the lockup has to survive a 4x
 // downscale.  Uploading it is a web-UI step: GitHub exposes no API for the
@@ -25,8 +21,6 @@ guard let masterData = try? Data(contentsOf: masterURL),
     exit(66)
 }
 
-// MARK: - Brand palette, sampled from the master
-
 func srgb(_ hex: UInt32) -> NSColor {
     NSColor(
         srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
@@ -42,13 +36,6 @@ let navyBottom = srgb(0x1F2E40)
 let accent = srgb(0x4C8CD4)
 let muted = srgb(0x93A6BC)
 
-// MARK: - Cut the icon's opaque white surround away
-
-/// The master is a flat RGB render: a warm cream and navy body sitting on a
-/// neutral white field with a soft grey contact shadow.  Every body pixel is
-/// either warm or dark, and every surround pixel is neutral and light, so
-/// flood filling the neutral field inward from the canvas corners yields an
-/// exact mask without having to guess Apple's continuous-corner geometry.
 func maskedIcon(from rep: NSBitmapImageRep) -> NSImage {
     let width = rep.pixelsWide
     let height = rep.pixelsHigh
@@ -86,9 +73,6 @@ func maskedIcon(from rep: NSBitmapImageRep) -> NSImage {
         }
     }
 
-    // Grow the cut by a couple of pixels so the antialiased seam between the
-    // white field and the cream body does not survive as a bright fringe on a
-    // dark background.
     for _ in 0..<2 {
         var grown = isSurround
         for y in 0..<height {
@@ -144,8 +128,6 @@ func maskedIcon(from rep: NSBitmapImageRep) -> NSImage {
 
 let icon = maskedIcon(from: masterRep)
 
-// MARK: - Compose the 1280x640 card
-
 let cardSize = NSSize(width: 1280, height: 640)
 guard let canvas = NSBitmapImageRep(
     bitmapDataPlanes: nil,
@@ -169,7 +151,6 @@ let context = NSGraphicsContext.current!.cgContext
 let cardRect = NSRect(origin: .zero, size: cardSize)
 NSGradient(colors: [navyBottom, navyTop])!.draw(in: cardRect, angle: 78)
 
-// A cool wash behind the icon so the cream body is never the only light source.
 context.saveGState()
 context.clip(to: cardRect)
 let glow = NSGradient(colors: [
@@ -185,7 +166,6 @@ glow.draw(
 )
 context.restoreGState()
 
-// Hairline frame, so the card still reads as a card against dark link surfaces.
 cream.withAlphaComponent(0.09).setStroke()
 let frame = NSBezierPath(rect: cardRect.insetBy(dx: 0.5, dy: 0.5))
 frame.lineWidth = 1
@@ -201,8 +181,6 @@ context.setShadow(
 )
 icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
 context.restoreGState()
-
-// MARK: - Type
 
 func serif(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
     let base = NSFont.systemFont(ofSize: size, weight: weight)
@@ -236,7 +214,6 @@ let textLeft: CGFloat = 452
 
 draw("Downright", at: NSPoint(x: textLeft, y: 372), font: serif(92, .bold), color: cream, tracking: -1.5)
 
-// Accent rule keyed to the single blue list row in the icon.
 accent.setFill()
 NSBezierPath(roundedRect: NSRect(x: textLeft + 2, y: 346, width: 72, height: 5), xRadius: 2.5, yRadius: 2.5).fill()
 
@@ -260,7 +237,6 @@ NSGraphicsContext.restoreGraphicsState()
 
 guard let png = canvas.representation(using: .png, properties: [:]) else { exit(70) }
 
-// GitHub rejects a social preview larger than 1 MB.
 let uploadLimit = 1_048_576
 guard png.count <= uploadLimit else {
     FileHandle.standardError.write(Data(

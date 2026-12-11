@@ -61,9 +61,6 @@ enum PresentationSwipePolicy {
         )
     }
 
-    /// Spend the intent threshold once. Beyond ordinary finger travel the
-    /// live page resists, keeping most of the current viewport in view until
-    /// the switch is committed.
     static func pageTravel(distance: CGFloat, paneWidth: CGFloat) -> CGFloat {
         let travel = max(0, distance - intentThreshold)
         let linear = min(commitDistance(paneWidth: paneWidth), paneWidth * 0.16)
@@ -71,7 +68,6 @@ enum PresentationSwipePolicy {
         return min(travel, linear) + resistance
     }
 
-    /// A pause ages out the last flick without any timer or display link.
     static func releaseVelocity(_ velocity: CGFloat, idleFor seconds: TimeInterval) -> CGFloat {
         velocity * exp2(-max(0, seconds) / 0.032)
     }
@@ -170,7 +166,6 @@ final class PresentationSwipeCoordinator: ScrollGestureHandler {
         }
     }
 
-    /// Toolbar changes use the same page motion as a released swipe.
     func changeSegment(to segment: Int) {
         if let pendingSwitch { complete(pendingSwitch) }
         state = .idle

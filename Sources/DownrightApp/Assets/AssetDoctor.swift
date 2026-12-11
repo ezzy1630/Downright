@@ -47,8 +47,6 @@ enum AssetProposalKind: String, Sendable {
     case rename
 }
 
-/// A reversible source edit.  Applying it validates the source before it
-/// changes anything, so a stale proposal cannot overwrite a newer edit.
 struct AssetSourceProposal: Sendable {
     let kind: AssetProposalKind
     let range: NSRange

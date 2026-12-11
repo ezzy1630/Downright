@@ -1,15 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// Sibling files (§8.7).
-///
-/// Agents don't write one file, they write six into the same folder.  So on
-/// open we scan the containing directory — plus one level into `docs/`,
-/// `plans/`, `.claude/` and friends — and keep the result to hand.
-///
-/// Explicitly **not** an index and **not** a vault (§2).  No database, no
-/// crawl, no "open folder" ceremony: one shallow directory listing, sorted by
-/// modification time, recomputed when the directory changes.
 final class SiblingScanner {
     struct Sibling: Identifiable, Equatable {
         var id: String { url.path }
@@ -17,10 +8,7 @@ final class SiblingScanner {
         var displayName: String
         var modified: Date
         var byteCount: Int
-        /// Set when the file changed since the user last looked at it — the
-        /// dot in the sidebar.
         var hasUnseenChanges: Bool
-        /// Relative label for files found one level down, e.g. "docs".
         var group: String?
         var isCurrent: Bool
     }
@@ -29,13 +17,9 @@ final class SiblingScanner {
     var onChange: (() -> Void)?
 
     private let documentURL: URL
-    /// Readable so the window can tell whether a settings change actually
-    /// invalidated this scanner before rebuilding it.
     let extraDirectories: [String]
     private var watcher: FileWatcher?
     private let markdownExtensions: Set<String> = Set(DocumentIO.markdownExtensions)
-    /// A directory full of agent output can be large; a hard cap keeps the
-    /// sidebar a glance rather than a file browser.
     private let limit = 200
     private struct ContentFingerprint: Hashable {
         let path: String
@@ -48,17 +32,11 @@ final class SiblingScanner {
     private let scanQueue = DispatchQueue(label: "com.ezzy.downright.sibling-scan", qos: .utility)
     private var scanGeneration: UInt64 = 0
 
-    /// Files above this size are not content-hashed for the "changed since you
-    /// last looked" dot: reading and SHA-256-ing them on open would stall the
-    /// first frame for a dot that carries no real signal.
     private let changeHashMaxBytes = 2 * 1024 * 1024
 
     init(documentURL: URL, extraDirectories: [String]) {
         self.documentURL = documentURL.resolvingSymlinksInPath()
         self.extraDirectories = extraDirectories
-        // First pass: pure directory listing, no content hashing — instant for
-        // the first paint.  The second pass computes unseen-change dots off the
-        // scan queue so a folder of agent output never blocks opening the file.
         scan(synchronously: true, computeChanges: false)
         scan(synchronously: false, computeChanges: true)
         startWatching()
@@ -66,12 +44,6 @@ final class SiblingScanner {
 
     deinit { watcher?.stop() }
 
-    // MARK: - Scanning
-
-    /// Directory listing; `computeChanges: true` additionally reads and hashes
-    /// each sibling for the "changed since you last looked" dot.  Watcher-driven
-    /// rescans run off the main thread; the initial open path stays synchronous
-    /// so the sidebar has rows before the first paint, but *listing only*.
     func scan(synchronously: Bool = false, computeChanges: Bool = true) {
         if synchronously {
             scanGeneration &+= 1
@@ -237,18 +209,11 @@ final class SiblingScanner {
         return hash
     }
 
-    // MARK: - Watching
-
-    /// Watching the *directory* rather than each file means a newly written
-    /// sibling appears without a rescan timer — which is the case that matters,
-    /// since the sixth file usually arrives after you have opened the first.
     private func startWatching() {
         watcher = FileWatcher(url: documentURL.deletingLastPathComponent(), watchesDirectory: true) { [weak self] _ in
             self?.scan()
         }
     }
-
-    // MARK: - Cycling (§8.7, ⌥⌘← / ⌥⌘→)
 
     func neighbour(after url: URL, forward: Bool) -> URL? {
         guard siblings.count > 1 else { return nil }
@@ -263,7 +228,6 @@ final class SiblingScanner {
         return siblings[next].url
     }
 
-    /// Groups for the sidebar's section headers, preserving scan order.
     func grouped() -> [(group: String?, items: [Sibling])] {
         var order: [String?] = []
         var buckets: [String?: [Sibling]] = [:]

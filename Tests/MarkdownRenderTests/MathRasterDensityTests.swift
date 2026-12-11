@@ -3,14 +3,9 @@ import Testing
 
 @testable import MarkdownRender
 
-/// Block math is drawn from a padded image (`MathFragment` asks for 8pt of air).
-/// The unpadded formula is a drawing-handler image that `drawNSImage` rasterizes
-/// at the destination's scale; this checks the padded one keeps that density on
-/// 1x and 2x destinations instead of carrying one bitmap made at creation time.
 @Suite(.serialized)
 @MainActor
 struct MathRasterDensityTests {
-    /// Unique to this suite so no earlier test's cache entry stands in for it.
     static let latex = #"\frac{\alpha}{\beta + 7} = \sqrt{\gamma_{density}}"#
     static let padding: CGFloat = 8
 
@@ -28,7 +23,6 @@ struct MathRasterDensityTests {
         let controlCanvas = try canvas(size: canvasSize, scale: scale)
         let paddedCanvas = try canvas(size: canvasSize, scale: scale)
 
-        // The pixels `drawNSImage` obtains for this destination.
         let wanted = Int((control.size.width * CGFloat(scale)).rounded())
         let controlPixels = try pixelWidth(of: control, in: controlCanvas)
         try #require(abs(controlPixels - wanted) <= 1,
@@ -38,7 +32,6 @@ struct MathRasterDensityTests {
         #expect(abs(paddedPixels - paddedWanted) <= 1,
                 "Padded block math gave \(paddedPixels)px for \(paddedWanted)px at \(scale)x; \(environment)")
 
-        // The drawn result: the padded formula over the unpadded one at the same place.
         drawNSImage(control, in: CGRect(x: Self.padding, y: Self.padding,
                                         width: control.size.width, height: control.size.height), in: controlCanvas)
         drawNSImage(padded, in: CGRect(origin: .zero, size: padded.size), in: paddedCanvas)
@@ -48,8 +41,6 @@ struct MathRasterDensityTests {
                 "Padded block math differs from the directly drawn formula by \(difference.mean)/255 on "
                     + "\(difference.inkPixels) ink pixels at \(scale)x; \(environment)"))
     }
-
-    // MARK: - Bitmaps
 
     private func canvas(size: CGSize, scale: Int) throws -> CGContext {
         let context = try #require(CGContext(
@@ -62,14 +53,12 @@ struct MathRasterDensityTests {
         return context
     }
 
-    /// The same request `drawNSImage` makes for this context.
     private func pixelWidth(of image: NSImage, in context: CGContext) throws -> Int {
         var proposed = CGRect(origin: .zero, size: image.size)
         let drawing = NSGraphicsContext(cgContext: context, flipped: true)
         return try #require(image.cgImage(forProposedRect: &proposed, context: drawing, hints: nil)).width
     }
 
-    /// Mean absolute alpha difference over pixels either drawing touched.
     private func inkAlphaDifference(_ lhs: CGContext, _ rhs: CGContext) throws -> (mean: Double, inkPixels: Int) {
         let left = try #require(lhs.data).assumingMemoryBound(to: UInt8.self)
         let right = try #require(rhs.data).assumingMemoryBound(to: UInt8.self)

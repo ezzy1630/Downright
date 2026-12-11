@@ -6,13 +6,10 @@ import MarkdownRender
 protocol RenderTargetsViewDelegate: AnyObject {
     func renderTargetsView(_ view: RenderTargetsView, didSelect profile: RenderTargetProfile)
     func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic)
-    /// Applies the fixes through the validating path; returns how many landed.
     func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) -> Int
     func renderTargetsViewWantsSourceMode(_ view: RenderTargetsView)
 }
 
-/// A renderer compatibility report.  Profiles are data, so the host can add
-/// custom targets without changing this panel or the core analyzer.
 @MainActor
 final class RenderTargetsView: NSView, PanelSurface {
     weak var delegate: RenderTargetsViewDelegate?
@@ -66,10 +63,8 @@ final class RenderTargetsView: NSView, PanelSurface {
     private var sourceAction: ButtonAction?
     private var rows: [Row] = []
     private var selectedIndex: Int?
-    /// Selection survives a reparse by diagnostic id rather than row number.
     private var selectedDiagnosticID: String?
     private var lineIndex = SourceLineIndex(text: "")
-    /// What the last action did, shown where the preview normally is.
     private var actionStatus: String?
     private var isApplyingFixes = false
     private var previewConstraints: [NSLayoutConstraint] = []
@@ -175,7 +170,6 @@ final class RenderTargetsView: NSView, PanelSurface {
             actions.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])
 
-        // The diff box only exists while there is a diff to put in it.
         previewConstraints = [preview.heightAnchor.constraint(equalToConstant: 74)]
         NSLayoutConstraint.activate(previewConstraints)
 
@@ -249,8 +243,6 @@ final class RenderTargetsView: NSView, PanelSurface {
         updateActionState()
     }
 
-    /// Reselect the same finding after a reparse instead of clearing the
-    /// selection — and the preview — on every keystroke in the document.
     private func restoreSelection() {
         guard let selectedDiagnosticID,
               let index = report.diagnostics.firstIndex(where: { $0.id == selectedDiagnosticID }),
@@ -307,17 +299,11 @@ final class RenderTargetsView: NSView, PanelSurface {
         delegate?.renderTargetsView(self, didSelect: report.diagnostics[index])
     }
 
-    /// Every edit the apply button would write, in the order it will write them.
     private var safeEdits: [TextEdit] {
         let edits = report.diagnostics.compactMap { diagnostic -> TextEdit? in
             guard let proposal = diagnostic.proposal,
                   proposal.range.location >= 0,
                   proposal.range.upperBound <= document.length else { return nil }
-            // Stamp the text the range held in the parsed document this report
-            // was diagnosed from, so the validating apply can refuse the fix
-            // if the document changed underneath it (the same deferred-edit
-            // contract as health fixes). Stamping from live text instead would
-            // match by construction and protect nothing.
             return TextEdit(
                 range: proposal.range, replacement: proposal.replacement,
                 summary: proposal.summary,
@@ -332,9 +318,6 @@ final class RenderTargetsView: NSView, PanelSurface {
         guard !edits.isEmpty else { return }
         isApplyingFixes = true
         defer { isApplyingFixes = false }
-        // Announce the count the validating apply accepted, not the count
-        // captured: fixes whose expected text no longer matches are refused
-        // there, and claiming them applied would overclaim.
         let applied = delegate?.renderTargetsView(self, didApply: edits) ?? 0
         actionStatus = applied == 1
             ? L10n.tr("Applied 1 safe fix.")
@@ -351,8 +334,6 @@ final class RenderTargetsView: NSView, PanelSurface {
         }
     }
 
-    /// Shows the diff box only when there is a diff.  Asking the reader to
-    /// "select a finding" over an empty list is an instruction with no target.
     private func reloadPreview() {
         if let actionStatus {
             previewLabel.stringValue = actionStatus
@@ -484,8 +465,6 @@ private final class CompatibilityDiagnosticRowView: NSView {
     func configure(diagnostic: CompatibilityDiagnostic, lineCaption: String, styleSheet: StyleSheet) {
         titleLabel.stringValue = diagnostic.title
         detailLabel.stringValue = diagnostic.explanation
-        // Line for the reader; the exact range stays on the accessibility
-        // label, where a precise source position is still worth having.
         rangeLabel.stringValue = lineCaption
         titleLabel.textColor = styleSheet.calloutColor(.warning)
         detailLabel.textColor = styleSheet.textSecondary

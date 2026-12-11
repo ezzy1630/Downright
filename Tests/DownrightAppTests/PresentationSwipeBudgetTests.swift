@@ -3,8 +3,6 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// Catch, tracking, and abandon must fit within a frame regardless of
-/// document length. The viewport is live until a release commits.
 @Suite(.serialized)
 @MainActor
 struct PresentationSwipeBudgetTests {
@@ -82,7 +80,6 @@ struct PresentationSwipeBudgetTests {
             }
         }
 
-        // Released short and slow: the reader thought better of it.
         let abandon = elapsed { _ = swipe.handle(try! self.scroll(0, phase: .ended, at: 4)) }
         swipe.cancelInFlight()
 
@@ -92,8 +89,6 @@ struct PresentationSwipeBudgetTests {
                 "tracking cost \(tracking / Double(frames)) ms per frame")
         #expect(abandon < Self.engagementBudget,
                 "abandoning the swipe took \(abandon) ms — an abandoned swipe must undo nothing")
-        // The whole point: an abandoned swipe leaves the document exactly as
-        // it found it, having built nothing to throw away.
         #expect(controller.presentationSegment == 0)
     }
 }

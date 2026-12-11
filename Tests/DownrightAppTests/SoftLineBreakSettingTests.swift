@@ -3,8 +3,6 @@ import Testing
 
 @testable import DownrightApp
 
-/// The "keep single newlines as line breaks" preference is off by default and
-/// round-trips through the settings file.
 @Suite("Soft line break setting")
 struct SoftLineBreakSettingTests {
     @Test func defaultsOffAndRoundTrips() throws {

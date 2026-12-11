@@ -134,7 +134,6 @@ struct TableEditorTests {
     }
 }
 
-// The field editor needs a window. System sheet presentation and tracking run in the packaged app.
 @MainActor
 private func sheetFixture(_ view: NSView) -> NSWindow {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),

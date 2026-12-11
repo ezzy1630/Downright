@@ -1,16 +1,10 @@
 import AppKit
 
-/// Document windows route the one event that a floating surface cannot receive
-/// itself: a left click on the document behind it. This is cheaper than an
-/// `NSEvent` local monitor per controller and preserves the original event so
-/// the click that dismisses the panel can still place the caret.
 final class DocumentWindow: NSWindow {
     var onFloatingOutsideMouseDown: (() -> Void)?
     var onFloatingCancel: (() -> Void)?
     weak var floatingSurface: NSView?
 
-    /// Vertical tabs list this window's tab group themselves, so AppKit's own
-    /// tab bar steps aside. The tabs keep working; only the strip collapses.
     var hidesNativeTabBar = false {
         didSet { if hidesNativeTabBar != oldValue { syncNativeTabBar() } }
     }
@@ -90,9 +84,6 @@ final class DocumentWindow: NSWindow {
            let surfaceWindow = surface.window,
            surfaceWindow === self || (childWindows ?? []).contains(where: { $0 === surfaceWindow }),
            let content = contentView {
-            // `event.locationInWindow` belongs to this document window, while
-            // the surface now lives in a detached child window. Convert through
-            // screen space before asking the panel for local hit geometry.
             let screenPoint = convertToScreen(
                 NSRect(origin: event.locationInWindow, size: .zero)
             ).origin
@@ -115,9 +106,6 @@ final class DocumentWindow: NSWindow {
                 return
             }
             if visibleBounds.contains(surfacePoint) {
-                // The click is inside glass but not on a control. Consume it;
-                // the document beneath must never receive a caret/selection
-                // event through the panel.
                 return
             }
             if Self.shouldDismissFloatingClick(
@@ -125,9 +113,6 @@ final class DocumentWindow: NSWindow {
                 content: content,
                 surface: surface
             ) {
-                // AppKit's menu tracking and context menus do not enter this
-                // left-button path. The event remains untouched so the
-                // document receives the same click after dismissal.
                 onFloatingOutsideMouseDown?()
             }
         }

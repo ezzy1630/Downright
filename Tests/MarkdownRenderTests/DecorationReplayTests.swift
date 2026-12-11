@@ -5,9 +5,6 @@ import Testing
 
 @testable import MarkdownRender
 
-/// Decorating the same text twice with one engine must give the same
-/// attributes: the second pass replays cached programs instead of decorating
-/// live, and the two paths must not diverge.
 @Suite("Decoration replay")
 struct DecorationReplayTests {
     static let text = """

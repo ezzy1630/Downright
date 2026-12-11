@@ -72,7 +72,6 @@ struct SafeHTMLRenderTests {
         let document = MarkdownParser.parse(source)
         let image = (source as NSString).range(of: "<img")
 
-        // The Mac's configuration: no fragment, faint source, nothing fetched.
         let inert = NSTextStorage(string: source)
         engine(.read).decorate(inert, document: document, dirty: .wholesale)
         #expect(inert.attribute(.drFragment, at: image.location, effectiveRange: nil) == nil)

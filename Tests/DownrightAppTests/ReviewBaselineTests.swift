@@ -3,21 +3,8 @@ import Testing
 import MarkdownCore
 @testable import DownrightApp
 
-// The review baseline (§8.1, §8.2).
-//
-// One idea underneath all of these: change marks are *reviewable state*, and
-// only the user advances it.  A file the agent rewrote five times still owes
-// the reader an account of everything that moved since they last looked; a
-// window that was closed has not been read; and a mark you scrolled past is
-// dimmed, not deleted.
-//
-// Serialised because the document, snapshot, and state stores are process-wide
-// singletons.
-
 @Suite(.serialized)
 struct ReviewBaselineTests {
-
-    // MARK: - Fixtures
 
     private static func makeSandbox() throws -> URL {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -49,9 +36,6 @@ struct ReviewBaselineTests {
 
     """
 
-    /// The agent's three writes, each touching a different paragraph.  Diffed
-    /// against each other they are one change apiece; diffed against the
-    /// original they accumulate, which is the distinction under test.
     private static let writes = [
         original.replacingOccurrences(of: "Alpha paragraph.", with: "Alpha paragraph, revised."),
         original
@@ -62,8 +46,6 @@ struct ReviewBaselineTests {
             .replacingOccurrences(of: "Bravo paragraph.", with: "Bravo paragraph, revised.")
             .replacingOccurrences(of: "Charlie paragraph.", with: "Charlie paragraph, revised."),
     ]
-
-    // MARK: - 1. A burst diffs against the baseline, not the previous write
 
     @Test @MainActor
     func burstOfWritesReportsChangesAgainstTheOriginalBaseline() async throws {
@@ -76,8 +58,6 @@ struct ReviewBaselineTests {
         try document.open(url)
         defer { document.close() }
 
-        // Absorb each write separately — the case the debounce does *not*
-        // cover, and the one that used to lose writes 1 and 2.
         for write in Self.writes {
             try Data(write.utf8).write(to: url)
             try await completeExternalWrite(document) { document.handleExternalWrite() }
@@ -95,16 +75,12 @@ struct ReviewBaselineTests {
         )
         #expect(document.reviewBaselineText == Self.original, "an incoming write must not move the baseline")
 
-        // Finishing the review is the only thing that moves it.
         document.markChangesReviewed()
         #expect(document.changes.isEmpty)
         #expect(document.reviewBaselineText == Self.writes[2])
         #expect(document.unreadChanges == .none)
     }
 
-    /// The trailing quiet period folds a genuine burst into a single absorb —
-    /// one buffer replace, one reparse, one scroll restore — while still
-    /// reporting every change the burst made.
     @Test @MainActor
     func aDebouncedBurstAbsorbsOnceAndStillReportsEveryChange() async throws {
         let root = try Self.makeSandbox()
@@ -133,8 +109,6 @@ struct ReviewBaselineTests {
         #expect(document.changes.count == 3)
     }
 
-    // MARK: - 2. Marks survive a close/reopen cycle
-
     @Test @MainActor
     func marksSurviveACloseAndReopenCycle() async throws {
         let root = try Self.makeSandbox()
@@ -150,7 +124,6 @@ struct ReviewBaselineTests {
 
         let markCount = first.changes.count
         #expect(markCount == 3)
-        // The reader worked through exactly one of them before closing.
         let reviewed = try #require(first.changes.marks.first)
         first.changes.markVisited(reviewed.id)
         first.close()
@@ -173,9 +146,6 @@ struct ReviewBaselineTests {
         #expect(second.changes.unreadCount == markCount - 1)
     }
 
-    /// The degraded case: the bytes moved while the app was closed and the
-    /// previous text has been pruned.  The old guard collapsed this into
-    /// "nothing changed"; it has to stay separable from that.
     @Test @MainActor
     func aPrunedBaselineSurfacesADegradedStateRatherThanSilence() throws {
         let root = try Self.makeSandbox()
@@ -184,7 +154,7 @@ struct ReviewBaselineTests {
         try Data(Self.writes[2].utf8).write(to: url)
 
         var state = DocumentStateStore.shared.state(for: url)
-        state.reviewBaselineHash = String(repeating: "0", count: 64)  // no such object
+        state.reviewBaselineHash = String(repeating: "0", count: 64)
         DocumentStateStore.shared.save(state, for: url)
 
         let document = MarkdownDocument()
@@ -195,8 +165,6 @@ struct ReviewBaselineTests {
         #expect(document.changes.isEmpty, "there is nothing to anchor a mark to")
     }
 
-    /// A truncated object must not come back as text.  The store is
-    /// content-addressed, so the name is the checksum and the check is exact.
     @Test
     func aCorruptObjectIsReportedAsCorruptRatherThanReturnedAsMojibake() async throws {
         let root = try Self.makeSandbox()
@@ -214,10 +182,6 @@ struct ReviewBaselineTests {
             .appendingPathComponent(String(record.hash.prefix(2)), isDirectory: true)
             .appendingPathComponent(record.hash)
         let intact = try Data(contentsOf: objectURL)
-        // The object store is content-addressed and lives in the *user's*
-        // support folder, so a truncated object left behind poisons every
-        // later run — `writeObjectIfNeeded` skips a hash that already exists,
-        // so nothing ever heals it.  Put the bytes back before leaving.
         defer { try? intact.write(to: objectURL, options: .atomic) }
         try intact.prefix(intact.count / 2).write(to: objectURL)
 
@@ -225,8 +189,6 @@ struct ReviewBaselineTests {
         #expect(store.text(forHash: record.hash) == nil)
         #expect(store.content(forHash: String(repeating: "f", count: 64)) == .missing)
     }
-
-    // MARK: - 3. Visiting dims a mark; it does not remove it
 
     @Test
     func visitingAMarkDimsItRatherThanRemovingIt() throws {
@@ -245,7 +207,6 @@ struct ReviewBaselineTests {
         #expect(tracker.next(after: 0)?.id == mark.id, "…and still navigable")
     }
 
-    /// Arriving at a change is not reviewing it; moving on from one is.
     @Test
     func aMarkIsVisitedOnDepartureNotOnArrival() throws {
         let tracker = ChangeTracker()
@@ -284,8 +245,6 @@ struct ReviewBaselineTests {
         #expect(tracker.marks[0].visited)
     }
 
-    // MARK: - 4. Deletions are locatable
-
     @Test
     func deletionsProduceAHunkTheUICanLocate() throws {
         let old = "Keep this.\nDelete this whole line.\nKeep this too.\n"
@@ -295,15 +254,11 @@ struct ReviewBaselineTests {
         #expect(hunk.kind == .deleted)
         #expect((old as NSString).substring(with: hunk.oldRange) == "Delete this whole line.\n")
 
-        // The hunk's own new-text range is empty by definition; the anchor the
-        // UI draws must not be.
         #expect(hunk.newRange.length == 0)
         let anchor = TextDiff.anchorRange(for: hunk, inNewTextOfLength: (new as NSString).length)
         #expect(anchor.length > 0, "a zero-length range is clamped away by the overlay")
         #expect(anchor.upperBound <= (new as NSString).length)
 
-        // …and the tracker hands the render layer both halves: where the text
-        // used to be, and what it said.
         let tracker = ChangeTracker()
         tracker.apply(hunks: hunks, newText: new, oldText: old)
         let mark = try #require(tracker.marks.first)
@@ -324,8 +279,6 @@ struct ReviewBaselineTests {
         #expect(anchor.length == 1)
         #expect(anchor.upperBound <= (new as NSString).length, "the anchor must stay inside the buffer")
     }
-
-    // MARK: - 5. Insertions carry word ranges
 
     @Test
     func insertionsCarryWordRanges() throws {
@@ -355,8 +308,6 @@ struct ReviewBaselineTests {
         tracker.apply(hunks: hunks, newText: new, oldText: old)
         #expect(tracker.marks.first?.wordRanges.isEmpty == false)
     }
-
-    // MARK: - Persistence round trip
 
     @Test
     func persistedMarksRoundTripThroughDocumentState() throws {
@@ -396,8 +347,6 @@ struct ReviewBaselineTests {
         #expect(restored.marks[0].deletedText == tracker.marks[0].deletedText)
     }
 
-    /// A state file written before the baseline existed must not re-mark the
-    /// whole document on first launch after the upgrade.
     @Test
     func legacyStateFallsBackToTheDiskHashAsItsBaseline() throws {
         let legacy = """
@@ -414,8 +363,6 @@ struct ReviewBaselineTests {
         #expect(decoded.reviewBaselineHash == "deadbeef")
         #expect(decoded.marks.isEmpty)
     }
-
-    // MARK: - Undoing an external change is surfaced, not silent
 
     @Test @MainActor
     func undoingAnExternalChangeSurfacesAConflict() async throws {
@@ -446,8 +393,6 @@ struct ReviewBaselineTests {
         #expect(conflicts == 1, "and that disagreement has to be visible, not discovered at save time")
         #expect(document.pendingConflict != nil)
 
-        // The save that would have failed for no visible reason is now refused
-        // with the conflict already on screen.
         #expect(throws: SaveError.self) { try document.save() }
     }
 

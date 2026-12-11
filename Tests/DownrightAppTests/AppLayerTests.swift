@@ -5,18 +5,8 @@ import MarkdownCore
 import MarkdownRender
 @testable import DownrightApp
 
-// Tests for the app layer: history, reading position, change marks, find, path
-// resolution, key bindings, and export.  Everything here is headless — the
-// window and text surface are exercised by hand, but the logic that has to be
-// right when an agent rewrites a file under you is testable and tested.
-//
-// Serialised because several of these exercise process-wide singletons
-// (`SnapshotStore.shared`, `KeybindingStore.shared`) that would otherwise race.
-
 @Suite(.serialized)
 struct AppLayerTests {
-
-    // MARK: - Scroll anchoring (§8.1, §8.2)
 
     @Test func anchorSurvivesInsertionAboveIt() throws {
         let before = """
@@ -75,8 +65,6 @@ struct AppLayerTests {
         #expect(offset >= 0 && offset <= document.length)
     }
 
-    // MARK: - Change marks (§8.1)
-
     @Test func changeMarksShiftWithEditsAndDropWhenOverwritten() {
         let tracker = ChangeTracker()
         tracker.apply(hunks: [
@@ -85,13 +73,10 @@ struct AppLayerTests {
         ])
         #expect(tracker.count == 2)
 
-        // An edit before both marks shifts both.
         tracker.adjust(forEditIn: NSRange(location: 10, length: 0), delta: 5)
         #expect(tracker.marks[0].range.location == 105)
         #expect(tracker.marks[1].range.location == 305)
 
-        // An edit overlapping a mark drops it: once you have rewritten the text
-        // yourself, calling it "changed by the agent" would be a lie.
         tracker.adjust(forEditIn: NSRange(location: 106, length: 4), delta: 0)
         #expect(tracker.count == 1)
         #expect(tracker.marks[0].range.location == 305)
@@ -122,8 +107,6 @@ struct AppLayerTests {
         #expect(tracker.count == 1, "the mark still exists for navigation, it just stops drawing")
     }
 
-    // MARK: - Snapshot store (§8.3)
-
     @Test func snapshotStoreDeduplicatesAndRestores() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-store-\(UUID().uuidString)", isDirectory: true)
@@ -138,8 +121,6 @@ struct AppLayerTests {
         #expect(store.record(first, for: url, kind: .external) == nil, "identical content must not create a version")
         #expect(store.record(second, for: url, kind: .external) != nil)
 
-        // The duplicate assertion above runs before the first async index
-        // write can be relied on.  Drain the queue explicitly before reading.
         await store.waitForPendingWrites()
 
         let versions = store.versions(for: url)
@@ -260,10 +241,6 @@ struct AppLayerTests {
         #expect(store.content(for: record) == .text(text))
     }
 
-    /// Regression: a present-but-undecodable index used to be treated as an
-    /// empty one, so the next record overwrote it with a single-entry index
-    /// and the following prune garbage-collected every object the old index
-    /// referenced — one corrupt file became permanent history loss.
     @Test func recordNeverOverwritesAnUnreadableIndex() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-record-unreadable-\(UUID().uuidString)", isDirectory: true)
@@ -282,7 +259,6 @@ struct AppLayerTests {
         try Data("not json".utf8).write(to: file, options: .atomic)
         let corruptedBytes = try Data(contentsOf: file)
 
-        // Recording after corruption must not replace the unreadable index.
         #expect(store.record("second version\n", for: document, kind: .external) != nil)
         await store.waitForPendingWrites()
         #expect(try Data(contentsOf: file) == corruptedBytes,
@@ -291,8 +267,6 @@ struct AppLayerTests {
                 "the recorded object must survive a prune that fails closed")
     }
 
-    /// The `forget` sweep shares prune's rule: with an undecodable index in
-    /// play, reference knowledge is incomplete and nothing may be deleted.
     @Test func forgetDoesNotSweepObjectsBehindAnUnreadableIndex() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-forget-unreadable-\(UUID().uuidString)", isDirectory: true)
@@ -309,7 +283,6 @@ struct AppLayerTests {
         #expect(store.record("forgotten\n", for: forgotten, kind: .baseline) != nil)
         await store.waitForPendingWrites()
 
-        // Corrupt the *kept* document's index, then forget the other one.
         let keptIndex = snapshotIndexFile(for: kept, historyDirectory: historyDirectory)
         try Data("not json".utf8).write(to: keptIndex, options: .atomic)
 
@@ -338,8 +311,6 @@ struct AppLayerTests {
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
-    /// The per-document size budget trims a document's own history oldest
-    /// first and never drops its newest version.
     @Test func perDocumentByteCapEvictsOldestFirstAndKeepsNewest() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-cap-perdoc-\(UUID().uuidString)", isDirectory: true)
@@ -347,8 +318,6 @@ struct AppLayerTests {
         let historyDirectory = root.appendingPathComponent("history", isDirectory: true)
         let store = SnapshotStore(historyDirectory: historyDirectory)
         let document = root.appendingPathComponent("document.md")
-        // Any real text exceeds this budget, so every recorded version is
-        // trimmable except the newest, which retention always keeps.
         store.maximumBytesPerDocument = 8
 
         let first = "first version of the document body\n"
@@ -367,16 +336,12 @@ struct AppLayerTests {
                 "the newest version survives the budget")
     }
 
-    /// The global backstop must shed history fairly: no single document may
-    /// lose its newest version, whatever its neighbours have been doing.
     @Test func globalByteCapKeepsEveryDocumentsNewestVersion() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-cap-global-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let historyDirectory = root.appendingPathComponent("history", isDirectory: true)
         let store = SnapshotStore(historyDirectory: historyDirectory)
-        // A zero-byte backstop forces the global pass to shed everything it
-        // legitimately can while retention rules hold.
         store.maximumBytes = 0
 
         for name in ["a.md", "b.md"] {
@@ -531,8 +496,6 @@ struct AppLayerTests {
         ])
         #expect(document.changes.count == 1)
 
-        // An in-place hop reuses the same document; stale marks must not
-        // decorate the next file.
         try document.open(secondURL)
         #expect(document.changes.isEmpty, "change marks leaked across an in-place reopen")
         document.close()
@@ -579,9 +542,6 @@ struct AppLayerTests {
         #expect(decoded == values)
     }
 
-    /// A settings file from before the body font family existed keeps every
-    /// typography choice and gets the preset's face.  Typography decodes as one
-    /// value, so a schema mismatch there would silently reset all of it.
     @Test
     func preferencesWithoutABodyFamilyKeepTheirTypography() throws {
         let legacy = Data(#"""
@@ -620,9 +580,6 @@ struct AppLayerTests {
 
     @Test
     func themeStoreUsesTheSameIsolatedThemesFolderAsTheApp() throws {
-        // The test gate and isolated launches set DOWNRIGHT_SUPPORT_DIRECTORY;
-        // theme import/hot reload must stay inside it, never touching the
-        // user's real Application Support folder.
         let override = try #require(
             ProcessInfo.processInfo.environment["DOWNRIGHT_SUPPORT_DIRECTORY"],
             "run through Scripts/check.sh, which isolates Application Support"
@@ -634,8 +591,6 @@ struct AppLayerTests {
 
     @Test
     func monospacePopupAlwaysOffersTheDefaultCodeFace() {
-        // SF Mono is the default code face but is often not an installed
-        // named family; the default popup must select it, not "(not available)".
         let families = MonoFontChoices.families(installed: ["Menlo", "PT Mono", ".Hidden"])
         #expect(families == ["SF Mono", "Menlo", "PT Mono"])
         #expect(families.firstIndex(of: TypographyConfig.default.monoFamily) == 0)
@@ -678,16 +633,13 @@ struct AppLayerTests {
         #expect(values.themeName == "Solarized Light")
         #expect(values.darkThemeName == "Nord")
 
-        // Settings written by an earlier toggle hold a dark theme in the light slot.
         values.themeName = "Nord"
         values.showTheme(dark: false, isDarkTheme: isDark)
         #expect(values.themeName == "Paper Light")
 
-        // The System theme shows whatever macOS does, here the opposite.
         values.darkThemeName = "System"
         values.showTheme(dark: true, isDarkTheme: { $0 == "System" ? false : nil })
         #expect(values.darkThemeName == "Warm Dark")
-        // A theme that can't be found right now stays chosen.
         values.darkThemeName = "Mine"
         values.showTheme(dark: true, isDarkTheme: { _ in nil })
         #expect(values.darkThemeName == "Mine")
@@ -717,8 +669,6 @@ struct AppLayerTests {
         #expect(pair([a], nil) == nil)
         #expect(pair([a, b, a], a) == nil)
     }
-
-    // MARK: - Find (§9.4)
 
     @Test func findLiteralRegexAndWholeWord() {
         let text = "alpha beta alphabet ALPHA"
@@ -769,8 +719,6 @@ struct AppLayerTests {
         #expect(session.statusText == "1 of 3", "wraps")
     }
 
-    // MARK: - Path resolution (§8.4)
-
     @Test func pathResolverDistinguishesPresentFromMissing() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-paths-\(UUID().uuidString)", isDirectory: true)
@@ -792,9 +740,6 @@ struct AppLayerTests {
         )
     }
 
-    /// "Open in your editor" never means "run it": execution-capable targets
-    /// linked from a document must be classified so every open path reveals
-    /// them in Finder instead of handing them to LaunchServices.
     @Test func executableTargetsAreClassifiedForRevealInsteadOfLaunch() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-exec-classify-\(UUID().uuidString)", isDirectory: true)
@@ -812,20 +757,16 @@ struct AppLayerTests {
             return url
         }
 
-        // Application bundles and Terminal-run scripts execute on open.
         let bundle = root.appendingPathComponent("Evil.app", isDirectory: true)
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
         #expect(DocumentTypes.executesWhenOpened(bundle))
         #expect(try DocumentTypes.executesWhenOpened(
             write("run.tool", Data("#!/bin/sh\necho hi\n".utf8))
         ))
-        // An executable bit with no extension at all is a raw binary/script.
         #expect(try DocumentTypes.executesWhenOpened(
             write("deploy", Data("#!/bin/sh\necho hi\n".utf8), permissions: 0o755)
         ))
 
-        // Documents — including executable-bit scripts with a document-ish
-        // extension, which open in an editor — do not execute.
         #expect(try !DocumentTypes.executesWhenOpened(write("notes.md", Data("# hi\n".utf8))))
         #expect(try !DocumentTypes.executesWhenOpened(
             write("build.sh", Data("#!/bin/sh\n".utf8), permissions: 0o755)
@@ -883,8 +824,6 @@ struct AppLayerTests {
         let resolver = PathResolver(documentURL: root.appendingPathComponent("document.md"))
         let newToken = PathToken(rawPath: "generated.md")
 
-        // This token represents one introduced by the new parse after an
-        // external rewrite. Decoration must not synchronously stat it.
         #expect(resolver.cachedResolution(for: newToken) == nil)
         try Data("generated\n".utf8).write(to: root.appendingPathComponent(newToken.rawPath))
         await withCheckedContinuation { continuation in
@@ -908,11 +847,6 @@ struct AppLayerTests {
         )
     }
 
-    /// An editor deep link carries the path inside a URL, so a directory named
-    /// `Design #2` or `100%` has to survive the trip.  Unencoded, `#` and `?`
-    /// truncate the path at a fragment or query boundary and the editor opens
-    /// the wrong file; `%` and spaces can fail the parse outright, which drops
-    /// the caller back to `NSWorkspace.open` and loses the line number.
     @Test func editorDeepLinksPercentEncodeAwkwardPaths() throws {
         for editor in [ExternalEditor.vscode, .cursor, .zed] {
             let scheme = editor == .vscode ? "vscode" : (editor == .cursor ? "cursor" : "zed")
@@ -935,16 +869,12 @@ struct AppLayerTests {
             }
         }
 
-        // Editors without a line-carrying scheme stay on the fallback path.
         #expect(ExternalEditor.xcode.url(for: URL(fileURLWithPath: "/a.md"), line: 1) == nil)
         #expect(ExternalEditor.systemDefault.url(for: URL(fileURLWithPath: "/a.md"), line: 1) == nil)
 
-        // No line number means no suffix to misparse.
         let noLine = try #require(ExternalEditor.zed.url(for: URL(fileURLWithPath: "/a b.md"), line: nil))
         #expect(noLine.absoluteString == "zed://file/a%20b.md")
     }
-
-    // MARK: - Key bindings (§7.2)
 
     @Test func keyBindingRoundTripsThroughItsStringForm() throws {
         for source in ["cmd+e", "cmd+shift+o", "opt+down", "space", "shift+space", "ctrl+opt+shift+cmd+k", "["] {
@@ -953,16 +883,12 @@ struct AppLayerTests {
         }
     }
 
-    /// Caps Lock and Fn are sticky state, not part of a chord.  A binding must
-    /// compare equal to an event carrying them, or every shortcut silently dies
-    /// when the user's caps lock is on (§7.2).
     @Test func keyBindingsIgnoreCapsLockAndFunctionFlags() {
         let binding = KeyBinding("s", .command)
         let withCapsLock = KeyBinding("s", [.command, .capsLock, .function])
         #expect(binding == withCapsLock)
         #expect(binding.hashValue == withCapsLock.hashValue)
 
-        // The event-driven lookup must resolve ⌘S while Caps Lock is held.
         let store = KeybindingStore.shared
         let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero,
@@ -981,9 +907,6 @@ struct AppLayerTests {
         #expect(store.primaryBinding(for: .find) == KeyBinding("f", .command))
         #expect(store.primaryBinding(for: .useSelectionForFind) == KeyBinding("e", .command))
         #expect(store.primaryBinding(for: .copyAsMarkdown) == KeyBinding("c", [.command, .option, .shift]))
-        // ⌘0 is Actual Size on macOS, ⌘⇧V is Paste and Match Style, and ⌥↑/⌥↓
-        // are moveParagraphBackward:/Forward: while a caret is in the document,
-        // so these three moved off the chords the system already owns.
         #expect(store.primaryBinding(for: .versionTimeline) == KeyBinding("v", [.command, .option]))
         #expect(store.primaryBinding(for: .nextChange) == KeyBinding("down", [.option, .shift]))
         #expect(store.primaryBinding(for: .splitView) == KeyBinding("backslash", .command))
@@ -1003,8 +926,6 @@ struct AppLayerTests {
         #expect(!store.conflicts(for: binding, excluding: .find).contains(.find))
     }
 
-    // MARK: - Jump history (§7.1)
-
     @Test func jumpHistoryBehavesLikeABrowser() {
         let history = JumpHistory()
         let from = JumpHistory.Entry(url: nil, offset: 0, label: "start")
@@ -1018,14 +939,11 @@ struct AppLayerTests {
         #expect(history.canGoForward)
         #expect(history.goForward()?.offset == 200)
 
-        // A new jump truncates the forward stack.
         _ = history.goBack()
         history.record(from: JumpHistory.Entry(url: nil, offset: 100, label: "a"),
                        to: JumpHistory.Entry(url: nil, offset: 300, label: "c"))
         #expect(!history.canGoForward)
     }
-
-    // MARK: - Export (§9.5)
 
     @Test @MainActor func htmlExportIsSelfContainedAndEscaped() {
         let markdown = """
@@ -1116,10 +1034,6 @@ struct AppLayerTests {
         #expect(html.contains("photo.png"))
     }
 
-    /// Regression: wikilink targets used to ship as live `href`s with no
-    /// scheme check.  `[[javascript:alert(1)//]]` exported as
-    /// `href="javascript:alert(1)//.html"` — the `//` comments the suffix out
-    /// of the script, so opening the export and clicking ran the payload.
     @Test @MainActor func htmlExportMakesUnsafeWikilinkTargetsInert() {
         let document = MarkdownParser.parse(
             """
@@ -1155,8 +1069,6 @@ struct AppLayerTests {
         #expect(html.contains("font-weight: 500; font-style: italic; letter-spacing: 0.06em"))
     }
 
-    // MARK: - HTML export confinement (§9.5)
-
     private func makeExportRoot() throws -> URL {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-export-\(UUID().uuidString)", isDirectory: true)
@@ -1165,7 +1077,6 @@ struct AppLayerTests {
     }
 
     private func pngData() -> Data {
-        // A 1×1 transparent PNG — small enough that embedding succeeds.
         Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
     }
 
@@ -1181,8 +1092,6 @@ struct AppLayerTests {
         let root = try makeExportRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         try pngData().write(to: root.appendingPathComponent("inside.png"))
-        // A sibling file outside the export root — the leak that motivated the
-        // containment rule.
         let outside = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-outside-\(UUID().uuidString).png")
         try pngData().write(to: outside)
@@ -1193,16 +1102,12 @@ struct AppLayerTests {
             baseDirectory: root
         )
 
-        // The contained image is inlined; both escapes are refused.
         #expect(html.contains("data:image/png;base64,"))
         #expect(html.contains("data:image/png;base64,iVBORw0KGgo"))
-        #expect(html.filter { $0 == "," }.count >= 1)  // sanity: some data URI present
-        // Only one data URI: the inlined image.  The escapes must not embed.
+        #expect(html.filter { $0 == "," }.count >= 1)
         let dataURIcount = html.components(separatedBy: "data:image/").count - 1
         #expect(dataURIcount == 1, "escapes must not be base64-embedded")
         #expect(html.contains("class=\"missing\""))
-        // The escaped source path may appear as the broken-image label, but the
-        // file's contents (its PNG base64) must never be inlined twice more.
         #expect(html.components(separatedBy: "class=\"missing\"").count - 1 == 2)
     }
 
@@ -1214,7 +1119,6 @@ struct AppLayerTests {
         try pngData().write(to: secret)
         defer { try? FileManager.default.removeItem(at: secret) }
 
-        // `../` points at the temporary directory the secret lives in.
         let parent = root.deletingLastPathComponent()
         let traversal = "../\(parent.lastPathComponent)/\(secret.lastPathComponent)"
         let html = exportHTML(
@@ -1272,8 +1176,6 @@ struct AppLayerTests {
         #expect(Slugs.make("  spaced  out  ") == "spaced-out")
         #expect(Slugs.make("§8.1 Rendered diff") == "81-rendered-diff")
     }
-
-    // MARK: - Sibling scanning (§8.7)
 
     @Test func siblingScannerFindsMarkdownInDocsSubdirectory() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())

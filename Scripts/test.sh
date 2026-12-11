@@ -1,5 +1,4 @@
 #!/bin/bash
-# Run Swift tests through the same toolchain and isolation as the source gate.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -17,10 +16,6 @@ case "$#" in
     *) echo "Usage: Scripts/test.sh [--filter REGEX]" >&2; exit 2 ;;
 esac
 
-# Never inherit a development or installed app's support state.
-# Pin the default test locale to English so localized host machines run the
-# existing English UI assertions deterministically; LocalizationTests explicitly
-# exercises other locales via `L10n.withLanguage`.
 export DOWNRIGHT_LANGUAGE="${DOWNRIGHT_LANGUAGE:-en}"
 if ! TEST_SUPPORT_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/downright-test-support.XXXXXX")"; then
     echo "test: could not create an isolated Application Support directory" >&2
@@ -28,7 +23,6 @@ if ! TEST_SUPPORT_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/downright-test-support
 fi
 export DOWNRIGHT_SUPPORT_DIRECTORY="$TEST_SUPPORT_DIRECTORY"
 trap 'find "$TEST_SUPPORT_DIRECTORY" -depth -delete' EXIT
-# UI driver failure snapshots land with the run's evidence, which CI uploads.
 if [ -n "${CHECK_EVIDENCE_DIRECTORY:-}" ] && [ -z "${DOWNRIGHT_UI_TEST_ARTIFACTS:-}" ]; then
     export DOWNRIGHT_UI_TEST_ARTIFACTS="$CHECK_EVIDENCE_DIRECTORY/ui-failures"
 fi
@@ -54,11 +48,6 @@ else
     TEST_SCRATCH="${TEST_SCRATCH:-$SCRATCH}"
 fi
 
-# Worker tests launch the actual CLI from $SCRATCH. When the tests build in
-# that same graph, `swift test` builds `down` before running anything. A
-# separate `--product` build there would plan a different manifest and make
-# `swift test` re-check and relink the CLI. A separate test graph never builds
-# it, so build it here, even on a cold focused run.
 if [ "$TEST_SCRATCH" != "$SCRATCH" ] || [ "${#TEST_FLAGS[@]}" -gt 0 ]; then
     if ! swift build --scratch-path "$SCRATCH" --product down > "$CLI_BUILD_LOG" 2>&1; then
         tail -40 "$CLI_BUILD_LOG" >&2
@@ -76,7 +65,6 @@ run_swift_tests() {
         ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} ${TEST_SELECTION[@]+"${TEST_SELECTION[@]}"}
 }
 if [ "${CI:-}" = "true" ]; then
-    # Preserve progress and collect stack evidence from this gate's own descendants.
     python3 -u "$ROOT/Scripts/sample-test-processes.py" \
         --parent-pid "$$" --output-prefix "$LOG_PREFIX" &
     TEST_DIAGNOSTICS_PID=$!

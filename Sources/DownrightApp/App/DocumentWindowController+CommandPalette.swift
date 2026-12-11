@@ -1,21 +1,14 @@
 import AppKit
 import ObjectiveC
 
-/// Retains the close handler on the panel itself: `NSPanel.delegate` is
-/// weak, so the handler must be owned by the panel it observes.  This is
-/// panel-scoped storage, not controller state (which is stored properties).
 private var commandPaletteCloseHandlerKey: UInt8 = 0
 
-/// Floating command palette presentation.  The palette asks this controller to
-/// run one `Command`; it never edits the document or dispatches actions itself.
 @MainActor
 extension DocumentWindowController: CommandPaletteViewDelegate {
     func setQuickOpenProviders(_ providers: [any QuickOpenProvider]) {
         quickOpenProviders = providers
     }
 
-    /// Show or focus the palette.  Add this method to the command switch and
-    /// keybinding table when the command is exposed as a first-class command.
     func showCommandPalette() {
         if let existing = commandPaletteWindow {
             existing.makeKeyAndOrderFront(nil)

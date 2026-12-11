@@ -1,9 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// One quiet line after an update: which version this is, and a way to see
-/// what changed.  It waits out a trip to another app, and clicks made as the
-/// window comes up, so that nobody loses it before reading it.
 @MainActor
 final class WhatsNewNotice: QuietNotice {
     private let title: NSTextField

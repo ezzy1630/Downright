@@ -22,16 +22,12 @@ import sys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Printf-style format specifiers recognised by Foundation String(format:).
 FORMAT_SPEC_RE = re.compile(
     r"%(?:(?P<pos>\d+)\$)?(?P<flags>[-+ #0]*)(?P<width>\d+|\*)?"
     r"(?:\.(?P<prec>\d+|\*))?(?P<len>hh|h|ll|l|j|z|t|L)?"
     r"(?P<conv>[@dDiuUxXoOfeEgGcCsSp%])"
 )
 
-# Token kinds produced by the lightweight Swift lexer below.
-# ('ident', value, line), ('string', decoded_value, has_interpolation, line),
-# ('punct', char, line)
 SWIFT_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 UNICODE_ESCAPE_RE = re.compile(r"\\u\{([0-9A-Fa-f]+)\}")
 STRINGS_UNICODE_RE = re.compile(r"\\U([0-9A-Fa-f]{4})")
@@ -94,7 +90,6 @@ def decode_swift_string(raw: str, hashes: int) -> tuple[str, bool]:
                     out.append(ch)
                     i = j + 1
             elif ch == "\n":
-                # Escaped newline in multiline string literal
                 i = j + 1
             else:
                 out.append(ch)
@@ -214,14 +209,12 @@ def tokenize_swift(source: str, base_line: int = 1, expand_interpolations: bool 
         if ch in " \t\r":
             i += 1
             continue
-        # Line comment
         if ch == "/" and i + 1 < n and source[i + 1] == "/":
             nl = source.find("\n", i + 2)
             if nl == -1:
                 break
             i = nl
             continue
-        # Nested block comment
         if ch == "/" and i + 1 < n and source[i + 1] == "*":
             depth = 1
             i += 2
@@ -238,7 +231,6 @@ def tokenize_swift(source: str, base_line: int = 1, expand_interpolations: bool 
                 else:
                     i += 1
             continue
-        # Raw or normal string literal: #*"..."#* or #*"""..."""#*
         if ch == "#" or ch == '"':
             start_i = i
             start_line = line
@@ -288,7 +280,6 @@ def tokenize_swift(source: str, base_line: int = 1, expand_interpolations: bool 
                         elif source[i] == ")":
                             interp_depth -= 1
                         elif source[i] == '"':
-                            # Skip nested string inside interpolation
                             i += 1
                             while i < n and source[i] != '"':
                                 if source[i] == "\\":
@@ -299,18 +290,15 @@ def tokenize_swift(source: str, base_line: int = 1, expand_interpolations: bool 
                                     i += 1
                     i += 1
                 continue
-            # Not a string (e.g. #selector, #if, #expect)
             i = start_i
             tokens.append(("punct", "#", line))
             i += 1
             continue
-        # Identifier
         m = SWIFT_IDENT_RE.match(source, i)
         if m:
             tokens.append(("ident", m.group(0), line))
             i = m.end()
             continue
-        # Punctuation / operators
         tokens.append(("punct", ch, line))
         i += 1
     return tokens
@@ -368,7 +356,6 @@ def extract_tr_calls(
                 and tokens[i + 1][0] == "punct"
                 and tokens[i + 1][1] == "("
             ):
-                # Skip declarations like `static func tr(`
                 if i >= 1 and tokens[i - 1][0] == "ident" and tokens[i - 1][1] == "func":
                     i += 1
                     continue
@@ -379,7 +366,6 @@ def extract_tr_calls(
                     and tokens[i - 2][0] == "ident"
                     and tokens[i - 2][1] == helper_name
                 )
-                # Bare `tr(...)` inside the helper's own file (e.g. L10n.swift)
                 is_bare_in_helper = (
                     path.stem == helper_name
                     and (i == 0 or not (tokens[i - 1][0] == "punct" and tokens[i - 1][1] == "."))
@@ -432,8 +418,6 @@ def extract_tr_calls(
                             f"{rel}:{call_line}: non-literal argument `{expr}` passed to {helper_name}.tr(). "
                             f"Use a static string literal so missing translations are caught automatically."
                         )
-                # Advance past `tr(` rather than `end_idx` so nested `L10n.tr(...)`
-                # calls inside format arguments are also discovered.
                 i += 2
                 continue
             i += 1
@@ -447,7 +431,6 @@ def extract_command_english_titles(commands_path: Path) -> tuple[list[TrCall], l
     calls: list[TrCall] = []
     errors: list[str] = []
 
-    # Locate `var englishTitle: String {`
     start = None
     for idx in range(len(tokens) - 4):
         if (
@@ -636,7 +619,6 @@ def parse_format_specifiers(text: str) -> tuple[dict[int, str], str | None]:
         if conv == "%":
             continue
         length = m.group("len") or ""
-        # Normalize equivalent conversion letters while preserving width
         if conv in ("d", "i", "D"):
             canonical = f"{length}d"
         elif conv in ("u", "U", "x", "X", "o", "O"):
@@ -702,7 +684,6 @@ def verify_target(
 
     zh_rel = zh_strings_path.relative_to(REPO_ROOT).as_posix()
 
-    # 1. Missing zh-Hans translations
     for key in sorted(source_keys.keys()):
         first_call = source_keys[key][0]
         if key not in zh_entries:
@@ -729,7 +710,6 @@ def verify_target(
                 f"en={en_specs} zh-Hans={zh_specs}"
             )
 
-        # Verify argument count at each call site when specifiers are present
         expected_args = max(en_specs.keys(), default=0)
         for call in source_keys[key]:
             if call.arg_count != expected_args:
@@ -739,7 +719,6 @@ def verify_target(
                     f"{expected_args} format argument(s), got {call.arg_count}"
                 )
 
-    # 2. Unused zh-Hans keys
     for key in sorted(zh_entries.keys()):
         if key not in source_keys:
             _, zh_line = zh_entries[key]

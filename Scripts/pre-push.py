@@ -52,7 +52,6 @@ def compile_commit(commit, environment):
         if compiled.exists() and compiled.read_text() == tree:
             return True
         print("Compiling the app and its tests as pushed (a few minutes the first time)...", flush=True)
-        # We hold the lock, so a leftover index lock is from a killed push.
         (cache / "index.lock").unlink(missing_ok=True)
         subprocess.run(["git", f"--git-dir={common}", f"--work-tree={source}", "read-tree", "--reset", "-u", commit],
                        check=True, cwd=source, env=dict(environment, GIT_INDEX_FILE=str(cache / "index")))
@@ -89,7 +88,7 @@ def main():
             raise ValueError("malformed Git pre-push ref input")
         local_ref, revision, _, _ = fields
         if set(revision) == {"0"} or revision in seen:
-            continue  # A deletion has no proposed tree to validate.
+            continue
         seen.add(revision)
         commit = subprocess.check_output(["git", "rev-parse", "--verify", revision + "^{commit}"], text=True).strip()
         print(f"Checking proposed {local_ref} at {commit}", flush=True)

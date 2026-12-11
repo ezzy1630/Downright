@@ -1,5 +1,3 @@
-/* DownrightQL Simplified Chinese (zh-Hans) Localization */
-
 "%@ words · %@ characters · %lld min read" = "%@ 字 · %@ 字符 · 约 %lld 分钟阅读";
 "%@ · %lld words" = "%@ · %lld 字";
 "Document start" = "文档开头";

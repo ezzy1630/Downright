@@ -1,11 +1,7 @@
 import AppKit
 import MarkdownCore
 
-/// What one `decorate` call did.  Counts rather than ranges: the engine is on
-/// the keystroke path (§12) and building a report object per edit would be the
-/// kind of cost that makes the budget by accident and misses it later.
 public struct DecorationResult: Sendable {
-    /// Number of attribute applications performed.
     public var attributeRanges: Int
     public var fragmentCount: Int
     public var elapsed: TimeInterval
@@ -17,28 +13,9 @@ public struct DecorationResult: Sendable {
     }
 }
 
-/// Turns a `ParsedDocument` into attributes on an `NSTextStorage`.
-///
-/// **The invariant this whole file exists to hold: it never mutates a single
-/// character** (§3.1).  `decorate` calls `setAttributes` and `addAttributes`
-/// and nothing else, so a file that passes through Downright is byte-identical
-/// on the way out, including its odd spacing and its trailing newline.  Marker
-/// *hiding* is not this type's job — it is a display-string substitution
-/// driven by `hiddenRanges` and `DisplayMap`, which is why it cannot leak into
-/// the storage.
-///
-/// §14's warning is taken literally as well: nothing dynamic goes through
-/// `NSTextLayoutManager.addRenderingAttribute`.  Everything is on the storage.
 public final class DecorationEngine {
     public var rendersPlantUML = false
 
-    // MARK: Configuration
-
-    /// Assigning always rebuilds the derived styles and drops the cache.
-    /// `StyleSheet.revision` tracks the *theme store*, not the resolved sheet,
-    /// so it cannot distinguish a light/dark switch from no change at all —
-    /// and a stale cached font is worse than a rebuild that costs microseconds
-    /// on a path that runs when the user changes theme, not when they type.
     public var styleSheet: StyleSheet {
         didSet {
             styles = BlockStyleFactory(styleSheet: styleSheet)
@@ -57,8 +34,6 @@ public final class DecorationEngine {
         }
     }
 
-    /// Whether HTTPS images become fragments after the host's explicit opt-in.
-    /// The engine never fetches them; Quick Look leaves this off.
     public var loadsRemoteImages = false {
         didSet {
             guard loadsRemoteImages != oldValue else { return }
@@ -77,15 +52,8 @@ public final class DecorationEngine {
     private var styles: BlockStyleFactory
     private let syntaxCache = SyntaxRunCache()
 
-    // MARK: Source-mode typography (§3.2)
-
-    /// Source starts with its final uniform typography. Semantic decoration
-    /// adds colours and actions without splitting those font/paragraph runs.
     private var discardsTypography = false
 
-    /// The policy shape Source mode uses: markers styled in place rather than
-    /// hidden, and nothing rendered as an object.  Live and Read both hide
-    /// markers and both render fragments, so this cannot be true for either.
     private var policyIsSourceShaped: Bool {
         !policy.rendersFragments && !policy.hidesBlockMarkers && !policy.hidesInlineMarkers
     }
@@ -97,18 +65,11 @@ public final class DecorationEngine {
         self.policy = RenderMode.read.policy
     }
 
-    // MARK: Per-block program cache (§12)
-
-    /// One attribute application, with `range` relative to the block's start so
-    /// a cached program survives the block moving because text above it
-    /// changed.
     private struct AttributeOp {
         var range: NSRange
         var attributes: [NSAttributedString.Key: Any]
     }
 
-    /// Cache-eligible leaves have one base paragraph style. Hard-wrap and
-    /// heading-position adjustments are reapplied against the live document.
     private struct AttributeProgram {
         let length: Int
         let paragraphStyle: NSParagraphStyle?
@@ -121,40 +82,14 @@ public final class DecorationEngine {
         var listDepth: Int
         var quoteDepth: Int
         var length: Int
-        /// A task label reserves the checkbox column, a bullet does not
-        /// (§11.3).  Two paragraphs with identical text at the same depth hash
-        /// identically (the subtree hash covers the label, not the marker), so
-        /// the key must carry the task bit or the cache records the wrong
-        /// marker column for one of them.
         var task: Bool
-        /// A program recorded during a wholesale Source pass carries no font
-        /// and no paragraph style, because the source presentation was about
-        /// to overwrite both.  Replaying that program anywhere else leaves the
-        /// paragraph with no typography at all, so the two shapes must never
-        /// share an entry — the policy change that ends Source mode already
-        /// drops the cache, but an incremental commit *inside* Source mode does
-        /// not, and that is the one that would have hit a stale entry.
         var plainTypography: Bool
     }
 
     private var programCache: [ProgramKey: AttributeProgram] = [:]
-    /// Keys seen exactly once.  Recording a program costs a scratch pass, so a
-    /// block is only worth caching the *second* time it appears — in a
-    /// document of all-unique paragraphs the recorder would otherwise double
-    /// the work of every wholesale pass and never pay it back.
     private var programSeen: Set<ProgramKey> = []
     private let programCacheCapacity = 4096
 
-    // MARK: - Decorate
-
-    /// The ranges `decorate` will actually rewrite, which are wider than the
-    /// dirty set: each range grows to whole blocks.
-    ///
-    /// Published because decoration *wipes* the attributes it is about to
-    /// rewrite, and one of them — `drHidden` — is not the engine's to know: what
-    /// is hidden is the view's decision, taken per caret.  The view therefore has
-    /// to lay its mirror back over exactly this much, and computing the bounds a
-    /// second time from the same rule is how the two come to disagree.
     public func decoratedBounds(for dirty: DirtySet, in document: ParsedDocument, length: Int) -> [NSRange] {
         let full = NSRange(location: 0, length: length)
         guard full.length > 0 else { return [] }
@@ -162,8 +97,6 @@ public final class DecorationEngine {
         return RangeSet.normalized(dirty.ranges.compactMap { clip(blockBounds(of: $0, in: document), to: full) })
     }
 
-    /// Applies attributes for the given source ranges.  `dirty.isWholesale`
-    /// means redecorate everything.
     @discardableResult
     public func decorate(_ storage: NSTextStorage, document: ParsedDocument, dirty: DirtySet) -> DecorationResult {
         let started = CFAbsoluteTimeGetCurrent()
@@ -178,24 +111,15 @@ public final class DecorationEngine {
         let full = NSRange(location: 0, length: storage.length)
         guard full.length > 0 else { return DecorationResult() }
 
-        // Settle the document's direction before any paragraph style is built.
-        // The factory drops its cache only when the answer actually changes, so
-        // for the overwhelmingly common case — an edit that leaves the opening
-        // sentence alone — this costs one bounded scan and nothing else.
         styles.baseWritingDirection = WritingDirection.of(document.text)
 
         let targets: [NSRange]
         if dirty.isWholesale {
             targets = [full]
-            // Only repetition within a presentation justifies recording a
-            // program. Seeing every unique paragraph on a second wholesale
-            // pass otherwise adds a scratch decoration for each of them.
             programSeen.removeAll(keepingCapacity: true)
         } else if dirty.ranges.isEmpty {
             return DecorationResult()
         } else {
-            // Grow each dirty range to whole blocks: a paragraph's style is a
-            // property of the paragraph, not of the characters that changed.
             targets = RangeSet.normalized(dirty.ranges.compactMap { clip(blockBounds(of: $0, in: document), to: full) })
         }
         guard !targets.isEmpty else { return DecorationResult() }
@@ -211,10 +135,6 @@ public final class DecorationEngine {
 
         storage.beginEditing()
         for target in targets {
-            // Wipe first so no attribute from a previous parse survives; the
-            // walk below re-establishes everything inside `target`.  Text that
-            // belongs to no block at all (the blank lines between them) keeps
-            // the document base and therefore the body metrics.
             storage.setAttributes(state.documentBase, range: target)
             state.attributeRanges += 1
             state.target = target
@@ -236,26 +156,10 @@ public final class DecorationEngine {
         )
     }
 
-    // MARK: - Block separators
-
-    /// Blank lines *between* blocks are separators, not content.
-    ///
-    /// Markdown puts a blank line between every pair of blocks, and those lines
-    /// belong to no block — so left alone they keep the document's body metrics
-    /// and each costs a full line box.  On a 35KB document that is around a
-    /// thousand empty lines, roughly two thirds of the laid-out height.  The
-    /// visible result is a page spaced out like a collection of essays, and a
-    /// scroll range mostly pointing at nothing: scroll into it, or restore a
-    /// reading position that lands in it (§8.2), and the viewport can contain
-    /// no text at all while the breadcrumb still names a sensible heading.
-    ///
     /// Inter-block air is `paragraphSpacing`'s job (see `BlockStyleFactory`),
     /// so these collapse to a hairline.  Not to zero: TextKit reads a zero
     /// `minimumLineHeight` as "use the font's natural height", and a caret has
     /// to have somewhere to sit on an empty line in Live mode.
-    ///
-    /// Source mode is exempt — the whole point of that mode is seeing the
-    /// markdown exactly as it is written (§3.2).
     private func collapseSeparators(state: inout DecorateState) {
         guard policy.hidesBlockMarkers else { return }
         let separator = separatorParagraphStyle()
@@ -263,16 +167,11 @@ public final class DecorationEngine {
         let text = document.text as NSString
         let length = text.length
 
-        // Work line by line rather than by the gaps between block ranges.  A
-        // gap spans the newline that *terminates* the preceding block as well
-        // as the blank line itself, and collapsing that terminator would
-        // squash the block's own last line.  Whole blank lines are unambiguous.
         for index in Self.lineIndices(intersecting: state.target, lineStarts: document.lineStarts) {
             let lineStart = document.lineStarts[index]
             let nextStart = index + 1 < document.lineStarts.count ? document.lineStarts[index + 1] : length
             guard nextStart > lineStart else { continue }
 
-            // Content of the line, terminator excluded.
             var contentEnd = nextStart
             while contentEnd > lineStart {
                 let ch = text.character(at: contentEnd - 1)
@@ -281,8 +180,6 @@ public final class DecorationEngine {
             }
             guard contentEnd > lineStart ? false : true else { continue }
 
-            // Blank lines inside a fence, a math block, front matter or a table
-            // are content: they hold the shape of the thing they are inside.
             if let block = document.root.block(at: lineStart) {
                 switch block.content {
                 case .codeBlock, .mermaid, .mathBlock, .frontMatter, .table, .htmlBlock:
@@ -299,9 +196,6 @@ public final class DecorationEngine {
         }
     }
 
-    /// Returns the line indices whose full source ranges intersect `target`.
-    /// `lineStarts` is sorted, so two binary searches avoid scanning unrelated
-    /// lines on a local edit.
     private static func lineIndices(intersecting target: NSRange, lineStarts: [Int]) -> Range<Int> {
         guard target.length > 0, !lineStarts.isEmpty else { return 0..<0 }
 
@@ -330,8 +224,6 @@ public final class DecorationEngine {
         return first..<max(first, lower)
     }
 
-    /// Child blocks are sorted and non-overlapping, so only the contiguous
-    /// slice that intersects `target` needs to enter the recursive walk.
     private static func intersectingChildIndices(_ children: [MDBlock], target: NSRange) -> Range<Int> {
         guard target.length > 0, !children.isEmpty else { return 0..<0 }
 
@@ -388,17 +280,12 @@ public final class DecorationEngine {
         }
     }
 
-    /// Base attributes for text that belongs to no block.
     private func documentBaseAttributes() -> [NSAttributedString.Key: Any] {
         let zero = NSRange(location: 0, length: 0)
         return styles.baseAttributes(
             for: MDBlock(content: .paragraph, range: zero, contentRange: zero), context: .root)
     }
 
-    /// Smallest range covering every leaf block that intersects `range`.  A
-    /// paragraph's style is a property of the paragraph, not of the characters
-    /// that changed, so a one-character edit still redecorates its whole block
-    /// — and only its block.
     private func blockBounds(of range: NSRange, in document: ParsedDocument) -> NSRange {
         var bounds = range
         func include(_ block: MDBlock, inListItem: Bool = false) {
@@ -408,9 +295,6 @@ public final class DecorationEngine {
             if block.children.isEmpty {
                 bounds = bounds.union(block.range)
                 if ownsListPrefix {
-                    // A local edit clears metadata from the whole physical
-                    // paragraph. Reinstall its list carrier even when the
-                    // dirty leaf begins after the source marker.
                     let lineStart = document.lineStarts[document.line(at: block.range.location) - 1]
                     bounds = bounds.union(NSRange(location: lineStart, length: block.range.upperBound - lineStart))
                 }
@@ -431,8 +315,6 @@ public final class DecorationEngine {
         let hi = min(range.upperBound, bounds.upperBound)
         return hi > lo ? NSRange(location: lo, length: hi - lo) : nil
     }
-
-    // MARK: - Walk
 
     private func walk(_ block: MDBlock, context: BlockContext, state: inout DecorateState) {
         guard block.range.location < state.target.upperBound,
@@ -499,9 +381,6 @@ public final class DecorationEngine {
 
         case .listItem(let ordinal, let checkbox):
             childContext.ordinal = ordinal
-            // A task's own text is a child paragraph block; it needs the task
-            // marker column (not the bullet column) so the checkbox the list
-            // ornament draws has room (§11.3).
             childContext.task = checkbox != nil
             applyBase(block, context: childContext, state: &state)
             applyBlockMarker(block, context: childContext, state: &state)
@@ -523,13 +402,6 @@ public final class DecorationEngine {
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                     .strikethroughColor: styleSheet.text.withAlphaComponent(0.40),
                 ]
-                // A completed task strikes out *its own* text and stops.
-                // `contentRange` spans the item's whole subtree, so styling it
-                // wholesale also crossed out every nested item — including ones
-                // still open, which states the opposite of their real state.
-                // Sub-items own their completion, so they are left to style
-                // themselves; the item's other blocks (a second paragraph, a
-                // code sample it owns) are struck with it.
                 if block.children.isEmpty {
                     apply(completed, to: block.contentRange, state: &state)
                 } else {
@@ -607,8 +479,6 @@ public final class DecorationEngine {
         }
     }
 
-    // MARK: - Attribute application
-
     private func applyTrailingListSpacing(_ list: MDBlock, state: inout DecorateState) {
         guard !discardsTypography else { return }
         guard let last = list.children.last, last.range.length > 0 else { return }
@@ -638,11 +508,6 @@ public final class DecorationEngine {
         guard let clipped = clip(range, to: state.target), clipped.length > 0 else { return }
         guard clipped.upperBound <= state.storage.length else { return }
         guard !discardsTypography else {
-            // The one place the Source shortcut is enforced, so a call site
-            // that forgets it still cannot write typography that the source
-            // presentation is about to overwrite.  An operation that carried
-            // nothing but a font or a paragraph style disappears entirely
-            // rather than splitting an attribute run for nothing.
             var surviving = attributes
             surviving.removeValue(forKey: .font)
             surviving.removeValue(forKey: .paragraphStyle)
@@ -729,11 +594,6 @@ public final class DecorationEngine {
         guard case .heading = block.content,
               let original = attributes[.paragraphStyle] as? NSParagraphStyle else { return }
         let isFirst = state.document.headings.first?.range.location == block.range.location
-        // Space before a heading exists to separate it from the prose it follows.
-        // A heading that follows another heading has no prose to be separated
-        // from, and the full gap there reads as a missing section rather than as
-        // hierarchy — an H2 immediately followed by its H3 looked exactly as far
-        // apart as an H2 and the paragraph above it.
         let follows = followsAnotherHeading(block, in: state)
         guard isFirst || follows,
               let paragraph = original.mutableCopy() as? NSMutableParagraphStyle else { return }
@@ -744,14 +604,11 @@ public final class DecorationEngine {
               to: block.range, state: &state)
     }
 
-    /// True when the nearest block above this heading is itself a heading.
     private func followsAnotherHeading(_ block: MDBlock, in state: DecorateState) -> Bool {
         let headings = state.document.headings
         guard let index = headings.firstIndex(where: { $0.range.location == block.range.location }),
               index > 0 else { return false }
         let previous = headings[index - 1]
-        // Nothing but whitespace between the two means they are adjacent even
-        // though the parser reports them as separate blocks.
         let between = NSRange(
             location: previous.range.upperBound,
             length: max(0, block.range.location - previous.range.upperBound)
@@ -760,16 +617,6 @@ public final class DecorationEngine {
         return state.document.substring(between).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Air belongs to the *logical* paragraph, not to the source lines it
-    /// happens to be typed across: its opening keeps the space before it, its
-    /// close keeps the space after it, and the joins in between get neither.
-    ///
-    /// This used to end by zeroing both on the whole block, which deleted the
-    /// space *after* every hard-wrapped paragraph in the document.  Since blank
-    /// source lines collapse to a hairline (`collapseSeparators`) on the
-    /// understanding that `paragraphSpacing` supplies the air, two consecutive
-    /// hard-wrapped paragraphs then met with one point between them and read as
-    /// a single block of text.
     private func applyHardWrapContinuationSpacing(
         _ block: MDBlock,
         attributes: [NSAttributedString.Key: Any],
@@ -791,13 +638,6 @@ public final class DecorationEngine {
         }
     }
 
-    /// Hangs every code row's wraps off that row's own indentation.
-    ///
-    /// The column never scrolls horizontally, so a long statement has to wrap
-    /// somewhere; where it resumes is what decides whether the result still
-    /// reads as code.  One `headIndent` for the whole block resumed a wrapped
-    /// row at the block's left edge — to the *left* of the statement it belongs
-    /// to, so a continuation impersonated a new line of source.
     private func applyCodeRowIndents(
         _ block: MDBlock, context: BlockContext, state: inout DecorateState
     ) {
@@ -812,9 +652,6 @@ public final class DecorationEngine {
         }
     }
 
-    /// The physical paragraphs a block is typed across, terminators included —
-    /// the last one's terminator is the paragraph's own, and it is what carries
-    /// the trailing air.
     private func physicalParagraphs(of block: MDBlock, in state: DecorateState) -> [NSRange] {
         let text = state.storage.string as NSString
         guard block.range.length > 0, block.range.upperBound <= text.length else { return [] }
@@ -829,8 +666,6 @@ public final class DecorationEngine {
         return lines
     }
 
-    /// Block markers are attributed but never revealed inline (§6.1a); the
-    /// gutter rail draws their text and `drGutterMarker` is what it reads.
     private func applyBlockMarker(_ block: MDBlock, context: BlockContext, state: inout DecorateState) {
         guard let marker = block.markerRange, marker.length > 0 else { return }
         var attrs = styles.markerAttributes(dimmed: !policy.highlightsMarkers)
@@ -862,9 +697,6 @@ public final class DecorationEngine {
 
             switch span.kind {
             case .strong:
-                // The trait still has to propagate into the children even when
-                // the face itself is about to be overwritten: a `**bold _and_
-                // italic**` span resolves its emphasis from both flags.
                 bold = true
                 if !discardsTypography {
                     apply([.font: emphasized(blockFont, bold: true, italic: italic)], to: span.contentRange, state: &state)
@@ -885,9 +717,6 @@ public final class DecorationEngine {
                     .foregroundColor: styleSheet.text,
                     .drInlineCode: true,
                 ]
-                // Resolving a resized mono face goes through the font
-                // descriptor, so it is worth not asking for one that is about
-                // to be replaced by the source presentation's own mono.
                 if !discardsTypography {
                     attributes[.font] = styleSheet.monoFont(size: blockFont.pointSize * 0.94)
                 }
@@ -911,9 +740,6 @@ public final class DecorationEngine {
                 apply([.drFragment: payload], to: span.range, state: &state)
                 state.fragmentCount += 1
             case .pathToken(let token):
-                // §8.4: the engine marks it; only the app knows whether the
-                // file is there, so `drPathExists` starts optimistic and the
-                // view refines it through the delegate.
                 var attributes: [NSAttributedString.Key: Any] = [
                     .drPathToken: token,
                     .drPathExists: true,
@@ -925,9 +751,6 @@ public final class DecorationEngine {
                 }
                 apply(attributes, to: span.range, state: &state)
             case .footnoteReference(let identifier):
-                // The raised baseline survives into Source — only the smaller
-                // face is overwritten — so the offset is still measured from
-                // the block's own font here.
                 var attributes: [NSAttributedString.Key: Any] = [
                     .drReference: identifier,
                     .foregroundColor: styleSheet.accent,
@@ -954,10 +777,6 @@ public final class DecorationEngine {
     }
 
     private func applyLink(_ destination: String, span: InlineSpan, state: inout DecorateState) {
-        // A link has to be findable without colour: WCAG 1.4.1, and readers who
-        // cannot separate the link hue from body text otherwise have no way to
-        // see one at all.  The rest at low contrast, so the page stays calm;
-        // hover still strengthens it (§7.1).
         apply([
             .drLink: destination,
             .link: destination,
@@ -969,9 +788,6 @@ public final class DecorationEngine {
         ], to: span.contentRange.length > 0 ? span.contentRange : span.range, state: &state)
     }
 
-    /// Applies a conservative native presentation to README-style HTML while
-    /// leaving every source character in storage. MarkerPolicy controls when
-    /// the original tags are shown for editing.
     private func applySafeHTML(
         _ html: SafeHTMLDocument,
         block: MDBlock,
@@ -1038,11 +854,6 @@ public final class DecorationEngine {
                 }
 
             case .summary:
-                // Keep the summary visually distinct even though the source
-                // tags are hidden in Read/Live. The disclosure glyph is a
-                // source-preserving display-map substitution; this treatment
-                // gives VoiceOver/text selection and a narrow window a stable
-                // semantic anchor without inserting a character into source.
                 apply([
                     .font: emphasized(bodyFont, bold: true, italic: false),
                     .backgroundColor: styleSheet.surface.withAlphaComponent(0.34),
@@ -1069,9 +880,6 @@ public final class DecorationEngine {
                     }
                     apply([.paragraphStyle: paragraph], to: annotation.contentRange, state: &state)
                 }
-                // HTML tables commonly omit whitespace between cells. A small
-                // trailing kern is a visual column gutter that does not alter
-                // the source string or its source/display coordinate mapping.
                 if annotation.contentRange.length > 0 {
                     let trailing = NSRange(
                         location: annotation.contentRange.upperBound - 1,
@@ -1113,9 +921,6 @@ public final class DecorationEngine {
         state.fragmentCount += 1
     }
 
-    /// Bold and italic inside a heading must stay at the heading's size, so
-    /// traits are derived from the block's own font unless the block is at body
-    /// size — where the theme's `emphasisFont` gets to make the call (§11.1).
     private func emphasized(_ base: NSFont, bold: Bool, italic: Bool) -> NSFont {
         guard bold || italic else { return base }
         if abs(base.pointSize - styleSheet.bodyFont().pointSize) < 0.5 {
@@ -1123,8 +928,6 @@ public final class DecorationEngine {
         }
         return StyleSheet.applying(bold: bold, italic: italic, to: base)
     }
-
-    // MARK: - Code blocks (§11.3)
 
     private func decorateCodeBlock(
         _ block: MDBlock,
@@ -1142,9 +945,6 @@ public final class DecorationEngine {
         payload?.isCollapsed = collapses
         payload?.codeContentRange = contentRange
 
-        // Fences stay in the text (see `MarkerPolicy.blockMarkersAreHidden`);
-        // the fragment absorbs them as the band's chrome, so they are styled
-        // as markers rather than as code.
         if let marker = block.markerRange {
             apply(styles.markerAttributes(dimmed: true), to: marker, state: &state)
         }
@@ -1177,8 +977,6 @@ public final class DecorationEngine {
         for run in runs {
             let absolute = NSRange(location: contentRange.location + run.range.location, length: run.range.length)
             let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: styleSheet.codeColor(run.token)]
-            // §11.3: ```diff fences get real diff colouring, which means a
-            // tinted line, not just a coloured `+`.
             apply(attrs, to: absolute, state: &state)
         }
     }
@@ -1188,8 +986,6 @@ public final class DecorationEngine {
         return document.line(at: range.upperBound - 1) - document.line(at: range.location) + 1
     }
 
-    // MARK: - Fragments
-
     @discardableResult
     private func emitFragment(
         _ kind: FragmentKind,
@@ -1198,9 +994,6 @@ public final class DecorationEngine {
         state: inout DecorateState
     ) -> FragmentPayload? {
         guard block.range.length > 0 else { return nil }
-        // Source keeps code payloads for Copy Code, but list ornaments have
-        // no source-mode reader. Their unique ranges otherwise split every
-        // task's attribute dictionaries during a wholesale Source pass.
         if kind == .listOrnament && !policy.rendersFragments { return nil }
         let payload = FragmentPayload(kind: kind, sourceRange: block.range,
                                       blockIdentity: block.identity, detail: detail)
@@ -1209,7 +1002,6 @@ public final class DecorationEngine {
             // The provider reads paragraph prefixes. Extending this unique
             // payload across every label prevents Foundation from sharing
             // otherwise identical attribute dictionaries across a long list.
-            // Continuation prefixes retain the enclosing item's payload.
             for paragraph in physicalParagraphs(of: block, in: state) {
                 let start = max(paragraph.location, block.range.location)
                 apply([.drFragment: payload], to: NSRange(location: start, length: 1), state: &state)
@@ -1231,14 +1023,9 @@ public final class DecorationEngine {
         }
     }
 
-    // MARK: - Program cache
-
     private func cachedProgram(for block: MDBlock, context: BlockContext) -> AttributeProgram? {
         guard block.safeHTML == nil else { return nil }
         guard block.subtreeHash != 0, block.children.isEmpty, block.content.isLeafText else { return nil }
-        // Inline math carries its LaTeX as a payload read out of the document,
-        // which the range-shifted recorder cannot resolve.  Rare enough that
-        // skipping the cache for those paragraphs costs nothing measurable.
         guard !Self.containsInlineMath(block.inlines) else { return nil }
         let key = ProgramKey(hash: block.subtreeHash, kind: BlockStyleFactory.kindCode(block.content),
                              listDepth: context.listDepth, quoteDepth: context.quoteDepth,
@@ -1254,9 +1041,6 @@ public final class DecorationEngine {
         return program
     }
 
-    /// Runs the same code paths as the live decorator against a scratch state,
-    /// capturing the operations instead of applying them.  One implementation,
-    /// so a cached block and a freshly decorated one cannot diverge.
     private func recordProgram(for block: MDBlock, context: BlockContext) -> AttributeProgram {
         let recorder = NSTextStorage(string: String(repeating: " ", count: block.range.length))
         let shifted = MDBlock(
@@ -1301,9 +1085,6 @@ public final class DecorationEngine {
             let text = state.storage.string as NSString
             let range = NSRange(location: origin, length: program.length)
             if range.upperBound <= text.length {
-                // The live path styles the whole physical paragraph, including
-                // a list prefix before the leaf. Apply this once, rather than
-                // repeating the same paragraph mutation for each inline run.
                 apply([.paragraphStyle: style], to: text.paragraphRange(for: range), state: &state)
             }
         }
@@ -1331,23 +1112,10 @@ public final class DecorationEngine {
         return kind
     }
 
-    // MARK: - Hidden ranges (§6.1)
-
-    /// Ranges of syntax markers that must be omitted from the display string,
-    /// given the current policy and caret.  Ascending, non-overlapping.
     public func hiddenRanges(document: ParsedDocument, caret: Int?, selections: [NSRange]) -> [NSRange] {
         MarkerPolicy.hiddenRanges(document: document, policy: policy, caret: caret, selections: selections)
     }
 
-    // MARK: - Gutter markers (§6.1a)
-
-    /// Gutter marker text per block, keyed by the block's start offset.
-    ///
-    /// Derived from the block's *kind*, not from the source substring: a
-    /// marker that has scrolled out of alignment with its text (`*` where the
-    /// document elsewhere uses `-`) still reads as one rail rather than as
-    /// noise, and a block whose `markerRange` the parser left `nil` still gets
-    /// a rail entry.
     public func gutterMarkers(document: ParsedDocument) -> [(offset: Int, text: String, level: Int)] {
         var out: [(offset: Int, text: String, level: Int)] = []
         collectGutterMarkers(document.root, context: .root, into: &out)
@@ -1373,21 +1141,6 @@ public final class DecorationEngine {
         for child in block.children { collectGutterMarkers(child, context: childContext, into: &out) }
     }
 
-    /// What a block writes into the left rail — and, just as important, what it
-    /// does *not*.
-    ///
-    /// The rail exists so block syntax never sits inline (§6.1a).  It is not a
-    /// second rendering of syntax the page already shows: a list item draws a
-    /// real bullet, ordinal, or checkbox in its hanging column, so repeating
-    /// `-`, `1.`, `- [ ]` in the rail put the same marker on screen twice.  A
-    /// heading keeps its `##` because nothing else states the level as a
-    /// number, and a quote keeps its `>` because the rule alone is very quiet.
-    ///
-    /// Whatever is returned has to *fit* `RenderMetrics.gutterWidth`.  The
-    /// spelled-out `> [!WARNING]` did not: at the rail's font it measured half
-    /// again as wide as the rail and the view clipped it mid-token, so callouts
-    /// read `> [!WAR` down the margin.  A callout's kind is already carried by
-    /// its icon and its title, so the rail only has to say "quote".
     static func gutterText(for block: MDBlock, context: BlockContext) -> String? {
         switch block.content {
         case .heading(let level):

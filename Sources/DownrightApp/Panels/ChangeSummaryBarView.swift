@@ -6,51 +6,26 @@ import MarkdownRender
 protocol ChangeSummaryBarDelegate: AnyObject {
     func changeSummaryBar(_ bar: ChangeSummaryBarView, didRequestJump forward: Bool)
     func changeSummaryBar(_ bar: ChangeSummaryBarView, didSelectChange id: UUID)
-    /// The notice goes away by itself, but not from under the pointer.
     func changeSummaryBar(_ bar: ChangeSummaryBarView, isHovered: Bool)
     func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView)
     func changeSummaryBarDidRequestDismiss(_ bar: ChangeSummaryBarView)
 }
 
-/// The clean-buffer change summary (§8.1).
-///
-/// The document has already been updated in place underneath the reader — this
-/// only reports what happened and offers to walk them, which is the pointer
-/// equivalent of `[` and `]` (§7.2).  Same non-modal shape as the conflict bar:
-/// it must be ignorable, because most of the time you will just carry on
-/// reading and let the change marks fade.
 final class ChangeSummaryBarView: MessageBarView {
-    /// What a write did to the document, in the terms a reader deciding whether
-    /// to look would use.
-    ///
-    /// A bare count answers "how many" and leaves the two questions that
-    /// actually govern the decision unanswered: *what kind* of change, and
-    /// *where*.  Ten insertions appended to the end is a different event from
-    /// ten rewrites scattered through a document you had already read, and a
-    /// count of ten describes both.
     struct Summary: Equatable {
         var added = 0
         var rewritten = 0
         var removed = 0
-        /// Midpoint of each change as a fraction of the document, in document
-        /// order — the shape of the write, which VoiceOver hears as the
-        /// distribution sentence.
         var positions: [Position] = []
 
         struct Position: Equatable {
             var fraction: Double
             var kind: ChangeKind
-            /// The mark this position was derived from.
             var id: UUID
         }
 
         var total: Int { added + rewritten + removed }
 
-        /// Derives the summary from the tracker's own marks.
-        ///
-        /// `documentLength` is the current buffer length; a zero or negative
-        /// length means there is nothing to place changes against, so positions
-        /// are simply omitted rather than being derived from a division by zero.
         init(marks: [ChangeTracker.Mark], documentLength: Int) {
             for mark in marks {
                 switch mark.kind {
@@ -72,18 +47,10 @@ final class ChangeSummaryBarView: MessageBarView {
                 .sorted { $0.fraction < $1.fraction }
         }
 
-        /// A summary carrying only a count, for callers that have no marks in
-        /// hand.  Reports as rewrites, the honest reading of "something changed
-        /// and I cannot say what".
         init(changeCount: Int) {
             rewritten = max(0, changeCount)
         }
 
-        /// The sentence the bar leads with.
-        ///
-        /// Written as a breakdown rather than a total because the breakdown is
-        /// the information: "2 rewritten" and "2 added" ask for very different
-        /// amounts of attention.
         var headline: String {
             let parts = [
                 (added, L10n.tr("added")),
@@ -100,8 +67,6 @@ final class ChangeSummaryBarView: MessageBarView {
             return parts.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
         }
 
-        /// Spoken form.  The same facts the marked-up document gives a sighted
-        /// reader — what changed, and where — in words.
         var accessibilityDescription: String {
             guard total > 0 else { return L10n.tr("Document updated on disk. No unread changes.") }
             var sentence = L10n.tr("Document updated on disk. %@.", headline)
@@ -109,9 +74,6 @@ final class ChangeSummaryBarView: MessageBarView {
             return sentence
         }
 
-        /// Where the changes fall, in words.  Only claimed when the marks
-        /// actually cluster — a spurious "at the end" on evenly spread changes
-        /// would be worse than saying nothing.
         var distributionDescription: String? {
             guard positions.count > 1 else { return nil }
             let fractions = positions.map(\.fraction)
@@ -131,7 +93,6 @@ final class ChangeSummaryBarView: MessageBarView {
     private weak var previousButton: NSButton?
     private weak var nextButton: NSButton?
     private weak var reviewedButton: NSButton?
-    /// How many changes a click has walked to.  Each click shows the next.
     private var shownChanges = 0
     private(set) var isHovered = false {
         didSet {
@@ -143,8 +104,6 @@ final class ChangeSummaryBarView: MessageBarView {
     private let chevron = NSImageView()
     private var showsChangesOnClick: Bool { !summary.positions.isEmpty }
 
-    /// Hosts build panels before they have a theme in hand and assign
-    /// `styleSheet` immediately afterwards.
     convenience init() { self.init(styleSheet: .current) }
 
     init(styleSheet: StyleSheet) {
@@ -167,9 +126,6 @@ final class ChangeSummaryBarView: MessageBarView {
         }
         self.previousButton = previousButton
         self.nextButton = nextButton
-        // The stack reads as two groups: the chevrons pair into one walk
-        // control, and a wider gap sets the finishing action (reviewed, then
-        // dismiss outside the stack) apart from it.
         setActionSpacing(0, after: previousButton)
         setActionSpacing(10, after: nextButton)
         updateNavigationState()
@@ -189,9 +145,6 @@ final class ChangeSummaryBarView: MessageBarView {
             self.delegate?.changeSummaryBarDidRequestDismiss(self)
         }
 
-        // This is a transient notice, not a review toolbar.  Review remains
-        // available from the Navigate menu and keyboard commands; keeping its
-        // controls here made a brief disk-update cue read like permanent UI.
         hideButtons(in: self)
         chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
@@ -211,17 +164,11 @@ final class ChangeSummaryBarView: MessageBarView {
         layer?.cornerRadius = Self.cornerRadius
 
         setAccessibilityLabel(L10n.tr("Document updated on disk"))
-        // The base's own `applyStyle` ran before these buttons existed, and a
-        // host that never reassigns `styleSheet` would otherwise show every
-        // glyph at full strength — the hierarchy above is part of setup, not
-        // a theming afterthought.
         applyStyle()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Wide enough for the message it is carrying, never wider than a strip of
-    /// chrome should be over a document.
     override var intrinsicContentSize: NSSize {
         NSSize(
             width: min(Self.maximumWidth, max(Self.minimumWidth, fittedWidth)),
@@ -241,13 +188,6 @@ final class ChangeSummaryBarView: MessageBarView {
         }
     }
 
-    /// Configures the bar from the tracker's marks — the preferred entry point,
-    /// and the only one that can say where the changes fell.
-    ///
-    /// A `message` overrides the derived headline, for the writes the summary
-    /// cannot describe on its own: a rename, or a reload after the file was
-    /// found damaged.  Those still get positions; they just do not get told
-    /// what their own event was.
     func configure(message: String? = nil, summary: Summary) {
         self.summary = summary
         updateClickTarget()
@@ -263,7 +203,6 @@ final class ChangeSummaryBarView: MessageBarView {
         needsDisplay = true
     }
 
-    /// Count-only entry point, kept for callers with no marks to hand.
     func configure(message: String, changeCount: Int) {
         summary = Summary(changeCount: changeCount)
         updateClickTarget()
@@ -291,7 +230,6 @@ final class ChangeSummaryBarView: MessageBarView {
         delegate?.changeSummaryBar(self, didSelectChange: change.id)
     }
 
-    /// The whole notice is one target, its text included.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit != nil && showsChangesOnClick ? self : hit
@@ -300,7 +238,6 @@ final class ChangeSummaryBarView: MessageBarView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { showsChangesOnClick }
 
     override func mouseDown(with event: NSEvent) {
-        // Claimed here, or the click lands in the document underneath.
         if !showsChangesOnClick { super.mouseDown(with: event) }
     }
 
@@ -321,8 +258,6 @@ final class ChangeSummaryBarView: MessageBarView {
         return showsChangesOnClick
     }
 
-    /// Walking is only offered when there is something to walk.  Enabled
-    /// chevrons that silently do nothing are worse than no chevrons (§11.4).
     private func updateNavigationState() {
         let canWalk = changeCount > 0
         previousButton?.isEnabled = canWalk
@@ -354,10 +289,6 @@ final class ChangeSummaryBarView: MessageBarView {
     override func applyStyle() {
         stripeColor = styleSheet.changeColor(.inserted)
         super.applyStyle()
-        // The tint ladder follows the action hierarchy: the walk chevrons in
-        // secondary, dismiss (in the base class) one step fainter, and the
-        // confirm key wearing the bar's one strong colour — the stripe's own
-        // green — so the way out reads as affirmation, not just another glyph.
         previousButton?.contentTintColor = styleSheet.textSecondary
         nextButton?.contentTintColor = styleSheet.textSecondary
         reviewedButton?.contentTintColor = styleSheet.changeColor(.inserted)

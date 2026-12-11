@@ -1,10 +1,5 @@
 import Foundation
 
-/// A deliberately small, safe Markdown-to-HTML projection for the system
-/// clipboard. It is an interchange representation, not Downright's renderer:
-/// unsupported Markdown and raw HTML remain escaped text, while common prose,
-/// headings, lists, tables, links, emphasis, and code retain their meaning in
-/// rich-text applications.
 enum ClipboardSemanticHTML {
     private struct ListEntry {
         let indent: Int
@@ -196,8 +191,6 @@ enum ClipboardSemanticHTML {
         var index = input.startIndex
         while index < input.endIndex {
             if input[index] == "<" {
-                // Raw HTML is source text from the document, not trusted markup
-                // supplied to the destination application.
                 output += "&lt;"
                 index = input.index(after: index)
                 continue

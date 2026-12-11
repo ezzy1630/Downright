@@ -1,23 +1,11 @@
 import AppKit
 
-/// Subsequence fuzzy matching for the outline quick-open panel (§7.2).
-///
-/// A `contains` filter is not enough: typing `dpl` should find "Document
-/// **p**ipe**l**ine", and it should rank it above a heading where the same
-/// letters happen to fall mid-word.  So this is a real alignment — a small
-/// dynamic program over (needle × haystack) that scores word-boundary,
-/// prefix, and consecutive-run matches highest, and reports the positions it
-/// chose so the panel can highlight exactly the characters that matched.
 enum FuzzyMatcher {
     struct Match {
         var score: Int
-        /// Character (not UTF-16) offsets into the haystack.
         var positions: [Int]
     }
 
-    // Weights.  Tuned so that, for a two-character query, a prefix match beats
-    // a word-boundary match beats a consecutive mid-word run beats a scattered
-    // match — which is the ordering people actually expect.
     private static let matchBase = 16
     private static let bonusBoundary = 10
     private static let bonusCamel = 8
@@ -29,8 +17,6 @@ enum FuzzyMatcher {
     private static let leadingGapFloor = -12
     private static let unreachable = Int.min / 4
 
-    /// Nil when `needle` is not a subsequence of `haystack`.  An empty needle
-    /// matches everything with score 0, so an empty query lists the document.
     static func match(needle: String, in haystack: String) -> Match? {
         let needleChars = Array(needle)
         guard !needleChars.isEmpty else { return Match(score: 0, positions: []) }
@@ -45,7 +31,6 @@ enum FuzzyMatcher {
         let m = lowerHay.count
         let bonuses = positionBonuses(lowerHay, hayChars)
 
-        // score[i][j] — best total with needle[i] aligned to haystack[j].
         var score = [[Int]](repeating: [Int](repeating: unreachable, count: m), count: n)
 
         for j in 0..<m where lowerHay[j] == lowerNeedle[0] {
@@ -54,11 +39,6 @@ enum FuzzyMatcher {
         }
 
         for i in 1..<n {
-            // Non-consecutive transitions are affine in the previous
-            // position: score[k] - gapExtension*k + a constant for j.
-            // Retain that prefix maximum instead of rescanning every k for
-            // every matching j (O(n*m), rather than O(n*m²)). Keep the
-            // consecutive bonus separate so scoring and traceback stay exact.
             var bestGapped = unreachable
             for j in i..<m {
                 if j > i {
@@ -85,9 +65,6 @@ enum FuzzyMatcher {
             .max(by: { score[n - 1][$0] < score[n - 1][$1] })
         else { return nil }
 
-        // Traceback inverts the recurrence rather than storing parents: at each
-        // step the predecessor is whichever k maximises the same expression the
-        // forward pass maximised.
         var positions = [Int](repeating: 0, count: n)
         positions[n - 1] = last
         var j = last
@@ -105,8 +82,6 @@ enum FuzzyMatcher {
         return Match(score: score[n - 1][last], positions: positions)
     }
 
-    /// Highlights the matched characters.  Kept here so the character-offset →
-    /// UTF-16 conversion exists in exactly one place.
     static func highlighted(
         _ haystack: String,
         positions: [Int],
@@ -130,8 +105,6 @@ enum FuzzyMatcher {
         return attributed
     }
 
-    // MARK: - Scoring pieces
-
     private static func transition(gap: Int) -> Int {
         gap == 0 ? bonusConsecutive : gapStart + gapExtension * (gap - 1)
     }
@@ -140,7 +113,6 @@ enum FuzzyMatcher {
         needle == hay ? bonusExactCase : 0
     }
 
-    /// Word-boundary and camelCase bonuses, precomputed per haystack position.
     private static func positionBonuses(_ lower: [Character], _ original: [Character]) -> [Int] {
         var bonuses = [Int](repeating: 0, count: lower.count)
         for j in 0..<lower.count {

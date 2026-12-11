@@ -5,17 +5,6 @@ import Testing
 
 @testable import MarkdownRender
 
-/// The code band and its chrome are the most pixel-visible piece of the
-/// renderer, so their geometry is locked down here.
-///
-/// Two past defects this suite pins:
-///  * the band started `codeInsetX` right of the column — TextKit bakes the
-///    paragraph head indent into the fragment origin, so drawing from
-///    `point.x + indent` shifted the whole band (and its language chip) off
-///    the text;
-///  * a nested fenced block inside a list lost its chrome: the fence line's
-///    paragraph starts at the source indentation *before* the block's range,
-///    so the payload and marker probes at the paragraph start missed.
 @Suite("Code block geometry")
 @MainActor
 struct CodeBlockGeometryTests {
@@ -31,9 +20,6 @@ struct CodeBlockGeometryTests {
         return container
     }
 
-    /// `headIndent` here is the block's *first-line* indent.  A wrapped code
-    /// row hangs by a continuation indent, so `headIndent` proper is two
-    /// columns deeper than the edge the band is measured from.
     private static func codeFragments(in container: MarkdownContainerView)
         -> [(source: NSRange, role: CodeBlockFragment.Role, band: CGRect, headIndent: CGFloat)] {
         guard let layout = container.textView.textLayoutManager else { return [] }
@@ -58,9 +44,6 @@ struct CodeBlockGeometryTests {
         return result
     }
 
-    /// Code is a full-bleed block: it shares its left edge with the prose above
-    /// it and ends on the *column*, one bleed lane past the reading measure.
-    /// At the measure alone a fenced block got barely fifty monospace columns.
     @Test("top-level band is flush with the column, right edge on the bleed lane")
     func topLevelBandFlushesWithColumn() {
         let text = "# Top\n\n```swift\nfunc top() {}\n```\n"
@@ -76,8 +59,6 @@ struct CodeBlockGeometryTests {
             let fragment = fragments.first { $0.role == role }
             #expect(fragment != nil, "missing \(role) fragment")
             guard let fragment else { continue }
-            // Left edge at the column (the fragment origin already carries the
-            // codeInsetX indent), right edge on the bleed lane.
             #expect(abs(fragment.band.minX) < 0.5, "band starts right of the column")
             #expect(abs(fragment.band.maxX - column) < 0.5, "band does not reach the bleed lane")
         }
@@ -113,8 +94,6 @@ struct CodeBlockGeometryTests {
         }
     }
 
-    /// Prose does *not* get the lane: a paragraph beside a code block still
-    /// wraps at the reading measure, which is what the tail indent is for.
     @Test("prose keeps the reading measure while code takes the lane")
     func proseKeepsTheMeasure() {
         let text = "Some prose.\n\n```swift\nfunc top() {}\n```\n"
@@ -132,10 +111,6 @@ struct CodeBlockGeometryTests {
         #expect(sheet.measureWidth > 0)
     }
 
-    /// The wrap that made this necessary: `.byCharWrapping` cut `ParsedDocument`
-    /// into `Pars` / `edDocument`.  Word wrapping breaks at the gaps code
-    /// already has, and the continuation indent keeps a wrapped row from
-    /// impersonating a new line of source.
     @Test("code wraps on word boundaries and hangs its continuations")
     func codeWrapsOnWordBoundaries() {
         let text = "```swift\nfunc decorate(_ storage: NSTextStorage, document: ParsedDocument) {}\n```\n"
@@ -156,18 +131,13 @@ struct CodeBlockGeometryTests {
         let fragments = Self.codeFragments(in: container)
         let column = container.textView.columnWidth
 
-        // The opening fence must be chrome, not a plain paragraph rendering
-        // the ``` line as literal text.
         let openFragments = fragments.filter { $0.role == .openChrome }
         #expect(!openFragments.isEmpty, "nested opening fence never became chrome")
 
-        // Nested body lines earn the list content edge in their indent, not
-        // the bare top-level code inset.
         let bodyIndent = fragments.first { $0.role == .body }?.headIndent ?? 0
         #expect(bodyIndent > RenderMetrics.codeInsetX + 8, "nested code lost its list indent")
 
         if let open = openFragments.first {
-            // Band sits at the list content edge and still ends on the column.
             #expect(open.band.minX > 1, "nested band should indent with its list")
             #expect(abs(open.band.maxX - column) < 0.5, "nested band does not end on the column")
         }
@@ -175,8 +145,6 @@ struct CodeBlockGeometryTests {
 
     @Test("nested code inside a blockquote keeps its chrome and its quote indent")
     func nestedCodeInBlockquoteKeepsChrome() {
-        // The fence line's paragraph starts at the `> ` marker, not at the
-        // block's range, so the probe must walk the quote prefix too.
         let text = "> ```swift\n> func quoted() {}\n> ```\n"
         let container = Self.makeContainer(text)
         let fragments = Self.codeFragments(in: container)
@@ -213,20 +181,12 @@ struct CodeBlockGeometryTests {
         #expect(open != nil, "depth-2 opening fence never became chrome")
         guard let open else { return }
 
-        // The depth-2 body paragraph's own content edge (structural indent +
-        // marker column) is the authority the band must match.
         let bodyIndent = fragments.first { $0.role == .body }?.headIndent ?? 0
         #expect(abs(open.band.minX - (bodyIndent - RenderMetrics.codeInsetX)) < 0.5,
                 "band \(open.band.minX) diverged from content edge \(bodyIndent - RenderMetrics.codeInsetX)")
         #expect(abs(open.band.maxX - column) < 0.5, "depth-2 band does not end on the column")
     }
 
-    /// The stray shading blocks: the closing fence used to claim a surface
-    /// `copyControlOverhang` taller than its own band and fill it, so a band
-    /// that is exactly `codeInsetY` high painted a tinted rectangle reaching
-    /// past the block's bottom edge.  TextKit 2 composites each fragment as an
-    /// independent surface, so the neighbour under that overhang did not always
-    /// repaint over it.  The band must stay inside the fragment's own frame.
     @Test("the closing band never overhangs its own frame vertically")
     func closingBandStaysInsideItsFrame() {
         let text = "# Top\n\n```swift\nfunc a() {}\n```\n\nAfter.\n"
@@ -237,15 +197,10 @@ struct CodeBlockGeometryTests {
             Issue.record("missing closeChrome fragment")
             return
         }
-        // The band is exactly the close-chrome frame: `codeInsetY` tall, with no
-        // reach above the last code line or below the block's own edge.
         #expect(abs(close.band.height - RenderMetrics.codeInsetY) < 0.5,
                 "closing band height \\(close.band.height) is not codeInsetY — it overhangs its frame")
     }
 
-    /// Header and footer carry the rounded corners on their *outer* edges only;
-    /// the edges they share with body lines are square, so adjacent fragments
-    /// butt flush instead of double-painting a seam.
     @Test("header and footer bands are exactly their own chrome heights")
     func chromeBandsAreFlushWithTheirFrames() {
         let text = "# Top\n\n```swift\nfunc a() {}\n```\n"

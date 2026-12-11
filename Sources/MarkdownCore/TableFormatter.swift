@@ -1,31 +1,15 @@
 import Foundation
 
-// MARK: - Table source formatting
-//
-// Shared by §9.1's `tablePipes` tidy rule and §6.3's "on exit, the whole
-// table's pipes are re-aligned in the source".  One formatter so the two can
-// never disagree — which matters because the editor calls one on every table
-// exit and the tidy command calls the other over the whole document, and a
-// disagreement would show up as an edit that flip-flops forever.
-
 enum TableFormatter {
-    /// Cell contents of a table, header row first.  Reads the *source* rather
-    /// than the AST so that a table being edited mid-keystroke still formats.
     struct Model {
         var rows: [[String]]
         var alignments: [TableAlignment]
         var indent: String
-        /// The line terminator that followed each source line, in render order
-        /// (header, delimiter, body…).  A mixed-ending file keeps the bytes it
-        /// had instead of being rebuilt as LF; empty where unknown.
         var lineTerminators: [String] = []
         var columnCount: Int { Swift.max(alignments.count, rows.map(\.count).max() ?? 0) }
     }
 
     static func model(of table: TableData, in text: NSString) -> Model {
-        // A table inside a blockquote carries its `>` markers before the row
-        // range; they must survive a realign or the table silently leaves the
-        // quote.  Mirrors `TableEditing.indentation`.
         let indent = table.rows.first.map { row -> String in
             String(text.substring(with: NSRange(
                 location: text.lineStart(before: row.range.location),
@@ -41,8 +25,6 @@ enum TableFormatter {
         )
     }
 
-    /// One terminator per source line of the table, in order.  A line without
-    /// a terminator (the last one, in a file with no final newline) yields "".
     private static func lineTerminators(of table: TableData, in text: NSString) -> [String] {
         let range = sourceRange(of: table, fallback: NSRange(location: 0, length: 0))
         var terminators: [String] = []
@@ -60,12 +42,11 @@ enum TableFormatter {
         return terminators
     }
 
-    /// Renders a table back to aligned pipe syntax.
     static func render(_ model: Model) -> String {
         let columns = model.columnCount
         guard columns > 0, !model.rows.isEmpty else { return "" }
 
-        var widths = [Int](repeating: 3, count: columns)  // `---` is the minimum
+        var widths = [Int](repeating: 3, count: columns)
         for row in model.rows {
             for (index, cell) in row.enumerated() where index < columns {
                 widths[index] = Swift.max(widths[index], displayWidth(cell))
@@ -73,7 +54,6 @@ enum TableFormatter {
         }
 
         var lines: [String] = []
-        // The source range starts at the first cell line, after any container prefix.
         lines.append(renderRow(model.rows[0], widths: widths, alignments: model.alignments, indent: ""))
         lines.append(renderDelimiter(widths: widths, alignments: model.alignments, indent: model.indent))
         for row in model.rows.dropFirst() {
@@ -135,11 +115,8 @@ enum TableFormatter {
         }
     }
 
-    /// Character count, not UTF-16 length: a table aligned by code units looks
-    /// wrong the moment a cell contains an emoji or an accented letter.
     private static func displayWidth(_ cell: String) -> Int { cell.count }
 
-    /// Source range covering the whole table including its delimiter row.
     static func sourceRange(of table: TableData, fallback: NSRange) -> NSRange {
         guard let first = table.rows.first?.range else {
             return table.delimiterRange.length > 0 ? table.delimiterRange : fallback

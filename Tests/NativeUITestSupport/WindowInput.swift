@@ -2,8 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 import NativeUITestBridge
 
-/// Native input for an invisible window in the test process.
-/// NSWindow dispatches events and tracks gestures in its own responder chain.
 @MainActor
 public final class WindowInput {
     public enum Key {
@@ -111,15 +109,12 @@ public final class WindowInput {
         DRSendWindowMouseGesture(window, down, [drag, up].compactMap { $0 })
     }
 
-    /// Built-in menu commands normally resolve against the key window.
-    /// Supply the fixture's target explicitly to AppKit's action dispatcher.
     public func sendAction(_ action: Selector, to target: AnyObject?, from sender: Any? = nil) throws {
         guard let target, NSApp.sendAction(action, to: target, from: sender) else {
             throw Failure("Could not dispatch \(NSStringFromSelector(action)) in \(window.title)")
         }
     }
 
-    /// Scope the real copy/cut/paste actions to a named pasteboard.
     public func withPrivatePasteboard(_ run: (NSPasteboard) throws -> Void) throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -194,7 +189,6 @@ public final class WindowInput {
         DRObserveResponderEvent(responder, selector, receive) {
             do { try run() } catch { failure = error }
         }
-        // Keep the error on the Swift side of the Objective-C dispatch scope.
         if let failure { throw failure }
     }
 

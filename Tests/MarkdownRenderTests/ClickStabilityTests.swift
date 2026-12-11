@@ -5,14 +5,6 @@ import Testing
 
 @testable import MarkdownRender
 
-/// Clicking must never move the document under the pointer.
-///
-/// A click in Live mode does two things behind AppKit's back: it re-hides the
-/// markers in the paragraph the caret just left, and it reveals the markers in
-/// the paragraph the caret landed in.  Both change how those paragraphs wrap,
-/// and everything below a paragraph that changed height slides.  When the
-/// paragraph that shrank is *above* the one the reader clicked, the line under
-/// the pointer jumps — which is the "the camera teleports when I click" report.
 @Suite("Click stability", .serialized)
 @MainActor
 struct ClickStabilityTests {
@@ -29,8 +21,6 @@ struct ClickStabilityTests {
         }
     }
 
-    /// A document long enough to scroll, whose paragraphs sit near the wrap
-    /// boundary so revealing their markers changes their line count.
     private static func document() -> String {
         var lines: [String] = ["# Title", ""]
         for index in 0..<60 {
@@ -60,8 +50,6 @@ struct ClickStabilityTests {
         return (container, view, text)
     }
 
-    /// Models what `mouseDown` does once AppKit has resolved the gesture into a
-    /// caret: the selection is set, then the reveal is rebuilt.
     private func click(_ view: MarkdownTextView, at offset: Int) {
         view.setSourceSelectedRanges([NSRange(location: offset, length: 0)])
         view.handleSelectionChanged(allowTypewriterScrolling: false)
@@ -72,13 +60,10 @@ struct ClickStabilityTests {
         let (container, view, text) = Self.harness()
         let clip = container.scrollView.contentView
 
-        // Put the caret somewhere early, so the click below has a previously
-        // revealed paragraph to re-hide — the case that shifts the page.
         let ns = text as NSString
         let first = ns.range(of: "Paragraph 2 carries").location
         click(view, at: first + 4)
 
-        // Scroll well down the document.
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: 1200))
         container.scrollView.reflectScrolledClipView(clip)
 
@@ -97,10 +82,6 @@ struct ClickStabilityTests {
         )
     }
 
-    /// The over-wide sweep also cleared `.drHidden` from every paragraph
-    /// between the old caret and the new one, permanently — so exports and the
-    /// rich-text pasteboard stopped agreeing with the screen about which
-    /// markers were hidden, in a band of the document nobody had clicked.
     @Test("a click leaves untouched paragraphs' markers hidden")
     func clickDoesNotUnhideDistantMarkers() throws {
         let (_, view, text) = Self.harness()
@@ -118,20 +99,15 @@ struct ClickStabilityTests {
         let baseline = hiddenCharacters()
         #expect(baseline > 0, "nothing was hidden to begin with")
 
-        // Two clicks far apart — the case that used to wipe everything between.
         click(view, at: ns.range(of: "Paragraph 2 carries").location + 4)
         click(view, at: ns.range(of: "Paragraph 30 carries").location + 4)
 
-        // Neither click landed inside a marker span, so nothing should reveal.
         #expect(
             hiddenCharacters() == baseline,
             "a click unhid \(baseline - hiddenCharacters()) characters it never touched"
         )
     }
 
-    /// The narrowing must not go so far that the reveal itself stops working:
-    /// a caret inside a bold span still shows its markers, and moving away
-    /// still puts them back.
     @Test("markers still reveal under the caret and re-hide when it leaves")
     func revealStillRoundTrips() throws {
         let (_, view, text) = Self.harness()
@@ -145,8 +121,6 @@ struct ClickStabilityTests {
         func markerIsHidden() -> Bool {
             storage.attribute(.drHidden, at: marker.location, effectiveRange: nil) != nil
         }
-        /// What the reader actually sees: the layout map decides whether the
-        /// marker's glyphs are on screen at all.
         func markerIsLaidOut() -> Bool {
             view.currentDisplayMap.substitutions.contains {
                 $0.sourceRange.location == marker.location && $0.isHidden

@@ -86,13 +86,11 @@ struct QLLocalizationTests {
     }
 
     @Test func quickLookFollowsSystemBeforeAppLaunchAndRespectsStoredLanguage() {
-        // Cold start: host app has never launched, so PreviewAppearanceStore.language is nil.
         #expect(QLL10n.resolveLanguage(storedPreference: nil, preferredLanguages: ["zh-Hans-CN", "en-US"]) == "zh-Hans")
         #expect(QLL10n.resolveLanguage(storedPreference: nil, preferredLanguages: ["zh-Hant-TW", "en-US"]) == "en")
         #expect(QLL10n.resolveLanguage(storedPreference: nil, preferredLanguages: ["zh-Hant-HK"]) == "en")
         #expect(QLL10n.resolveLanguage(storedPreference: nil, preferredLanguages: ["en-US"]) == "en")
 
-        // Explicit in-app selection overrides host system language.
         #expect(QLL10n.resolveLanguage(storedPreference: "zh-Hans", preferredLanguages: ["en-US"]) == "zh-Hans")
         #expect(QLL10n.resolveLanguage(storedPreference: "en", preferredLanguages: ["zh-Hans-CN"]) == "en")
         #expect(QLL10n.resolveLanguage(storedPreference: "system", preferredLanguages: ["zh-Hans-CN", "en-US"]) == "zh-Hans")

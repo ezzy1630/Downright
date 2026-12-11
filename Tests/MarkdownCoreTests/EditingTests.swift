@@ -13,7 +13,6 @@ import Testing
     }
 
     @Test func continuesABulletList() {
-        // Caret at the end of "- one".
         #expect(pressReturn("- one\n- two\n", at: 5) == "- one\n- \n- two\n")
     }
 
@@ -29,7 +28,6 @@ import Testing
     @Test func continuationKeepsTheDocumentsLineEnding() {
         #expect(pressReturn("- one\r\n- two\r\n", at: 5) == "- one\r\n- \r\n- two\r\n")
         #expect(pressReturn("- one\r- two\r", at: 5) == "- one\r- \r- two\r")
-        // The unterminated last line follows the line before it.
         #expect(pressReturn("- one\r\n- two", at: 12) == "- one\r\n- two\r\n- ")
         #expect(pressReturn("- one\r- two", at: 11) == "- one\r- two\r- ")
         #expect(pressReturn("- one", at: 5) == "- one\n- ")
@@ -39,23 +37,17 @@ import Testing
         #expect(pressReturn("- top\n  - nested\n", at: 16) == "- top\n  - nested\n  - \n")
     }
 
-    /// Regression: `markerRange` excludes the container indentation, so
-    /// dropping the indentation from the front of the *marker text* stripped
-    /// into the bullet itself; `*`/`+` items fell through to a `-`.
     @Test func continuesNestedItemsWithTheirOwnMarkerCharacter() {
         #expect(pressReturn("* top\n  * nested\n", at: 16) == "* top\n  * nested\n  * \n")
         #expect(pressReturn("+ top\n  + nested\n", at: 16) == "+ top\n  + nested\n  + \n")
         #expect(pressReturn("- top\n  * nested\n", at: 16) == "- top\n  * nested\n  * \n")
     }
 
-    /// §6.4: "outdent-and-exit on an empty item."
     @Test func emptyItemAtTopLevelExitsTheList() {
         #expect(pressReturn("- one\n- \n", at: 8) == "- one\n\n")
     }
 
     @Test func emptyNestedItemOutdents() {
-        // `- top` / `  - ` would be a setext H2, not a nested item, so the
-        // fixture needs a real nested list above the empty one.
         #expect(pressReturn("- top\n  - a\n  - \n", at: 16) == "- top\n  - a\n- \n")
     }
 
@@ -187,10 +179,6 @@ import Testing
         <pre><code>let x = 1</code></pre><script>alert(1)</script><p>After<br>line</p></div>
         <!--EndFragment--></body></html>
         """
-        // Safari includes wrapper tags, indentation, and fragment markers in
-        // public.html. The visible structure must survive normal Paste.
-        // Whitespace-only lines are not allowed to split the list/table into
-        // prose, while executable content remains discarded.
         let expected = """
         # Safari selection
 
@@ -244,8 +232,6 @@ import Testing
             == "one two three")
     }
 
-    /// A bare trailing `<` has no `>` to close a tag. The plain-text scan
-    /// used to spin on it forever; it now stops, keeping the text before it.
     @Test func plainTextToleratesTrailingUnclosedTag() {
         #expect(SmartPaste.plainText(forHTML: "<p>hello<") == "hello")
         #expect(SmartPaste.plainText(forHTML: "<") == "")

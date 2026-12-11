@@ -26,7 +26,6 @@ struct InlineImageDisplayTests {
         source.remoteImageLoader = loader
         let split = MarkdownTextView(frame: source.frame, storage: storage,
                                      styleSheet: source.styleSheet, sharingPresentationOf: source)
-        // The host configures asset access after creating the shared pane.
         split.documentURL = url
         #expect(source.remoteImageLoader === loader)
         #expect(split.remoteImageLoader === loader)
@@ -43,8 +42,6 @@ struct InlineImageDisplayTests {
         view.documentURL = URL(fileURLWithPath: "/tmp/downright-image-first.md")
         view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
         view.remoteImageLoader = Images()
-        // Opening in place replaces shared storage before the host updates URL
-        // and then installs the new parsed presentation.
         storage.setAttributedString(NSAttributedString(string: "Short.\n"))
         view.documentURL = URL(fileURLWithPath: "/tmp/downright-image-second.md")
         #expect(view.remoteImageLoader == nil)

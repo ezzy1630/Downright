@@ -2,8 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Optional folder workspace hooks.  The normal single-file path stays
-/// unchanged until the user summons this panel.
 @MainActor
 extension DocumentWindowController: WorkspaceSidebarViewDelegate {
     func toggleWorkspaceSidebar() {
@@ -12,7 +10,6 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
                 removeWorkspaceSidebar()
                 dismissTrailing(open)
             } else {
-                // Another tab of the inspector is in front of it.
                 installTrailing(open, title: Command.workspace.panelTitle)
             }
             return
@@ -73,7 +70,6 @@ extension DocumentWindowController: WorkspaceSidebarViewDelegate {
 
     func resetWorkspaceState(for documentURL: URL) {
         guard let panel = workspaceSidebar else { return }
-        // A folder that has since gone away falls back to the document's own.
         func ifReadable(_ root: WorkspaceRoot?) -> WorkspaceRoot? {
             root.flatMap { FileManager.default.isReadableFile(atPath: $0.url.path) ? $0 : nil }
         }

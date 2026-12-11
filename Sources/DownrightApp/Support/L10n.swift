@@ -2,12 +2,6 @@ import Foundation
 import MarkdownCore
 import MarkdownRender
 
-/// User-facing interface language preference.
-///
-/// `.system` follows macOS's preferred language list (including per-app
-/// language overrides in System Settings → Language & Region). Choosing an
-/// explicit language overrides it for Downright's own strings and updates
-/// `AppleLanguages` so system panels follow on the next launch.
 enum AppLanguage: String, Codable, CaseIterable {
     case system = "system"
     case english = "en"
@@ -30,17 +24,6 @@ enum AppLanguage: String, Codable, CaseIterable {
     }
 }
 
-/// Centralized localization lookup for `DownrightApp`.
-///
-/// Works identically in both build pipelines:
-/// - Bundled `.app` artifacts (`Scripts/bundle-xcode-app.sh` and
-///   `Scripts/bundle-app.sh`), where `.lproj` localization directories live
-///   directly inside `Bundle.main`.
-/// - SwiftPM test runs (`Scripts/test.sh`), where resources live in
-///   `Bundle.module`.
-///
-/// English source text serves as both the key and the canonical fallback, so
-/// there is no duplicate `en.lproj/Localizable.strings` table.
 enum L10n {
     static let supportedLanguages = ["en", "zh-Hans"]
 
@@ -53,8 +36,6 @@ enum L10n {
     private static var cachedTemplateDateFormatters: [String: DateFormatter] = [:]
     private static var cachedListFormatters: [String: ListFormatter] = [:]
 
-    /// Read `DOWNRIGHT_LANGUAGE` once at process launch rather than querying
-    /// the environment dictionary on every lookup.
     private static let rawEnvironmentLanguage: String? = {
         guard let raw = ProcessInfo.processInfo.environment["DOWNRIGHT_LANGUAGE"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -79,7 +60,6 @@ enum L10n {
         )
     }()
 
-    /// Resource bundle holding `.lproj` directories.
     static var resourceBundle: Bundle {
         if hasLocalizations(in: .main) {
             return .main
@@ -107,8 +87,6 @@ enum L10n {
         return nil
     }
 
-    /// Updates the in-process preferred language from `Preferences`.
-    ///
     /// `syncAppleLanguages` is only `true` when the user actively changes the
     /// in-app picker, so launch never clobbers a per-app language configured
     /// in macOS System Settings while the in-app picker remains `.system`.
@@ -118,8 +96,6 @@ enum L10n {
         lock.unlock()
 
         guard syncAppleLanguages else { return }
-        // Never mutate global process defaults when running under an explicit
-        // environment override (for example, deterministic test runs).
         if hasEnvironmentLanguageOverride {
             return
         }
@@ -130,8 +106,6 @@ enum L10n {
         }
     }
 
-    /// Runs `body` with an explicit localization active (e.g. `"en"`,
-    /// `"zh-Hans"`, or `"pseudo"`). Intended for deterministic localization tests.
     static func withLanguage<T>(_ language: String?, _ body: () throws -> T) rethrows -> T {
         lock.lock()
         let previous = overrideLanguage
@@ -145,7 +119,6 @@ enum L10n {
         return try body()
     }
 
-    /// Effective localization identifier currently active (`"en"`, `"zh-Hans"`, or `"pseudo"`).
     static var currentLanguage: String {
         lock.lock()
         let testOverride = overrideLanguage
@@ -172,7 +145,6 @@ enum L10n {
         currentLanguage == "pseudo"
     }
 
-    /// Locale matching the active in-app language for formatters and collation.
     static var locale: Locale {
         switch currentLanguage {
         case "zh-Hans": return Locale(identifier: "zh_Hans")
@@ -180,12 +152,6 @@ enum L10n {
         }
     }
 
-    /// Resolves macOS's preferred language list to a supported Downright language.
-    ///
-    /// Traditional Chinese tags (`zh-Hant`, `zh-TW`, `zh-HK`, `zh-MO`) are not
-    /// silently mapped to `zh-Hans`; unless a user also lists `zh-Hans` ahead
-    /// of English, they resolve to `"en"` (and can opt into Simplified Chinese
-    /// via Settings → General → Language).
     static func resolveSystemLanguage(preferredLanguages: [String]) -> String {
         let matched = Bundle.preferredLocalizations(
             from: supportedLanguages,
@@ -205,11 +171,6 @@ enum L10n {
         return "en"
     }
 
-    /// Pseudo-localizes an English template for visual truncation and unwrapped-text
-    /// audits (`DOWNRIGHT_LANGUAGE=pseudo`).
-    ///
-    /// Wraps every string in `[...]` and pads visible text by ~40% while keeping
-    /// printf format specifiers (`%@`, `%1$@`, `%lld`, `%%`, etc.) intact.
     static func pseudoLocalize(_ template: String) -> String {
         let ns = template as NSString
         let matches = formatSpecifierRegex.matches(
@@ -287,7 +248,6 @@ enum L10n {
         return resolved
     }
 
-    /// Looks up a localized string using the English text as the key.
     static func tr(_ text: String) -> String {
         let lang = currentLanguage
         if lang == "en" {
@@ -299,8 +259,6 @@ enum L10n {
         return bundle(for: lang).localizedString(forKey: text, value: text, table: nil)
     }
 
-    /// Looks up a disambiguated localized string (`"\(context)::\(text)"`),
-    /// falling back to `text` when no translation exists.
     static func tr(_ text: String, context: String) -> String {
         let lang = currentLanguage
         if lang == "en" {
@@ -315,22 +273,16 @@ enum L10n {
         return localized == sentinel ? text : localized
     }
 
-    /// Looks up a localized format string and formats it with `arguments`.
     static func tr(_ format: String, _ arguments: CVarArg...) -> String {
         let template = tr(format)
         return String(format: template, arguments: arguments)
     }
 
-    /// Looks up a disambiguated localized format string and formats it.
     static func tr(_ format: String, context: String, _ arguments: CVarArg...) -> String {
         let template = tr(format, context: context)
         return String(format: template, arguments: arguments)
     }
 
-    // MARK: - Locale-aware formatters and collation
-
-    /// Locale-aware collation for sorting user-visible titles (uses Pinyin order
-    /// under `zh-Hans` regardless of the host macOS system locale).
     static func compareForDisplay(_ lhs: String, _ rhs: String) -> ComparisonResult {
         lhs.compare(rhs, options: [.caseInsensitive, .numeric], locale: locale)
     }
@@ -464,12 +416,6 @@ enum L10n {
         return result
     }
 
-    // MARK: - Domain display-name mappers
-
-    /// Translates built-in theme names for UI presentation only.
-    ///
-    /// Persistent theme identifiers in `Preferences.values.themeName` and
-    /// `ThemeStore` stay canonical English so saved preferences remain stable.
     static func themeDisplayName(_ canonicalName: String) -> String {
         switch canonicalName {
         case "System": return tr("System", context: "theme")
@@ -533,8 +479,6 @@ enum L10n {
         }
     }
 
-    /// Localized URL for the bundled tour, preferring a language-specific
-    /// `Welcome.md` when present and falling back to the default English tour.
     static func localizedWelcomeTourURL(in bundle: Bundle = .main) -> URL? {
         let lang = currentLanguage
         if lang != "pseudo", let localized = bundle.url(

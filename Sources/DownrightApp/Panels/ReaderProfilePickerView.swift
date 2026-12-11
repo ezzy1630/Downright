@@ -6,8 +6,6 @@ protocol ReaderProfilePickerDelegate: AnyObject {
     func readerProfilePicker(_ picker: ReaderProfilePickerView, didPreview profile: ReaderProfile?)
 }
 
-/// A transient, keyboard-first profile picker. Profiles own reader metrics;
-/// themes and colors stay in ThemeStore.
 @MainActor
 final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasuring {
     weak var delegate: ReaderProfilePickerDelegate?
@@ -22,8 +20,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
     var minimumFloatingContentHeight: CGFloat { fittedContentHeight }
     var selectedProfile: ReaderProfile { previewProfile ?? defaultProfile }
     private var previewProfile: ReaderProfile?
-    /// The document's profile when the picker opened.  Every control here
-    /// previews live into the document, so there has to be a way back (§11.4).
     private var initialProfile: ReaderProfile?
     private var defaultProfile: ReaderProfile {
         var profile = ReaderProfile.builtIns[0]
@@ -38,7 +34,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
     private let builtIns = ReaderProfile.builtIns
     private let backdrop: PanelBackdrop
     private let detailLabel = NSTextField(labelWithString: L10n.tr("Changes how documents look, not what’s in them"))
-    /// Shows read and write failures beside the affected profile list.
     private let recoveryLabel = NSTextField(wrappingLabelWithString: "")
     private let form = ReaderProfileFormView()
     private let fields = NSStackView()
@@ -72,10 +67,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Why custom profiles are missing, when the last load recovered a file
-    /// that couldn't be read.  Nil when profiles loaded (or were absent) —
-    /// the same `recovered` state `Preferences` reports at launch, surfaced
-    /// here because this panel is where the load happens.
     var recoveryNotice: String? {
         guard case .recovered(let backup) = store.loadState else { return nil }
         return Self.recoveryMessage(backup: backup)
@@ -105,7 +96,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
-    /// Picks up profiles saved elsewhere, keeping a name being typed here.
     func reloadSavedProfiles() {
         let draft = (id: selectedProfile.id, name: nameField.stringValue)
         customProfiles = store.loadCustomProfiles()
@@ -185,8 +175,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
         addControl(label: L10n.tr("Interface density"), titles: ReaderChromeDensity.allCases.map(\.title))
         addControl(label: L10n.tr("Motion"), titles: ReaderMotionPreference.allCases.map(\.title))
 
-        // Every control above writes straight into the live style sheet, so the
-        // panel owes the reader both a way back and a way out.
         revertButton.bezelStyle = .rounded
         revertButton.controlSize = .small
         revertButton.target = self
@@ -213,11 +201,8 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
             dismissRow.centerYAnchor.constraint(equalTo: dismissContainer.centerYAnchor),
             dismissContainer.heightAnchor.constraint(greaterThanOrEqualTo: dismissRow.heightAnchor),
         ])
-        // No key equivalent here: this button used to claim ⌘⇧S and take Save
-        // As… away from the document for as long as the panel was open (§7.2).
     }
 
-    /// The form owns its row heights even before its AppKit controls have a window.
     private func addFormRow(_ row: NSView, minimumHeight: CGFloat = 0) {
         row.translatesAutoresizingMaskIntoConstraints = false
         fields.addArrangedSubview(row)
@@ -307,8 +292,6 @@ final class ReaderProfilePickerView: NSView, PanelSurface, FloatingContentMeasur
         previewProfile = profile
         updatePreview()
     }
-
-    // MARK: - Revert and dismiss
 
     @objc private func revert(_ sender: Any?) {
         previewProfile = initialProfile

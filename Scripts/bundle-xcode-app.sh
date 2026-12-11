@@ -1,8 +1,4 @@
 #!/bin/bash
-# Build the host app and embed the native Quick Look extensions.
-#
-# SwiftPM checks the extension sources. Xcode builds the `.appex` bundles and
-# places them in Contents/PlugIns, where Quick Look can discover them.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,14 +10,9 @@ SWIFTPM_SCRATCH="${SWIFTPM_SCRATCH:-.build-main}"
 DEBUG_INFORMATION_FORMAT="${DEBUG_INFORMATION_FORMAT:-dwarf-with-dsym}"
 # shellcheck disable=SC1091
 source "$ROOT/Config/version.env"
-# PRODUCTION=1 embeds the Sparkle feed configuration and the real public key.
 PRODUCTION="${PRODUCTION:-0}"
 BUILD="$("$ROOT/Scripts/build-number.sh")"
 
-# Keep development artifacts distinct from the installed daily driver in
-# Launch Services and the Quick Look plug-in registry. Release builds retain
-# the public identifier; callers may give an explicit identifier for other
-# isolated acceptance channels.
 if [ "$PRODUCTION" = "1" ]; then
     HOST_BUNDLE_IDENTIFIER="com.ezzy.downright"
 else
@@ -63,9 +54,6 @@ xcodebuild \
 APP="$ROOT/$SCRATCH/Build/Products/$CONFIGURATION/Downright.app"
 
 if [ "$PRODUCTION" != "1" ]; then
-    # A development bundle must never poll the public Sparkle channel. Keep the
-    # framework linked so the shipped graph is exercised, but remove every
-    # updater input before the bundle is sealed.
     for key in \
         SUAutomaticallyUpdate \
         SUEnableAutomaticChecks \
@@ -111,10 +99,6 @@ CLI_HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || tru
     echo "error: cannot read host architectures from $APP/Contents/MacOS/Downright" >&2
     exit 1
 }
-# One slice per architecture, merged with lipo — see the note in
-# Scripts/build-universal-product.sh for why SwiftPM's own multi-arch build is
-# not used.
-# shellcheck disable=SC2086  # CLI_HOST_ARCHS is a deliberate word list.
 "$ROOT/Scripts/build-universal-product.sh" \
     down down release "$SWIFTPM_SCRATCH" "$APP/Contents/MacOS/down" $CLI_HOST_ARCHS
 chmod +x "$APP/Contents/MacOS/down"
@@ -138,8 +122,6 @@ APP="$APP" SPOTLIGHT_SCRATCH="$SWIFTPM_SCRATCH" \
     SPOTLIGHT_CONFIGURATION=release \
     "$ROOT/Scripts/bundle-spotlight.sh"
 
-# Sign inside-out, even for the ad-hoc QA bundle.  Re-sealing a child after its
-# parent invalidates the parent's resource envelope and hides release-only bugs.
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
     SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
     SPARKLE_VERSION="$SPARKLE/Versions/B"
@@ -159,8 +141,6 @@ codesign --force --sign - "$APP/Contents/MacOS/down"
 codesign --force --sign - "$APP"
 
 echo "==> Verifying bundle layout"
-# ${VAR:+x} expands for ANY non-empty value (including "0"); a dev bundle
-# must not run the production feed/key checks.
 if [ "$PRODUCTION" = "1" ]; then
     "$ROOT/Scripts/verify-bundle.sh" "$APP" --production
 else

@@ -1,10 +1,6 @@
 import Foundation
 import MarkdownRender
 
-/// Lightweight localization helper for the sandboxed Quick Look extension.
-///
-/// English keys in source serve as the canonical fallback; only non-English
-/// `.lproj/Localizable.strings` tables are bundled.
 enum QLL10n {
     static let supportedLanguages = ["en", "zh-Hans"]
 
@@ -13,7 +9,6 @@ enum QLL10n {
     private static var cachedBundles: [String: Bundle] = [:]
     private static var cachedDecimalFormatters: [String: NumberFormatter] = [:]
 
-    /// Read `DOWNRIGHT_LANGUAGE` once at extension launch rather than on every lookup.
     private static let environmentLanguage: String? = {
         guard let raw = ProcessInfo.processInfo.environment["DOWNRIGHT_LANGUAGE"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -94,8 +89,6 @@ enum QLL10n {
         }
     }
 
-    /// Resolves Quick Look's language given the shared preference (which is `nil`
-    /// before Downright has ever launched) and macOS's preferred language list.
     static func resolveLanguage(storedPreference: String?, preferredLanguages: [String]) -> String {
         if let stored = storedPreference?.trimmingCharacters(in: .whitespacesAndNewlines),
            !stored.isEmpty,

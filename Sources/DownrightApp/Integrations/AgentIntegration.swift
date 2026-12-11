@@ -1,21 +1,8 @@
 import Foundation
 import drdownright
 
-/// The app's view of the agent hook that `down notify` installs.
-///
-/// State lives in the agent's own `settings.json`, never in our preferences.
-/// That file is the thing the agent actually reads, and a user who edits it by
-/// hand — or a project that checks one in — must not find the app disagreeing
-/// with reality.  Every accessor re-reads it, so a Settings row states what is
-/// true at the moment it is drawn, matching how the System Integration rows
-/// already behave.
 @available(macOS 14.0, *)
 public enum AgentIntegration {
-    /// Where the app installs the hook.
-    ///
-    /// User scope, deliberately.  A project-scoped install would write into a
-    /// repository the user may not want it in, and may well commit — a checkbox
-    /// in a setup panel is not consent to modify somebody's version control.
     public static var settingsURL: URL {
         AgentBridge.HookScope.user.settingsURL(
             home: URL(fileURLWithPath: NSHomeDirectory()),
@@ -23,8 +10,6 @@ public enum AgentIntegration {
         )
     }
 
-    /// The `down` the hook should invoke.
-    ///
     /// A hook does not inherit an interactive shell's `PATH`, so an unqualified
     /// `down` can resolve when the user tests it in Terminal and then silently
     /// fail inside the agent.  Only an absolute path is trustworthy here.
@@ -33,16 +18,9 @@ public enum AgentIntegration {
             .first { FileManager.default.fileExists(atPath: $0) }
     }
 
-    /// True when the agent's settings already run our hook.
     public static var isInstalled: Bool {
         isInstalled(settingsURL: settingsURL, executable: executablePath)
     }
-
-    // Every operation has an explicit-location form underneath the ambient one.
-    // Without it the only way to exercise this type is to write to the running
-    // user's real `~/.claude/settings.json`, which is not something a test suite
-    // may do — so the ambient API stays a one-line convenience and the logic is
-    // tested against a temporary directory.
 
     static func isInstalled(settingsURL: URL, executable: String?) -> Bool {
         guard let executable else { return false }
@@ -64,8 +42,6 @@ public enum AgentIntegration {
         }
     }
 
-    /// - Returns: whether anything changed.  Installing over an existing hook is
-    ///   a no-op rather than a duplicate.
     @discardableResult
     public static func install() throws -> Bool {
         try install(settingsURL: settingsURL, executable: executablePath)
@@ -94,9 +70,6 @@ public enum AgentIntegration {
         return true
     }
 
-    /// Loads through the CLI's reader, which refuses damage rather than
-    /// reporting it as an empty file: `write` would then replace a config the
-    /// user spent time on with one containing nothing but our hook.
     private static func loadSettings(at url: URL) throws -> [String: Any] {
         do {
             return try MarkdownCLI.loadSettings(at: url)

@@ -103,10 +103,8 @@ struct ReaderProfileTests {
             styleSheet: .current
         )
 
-        // Built-ins only, plus the plain-language reason and the backup name.
         #expect(picker.profiles.count == 6)
         #expect(picker.recoveryNotice?.contains("reader-profiles.json.bad") == true)
-        // Saving rewrites the file healthy, so the notice goes away.
         picker.saveCustomProfileForTesting(name: "Fresh")
         #expect(picker.recoveryNotice == nil)
     }
@@ -333,10 +331,6 @@ struct ReaderProfileTests {
     }
 }
 
-/// Test double for `ReaderProfileStore`.  Lives with the tests that use
-/// it: production has exactly one store (`JSONReaderProfileStore`), and
-/// keeping an in-memory twin in the app target only invites it to be
-/// wired into a real picker by mistake.
 final class InMemoryReaderProfileStore: ReaderProfileStore {
     var profiles: [ReaderProfile]
     var loadState: JSONReaderProfileStore.LoadState = .absent

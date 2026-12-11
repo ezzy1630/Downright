@@ -1,8 +1,6 @@
 import Foundation
 
-/// Where updates stand, in one sentence, for Settings.
 struct UpdateStatus: Equatable {
-    /// What the button beside the sentence does, when there's a next step.
     enum Action: Equatable {
         case updateNow, restart, details, learnMore
 
@@ -19,8 +17,6 @@ struct UpdateStatus: Equatable {
     var message: String
     var action: Action?
 
-    /// "Up to date" is only said right after a check found nothing.  Between
-    /// checks all Downright knows is that nothing is waiting.
     init(phase: UpdateStateMachine.UpdatePhase, pendingVersion: String?, hasChecked: Bool, isConfigured: Bool = true) {
         guard isConfigured else {
             message = L10n.tr("Updates are off in this build")

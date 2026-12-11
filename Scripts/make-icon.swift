@@ -1,9 +1,6 @@
 #!/usr/bin/env swift
 import AppKit
 
-// Builds the macOS iconset from the approved brand master.  Keeping one source
-// image prevents the app bundle, start screen, and README from drifting apart.
-
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
     FileHandle.standardError.write(Data("usage: make-icon.swift <output.iconset>\n".utf8))

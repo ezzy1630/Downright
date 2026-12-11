@@ -7,10 +7,7 @@ import UniformTypeIdentifiers
 
 private var siblingSearchSessionKey: UInt8 = 0
 
-/// Accessors, copy/export, and the sheets the command switch reaches for.
 extension DocumentWindowController {
-
-    // MARK: - Accessors
 
     var containerTextView: MarkdownTextView {
         guard let split = splitContainer?.textView,
@@ -25,16 +22,9 @@ extension DocumentWindowController {
     }
 
     func selectionRange() -> NSRange {
-        // The empty-selection path below reads block ranges from the parse,
-        // which lags storage while a reparse is in flight.  Acting on those
-        // ranges against live text wraps or converts the wrong span — or
-        // traps when a stale range runs past the new text — so converge the
-        // parse first, the way the restructuring handlers already do.
         markdownDocument.ensureParsedCurrent()
         let selection = containerTextView.sourceSelectedRange
         guard selection.length == 0 else { return selection }
-        // With no selection, commands act on the caret's block, which is what
-        // makes ⌘B and the convert commands usable without selecting first.
         guard let block = markdownDocument.currentParse().root.block(at: selection.location) else { return selection }
         return block.contentRange
     }
@@ -44,15 +34,9 @@ extension DocumentWindowController {
         return markdownDocument.currentParse().headings.lastIndex { $0.range.location <= offset }
     }
 
-    // MARK: - Copy flavours (§9.5)
-
     enum CopyFlavour { case markdown, richText, plain }
 
     func copy(flavour: CopyFlavour) {
-        // Copy-all takes its length from the parse and the plain flavour
-        // renders from it; a parse still in flight would truncate the copy
-        // at the old length (or read past the new text's end).  Converge
-        // first, as `selectionRange()` does for wrap/convert commands.
         markdownDocument.ensureParsedCurrent()
         let range = containerTextView.sourceSelectedRange
         let effective = range.length > 0 ? range : NSRange(location: 0, length: markdownDocument.currentParse().length)
@@ -88,13 +72,6 @@ extension DocumentWindowController {
         copy(range: markdownDocument.currentParse().headings[index].sectionRange, flavour: .markdown, to: pasteboard)
     }
 
-    /// Copies a link to a section.  `index` names the heading the user pointed
-    /// at; without one the caret's section is the sensible default.
-    ///
-    /// Clicking the gutter's heading marker used to fall through to the caret's
-    /// section, so it silently copied a link to a different heading than the one
-    /// under the pointer — and, replacing the clipboard with no feedback, said
-    /// nothing about it either way.
     func copySectionLink(index: Int? = nil) {
         guard let index = index ?? currentHeadingIndex(),
               markdownDocument.currentParse().headings.indices.contains(index),
@@ -106,8 +83,6 @@ extension DocumentWindowController {
         announceTransientStatus("Copied link to “\(heading.title)”")
     }
 
-    /// A quiet, non-blocking confirmation for actions whose only other evidence
-    /// is a changed clipboard.
     func announceTransientStatus(_ message: String) {
         guard let element = window else { return }
         NSAccessibility.post(
@@ -142,8 +117,6 @@ extension DocumentWindowController {
         announceTransientStatus(L10n.tr("Copied link to document"))
         return true
     }
-
-    // MARK: - Saving
 
     @discardableResult
     func saveDocument() -> Bool {
@@ -218,9 +191,6 @@ extension DocumentWindowController {
         panel.nameFieldStringValue = markdownDocument.url?.lastPathComponent ?? "Untitled.md"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            // A "copy" must be byte-faithful to the source, not normalised to
-            // .default: a CRLF / UTF-16 / BOM / no-final-newline document saved
-            // as a copy should stay exactly that (§3.1).
             try DocumentIO.write(markdownDocument.text, to: url, fidelity: markdownDocument.fidelity)
         } catch {
             presentOperationError(L10n.tr("Couldn’t save a copy"), error: error)
@@ -229,10 +199,7 @@ extension DocumentWindowController {
         (NSApp.delegate as? AppDelegate)?.open(url, mode: mode)
     }
 
-    // MARK: - Export (§9.5)
-
     func exporter(forPrint: Bool) -> HTMLExporter {
-        // Export captures the current buffer even while its async parse is pending.
         return HTMLExporter(
             document: markdownDocument.currentParse(),
             theme: currentStyleSheet.theme,
@@ -277,8 +244,6 @@ extension DocumentWindowController {
     }
 
     func printDocument() {
-        // A stylesheet designed for paper, not a screenshot of the screen
-        // theme (§9.5).
         beginActivity()
         defer { endActivity() }
         PrintRenderer.print(html: exporter(forPrint: true).html(), jobTitle: markdownDocument.displayName)
@@ -302,8 +267,6 @@ extension DocumentWindowController {
         }
     }
 
-    // MARK: - Sheets and panels
-
     func presentTidySheet(_ edits: [TextEdit]) {
         guard let window, tidySheetWindow == nil else { return }
         let sheetWindow = NSWindow(
@@ -325,10 +288,6 @@ extension DocumentWindowController {
         window.beginSheet(sheetWindow)
     }
 
-    /// The shared multi-file session running sibling searches.  Stored by
-    /// associated object (the +Workspace pattern) so the window controller's
-    /// stored properties stay untouched; internal rather than private so
-    /// tests can reach its search seam.
     var siblingSearchSession: MultiFileSearchSession {
         if let session = objc_getAssociatedObject(self, &siblingSearchSessionKey) as? MultiFileSearchSession {
             return session
@@ -341,9 +300,6 @@ extension DocumentWindowController {
     func showSiblingSearch() {
         guard scanner != nil else { return }
         showFindInspector(replace: false)
-        // The header names the surface that opened (§7.2): with results
-        // installed this is no longer a bare "Search" — it is the sibling
-        // search, and the results panel drops its own title row accordingly.
         inspectorHost?.setTitle(Command.findInSiblings.panelTitle, for: .search)
         if searchResults == nil {
             let panel = SearchResultsPanelView()
@@ -351,29 +307,14 @@ extension DocumentWindowController {
             panel.styleSheet = currentStyleSheet
             searchResults = panel
         }
-        // Ordinary Find replaces the SearchInspector but deliberately retains
-        // the shared session. Reattach the retained results view whenever this
-        // surface opens so background work never updates a detached panel.
         searchInspector?.setResults(searchResults)
 
-        // The field is the authority for what the reader can see. A previous
-        // find session may still retain its query after its UI closes; using
-        // that hidden value here produced results for text absent from the
-        // newly opened sibling-search field.
         let query = findBar?.currentQuery ?? FindQuery()
         runFind(query, scrollToMatch: false)
     }
 
-    /// Immediately retires results for the old visible query. The filesystem
-    /// pass itself stays behind the find-as-you-type debounce, but an older
-    /// background pass must become stale on the keystroke, not sixty
-    /// milliseconds later when the new pass starts.
     func stageSiblingSearch(for query: FindQuery) {
         guard siblingSearchActive else { return }
-        // Thin adapter the shared session deliberately does not own: the
-        // panel must retire the old query's results on the keystroke, before
-        // the debounced pass starts.  Cancelling the session retires the
-        // in-flight pass exactly as the old token/generation pair did.
         siblingSearchSession.cancel()
         searchResults?.query = query.text
         searchResults?.searchedFileCount = scanner?.siblings.count ?? 0
@@ -382,9 +323,6 @@ extension DocumentWindowController {
         searchResults?.isSearching = !query.isEmpty && FindEngine.isValid(query)
     }
 
-    /// Runs the on-demand sibling scan for the query currently visible in the
-    /// field. Each pass owns a generation so a slow result can never replace a
-    /// newer one.
     func refreshSiblingSearch(for query: FindQuery) {
         guard siblingSearchActive,
               inspectorHost?.selectedSection == .search,
@@ -395,16 +333,8 @@ extension DocumentWindowController {
 
         let urls = scanner.siblings.map(\.url)
         let scannerID = ObjectIdentifier(scanner)
-        // A selection range belongs to the open document. Applying it to
-        // every sibling would search arbitrary offsets in unrelated files.
         let crossFileQuery = query.withoutScope
 
-        // The shared session owns generation and cancellation (the stage
-        // above already cancelled the superseded pass, so its token stops it
-        // at the next file boundary).  This adapter keeps only the publish
-        // guards the session cannot know: the panel is still the sibling
-        // surface, the scanner is still the one the pass started against,
-        // and both find authorities still hold this pass's query.
         let session = siblingSearchSession
         session.onUpdate = { [weak self] outcome in
             guard let self,
@@ -430,8 +360,6 @@ extension DocumentWindowController {
         searchResults?.isSearching = false
     }
 
-    /// A scanner replacement changes the directory scope. Retire work tied to
-    /// the old instance and rerun the visible query against the new file list.
     func siblingSearchScannerDidChange() {
         guard scanner != nil else {
             siblingSearchSession.cancel()
@@ -441,14 +369,9 @@ extension DocumentWindowController {
             return
         }
         guard siblingSearchActive else { return }
-        // A document hop clears the local FindSession while retaining the
-        // visible field. Run the normal Find path so both authorities adopt
-        // the field's query before the sibling result is allowed to publish.
         runFind(findBar?.currentQuery ?? FindQuery(), scrollToMatch: false)
     }
 }
-
-// MARK: - Plain-text rendering (§9.5 "copy with all markup stripped")
 
 enum PlainTextRenderer {
     static func render(_ document: ParsedDocument, range: NSRange) -> String {
@@ -472,19 +395,15 @@ enum PlainTextRenderer {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Strips emphasis, code, and link syntax without a second parse — the
-    /// clipboard does not need a perfect AST, it needs the words.
     private static func stripInlineMarkers(_ text: String) -> String {
         var out = text
         for marker in ["***", "**", "___", "__", "~~", "*", "_", "`"] {
             out = out.replacingOccurrences(of: marker, with: "")
         }
-        // [label](target) -> label
         out = out.replacingOccurrences(
             of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1",
             options: .regularExpression
         )
-        // [[target|label]] -> label, [[target]] -> target
         out = out.replacingOccurrences(
             of: #"\[\[([^\]|]*)\|([^\]]*)\]\]"#, with: "$2",
             options: .regularExpression
@@ -497,11 +416,6 @@ enum PlainTextRenderer {
     }
 }
 
-// MARK: - Print and PDF
-
-/// Print and PDF go through an `NSAttributedString` built from the exported
-/// HTML.  That keeps one stylesheet — the print one — describing paper output,
-/// rather than a second layout pass that would drift from the export (§9.5).
 enum PrintRenderer {
     private static func attributedString(from html: String) -> NSAttributedString? {
         guard let data = html.data(using: .utf8) else { return nil }
@@ -549,8 +463,6 @@ enum PrintRenderer {
     }
 }
 
-/// Bridges the app's export path to the renderers so exported HTML carries the
-/// same math and diagrams the app draws — no WebView, no KaTeX (§3.3).
 struct NativeFragmentImageProvider: FragmentImageProvider {
     var styleSheet: StyleSheet
 

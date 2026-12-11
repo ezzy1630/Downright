@@ -1,8 +1,6 @@
 version: 2
 
 updates:
-  # ci.yml and release.yml pin actions by immutable commit SHA. Dependabot
-  # opens reviewed SHA bumps without restoring mutable major tags.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -15,9 +13,6 @@ updates:
     commit-message:
       prefix: ci
 
-  # Package.swift / Package.resolved.  Sparkle is deliberately pinned to an
-  # exact version in project.yml as well, so a bump here needs that file
-  # changed in the same PR — Scripts/sync-versions.sh does not check it.
   - package-ecosystem: swift
     directory: /
     schedule:

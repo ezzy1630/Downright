@@ -1,7 +1,5 @@
 import Foundation
 
-/// Host-owned network boundary. A document cannot initiate a request until its
-/// reader installs a loader. Limits apply while receiving, before decoding.
 final class RemoteImageTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let maximumBytes: Int
     private let completion: @Sendable (Data?, URLResponse?, Error?) -> Void

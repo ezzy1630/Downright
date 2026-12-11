@@ -1,8 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// The seven views in Document Lens.  The order is the order shown in the
-/// panel and is part of the keyboard contract.
 enum DocumentLensTab: String, CaseIterable, Identifiable, Sendable {
     case structure
     case health
@@ -89,9 +87,6 @@ struct DocumentLensSection: Identifiable, Sendable {
     var items: [DocumentLensItem] { groups.flatMap(\.items) }
 }
 
-/// A small, Sendable representation of a change mark.  The app keeps the
-/// tracker private; this value is the dependency boundary for the pure Lens
-/// builder and also makes tests deterministic.
 struct DocumentLensChange: Sendable {
     let id: String
     let kind: ChangeKind
@@ -131,9 +126,6 @@ struct DocumentLensInput: Sendable {
     }
 }
 
-/// Pure, injected data for the Document Lens panel.  It performs no file I/O,
-/// no URL resolution, and no AppKit work.  All item ranges are UTF-16 ranges
-/// into `DocumentLensInput.document.text`.
 struct DocumentLensModel: Sendable {
     let sections: [DocumentLensSection]
 
@@ -153,9 +145,6 @@ struct DocumentLensModel: Sendable {
         sections.first { $0.tab == tab } ?? DocumentLensSection(tab: tab, groups: [])
     }
 
-    /// The headings, and what's between them.  A block is named by how it
-    /// starts, so a document with few headings still lists something to
-    /// recognise; what's inside a list or a quote belongs to it.
     private static func structure(_ document: ParsedDocument) -> DocumentLensSection {
         let items = document.root.children
             .filter { $0.contentRange.length > 0 }
@@ -182,14 +171,12 @@ struct DocumentLensModel: Sendable {
         return DocumentLensSection(tab: .structure, groups: [DocumentLensGroup(id: "structure", title: L10n.tr("Document", context: "lensGroup"), items: items)])
     }
 
-    /// A paragraph that's only an image is named by the image.
     private static func soleImage(in block: MDBlock) -> String? {
         guard case .paragraph = block.content, block.inlines.count == 1,
               case .image(let source, let alt) = block.inlines[0].kind else { return nil }
         return alt.isEmpty ? (source as NSString).lastPathComponent : alt
     }
 
-    /// A block's first words, without the Markdown around them.
     private static func opening(of block: MDBlock, in document: ParsedDocument) -> String {
         let text: String
         switch block.content {

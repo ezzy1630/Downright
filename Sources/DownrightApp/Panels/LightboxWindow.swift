@@ -2,16 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Image lightbox (§7.1).
-///
-/// "Click an image → lightbox with zoom and pan; alt text renders as a
-/// caption."  Scroll to zoom about the pointer, drag to pan, `⎋` or a click on
-/// the backdrop to leave.
-///
-/// This is the one surface that does **not** take its colours from the theme.
-/// A lightbox works by removing everything around the image — a themed scrim
-/// would tint the picture you came to look at, which is the opposite of the
-/// point.  Chrome is themed; a viewing surround is not.
 final class LightboxWindow: NSWindow {
     private var lightboxView: LightboxContentView? { contentView as? LightboxContentView }
     private var reduceMotion = false
@@ -83,8 +73,6 @@ final class LightboxWindow: NSWindow {
     override func cancelOperation(_ sender: Any?) { dismiss() }
 }
 
-// MARK: - Content
-
 private final class LightboxContentView: NSView {
     var onDismiss: (() -> Void)?
 
@@ -115,10 +103,6 @@ private final class LightboxContentView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    // MARK: Geometry
-
-    /// Scale at which the image just fits, never enlarging a small image —
-    /// blowing a 64pt icon up to fill a 27" display helps nobody.
     private var fitScale: CGFloat {
         let size = image.size
         guard size.width > 0, size.height > 0 else { return 1 }
@@ -156,7 +140,6 @@ private final class LightboxContentView: NSView {
         )
     }
 
-    /// Zooms about `anchor` so the pixel under the pointer stays under it.
     private func zoom(by factor: CGFloat, about anchor: NSPoint) {
         let old = imageRect
         let newScale = min(maximumScale, max(minimumScale, scale * factor))
@@ -173,8 +156,6 @@ private final class LightboxContentView: NSView {
         )
         setZoom(scale: newScale, offset: targetOffset)
     }
-
-    // MARK: Input
 
     override func scrollWheel(with event: NSEvent) {
         let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.deltaY / 20
@@ -199,8 +180,6 @@ private final class LightboxContentView: NSView {
     override func mouseDown(with event: NSEvent) { didDrag = false }
 
     override func mouseDragged(with event: NSEvent) {
-        // The hand closes while it is dragging.  An open hand that never grips
-        // is the one cue a pan gesture owes the pointer.
         if !didDrag {
             NSCursor.closedHand.push()
             isGripping = true
@@ -217,7 +196,6 @@ private final class LightboxContentView: NSView {
             isGripping = false
         }
         if event.clickCount == 2 {
-            // Fit ⇄ actual size, the standard image-viewer double-click.
             setZoom(scale: abs(scale - fitScale) < 0.001 ? 1 : fitScale, offset: .zero)
             return
         }
@@ -227,8 +205,6 @@ private final class LightboxContentView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        // The three zoom keys every image viewer has.  Scroll-to-zoom alone
-        // leaves trackpad-less and keyboard-only users without a zoom at all.
         switch KeyBinding.key(for: event) {
         case "escape", "space": onDismiss?()
         case "+", "=": zoom(by: 1.25, about: NSPoint(x: bounds.midX, y: bounds.midY))
@@ -258,11 +234,7 @@ private final class LightboxContentView: NSView {
         addCursorRect(imageRect, cursor: .openHand)
     }
 
-    // MARK: Drawing
-
     override func draw(_ dirtyRect: NSRect) {
-        // Opaque under Reduce Transparency; a scrim is decoration, and the
-        // setting says not to depend on it.
         NSColor.black.withAlphaComponent(reduceTransparency ? 1 : 0.88).setFill()
         dirtyRect.fill()
 
@@ -274,8 +246,6 @@ private final class LightboxContentView: NSView {
         drawZoomReadout()
 
         guard let caption else { return }
-        // A long alt text is truncated with an ellipsis rather than sliced
-        // mid-glyph, and the pill never grows past the window.
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         paragraph.alignment = .center
@@ -301,8 +271,6 @@ private final class LightboxContentView: NSView {
         )
     }
 
-    /// The current zoom, so "+" and scroll have a visible effect even on an
-    /// image with no detail to judge scale by.
     private func drawZoomReadout() {
         let text = "\(Int((scale * 100).rounded()))%"
         let attributes: [NSAttributedString.Key: Any] = [

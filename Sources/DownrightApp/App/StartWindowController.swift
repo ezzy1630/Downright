@@ -2,17 +2,9 @@ import AppKit
 import MarkdownRender
 import QuickLookThumbnailing
 
-/// Six rows fit the compact start window without a scrolling container.
 private let startRecentDisplayLimit = 6
 
-/// Internal rather than private so the start window's tests can assert against
-/// the constants instead of copies of them: the one that pinned a literal 576
-/// broke the moment a recent row grew a second line, which told nobody anything
-/// about the window being fixed-size, which is what it meant to check.
 enum StartLayout {
-    // A fixed, well-proportioned welcome surface. The 556pt content column
-    // maps cleanly to the 2x reference capture while leaving a quiet 28pt
-    // window margin on either side.
     static let windowSize = NSSize(width: 612, height: 560)
     static let horizontalInset: CGFloat = 28
     static let topInset: CGFloat = 42
@@ -21,22 +13,17 @@ enum StartLayout {
     static let contentWidth: CGFloat = 556
     static let buttonHeight: CGFloat = 40
     static let actionSpacing: CGFloat = 10
-    // Two peer actions span the 556pt content column with balanced 273pt wells:
     static let actionButtonWidth: CGFloat = 273
     static let rowHeight: CGFloat = 44
     static let rowSpacing: CGFloat = 2
     static let cornerRadius: CGFloat = 7
 
-    /// What a full recents list measures.  The empty state matches it so the
-    /// window does not change weight between having files and not.
     static var populatedListHeight: CGFloat {
         let rows = CGFloat(startRecentDisplayLimit)
         return rows * rowHeight + (rows - 1) * rowSpacing
     }
 }
 
-/// Optical keycap formatter that aligns modifier symbols (like ⌘) with key
-/// characters (like O, N, 1..9) using subtle tracking and baseline adjustments.
 enum KeycapFormatter {
     static func format(shortcut: String, color: NSColor) -> NSAttributedString {
         let result = NSMutableAttributedString()
@@ -74,8 +61,6 @@ enum KeycapFormatter {
     }
 }
 
-/// An optical, symmetrical keycap badge that draws its shortcut text perfectly centered
-/// horizontally and vertically with continuous rounded corners and smooth borders.
 private final class KeycapBadgeField: NSTextField {
     private var minWidthConstraint: NSLayoutConstraint!
 
@@ -123,25 +108,15 @@ private final class KeycapBadgeField: NSTextField {
     }
 }
 
-/// The start window draws from the app's selected theme so the welcome surface
-/// agrees with the editor it hands off to.  One factory, three users.
 private enum StartTheme {
-    /// Pass the view's own appearance once it is in a window: the start window
-    /// pins itself to the theme, so `NSApp`'s answer is only right before that
-    /// lands.
     static func makeSheet(appearance: NSAppearance? = nil) -> StyleSheet {
         StyleSheet(theme: ThemeStore.shared.current, appearance: appearance ?? NSApp.effectiveAppearance)
     }
 }
 
-/// Where the welcome document sits on the start window.
 enum StartGuideOffer {
-    /// This build ships no welcome document; the action is not shown.
     case unavailable
-    /// A quiet third action beside Open and New.
     case secondary
-    /// First launch: the guide leads, because there is nothing to reopen and
-    /// nothing to continue.
     case primary
 }
 
@@ -156,13 +131,9 @@ final class StartWindowController: NSWindowController {
     var onClearRecents: (() -> Void)?
     var onRemoveRecent: ((String) -> Void)?
 
-    /// Quiet text-button target for the recents header's Clear action.
     @objc func clearRecents(_ sender: Any?) {
         onClearRecents?()
     }
-
-    // Row actions carry their path on the menu item, so one menu shape serves
-    // every row and nothing has to ask which one was clicked.
 
     @objc func showRecentInFinder(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
@@ -248,7 +219,6 @@ final class StartWindowController: NSWindowController {
             return
         }
         onOpen?(URL(fileURLWithPath: path))
-        // Failed opens leave this window visible — unlock so the user can retry.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.window?.isVisible == true else { return }
             self.isHandingOff = false
@@ -274,27 +244,16 @@ final class StartWindowController: NSWindowController {
     }
 }
 
-// MARK: - Root
-
-/// One task path: choose an action, then a recent file.  The start window is a
-/// single left-aligned column — brand, title, actions, recents — so the eye
-/// travels once, top-down, instead of choosing between two visual centres.
-/// Colours come from the app's `StyleSheet` so the welcome surface agrees with
-/// the editor it hands off to.
 private final class StartView: NSView {
     private weak var owner: StartWindowController?
     private let recentPanel: RecentDocumentsPanel
     private let hero: StartHeroView
     private let dropOverlay = StartDropOverlay()
     private let contentStack = NSStackView()
-    // The start surface has enough context to make an icon-only warning
-    // discoverable through its tooltip and accessibility label. Keep the
-    // titlebar warning from becoming a second hero CTA.
     private let updatePill = UpdateStatusPill(presentation: .compactWarning)
     private var sheet: StyleSheet
     private var didPlayEntrance = false
     private var keyObserver: NSObjectProtocol?
-    /// Clear of traffic lights; keep content below chrome.
     private static let titlebarClearance: CGFloat = 30
 
     var preferredFirstResponder: NSView { hero.leadButton }
@@ -357,10 +316,6 @@ private final class StartView: NSView {
             recentPanel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
         ])
 
-        // The drop affordance is a non-interactive accent frame that appears
-        // while a file is dragged anywhere over the window. There is no idle
-        // helper copy: the window only spends visual attention on dropping
-        // when a drop is actually possible.
         dropOverlay.translatesAutoresizingMaskIntoConstraints = false
         dropOverlay.isHidden = true
         addSubview(dropOverlay)
@@ -371,15 +326,9 @@ private final class StartView: NSView {
             dropOverlay.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
         ])
 
-        // The update pill sits in the transparent titlebar strip, clear of the
-        // hero and the traffic lights, and stays collapsed to zero width until
-        // the coordinator has something to say.
         updatePill.translatesAutoresizingMaskIntoConstraints = false
         addSubview(updatePill)
         NSLayoutConstraint.activate([
-            // Give the warning its own titlebar lane: the extra inset keeps
-            // the pill off the window edge and visually separates it from the
-            // traffic-light/titlebar chrome at small capture sizes.
             updatePill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             updatePill.topAnchor.constraint(equalTo: topAnchor, constant: 10),
         ])
@@ -394,23 +343,7 @@ private final class StartView: NSView {
         recentPanel.reload(recents: recents, owner: owner)
     }
 
-    // MARK: - Keyboard navigation
-
-    /// Arrow keys move focus through the recent rows; Space opens the focused
-    /// row natively, Return is handled here so keyboard-only users get both
-    /// keys.  One focus model, no separate selection state: the row under the
-    /// first responder draws the accent ring.
-    /// ⌘1…⌘9 open the nth recent.
-    ///
-    /// Handled here rather than as menu items: these are only meaningful while
-    /// this window is up, and a global menu binding would collide the moment a
-    /// document window took over.  `performKeyEquivalent` sees the chord before
-    /// the responder chain turns it into a beep.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Command must be down and nothing else the user meant; `.numericPad`
-        // is *not* one of those.  macOS sets it on the top-row digits, so an
-        // exact `== .command` test never matches ⌘1 and the shortcut silently
-        // does nothing.  `.capsLock` rides along the same way.
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard modifiers.contains(.command),
               modifiers.isDisjoint(with: [.shift, .control, .option]),
@@ -425,17 +358,14 @@ private final class StartView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        // Key codes rather than `specialKey`: the latter is resolved through
-        // the active keyboard layout, so synthetic events and unusual layouts
-        // can report nil for arrow keys.  Key codes are stable.
         switch event.keyCode {
-        case 125: // ↓
+        case 125:
             moveRecentFocus(+1)
             return
-        case 126: // ↑
+        case 126:
             moveRecentFocus(-1)
             return
-        case 36, 76: // ⏎ and keypad enter
+        case 36, 76:
             if let row = window?.firstResponder as? RecentDocumentButton {
                 row.performClick(nil)
                 return
@@ -449,15 +379,12 @@ private final class StartView: NSView {
     private func moveRecentFocus(_ delta: Int) {
         let rows = recentPanel.rowButtons
         guard !rows.isEmpty, let window else { return }
-        // No focus yet: Down lands on the first row, Up on the last.
         let current = rows.firstIndex { $0 === window.firstResponder }
             ?? (delta > 0 ? -1 : rows.count)
         let next = min(max(current + delta, 0), rows.count - 1)
         window.makeFirstResponder(rows[next])
     }
 
-    /// Escape returns focus to the primary action, unwinding the recents
-    /// selection without opening anything.
     override func cancelOperation(_ sender: Any?) {
         if window?.firstResponder is RecentDocumentButton {
             window?.makeFirstResponder(hero.leadButton)
@@ -466,11 +393,6 @@ private final class StartView: NSView {
         }
     }
 
-    // MARK: - Entrance
-
-    /// A short fade-up for first layout (DESIGN §Motion): the column lands as
-    /// one unit, then the recent rows settle in beneath it.  Input stays live
-    /// throughout — the first responder is set before the animation runs.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.applyThemeAppearance(for: ThemeStore.shared.current)
@@ -478,9 +400,6 @@ private final class StartView: NSView {
         keyObserver.map(NotificationCenter.default.removeObserver)
         keyObserver = nil
         if let window {
-            // Bindings are user-editable, so the hero's shortcut hints are only
-            // true at the moment they are drawn.  Refreshing when the window
-            // comes forward covers the "rebind ⌘O, come back here" path.
             keyObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
             ) { [weak self] _ in
@@ -519,8 +438,6 @@ private final class StartView: NSView {
         }
         recentPanel.revealRows()
     }
-
-    // MARK: - Drag & drop
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let urls = droppedURLs(from: sender.draggingPasteboard)
@@ -565,9 +482,6 @@ private final class StartView: NSView {
     }
 }
 
-/// A quiet accent frame that acknowledges a drag before the drop. It is hidden
-/// at rest and becomes a dashed border only while a supported file is over the
-/// window, so the welcome surface never carries a permanent instruction line.
 private final class StartDropOverlay: NSView {
     private var isActive = false
     private var sheet = StartTheme.makeSheet()
@@ -632,9 +546,6 @@ private final class StartDropOverlay: NSView {
     }
 }
 
-/// The scroll canvas takes keyboard focus when clicked, so a blank-area click
-/// does not strand arrow-key navigation (the content view is covered by the
-/// scroll view and cannot grab focus itself).
 private final class StartCanvasView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
@@ -644,23 +555,16 @@ private final class StartCanvasView: NSView {
     }
 }
 
-// MARK: - Hero
-
-/// The welcome column: brand, one clear sentence, and two equally weighted
-/// entry paths. Dragging is communicated by the window-level overlay, not by a
-/// permanent instruction that competes with the actual actions.
 private final class StartHeroView: NSView {
     let openButton: StartActionButton
     private let newButton: StartActionButton
     private let guideButton: StartActionButton?
-    /// The action the window opens focused on.
     let leadButton: StartActionButton
     private let brandLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
     private let brand: BrandMarkView
     private let guide: StartGuideOffer
-    /// Whether this window has anything of the user's own to show.
     private let isReturning: Bool
     private var sheet: StyleSheet
     init(
@@ -710,9 +614,6 @@ private final class StartHeroView: NSView {
         subtitleLabel.preferredMaxLayoutWidth = StartLayout.contentWidth
         configurePassiveLabel(subtitleLabel)
 
-        // Peer entry paths, with exactly one carrying primary emphasis. On a
-        // normal launch creation is the strongest next step; a first-launch
-        // tour temporarily takes that role because it is the onboarding path.
         let actions = NSStackView(views: [openButton, newButton] + (guideButton.map { [$0] } ?? []))
         actions.orientation = .horizontal
         actions.alignment = .centerY
@@ -726,8 +627,6 @@ private final class StartHeroView: NSView {
         stack.spacing = 0
         addSubview(stack)
 
-        // The two file actions are peer entry points, so they share a control
-        // well. When no tour is present, they balance and fill the welcome column.
         let buttonWidth: CGFloat
         if let guideButton {
             buttonWidth = max(180, (StartLayout.contentWidth - 2 * StartLayout.actionSpacing - guideButton.intrinsicContentSize.width) / 2)
@@ -749,8 +648,6 @@ private final class StartHeroView: NSView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ]
         if let guideButton {
-            // The tour carries no shortcut, so it sizes to its own label rather
-            // than padding out to match the two file actions.
             constraints.append(guideButton.heightAnchor.constraint(equalToConstant: StartLayout.buttonHeight))
         }
         NSLayoutConstraint.activate(constraints)
@@ -766,8 +663,6 @@ private final class StartHeroView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Bindings are user-editable, so the hints on the buttons are re-read
-    /// rather than baked in at build time.
     func refreshShortcuts() {
         openButton.refreshShortcut()
         newButton.refreshShortcut()
@@ -785,10 +680,6 @@ private final class StartHeroView: NSView {
                 .foregroundColor: sheet.text,
             ]
         )
-        // Three states, because a returning user does not need to be told how
-        // to open a file.  "Open a Markdown file" restated the button directly
-        // under it, and a permanent instruction to someone on their fortieth
-        // launch reads as an app that never noticed they had learned it.
         let headline: String
         let subheadline: String
         switch (guide, isReturning) {
@@ -824,12 +715,6 @@ private func configurePassiveLabel(_ field: NSTextField) {
     field.refusesFirstResponder = true
 }
 
-// MARK: - Recents
-
-/// The recents list: a quiet header (label, shortcut hint) over equal-height
-/// rows. Uniform row height and tight spacing make the list read as one gestalt
-/// group; the title carries the weight, while the timestamp and ordinal keycap
-/// stay in a stable trailing rail.
 private final class RecentDocumentsPanel: NSView {
     private weak var owner: StartWindowController?
     private let headerLabel = NSTextField(labelWithString: L10n.tr("Recent files"))
@@ -847,8 +732,6 @@ private final class RecentDocumentsPanel: NSView {
 
         menu = Self.makeContextMenu(owner: owner)
 
-        // A hairline rule separates the decide phase (hero) from the continue
-        // phase (recents); two kinds of work should not share one silent gap.
         divider.translatesAutoresizingMaskIntoConstraints = false
         divider.wantsLayer = true
         addSubview(divider)
@@ -880,8 +763,6 @@ private final class RecentDocumentsPanel: NSView {
             divider.topAnchor.constraint(equalTo: topAnchor),
             divider.heightAnchor.constraint(equalToConstant: 1),
 
-            // Keep the section label on the same vertical grid as each file
-            // title; the document glyph lives in the small leading gutter.
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 34),
             header.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 12),
 
@@ -918,8 +799,6 @@ private final class RecentDocumentsPanel: NSView {
         }
     }
 
-    /// The recent rows, in display order.  StartView walks this for the
-    /// arrow-key focus navigation.
     var rowButtons: [RecentDocumentButton] { rowViews }
 
     func revealRows() {
@@ -954,11 +833,6 @@ private final class RecentDocumentsPanel: NSView {
             empty.translatesAutoresizingMaskIntoConstraints = false
             list.addArrangedSubview(empty)
             empty.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
-            // Exactly the height a full list would occupy, so the window is the
-            // right size for both compositions and neither leaves a hole under
-            // it.  Derived rather than guessed: the old fixed 150 was already
-            // 100pt short of six rows, and drifted further the moment a row
-            // grew its second line.
             empty.heightAnchor.constraint(
                 equalToConstant: StartLayout.populatedListHeight
             ).isActive = true
@@ -981,10 +855,6 @@ private final class RecentDocumentsPanel: NSView {
         }
     }
 
-    /// The panel's own menu carries the one global action; a row adds the three
-    /// that need to know *which* file was clicked.  Right-clicking a single
-    /// entry and being offered nothing but "clear them all" answers a question
-    /// nobody asked, with the most destructive verb in the list.
     fileprivate static func makeContextMenu(
         owner: StartWindowController, recentPath: String? = nil
     ) -> NSMenu {
@@ -1077,21 +947,10 @@ private final class RecentEmptyState: NSView {
     required init?(coder: NSCoder) { nil }
 }
 
-// MARK: - Action button
-
-/// A large, calm target with an icon, a label, and the shortcut visible at the
-/// far edge.  The shell is the only painted thing — the button itself stays
-/// transparent — and pressed/hover/focus are all expressed on that shell so
-/// the state is one step instead of three.  Pointer events use the simple
-/// down/dragged/up cycle rather than an event-draining loop, so the click
-/// resolves as soon as the user lets go.
 private final class StartActionButton: NSButton {
     enum Kind { case primary, secondary }
 
     private let kind: Kind
-    /// The command this button runs, when it has one.  The shortcut hint is
-    /// read from the live binding table rather than written into the label:
-    /// bindings are user-editable, and a stale "⌘O" is a lie.
     private let command: Command?
     private let shell = NSView()
     private let iconView = NSImageView()
@@ -1174,8 +1033,6 @@ private final class StartActionButton: NSButton {
             iconView.heightAnchor.constraint(equalToConstant: 16),
         ])
 
-        // The label must never be the thing that gives: a clipped "New Documen"
-        // is worse than a wider button.
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         shortcutLabel.setContentHuggingPriority(.required, for: .horizontal)
         shortcutLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1201,8 +1058,6 @@ private final class StartActionButton: NSButton {
         updateSurface(animated: false)
     }
 
-    /// Re-reads the binding.  A command with no binding shows no hint and the
-    /// button closes up around its label.
     func refreshShortcut() {
         let hint = command
             .flatMap { KeybindingStore.shared.primaryBinding(for: $0) }
@@ -1225,9 +1080,6 @@ private final class StartActionButton: NSButton {
         // the under-reported intrinsic made the shell ~4pt too narrow — the
         // label-to-shortcut gap collapsed below its constant and the longer
         // label clipped.  fittingSize is what the label actually renders at.
-        // The content group is centered in the well, so intrinsic sizing is
-        // only used by the optional tour button; Open/New receive equal wells
-        // from StartHeroView.
         return NSSize(width: ceil(contentGroup.fittingSize.width + 24), height: 34)
     }
 
@@ -1298,7 +1150,6 @@ private final class StartActionButton: NSButton {
         keyObservers.forEach(NotificationCenter.default.removeObserver)
         keyObservers = []
         guard let window else { return }
-        // Token-based so cleanup touches only the two observers we own.
         keyObservers = [
             NotificationCenter.default.addObserver(
                 forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
@@ -1394,8 +1245,6 @@ private final class StartActionButton: NSButton {
     }
 }
 
-// MARK: - Recent row
-
 enum RecentRowCopy {
 
     private static let genericHeadings: Set<String> = [
@@ -1417,7 +1266,6 @@ enum RecentRowCopy {
         let limited = Array(recents.prefix(startRecentDisplayLimit))
         var titles = limited.map(preferredTitle(for:))
 
-        // Pass 1: same title → append parent folder when folders differ.
         var counts = Dictionary(grouping: titles, by: { $0 }).mapValues(\.count)
         titles = zip(limited, titles).map { recent, title in
             guard counts[title, default: 0] > 1 else { return title }
@@ -1428,7 +1276,6 @@ enum RecentRowCopy {
             return "\(title) (\(folder))"
         }
 
-        // Pass 2: still colliding (same folder) → short unique id from the file name.
         counts = Dictionary(grouping: titles, by: { $0 }).mapValues(\.count)
         titles = zip(limited, titles).map { recent, title in
             guard counts[title, default: 0] > 1 else { return title }
@@ -1456,28 +1303,14 @@ enum RecentRowCopy {
         return name == "/" ? "" : name
     }
 
-    /// The row's second line: what the document is *about*.
-    ///
-    /// The first heading is the point — twelve files called `plan.md` are
-    /// twelve identical rows without it, and that is the exact problem this app
-    /// exists to solve.  It is skipped only when it would repeat the title
-    /// back, in which case the folder is the more informative thing to say.
     static func subtitle(for recent: RecentDocument, title: String) -> String {
         let heading = cleanedHeading(recent.firstHeading)
         let place = folder(for: recent)
         guard !heading.isEmpty, !echoes(heading, of: title) else { return place }
-        // `README` in `Downright/` under the heading "Downright" would otherwise
-        // render as "Downright · Downright"; saying it once is the whole point.
         guard !place.isEmpty, !echoes(heading, of: place) else { return heading }
-        // Both, when the folder is what disambiguates two same-named documents
-        // and the heading is what explains them.
         return "\(heading)  ·  \(place)"
     }
 
-    /// A malformed editor write once persisted a partial prose prefix directly
-    /// against a capitalized heading (`ThiDownright …`). Keep that stale
-    /// metadata from leaking into the welcome surface while leaving ordinary
-    /// headings, including `This …`, untouched.
     private static func cleanedHeading(_ rawHeading: String) -> String {
         let heading = rawHeading.trimmingCharacters(in: .whitespacesAndNewlines)
         guard heading.hasPrefix("Thi"),
@@ -1486,9 +1319,6 @@ enum RecentRowCopy {
         return String(heading.dropFirst(3))
     }
 
-    /// Whether the heading would just restate the title.  Compared without case
-    /// or punctuation so "Release Plan" and "release-plan" count as the same
-    /// thing being said twice.
     static func echoes(_ heading: String, of title: String) -> Bool {
         func fold(_ text: String) -> String {
             text.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -1507,7 +1337,6 @@ enum RecentRowCopy {
         ) != nil
     }
 
-    /// `EditingKeyRepro-92C5F190-…` → `EditingKeyRepro`
     static func stripUUIDSuffix(_ name: String) -> String {
         guard let range = name.range(
             of: #"-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-"#,
@@ -1517,7 +1346,6 @@ enum RecentRowCopy {
         return trimmed.isEmpty ? name : trimmed
     }
 
-    /// Prefer the first UUID octet from generated names; otherwise a short tail.
     static func uniqueFragment(from displayName: String) -> String {
         if let range = displayName.range(
             of: #"[0-9A-Fa-f]{8}"#,
@@ -1593,10 +1421,6 @@ private final class RecentDocumentButton: NSButton {
         titleLabel.maximumNumberOfLines = 1
         configurePassiveLabel(titleLabel)
 
-        // What the document is actually about.  A folder full of agent output
-        // is a folder of interchangeable names; the first heading is the only
-        // thing that tells them apart, and showing it here is the app's whole
-        // argument made in one line before the user has read any copy.
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         subtitleLabel.lineBreakMode = .byTruncatingTail
@@ -1688,8 +1512,6 @@ private final class RecentDocumentButton: NSButton {
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        // Keep "selection = first responder" coherent: a click that does not
-        // complete a handoff leaves arrow navigation pointing at this row.
         window?.makeFirstResponder(self)
         isPressed = true
         isHovered = true
@@ -1744,9 +1566,6 @@ private final class RecentDocumentButton: NSButton {
     private func updateSurface(animated: Bool) {
         let sheet = self.sheet
         let contrast = sheet.increaseContrast
-        // Keyboard focus and selection are one thing: the row under the first
-        // responder draws an accent ring, so arrow-key navigation has a clear
-        // and native-feeling destination.
         let isFocused = window?.firstResponder === self && window?.isKeyWindow == true
         let engaged = isHovered || isPressed || isFocused
         let fill: NSColor
@@ -1755,8 +1574,6 @@ private final class RecentDocumentButton: NSButton {
         } else if isHovered {
             fill = sheet.text.withAlphaComponent(contrast ? 0.12 : 0.07)
         } else if isFocused {
-            // Focus is a selection state, not a warning. Keep the row quiet
-            // and let the blue keycap carry the keyboard affordance.
             fill = sheet.text.withAlphaComponent(contrast ? 0.12 : 0.075)
         } else {
             fill = .clear
@@ -1805,8 +1622,6 @@ private final class RecentDocumentButton: NSButton {
         }
     }
 }
-
-// MARK: - Brand
 
 private final class BrandMarkView: NSView {
     override init(frame frameRect: NSRect) {

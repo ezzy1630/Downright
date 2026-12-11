@@ -1,8 +1,6 @@
 import Foundation
 @testable import DownrightApp
 
-/// Deterministic local provider for tests.  It performs no I/O and is safe
-/// for sample documents.
 final class DeterministicLocalAIProvider: LocalAIProvider {
     let availability: LocalAIAvailability = .available
 

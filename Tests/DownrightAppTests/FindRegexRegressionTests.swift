@@ -143,8 +143,6 @@ struct FindSessionReplacementTests {
     }
 }
 
-/// Bounded and asynchronous searches: every match is found, a runaway pattern
-/// stops, and superseded session updates are discarded.
 @MainActor
 struct FindSessionAsyncTests {
     @Test func replacementDuringPendingSearchUsesTheSameMatchAsItsCompletion() async throws {
@@ -155,8 +153,6 @@ struct FindSessionAsyncTests {
         before.updateAsync(query: query, in: text, caret: 10)
         after.updateAsync(query: query, in: text, caret: 10)
 
-        // Async results can only publish on the main queue, so this Replace
-        // runs before either result can land.
         let early = try #require(before.replacementEdit(in: text, template: "bar", caret: 0))
         try #require(await waitForAppKitState("async find result") { after.currentMatch != nil })
         let settled = try #require(after.replacementEdit(in: text, template: "bar", caret: 0))
@@ -209,8 +205,6 @@ struct FindSessionAsyncTests {
         session.update(query: FindQuery(text: "bar"), in: "bar bar", caret: 0)
         #expect(session.matches.count == 2)
 
-        // The abandoned worker's completion must land (as discarded)
-        // without replacing the newer synchronous result.
         #expect(await waitForAppKitState("stale find completion") { box.applied == false })
         #expect(session.matches.count == 2)
         #expect(session.query.text == "bar")

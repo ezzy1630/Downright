@@ -3,8 +3,6 @@ import MarkdownCore
 import Testing
 @testable import DownrightApp
 
-/// A file the app can't read still holds the reader's data. Nothing may start
-/// from defaults and then save those over it.
 struct SavedFileTests {
     private func withDirectory(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory
@@ -24,7 +22,6 @@ struct SavedFileTests {
                 Issue.record("a file that does not exist is missing")
                 return
             }
-            // A directory where the file should be exists but can't be read.
             guard case .unreadable = SavedFile.read(directory, decode: { $0 }) else {
                 Issue.record("something that exists is never missing")
                 return

@@ -2,12 +2,10 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// The shapes a document opens with, for drawing it very small.
 struct DocumentSketch: Equatable {
     enum Kind: Equatable {
         case title, heading, text, item, task(isDone: Bool), quote, callout(CalloutKind), code, table, picture
 
-        /// Whether the two could be lines of one block.
         func isLike(_ other: Kind) -> Bool {
             if case .task = self, case .task = other { return true }
             return self == other
@@ -16,11 +14,9 @@ struct DocumentSketch: Equatable {
 
     struct Row: Equatable {
         var kind: Kind
-        /// Part of the text column the line fills.
         var width: CGFloat = 1
     }
 
-    /// More than the icon can show, so none are missing from it.
     private static let limit = 12
     private static let lineLength: CGFloat = 60
 
@@ -33,7 +29,6 @@ struct DocumentSketch: Equatable {
             guard rows.count < Self.limit else { break }
             switch block.content {
             case .heading(let level):
-                // Set larger, so a line of it holds less.
                 let isTitle = level == 1
                 add(isTitle ? .title : .heading, length: block.contentRange.length * (isTitle ? 3 : 2))
             case .paragraph:
@@ -62,7 +57,6 @@ struct DocumentSketch: Equatable {
         rows = Array(rows.prefix(Self.limit))
     }
 
-    /// A block can be most of a very large file.
     private static func opening(of range: NSRange, in document: ParsedDocument) -> String {
         document.substring(NSRange(location: range.location, length: min(range.length, 1_000)))
     }
@@ -79,7 +73,6 @@ struct DocumentSketch: Equatable {
         }
     }
 
-    /// A row of badges is one picture.
     private mutating func addPicture() {
         if rows.last?.kind != .picture { rows.append(Row(kind: .picture)) }
     }
@@ -93,11 +86,8 @@ struct DocumentSketch: Equatable {
     }
 }
 
-/// A page showing the shape of the document's own first lines, so no two tabs
-/// look alike unless their documents do.
 final class DocumentTabIcon: NSView {
     static let pageSize = NSSize(width: 24, height: 28)
-    /// Room around the page for its shadow and the unsaved badge.
     static let overhang: CGFloat = 4
 
     private enum Metrics {
@@ -129,8 +119,6 @@ final class DocumentTabIcon: NSView {
         drawInk(tab.sketch, in: page.insetBy(dx: Metrics.inset, dy: Metrics.inset))
     }
 
-    /// Unsaved. The page leaves a gap around the badge rather than the badge
-    /// carrying a ring, which would need to know what the row is painted.
     private func drawBadge(on page: NSRect, clippingIn context: NSGraphicsContext) {
         let side = Metrics.badge
         let badge = NSRect(x: page.maxX - side / 2 - 1, y: page.minY - side / 2 + 1, width: side, height: side)
@@ -170,7 +158,6 @@ final class DocumentTabIcon: NSView {
         var y = column.minY
         var previous: DocumentSketch.Kind?
         for row in sketch.rows {
-            // Air above a heading and between different kinds of block.
             if let previous, previous != .title, previous != .heading, !previous.isLike(row.kind) { y += 1 }
             previous = row.kind
             guard y < column.maxY else { break }
@@ -219,8 +206,6 @@ final class DocumentTabIcon: NSView {
 
     private func bar(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ color: NSColor, height: CGFloat = 1) {
         color.setFill()
-        // Half a point is a whole pixel on every Retina screen; anywhere else
-        // lines have to land on points to stay sharp.
         let step: CGFloat = (window?.backingScaleFactor ?? 2) >= 2 ? 2 : 1
         func snap(_ value: CGFloat) -> CGFloat { (value * step).rounded() / step }
         NSRect(x: snap(x), y: snap(y), width: max(1, snap(width)), height: height).fill(using: .sourceOver)
@@ -231,8 +216,6 @@ final class DocumentTabIcon: NSView {
 
     private var isDark: Bool { Self.lightness(styleSheet.background) < 0.5 }
 
-    /// Lifted off the list: the lightest paper the theme has, and in the dark
-    /// its background brought toward its text.
     private var paper: NSColor {
         if isDark { return styleSheet.background.blended(withFraction: 0.16, of: styleSheet.text) ?? styleSheet.surface }
         return Self.lightness(styleSheet.surface) > Self.lightness(styleSheet.background)

@@ -9,7 +9,6 @@ protocol TableEditorDelegate: AnyObject {
     func tableEditorDidCancel(_ editor: TableEditorView)
 }
 
-/// Stages the core's source edits against a private parsed snapshot.
 @MainActor
 final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     weak var delegate: TableEditorDelegate?
@@ -31,8 +30,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
     private let sourceButton = NSButton(title: L10n.tr("Edit Source"), target: nil, action: nil)
     private let doneButton = NSButton(title: L10n.tr("Done"), target: nil, action: nil)
     private let cancelButton = NSButton(title: L10n.tr("Cancel"), target: nil, action: nil)
-    /// Structural buttons, kept so selection can drive `isEnabled` rather than
-    /// letting an invalid press write an explanation into the status label.
     private var columnButtons: [TableColumnOperation: NSButton] = [:]
     private var rowButtons: [TableRowOperation: NSButton] = [:]
 
@@ -46,7 +43,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
     private var alignments: [TableAlignment] = []
     private var selectedColumnValue = -1
 
-    /// Named so `isEnabled` is driven by a value, not by a button title.
     private enum TableColumnOperation: Hashable { case add, delete, moveLeft, moveRight }
     private enum TableRowOperation: Hashable { case add, delete, moveUp, moveDown }
 
@@ -83,8 +79,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         super.init(frame: .zero)
         if let (block, table) = tableBlock(), let first = table.rows.first, let last = table.rows.last {
             sourceRange = block.range
-            // Include the physical line prefixes and terminators that row and
-            // column operations can replace.
             let startLine = document.line(at: first.range.location)
             let endLine = document.line(at: max(last.range.upperBound, table.delimiterRange.upperBound))
             let start = document.lineStarts[startLine - 1]
@@ -98,7 +92,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Select a cell without changing source. Useful for keyboard and tests.
     func select(row: Int, column: Int) {
         guard row >= 0, row < tableView.numberOfRows,
               column >= 0, column < tableView.numberOfColumns else { return }
@@ -158,9 +151,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
             sourceButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
         ])
 
-        // Done and Cancel are unconditional.  Every other control in this sheet
-        // can be absent — there may be no table under the caret at all — so the
-        // way out must not be one of the things that can disappear.
         let dismiss = makeDismissBar()
         addSubview(dismiss)
 
@@ -230,9 +220,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         stack.alignment = .centerY
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        // Row and column glyphs differ by badge, not by tooltip: a plus-badged
-        // rectangle and a minus-badged rectangle cannot be confused the way
-        // `split.3x1` and `split.2x1` can.
         rowButtons[.add] = addButton(L10n.tr("Add Row"), symbol: "plus", selector: #selector(addRow(_:)), to: stack)
         rowButtons[.delete] = addButton(L10n.tr("Delete Row"), symbol: "minus", selector: #selector(deleteRow(_:)), to: stack)
         columnButtons[.add] = addButton(L10n.tr("Add Column"), symbol: "rectangle.badge.plus", selector: #selector(addColumn(_:)), to: stack)
@@ -269,8 +256,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         super.viewDidChangeEffectiveAppearance()
         applyStyle()
     }
-
-    // MARK: - Source model
 
     private func tableBlock() -> (MDBlock, TableData)? {
         var matches: [(MDBlock, TableData)] = []
@@ -315,9 +300,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         updateOperationAvailability()
     }
 
-    /// Columns are titled from the table's own header row.  A bare "1" gives a
-    /// reader nothing to identify a column by, which is exactly what makes
-    /// "select a column" feel like a guess.
     private func rebuildColumns(count: Int) {
         tableView.tableColumns.forEach { tableView.removeTableColumn($0) }
         let headers = values.first ?? []
@@ -335,8 +317,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
     private var selectedRow: Int { tableView.selectedRow }
     private var selectedColumn: Int { selectedColumnValue }
 
-    /// Structural operations are enabled only where they mean something, so an
-    /// invalid press cannot happen and no status line has to explain one.
     private func updateOperationAvailability() {
         let columns = data?.columnCount ?? 0
         let rows = data?.rows.count ?? 0
@@ -370,8 +350,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         document = MarkdownParser.parse(text)
         reload()
     }
-
-    // MARK: - Controls
 
     @objc private func addRow(_ sender: Any?) {
         guard commitEditingCell(), let data else { return }
@@ -425,8 +403,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         guard sourceRange.length > 0, commitEditingCell() else { return }
         delegate?.tableEditor(self, didRequestSource: sourceRange)
     }
-
-    // MARK: - Dismissal
 
     @objc private func finish(_ sender: Any?) {
         guard commitEditingCell() else { return }
@@ -512,8 +488,6 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         }
     }
 
-    // MARK: - Table data
-
     func numberOfRows(in tableView: NSTableView) -> Int { values.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -547,15 +521,11 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         updateOperationAvailability()
     }
 
-    /// A header click selects a column.
     func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn?, row: Int) {
         guard let tableColumn else { return }
         select(column: tableView.tableColumns.firstIndex(of: tableColumn) ?? -1)
     }
 
-    /// So does clicking a cell.  Requiring a header click was the whole reason
-    /// the column operations looked broken: selecting a cell left the column at
-    /// -1 and every column button silently refused.
     @objc private func cellClicked(_ sender: Any?) {
         guard tableView.clickedColumn >= 0 else { return }
         select(column: tableView.clickedColumn)

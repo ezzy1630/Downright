@@ -4,18 +4,9 @@ import Testing
 
 @testable import DownrightApp
 
-/// Reddit report: with Tasks already in the floating inspector, opening Front
-/// Matter drew the add form's type popup and Add Field button on top of each
-/// other. Two causes: the surface was measured before the "Front Matter"
-/// title row existed, and the window's height cap left less room than the
-/// editor's fixed 176pt list plus its pinned form (hosted baseline: 164pt of
-/// a 352pt column at 760×520, 256pt at 1020×728). The list may now scroll
-/// down to a declared minimum; the form below it keeps its own rows.
 @Suite(.serialized)
 @MainActor
 struct FrontMatterPanelGeometryTests {
-    /// Compact is the panel proportion in the report's crop (its window size
-    /// is not visible); 1020×728 is the stock window.
     @Test(arguments: [(760.0, 520.0), (1020.0, 728.0)])
     func frontMatterOverTasksKeepsItsFormUsable(width: Double, height: Double) throws {
         let (directory, file) = try fixture()
@@ -28,7 +19,6 @@ struct FrontMatterPanelGeometryTests {
         window.setContentSize(NSSize(width: width, height: height))
         window.layoutIfNeeded()
 
-        // The report's switcher shows Tasks mounted beside Document.
         controller.toggleTaskPanel()
         controller.floatingSurface?.settleForTesting()
         controller.showFrontMatterEditor()
@@ -42,7 +32,6 @@ struct FrontMatterPanelGeometryTests {
         try #require(host.selectedSection == .context && host.contentCount == 2,
                      "Fixture expects Front Matter selected with Tasks mounted")
 
-        // The fraction cap alone, as at the baseline.
         let target = try #require(window.contentView)
         let available = max(0, target.bounds.height - target.safeAreaInsets.top)
         let fractionCap = max(40, min(FloatingPanelSurface.Top.windowHeightFraction * available, available)
@@ -65,8 +54,6 @@ struct FrontMatterPanelGeometryTests {
         let addRect = add.convert(add.bounds, to: surface)
         let geometry = "list \(listRect), type \(typeRect), add \(addRect); \(facts)"
 
-        // Each required control keeps its own size: the list scrolls, it
-        // does not vanish, and neither form control is squeezed.
         #expect(list.frame.height >= 47.5, "The field list collapsed; \(geometry)")
         for control in [type, add] {
             let natural = control.intrinsicContentSize.height
@@ -74,7 +61,6 @@ struct FrontMatterPanelGeometryTests {
                         && (natural <= 0 || control.frame.height >= natural - 0.5),
                     "\(control.accessibilityLabel() ?? "control") is compressed; \(geometry)")
         }
-        // Separate places: list above the form, and the form's two rows apart.
         let inset = { (rect: NSRect) in rect.insetBy(dx: 0.5, dy: 0.5) }
         #expect(!inset(listRect).intersects(inset(typeRect)) && !inset(listRect).intersects(inset(addRect)),
                 "The field list overlaps the add form; \(geometry)")
@@ -86,9 +72,6 @@ struct FrontMatterPanelGeometryTests {
         saveEvidence(of: surface, named: "front-matter-over-tasks-\(Int(width))x\(Int(height))-light")
     }
 
-    /// The title row has to be counted when the surface is measured. Content
-    /// short enough to clear any cap makes a stale measurement visible on a
-    /// runner whose screen clamps tall windows.
     @Test func commandTitledPanelOverTasksIsMeasuredWithItsTitleRow() throws {
         let (directory, file) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -27,7 +27,6 @@ extension DocumentWindowController: ReaderProfilePickerDelegate {
         return picker
     }
 
-    /// Starts a fresh preview session, so Revert returns to this document's profile.
     func prepareReaderProfilePicker() {
         readerProfilePicker?.prepareForPresentation(profile: markdownDocument.state.readerProfile)
     }

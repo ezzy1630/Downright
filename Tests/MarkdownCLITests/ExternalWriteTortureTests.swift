@@ -1,10 +1,6 @@
 import Foundation
 import Testing
 
-/// Exercises the write shapes used by editors and coding agents without
-/// depending on a running app or a particular file-watcher implementation.
-/// The app-level watcher tests consume the same guarantees: complete bytes,
-/// atomic replacement, and the newest write winning after a burst.
 struct ExternalWriteTortureTests {
     @Test func atomicRenameNeverExposesAStagingFileAsTheDocument() throws {
         let root = try makeRoot()

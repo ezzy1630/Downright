@@ -1,17 +1,5 @@
 import Foundation
 
-// MARK: - Text diff (§8.1)
-//
-// "Changed words inside a modified paragraph are highlighted in the rendered
-// prose — not as +/- source lines."  That is why the output is block-shaped
-// rather than line-shaped, and why a `.modified` hunk carries `wordRanges`:
-// the app needs to know which *words* of the new text to mark, not which lines
-// were rewritten.
-//
-// Deletions and insertions that touch each other are merged into a single
-// `.modified` hunk, because a paragraph the agent rewrote reads as one change,
-// not as a delete next to an insert.
-
 public enum TextDiff {
     public static func hunks(old: String, new: String) -> [ChangeHunk] {
         if old.utf8.elementsEqual(new.utf8) { return [] }
@@ -23,8 +11,6 @@ public enum TextDiff {
         guard let script = Myers.diff(
             oldHashes, newHashes
         ) else {
-            // Beyond the distance cap the documents have nothing in common;
-            // one whole-document hunk is both true and instant.
             return [ChangeHunk(
                 kind: .modified,
                 newRange: NSRange(location: 0, length: newNS.length),
@@ -50,11 +36,6 @@ public enum TextDiff {
                 : span(inserted)
 
             if deleted.isEmpty {
-                // Brand-new prose is the *strongest* signal on the page, so it
-                // gets the same word-level highlight a rewritten paragraph
-                // gets.  Leaving `wordRanges` empty gave three new paragraphs a
-                // hairline in the margin while a one-word edit got a filled
-                // background — exactly backwards.
                 hunks.append(ChangeHunk(
                     kind: .inserted, newRange: newRange, oldRange: oldRange,
                     wordRanges: insertedWords(in: newNS, span: newRange)
@@ -90,8 +71,6 @@ public enum TextDiff {
         return hunks
     }
 
-    // MARK: Deletions
-
     /// A non-degenerate range in the new text for a hunk that has no new text.
     ///
     /// A pure deletion's `newRange` is empty by definition — the bytes are
@@ -112,11 +91,6 @@ public enum TextDiff {
         return NSRange(location: length - 1, length: 1)
     }
 
-    // MARK: Line and word tokenisation
-
-    /// Read the source once for both line boundaries and hashes. Calling
-    /// NSString per character, then copying each line again to hash it,
-    /// dominated small external rewrites of otherwise unchanged documents.
     private static func indexedLines(of text: NSString) -> ([NSRange], [UInt64]) {
         let count = text.length
         return withUnsafeTemporaryAllocation(of: unichar.self, capacity: count) { units in
@@ -150,8 +124,6 @@ public enum TextDiff {
         }
     }
 
-    /// Lines including their terminators, so a hunk's range covers whole lines
-    /// and re-decoration never lands mid-line.
     static func lines(of text: NSString) -> [NSRange] {
         var out: [NSRange] = []
         var index = 0
@@ -170,8 +142,6 @@ public enum TextDiff {
         return NSRange(location: first.location, length: last.upperBound - first.location)
     }
 
-    /// Word-level ranges *within the new text* that differ from the old — the
-    /// highlight set for §8.1's changed-words-in-rendered-prose.
     static func changedWords(
         old: String, oldRange: NSRange, new: String, newRange: NSRange
     ) -> [NSRange] {
@@ -196,10 +166,6 @@ public enum TextDiff {
         return merge(out)
     }
 
-    /// Every word of an inserted span, in coordinates of the whole new text.
-    /// Word-split rather than one flat range so the highlight skips newlines
-    /// and punctuation; a background colour painted over a line terminator
-    /// draws a full-width block that reads as a bug.
     static func insertedWords(in text: NSString, span: NSRange) -> [NSRange] {
         guard span.length > 0 else { return [] }
         let body = text.substring(with: span) as NSString
@@ -208,8 +174,6 @@ public enum TextDiff {
         })
     }
 
-    /// Words, punctuation excluded — matching on words rather than on runs of
-    /// non-space keeps "the cat." vs "the cat!" to a one-token change.
     static func words(in text: NSString) -> [NSRange] {
         var out: [NSRange] = []
         var index = 0
@@ -233,8 +197,6 @@ public enum TextDiff {
         return out
     }
 
-    /// Adjacent or near-adjacent word ranges become one highlight; a run of
-    /// three rewritten words should not draw three separate marks.
     private static func merge(_ ranges: [NSRange]) -> [NSRange] {
         guard ranges.count > 1 else { return ranges }
         var out: [NSRange] = [ranges[0]]

@@ -93,7 +93,6 @@ struct DocumentTabListTests {
     }
 }
 
-/// Real document windows, never ordered in.
 @Suite("Vertical tabs in a window", .serialized)
 @MainActor
 struct VerticalTabsWindowTests {
@@ -217,7 +216,6 @@ struct VerticalTabsWindowTests {
         let list = try #require(group.list)
         #expect(list.table.selectedRow == 0)
 
-        // Unsaved, spoken as well as shown.
         group.controllers[1].window?.isDocumentEdited = true
         #expect(await waitForAppKitState("the unsaved mark") { list.tabs[1].isEdited })
         list.layoutSubtreeIfNeeded()
@@ -229,7 +227,6 @@ struct VerticalTabsWindowTests {
         #expect(twin.accessibilityCustomActions()?.map(\.name) == [L10n.tr("Close Tab")])
         #expect(!twin.isAccessibilitySelected())
 
-        // Reordering an unselected tab.
         let window = try #require(first.window)
         let moved = try #require(group.controllers[2].window)
         let selected = window.tabGroup?.selectedWindow
@@ -237,7 +234,6 @@ struct VerticalTabsWindowTests {
         #expect(await waitForAppKitState("the new order") { list.tabs.map(\.folder) == ["web", "api", nil] })
         #expect(window.tabGroup?.selectedWindow === selected)
 
-        // A saved document closes without asking.
         first.verticalTabs(list, close: ObjectIdentifier(moved))
         #expect(await waitForAppKitState("the row to leave") { group.names == ["README.md", "notes.md"] })
         #expect(list.tabs[0].folder == nil)
@@ -325,7 +321,6 @@ struct VerticalTabsWindowTests {
         #expect(list.frame.width == 300)
         #expect(saved().width == 300)
 
-        // Past either end, and shut and open again without losing the width.
         drag(to: 2_000, isFinal: false)
         #expect(list.frame.width == VerticalTabsSettings.widths.upperBound)
         drag(to: 150, isFinal: false)
@@ -336,7 +331,6 @@ struct VerticalTabsWindowTests {
         #expect(first.perform(.collapseVerticalTabs))
         #expect(saved().width == 300)
 
-        // The page keeps its least width; the list gives up some of its own.
         group.resize(to: NSSize(width: 760, height: 600))
         #expect(!list.isCollapsed && list.frame.width == 248)
         #expect(saved().width == 300)
@@ -437,7 +431,6 @@ struct VerticalTabsWindowTests {
         let before = try distanceFromTop()
         for collapsed in [true, false] {
             group.update { $0.isCollapsed = collapsed }
-            // Already right when the command returns, and still right later.
             let now = try distanceFromTop()
             #expect(abs(now - before) < 2, "\(now - before)")
             #expect(await waitForAppKitState("the page to settle") { view.pendingResizeRequestForTesting == nil })

@@ -130,11 +130,6 @@ struct ContentResizeTests {
         let view = pane.textView
         view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
         view.resizeToFitContent()
-        // `.top` parks the target `RenderMetrics.verticalInset` (36pt, about
-        // two lines) below the clip top, so aim deep enough that the first
-        // visible line is strictly inside the paragraph — at +180 the
-        // visible top still falls on the paragraph's first line, where the
-        // paragraph start is the correct line-accurate answer.
         let target = (text as NSString).range(of: "Paragraph 40").location + 400
         view.scroll(toOffset: target, position: .top, animated: false)
         view.prepareForDisplay()
@@ -160,11 +155,6 @@ struct ContentResizeTests {
         container.scrollView.reflectScrolledClipView(clip)
         let anchor = view.captureViewportAnchor()
         view.startAnimatedScroll(to: 1_800, in: clip)
-        // Move the clip with the spring first. A restore that finds the
-        // clip already at the anchor is a no-op and deliberately does not
-        // stop the spring — the scroll-settle coalesce re-asserts the
-        // current position after layout and must not kill a trip in
-        // flight. The contract under test is the moving restore.
         _ = view.documentMotionTick(dt: 1)
         view.documentMotionApply()
         view.restoreViewport(to: anchor)
@@ -186,8 +176,6 @@ struct ContentResizeTests {
         view.resizeToFitContent()
         let width = try #require(view.textContainer).size.width
         view.applyResponsiveMeasure(width + 120)
-        // The container takes the new width immediately, but the wholesale
-        // rebuild waits for the resize to end.
         #expect(abs(try #require(view.textContainer).size.width - (width + 120)) < 0.5)
         #expect(view.responsiveMeasurePendingForTesting)
         view.flushResponsiveMeasure()
@@ -213,8 +201,6 @@ struct ContentResizeTests {
         let target = source.range(of: "Paragraph 100 ").location
         view.scroll(toOffset: target, position: .center, animated: false)
         let destination = clip.bounds.minY
-        // Offscreen navigation lands synchronously. Put the clip back at the
-        // spring's origin and drive the real spring without a display link.
         clip.scroll(to: NSPoint(x: 0, y: start))
         view.startAnimatedScroll(to: destination, in: clip)
         _ = view.documentMotionTick(dt: 0.016)
@@ -244,7 +230,6 @@ struct ContentResizeTests {
         let clip = container.scrollView.contentView
         clip.scroll(to: NSPoint(x: 0, y: 703))
         container.scrollView.reflectScrolledClipView(clip)
-        // Caret somewhere far from the viewport, as an undo restore leaves it.
         let caret = (text as NSString).range(of: "Paragraph 70").location
         container.textView.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
         clip.scroll(to: NSPoint(x: 0, y: 703))
@@ -257,8 +242,6 @@ struct ContentResizeTests {
 
     @Test("a deep restore in an over-budget document is not clamped short of the end")
     func largeDocumentRestoreMeasuresEndBeforeClamping() throws {
-        // Over the 4,000-paragraph eager-layout budget, so the frame height
-        // is the paragraph-count estimate with no paragraph spacing in it.
         let text = (0..<5_000).map { "Paragraph \($0) with a little text." }.joined(separator: "\n\n")
         let storage = NSTextStorage(string: text)
         let container = MarkdownContainerView(storage: storage)
@@ -294,8 +277,6 @@ struct ContentResizeTests {
         view.scroll(toOffset: target, position: .top, animated: false)
         view.prepareForDisplay()
         let before = try #require(view.rect(forOffset: target)).minY - clip.bounds.origin.y
-        // Fold the first section: everything the reader sees moves up by
-        // that section's height unless the elision path re-anchors.
         view.foldedHeadingSlugs = ["section-0"]
         #expect(view.pendingResizeRequestForTesting != nil)
         let after = try #require(view.rect(forOffset: target)).minY - clip.bounds.origin.y
@@ -321,11 +302,7 @@ struct ContentResizeTests {
         let caret = (text as NSString).range(of: "Paragraph 40").location + 20
         view.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
         view.scroll(toOffset: caret, position: .center, animated: false)
-        // Type a character: the edit path centers the caret against the
-        // pre-reparse geometry and marks the commit to follow the caret.
         #expect(view.performSourceEdit(range: NSRange(location: caret, length: 0), replacement: "x"))
-        // The reparse commit lands with a whole new section inserted above
-        // the caret, reflowing everything above it.
         let inserted = "## Inserted overhead\n\nInserted paragraph with enough words to reflow above the caret.\n\n"
         storage.replaceCharacters(
             in: NSRange(location: 0, length: 0), with: inserted)
@@ -405,11 +382,6 @@ struct ContentResizeTests {
         #expect(view.pendingResizeRequestForTesting == .lineCount)
     }
 
-    /// Typing at the very end of a document used to grow the document view by
-    /// a viewport fraction on every semantic repair, then shrink it back on the
-    /// next document-scope pass — clamping the clip view and dropping the whole
-    /// page on each keystroke.  The repair must stay content-anchored so the
-    /// frame settles and the caret never moves under the user.
     @Test("typing at the document's end does not grow the frame into empty space")
     func semanticRepairStaysContentAnchoredAtTheBottom() async throws {
         let text = "# Heading\n\nA short document.\n\nEnd."
@@ -421,13 +393,10 @@ struct ContentResizeTests {
         container.textView.resizeToFitContent()
         let settledHeight = container.textView.frame.height
 
-        // Pin the clip to the bottom, as AppKit does when the caret lands at
-        // the end of the document.
         let clip = container.scrollView.contentView
         clip.scroll(to: NSPoint(x: 0, y: max(0, settledHeight - clip.bounds.height)))
         container.scrollView.reflectScrolledClipView(clip)
 
-        // Two keystroke parse commits while pinned to the bottom.
         for _ in 0..<2 {
             container.textView.update(
                 document: MarkdownParser.parse(text),
@@ -533,8 +502,6 @@ struct ContentResizeTests {
             view.update(document: MarkdownParser.parse(storage.string),
                         dirty: DirtySet(ranges: [NSRange(location: caret, length: 1)], isWholesale: false))
             caret += 1
-            // Let immediate AppKit callbacks run without waiting out the
-            // debounce. Subsequent keys can still supersede the queued repair.
             await withCheckedContinuation { continuation in
                 DispatchQueue.main.async { continuation.resume() }
             }
@@ -607,16 +574,6 @@ struct ContentResizeTests {
         #expect(Set(sourceOffsets).count == sourceOffsets.count)
     }
 
-    /// The other half of the same promise, on the path a local edit does *not*
-    /// take: an external change, a debounced second parse, a theme swap.  Those
-    /// restore the reading position from a source anchor, and the restore used
-    /// to scroll that anchor to `.top` — parking its line at the container
-    /// inset regardless of where the reader had it.  Every commit therefore
-    /// shoved the page by the leftover fraction of a line plus the inset, which
-    /// is what "the camera teleports while I type" looks like from the outside.
-    ///
-    /// A mid-line viewport is the case that catches it: land the clip somewhere
-    /// that is deliberately *not* a line boundary and require it to stay there.
     @Test("a reparse that is not a local edit leaves the viewport exactly where it was")
     func nonLocalReparseKeepsThePixelViewport() async throws {
         let paragraph = "A paragraph with enough words to form a stable line of document text."
@@ -632,18 +589,12 @@ struct ContentResizeTests {
         clip.scroll(to: NSPoint(x: 0, y: 703))
         container.scrollView.reflectScrolledClipView(clip)
 
-        // What the reader can see is where the anchor line sits *on screen*,
-        // not what the clip origin reads.  Resolving lazy layout legitimately
-        // moves a line in document coordinates; the promise is that the clip
-        // follows it so the glyphs under the reader's eye do not move.
         let anchor = container.textView.topVisibleOffset
         func screenY() throws -> CGFloat {
             try #require(container.textView.rect(forOffset: anchor)).minY - clip.bounds.origin.y
         }
         let before = try screenY()
 
-        // No `performSourceEdit` first, so `shouldFollowCaretAfterLocalEdit` is
-        // false and the commit goes down the anchor-restoring branch.
         container.textView.update(
             document: MarkdownParser.parse(text),
             dirty: DirtySet(ranges: [NSRange(location: 40, length: 1)], isWholesale: false)
@@ -732,7 +683,6 @@ struct ContentResizeTests {
             dirty: DirtySet(ranges: [NSRange(location: editOffset, length: 1)], isWholesale: false)
         )
 
-        // Simulate NSTextView's late make-caret-visible correction.
         clip.scroll(to: .zero)
         container.scrollView.reflectScrolledClipView(clip)
         #expect(await waitForRenderState {
@@ -764,9 +714,6 @@ struct ContentResizeTests {
             document: MarkdownParser.parse(storage.string),
             dirty: DirtySet(ranges: [NSRange(location: target, length: 20)], isWholesale: false))
 
-        // A second key can arrive before the first commit's deferred repairs.
-        // Delete a selection ending at the top visible paragraph while the
-        // next parse is still pending.
         let anchor = view.captureViewportAnchor()
         let deletion = NSRange(location: anchor.offset - 80, length: 80)
         #expect(view.performSourceEdit(range: deletion, replacement: ""))
@@ -834,8 +781,6 @@ struct ContentResizeTests {
         let before = clip.bounds.minY
         let anchor = view.captureViewportAnchor()
         try #require(view.performSourceEdit(range: NSRange(location: caret, length: 0), replacement: "x"))
-        // Stand in for the viewport at the undo boundary. Plain clip movement
-        // here deliberately leaves the uncommitted edit's follow flag set.
         clip.scroll(to: NSPoint(x: 0, y: before))
         pane.scrollView.reflectScrolledClipView(clip)
         view.preserveViewportAcrossUndoRedo()
@@ -843,17 +788,12 @@ struct ContentResizeTests {
         view.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
         view.update(document: MarkdownParser.parse(text), dirty: DirtySet(
             ranges: [NSRange(location: caret, length: 1)], isWholesale: false))
-        // AppKit can reveal the restored caret again after the commit returns.
         clip.scroll(to: NSPoint(x: 0, y: readingRect.minY + 420))
         try #require(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
         #expect(view.captureViewportAnchor().offset == anchor.offset)
         #expect(abs(clip.bounds.minY - before) < 0.5)
     }
 
-    /// A stale over-tall frame (from an earlier estimate or a shrunk document)
-    /// must not shrink while the viewport is pinned to the bottom, or the clip
-    /// clamps and the whole page drops.  Once the user scrolls away from the
-    /// edge, the frame settles.
     @Test("frame shrink is deferred while the viewport sits at the bottom")
     func shrinkIsDeferredAtTheBottom() throws {
         let text = "# Heading\n\nShort."
@@ -865,7 +805,6 @@ struct ContentResizeTests {
         container.textView.resizeToFitContent()
         let trueHeight = container.textView.frame.height
 
-        // Over-tall frame with the viewport pinned to its bottom.
         container.textView.setFrameSize(
             NSSize(width: container.textView.frame.width, height: trueHeight + 400))
         let clip = container.scrollView.contentView
@@ -878,7 +817,6 @@ struct ContentResizeTests {
             "shrank while the viewport was pinned to the bottom"
         )
 
-        // Scrolling away from the edge lets the frame settle.
         clip.scroll(to: .zero)
         container.scrollView.reflectScrolledClipView(clip)
         container.textView.resizeToFitContent()
@@ -990,7 +928,6 @@ struct ContentResizeTests {
         view.mode = .source
         #expect(view.pendingResizeRequestForTesting == .viewport)
         view.scroll(toOffset: anchor.offset, position: .visible, animated: false)
-        // AppKit can make a late caret correction before the queued repair.
         clip.scroll(to: .zero)
         #expect(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
         let rect = try #require(view.rect(forOffset: anchor.offset))
@@ -1008,8 +945,6 @@ struct ContentResizeTests {
         let clip = container.scrollView.contentView
         clip.scroll(to: NSPoint(x: 0, y: 900))
         container.scrollView.reflectScrolledClipView(clip)
-        // Drive the production spring directly: this source test has no
-        // on-screen window or display link and must not create one.
         view.startAnimatedScroll(to: 1_800, in: clip)
         view.mode = .source
         #expect(await waitForRenderState { view.pendingResizeRequestForTesting == nil })
@@ -1066,9 +1001,6 @@ struct ContentResizeTests {
             return abs(rect.minY - clip.bounds.origin.y - before) < 2
         })
         let documentAfter = try #require(view.rect(forOffset: anchor)).minY - clip.bounds.origin.y
-        // The rendered heading font and the source mono font have a small
-        // baseline difference; the source anchor must remain in the same
-        // reading band, not land at a new page position.
         #expect(abs(documentAfter - before) < 2, "Document mode moved the reading position")
     }
 }
@@ -1080,9 +1012,6 @@ func waitForRenderState(
     timeout: Duration = .seconds(5),
     _ condition: @escaping @MainActor () -> Bool
 ) async -> Bool {
-    // Check first from a main-queue turn, never inline: viewport repairs are
-    // plain main-queue blocks that no pending-request flag tracks, so the
-    // caller must let already-queued work run before deciding.
     let deadline = ContinuousClock.now + timeout
     return await withCheckedContinuation { continuation in
         let timer = DispatchSource.makeTimerSource(queue: .main)

@@ -2,8 +2,6 @@ import Darwin
 import Foundation
 import MarkdownCore
 
-/// The public, open-only handoff. Unlike the CLI's private handoff, all
-/// fields here are supplied by an untrusted caller.
 public struct DocumentLink: Equatable, Sendable {
     public static let scheme = "downright"
     private static let prefix = "\(scheme)://open?"
@@ -19,8 +17,6 @@ public struct DocumentLink: Equatable, Sendable {
 
     public init?(url: URL) {
         let text = url.absoluteString
-        // Check the authority as written. URLComponents can, for example,
-        // represent an explicitly empty port as nil.
         guard text.utf8.count <= Self.maximumURLBytes,
               text.hasPrefix(Self.prefix), !text.contains("#") else { return nil }
         let query = text.dropFirst(Self.prefix.count)
@@ -230,7 +226,6 @@ struct LocalLinkVolumes {
         switch components.first {
         case "net", "network", "home": return false
         case "volumes" where components.count >= 2:
-            // Unknown volume names may be stale or automounter triggers.
             guard mounts["/volumes/" + components[1]] == true else { return false }
         default: break
         }

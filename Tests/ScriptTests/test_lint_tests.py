@@ -171,8 +171,6 @@ class TestHonestyLintTests(unittest.TestCase):
                 value.update(changes)
                 return {"Tests/Example.swift": {"fixed-wait": value}}
 
-            # The pre-2026-12 bare-count format said neither why the
-            # exception existed nor when it ended; it must not load.
             with self.assertRaises(ValueError):
                 load({"Tests/Example.swift": {"fixed-wait": 1}})
             with self.assertRaises(ValueError):

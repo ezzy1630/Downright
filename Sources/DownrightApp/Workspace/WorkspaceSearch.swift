@@ -13,10 +13,6 @@ public struct WorkspaceSearchMention: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Workspace search over an index snapshot.  This is only the snapshot
-/// adapter: it turns entries into `MultiFileSearch.Source`s (indexed
-/// headings, text re-read within the indexed byte bound because the index
-/// stores no text) and lets the shared core do the searching.
 enum WorkspaceSearch {
     static func search(
         _ query: FindQuery,
@@ -56,7 +52,6 @@ enum WorkspaceSearch {
             links.compactMap { link in link.targetFile.map { "\(source)->\($0)" } }
         })
         var result: [String: [WorkspaceSearchMention]] = [:]
-        // Stem → files inverted index so mentions stay O(files · hits), not O(files²).
         var stemToTargets: [String: [WorkspaceIndexEntry]] = [:]
         for target in snapshot.entries {
             let stem = URL(fileURLWithPath: target.relativePath).deletingPathExtension().lastPathComponent

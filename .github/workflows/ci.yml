@@ -12,15 +12,12 @@ on:
 permissions:
   contents: read
 
-# Manual branch runs cancel older manual runs. Main release calls never
-# cancel an in-flight release or its validation.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   source-check:
-    # AppKit Liquid Glass requires the macOS 26 SDK.
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -51,7 +48,6 @@ jobs:
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         env:
-          # SwiftPM checks the current sources and build flags on every run.
           CACHE_PREFIX: swift-v3-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-toolchain.outputs.id }}-${{ hashFiles('Package.swift', 'Package.resolved', 'Vendor/**') }}
         with:
           path: |
@@ -92,8 +88,6 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # Keep the existing PR readback contract. The matrix reports success only
-  # when both source tests and the release performance budgets have passed.
   swift:
     if: always()
     needs: source-check

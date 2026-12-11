@@ -1,8 +1,6 @@
 import Foundation
 import MarkdownRender
 
-/// A reader profile changes presentation only. It never changes document text,
-/// the selected theme, or the document's saved state.
 enum ReaderProfileID: String, Codable, CaseIterable, Sendable {
     case documentation
     case longForm = "long-form"
@@ -142,23 +140,13 @@ enum ReaderProfileChange {
 protocol ReaderProfileStore: AnyObject {
     func loadCustomProfiles() -> [ReaderProfile]
     func save(_ change: ReaderProfileChange) -> [ReaderProfile]?
-    /// How the last load ended, so callers can tell the user when an
-    /// unreadable profiles file was moved aside (`recovered`).
     var loadState: JSONReaderProfileStore.LoadState { get }
 }
 
 final class JSONReaderProfileStore: ReaderProfileStore {
-    /// How the profiles file was read.  "Missing" and "unreadable" are
-    /// different events and must not share a code path: the first is the
-    /// ordinary first run, the second is a file that still holds the
-    /// user's custom profiles and must never be quietly overwritten by
-    /// the next save — mirroring `Preferences.Load`.
     enum LoadState: Equatable {
         case absent
         case loaded
-        /// The file existed but could not be read or decoded.  The original
-        /// was moved aside (`reader-profiles.json.bad`); a nil backup means
-        /// even that failed and the file is still in place.
         case recovered(backup: URL?)
     }
 
@@ -167,16 +155,12 @@ final class JSONReaderProfileStore: ReaderProfileStore {
 
     private(set) var loadState: LoadState = .absent
 
-    /// Installed by the app so a recovery reaches the user; assigning it
-    /// after the fact reports immediately, mirroring `Preferences`.
     var onLoadFault: ((LoadState) -> Void)? {
         didSet {
             if case .recovered = loadState { onLoadFault?(loadState) }
         }
     }
 
-    /// Last save failure, if any; edge-triggered through
-    /// `onPersistenceFailure`, like `Preferences`.
     private(set) var lastPersistenceError: Error?
     var onPersistenceFailure: ((Error) -> Void)?
 
@@ -188,7 +172,6 @@ final class JSONReaderProfileStore: ReaderProfileStore {
     func loadCustomProfiles() -> [ReaderProfile] {
         switch SavedFile.read(url, decode: { try JSONDecoder().decode([ReaderProfile].self, from: $0) }) {
         case .missing:
-            // A file moved aside stays reported until a save replaces it.
             if case .recovered = loadState { return [] }
             loadState = .absent
             return []
@@ -207,8 +190,6 @@ final class JSONReaderProfileStore: ReaderProfileStore {
     }
 
     func save(_ change: ReaderProfileChange) -> [ReaderProfile]? {
-        // Apply each change to the shared file on the main actor. If the last
-        // load couldn't make a backup, reopening the picker must retry the load.
         var profiles = loadState == .recovered(backup: nil) ? [] : loadCustomProfiles()
         guard loadState != .recovered(backup: nil) else {
             recordPersistenceFailure(CocoaError(.fileWriteUnknown))
@@ -228,8 +209,6 @@ final class JSONReaderProfileStore: ReaderProfileStore {
         }
     }
 
-    /// Edge-triggered failure reporting, mirroring `Preferences`: only the
-    /// first failure of a run is reported until a write succeeds again.
     private func recordPersistenceFailure(_ error: Error) {
         let isFirstOfRun = lastPersistenceError == nil
         lastPersistenceError = error

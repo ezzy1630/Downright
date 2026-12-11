@@ -7,11 +7,6 @@ protocol SearchResultsDelegate: AnyObject {
     func searchResults(_ view: SearchResultsPanelView, didSelect hit: SearchHit)
 }
 
-/// Cross-file search results (§9.4, `⌘⇧F`).
-///
-/// Grouped by file, one context line per hit with the match emphasised.  Still
-/// no index and no vault (§2): the host hands over hits from a shallow scan of
-/// the sibling list, and this view's only job is to make them scannable.
 final class SearchResultsPanelView: NSView, PanelSurface {
     weak var delegate: SearchResultsDelegate?
 
@@ -21,16 +16,10 @@ final class SearchResultsPanelView: NSView, PanelSurface {
 
     var hits: [SearchHit] = [] { didSet { reload() } }
 
-    /// The query the results answer.  The host owns the search session; the
-    /// panel echoes the text so an empty list can say *for what* nothing was
-    /// found instead of showing a bare "No matches".
     var query: String = "" { didSet { updateStatus() } }
 
-    /// How many sibling files the last pass scanned, so the empty state can
-    /// also say *where* it looked.  0 means the host has not told us yet.
     var searchedFileCount: Int = 0 { didSet { updateStatus() } }
 
-    /// True when a slow file was skipped, so `hits` is not the whole answer.
     var isPartial: Bool = false { didSet { updateStatus() } }
 
     var isSearching: Bool = false {
@@ -42,16 +31,11 @@ final class SearchResultsPanelView: NSView, PanelSurface {
 
     var preferredWidth: CGFloat { PanelMetrics.detailWidth }
 
-    // MARK: - Views
-
     // No backdrop of its own: this panel only ever lives inside the search
     // inspector, which already sits on the host's glass column.  A second
     // vibrancy view here muddied the column — and, worse, made the find bar
     // above it fail to render at all (an AppKit compositing conflict between
     // the two materials; the fix is the deletion, not a workaround).
-    //
-    // No title row either: the inspector header names the surface (§7.2), so
-    // the panel leads with a quiet status caption and gets out of the way.
     private let statusLabel = NSTextField(labelWithString: "")
     private let emptyState = PanelEmptyStateView()
     private let spinner = ActivityIndicatorView()
@@ -60,16 +44,11 @@ final class SearchResultsPanelView: NSView, PanelSurface {
 
     private enum Row {
         case group(name: String, count: Int)
-        /// Index into `hits`.
         case hit(Int)
     }
 
     private var rows: [Row] = []
 
-    // MARK: - Init
-
-    /// Hosts build panels before they have a theme in hand and assign
-    /// `styleSheet` immediately afterwards.
     convenience init() { self.init(styleSheet: .current) }
 
     init(styleSheet: StyleSheet) {
@@ -91,9 +70,6 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         table.onActivate = { [weak self] in self?.activateSelection() }
         table.setAccessibilityLabel(L10n.tr("Search results"))
         addSubview(scroll)
-        // Lifted past the geometric centre: with the header row (and, in the
-        // inspector, the find bar) pinning the eye to the top, exact centre
-        // reads as sunk.
         emptyState.install(in: self, over: scroll, verticalBias: 0.9)
 
         NSLayoutConstraint.activate([
@@ -117,17 +93,12 @@ final class SearchResultsPanelView: NSView, PanelSurface {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    // MARK: - Reload
-
     func reload() {
         rebuildRows()
         table.reloadData()
         updateStatus()
     }
 
-    /// Hits arrive grouped by file already; this preserves that order rather
-    /// than re-sorting, so the sibling list's newest-first ordering carries
-    /// through to the results.
     private func rebuildRows() {
         rows.removeAll(keepingCapacity: true)
         var index = 0
@@ -167,12 +138,6 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         setAccessibilityValue(statusLabel.stringValue)
     }
 
-    // MARK: - Empty-state copy
-
-    /// Three quiet states: a pass in flight, a pass that found nothing (say
-    /// for what, and where it looked), and nothing searched yet (say how to
-    /// start).  A bare "No matches" under a query-less panel read as a bug,
-    /// not as guidance.
     private var emptyStateTitle: String {
         if isSearching { return L10n.tr("Searching") }
         guard !query.isEmpty else { return L10n.tr("Type to search") }
@@ -199,7 +164,6 @@ final class SearchResultsPanelView: NSView, PanelSurface {
             : L10n.tr("No matching files or lines.")
     }
 
-    /// A query of any length lands in one centred line.
     private static func truncated(_ query: String, limit: Int = 48) -> String {
         guard query.count > limit else { return query }
         return String(query.prefix(limit)) + "…"
@@ -226,8 +190,6 @@ final class SearchResultsPanelView: NSView, PanelSurface {
         delegate?.searchResults(self, didSelect: hits[index])
     }
 }
-
-// MARK: - Table
 
 extension SearchResultsPanelView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -272,8 +234,6 @@ extension SearchResultsPanelView: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-// MARK: - Row
-
 private final class SearchHitRowView: NSView {
     private let lineLabel = NSTextField(labelWithString: "")
     /// A wrapping label: `labelWithString` never sets `cell.wraps`, so the
@@ -293,8 +253,6 @@ private final class SearchHitRowView: NSView {
         contextLabel.font = PanelFont.row
         contextLabel.maximumNumberOfLines = 2
         contextLabel.lineBreakMode = .byTruncatingTail
-        // …and the ellipsis lands on the *last visible* line — without this
-        // the second line just clips mid-word.
         contextLabel.cell?.truncatesLastVisibleLine = true
         contextLabel.cell?.usesSingleLineMode = false
         contextLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -303,15 +261,9 @@ private final class SearchHitRowView: NSView {
         NSLayoutConstraint.activate([
             lineLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             lineLabel.widthAnchor.constraint(equalToConstant: 30),
-            // The number belongs to the context's first line whether the
-            // context wraps or not, so the two share a baseline rather than
-            // a top edge.
             lineLabel.firstBaselineAnchor.constraint(equalTo: contextLabel.firstBaselineAnchor),
             contextLabel.leadingAnchor.constraint(equalTo: lineLabel.trailingAnchor, constant: 6),
             contextLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
-            // Centred in the row: one-line hits used to pin to the top and
-            // leave a shelf of dead space under the text, which made the list
-            // read as unevenly spaced.
             contextLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             contextLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
             contextLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4),
@@ -324,10 +276,6 @@ private final class SearchHitRowView: NSView {
         lineLabel.stringValue = "\(hit.line)"
         lineLabel.textColor = styleSheet.textFaint
 
-        // Collapse the context to one visual line before highlighting: a
-        // paragraph's internal newlines are noise in a results list, and
-        // collapsing them keeps the match offset arithmetic exact only if we
-        // replace rather than remove, so each newline becomes one space.
         let raw = hit.contextText.replacingOccurrences(of: "\n", with: " ")
 
         // No paragraphStyle here: a truncation mode in the attributed string

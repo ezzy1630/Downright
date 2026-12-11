@@ -5,26 +5,15 @@ import MarkdownCore
 import MarkdownRender
 @testable import DownrightApp
 
-/// End-to-end smoke test: take a document that exercises every renderer path,
-/// run it through the real pipeline, and draw it offscreen.
-///
-/// It is deliberately a *rendering* test rather than a parsing one.  Everything
-/// upstream is covered by unit tests; what this catches is the class of failure
-/// where each piece is individually correct and the assembled view still draws
-/// nothing — a fragment provider that never gets installed, a layout manager
-/// with no container, a text view whose storage was replaced out from under it.
-///
-/// Set `DOWNRIGHT_RENDER_DUMP=/some/dir` to keep the PNGs for eyeballing.
 @Suite(.serialized)
 @MainActor
 struct RenderSmokeTests {
 
     private func sampleDocumentText() throws -> String {
-        // Walk up from the test bundle to the repository's Docs/sample.md.
         var directory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DownrightAppTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // repo root
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
         let sample = directory.appendingPathComponent("Docs/sample.md")
         if let text = try? String(contentsOf: sample, encoding: .utf8) { return text }
 
@@ -67,12 +56,8 @@ struct RenderSmokeTests {
         let bytesPerRow = rep.bytesPerRow, samples = rep.samplesPerPixel
         guard width > 0, height > 0, samples >= 3 else { return 0 }
 
-        // Compare against the top-left pixel, which for a document view is
-        // always page background.
         let base = (r: bitmap[0], g: bitmap[1], b: bitmap[2])
         var differing = 0, total = 0
-        // Sample rather than scan: a 1000×1400 bitmap is 1.4M pixels and the
-        // question ("did anything draw?") does not need every one.
         for y in stride(from: 0, to: height, by: 3) {
             for x in stride(from: 0, to: width, by: 3) {
                 let offset = y * bytesPerRow + x * samples
@@ -102,10 +87,6 @@ struct RenderSmokeTests {
     /// below that do not depend on the view can still check. The raster smoke
     /// test declares that display-cycle prerequisite explicitly.
     private func viewportLayoutRuns() -> Bool {
-        // Probe the same fixture as the smoke test. A tiny prose-only sample
-        // can draw while a document whose blocks use the renderer's custom
-        // fragments remains blank on a headless runner, which made this gate
-        // claim a display cycle existed when the actual sample had none.
         guard let text = try? sampleDocumentText() else { return false }
         let container = MarkdownContainerView(storage: NSTextStorage(string: text))
         container.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
@@ -240,10 +221,6 @@ struct RenderSmokeTests {
 
         let later = (text as NSString).range(of: "## Later").location
 
-        // The part that holds without a viewport pass: the point
-        // `topVisibleOffset` samples must land in the first laid-out fragment
-        // and not in the container's top inset, which is the bug this test
-        // was written for.  `NSTextLayoutManager` answers this headlessly.
         let textView = container.textView
         let layout = try #require(textView.textLayoutManager)
         layout.ensureLayout(for: layout.documentRange)
@@ -268,13 +245,8 @@ struct RenderSmokeTests {
         }
     }
 
-    // MARK: - Tests
-
     @Test func sampleDocumentDrawsInEveryMode() throws {
         let text = try sampleDocumentText()
-        // Drawing is the whole point of this test, so it declares the pass it
-        // needs rather than asserting something weaker that would pass on a
-        // blank bitmap.  See `viewportLayoutRuns`.
         try withKnownIssue("TextKit 2 draws only inside a real display cycle") {
             for mode in RenderMode.allCases {
                 let image = try render(text, mode: mode, size: NSSize(width: 1000, height: 1400))
@@ -292,10 +264,6 @@ struct RenderSmokeTests {
         }
     }
 
-    /// What the smoke test can still prove headlessly: every mode lays the
-    /// sample document out into real fragments over a real height.  A fragment
-    /// provider that never got installed, or a text container with no width,
-    /// still fails here.
     @Test func sampleDocumentLaysOutInEveryMode() throws {
         let text = try sampleDocumentText()
         for mode in RenderMode.allCases {
@@ -323,8 +291,6 @@ struct RenderSmokeTests {
         }
     }
 
-    /// The guarantee the whole architecture rests on (§3.1): decorating never
-    /// touches a character, in any mode, at any zoom level.
     @Test func renderingNeverMutatesTheBuffer() throws {
         let text = try sampleDocumentText()
         let storage = NSTextStorage()
@@ -348,7 +314,6 @@ struct RenderSmokeTests {
         }
     }
 
-    /// Structural zoom is only useful if it actually removes something (§5.2).
     @Test func structuralZoomShortensTheDocument() throws {
         let text = try sampleDocumentText()
         let document = MarkdownParser.parse(text)
@@ -366,8 +331,6 @@ struct RenderSmokeTests {
         #expect(visibleLength(topLevel) > 0, "even the tightest level shows the headings")
     }
 
-    /// Every fenced language in the sample must be one the highlighter knows,
-    /// so a fence never silently falls back to plain text.
     @Test func sampleFenceLanguagesAreAllSupported() throws {
         let text = try sampleDocumentText()
         let document = MarkdownParser.parse(text)

@@ -2,11 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// The version timeline (§8.3, `⌘⇧V`).
-///
-/// A separate window rather than an in-window overlay (§15 Q6): scrubbing
-/// through a month of an agent's rewrites is a *comparison* activity, and the
-/// document you are comparing against needs to stay visible next to it.
 @MainActor
 final class VersionTimelineWindowController: NSWindowController {
     private let markdownDocument: MarkdownDocument
@@ -87,13 +82,8 @@ final class VersionTimelineWindowController: NSWindowController {
         ])
     }
 
-    /// Renders one version, highlighting what changed relative to the version
-    /// immediately before it — so scrubbing shows changes *between steps*
-    /// rather than against the current buffer.
     private func show(_ record: SnapshotStore.VersionRecord) {
         guard let text = SnapshotStore.shared.text(for: record) else {
-            // Say so in the preview instead of leaving the previous
-            // version on screen pretending to be this one.
             let message = L10n.tr("Could not read this version.")
             previewStorage.replaceCharacters(
                 in: NSRange(location: 0, length: previewStorage.length), with: message
@@ -132,9 +122,6 @@ extension VersionTimelineWindowController: VersionTimelineDelegate {
     }
 
     func versionTimeline(_ view: VersionTimelineView, didRequestRestore record: SnapshotStore.VersionRecord) {
-        // A version the preview already reports unreadable must not be
-        // promised a replacement it cannot deliver: say so instead of
-        // showing the restore alert and then failing silently.
         guard SnapshotStore.shared.text(for: record) != nil else {
             reportUnreadableVersion()
             return
@@ -148,10 +135,6 @@ extension VersionTimelineWindowController: VersionTimelineDelegate {
         alert.addButton(withTitle: L10n.tr("Restore"))
         alert.addButton(withTitle: L10n.tr("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        // The version may have been pruned or damaged since the preview, so
-        // the restore itself still gets the last word — and a failure keeps
-        // this window open with the reason on screen instead of closing as
-        // if the restore had happened.
         guard markdownDocument.restore(version: record) else {
             reportUnreadableVersion()
             return

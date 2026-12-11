@@ -1,26 +1,9 @@
 import AppKit
 import MarkdownRender
 
-/// The menu bar, built entirely from the `Command` table (§7.2).
-///
-/// No menu item carries a hand-written key equivalent: every shortcut shown is
-/// read back out of `KeybindingStore`, so remapping a binding in Settings
-/// updates the menu, and a menu item can never advertise a shortcut that
-/// doesn't work.
-///
-/// Every menu — including Application, Window, and Help — is built from
-/// `groups(in:)`, so a command declared for a menu cannot silently fail to
-/// appear.  `CommandTableTests` asserts exactly that.
-/// Main-actor by nature, and now by declaration: every member here builds or
-/// inspects `NSMenu`/`NSMenuItem`, and two of them reach main-actor singletons
-/// (`UpdateCheckMenuItem.shared`, `HelpLinkTarget.shared`).  Without the
-/// annotation those reads are a Swift 6 error waiting to happen; with it, the
-/// isolation matches what the code has always required.
 @MainActor
 enum MainMenu {
     static func build() -> NSMenu {
-        // Touching the shared instance starts the observation that revalidates
-        // "Check for Updates…" when the updater's state changes.
         _ = UpdateCheckMenuItem.shared
         let root = NSMenu()
         for menu in Command.Menu.allCases {
@@ -29,34 +12,18 @@ enum MainMenu {
         return root
     }
 
-    /// Commands deliberately kept out of the menu bar.  Empty today; it exists
-    /// so that hiding a command is a decision recorded here rather than an
-    /// omission nobody notices.  `CommandTableTests` allows exactly these.
     static let commandsHiddenFromMenuBar: Set<Command> = []
 
-    // MARK: - Menu description
-
-    /// One separated run inside a menu.
-    ///
-    /// Commands come from the table.  "Standard" runs are AppKit actions the
-    /// responder chain already implements — Cut, Paste and Match Style,
-    /// Spelling, Enter Full Screen — which the command table deliberately does
-    /// not duplicate, because they are not ours to rebind.
     private enum MenuGroup {
         case commands([Command])
         case submenu(title: String, commands: [Command])
         case standard([StandardItem])
         case standardSubmenu(title: String, items: [StandardItem])
-        /// A submenu whose contents a delegate supplies when it opens.
         case dynamicSubmenu(title: String, delegate: NSMenuDelegate)
-        /// The one submenu macOS fills in for us.
         case services
-        /// The Continuity Camera submenu macOS fills in for us — Take Photo and
-        /// Scan Documents, served by a nearby iPhone or iPad.
         case importFromDevice
     }
 
-    /// A menu item for an action the app does not own.
     private struct StandardItem {
         var title: String
         var selector: Selector?
@@ -76,8 +43,6 @@ enum MainMenu {
             return item
         }
 
-        /// Explicitly isolated: a nested type does not inherit the enclosing
-        /// one's actor, and this reaches `HelpLinkTarget.shared`.
         @MainActor
         static func link(_ title: String, _ url: String) -> StandardItem {
             StandardItem(
@@ -89,8 +54,6 @@ enum MainMenu {
         }
     }
 
-    /// Grouping inside each menu.  Kept explicit rather than derived from the
-    /// enum's declaration order so separators land where they read well.
     private static func groups(in menu: Command.Menu) -> [MenuGroup] {
         switch menu {
         case .application:
@@ -99,8 +62,6 @@ enum MainMenu {
                     title: L10n.tr("About Downright"),
                     selector: #selector(NSApplication.orderFrontStandardAboutPanel(_:))
                 )]),
-                // Follows About per the updater spec.  Validation now comes
-                // from the command's precondition, not a bespoke target.
                 .commands([.checkForUpdates]),
                 .commands([.preferences, .showKeybindings, .toggleLightDark]),
                 .services,
@@ -124,12 +85,8 @@ enum MainMenu {
                 .commands([.newDocument, .open]),
                 .dynamicSubmenu(title: L10n.tr("Open Recent"), delegate: RecentsMenuDelegate.shared),
                 .commands([.save, .saveAs, .close]),
-                // The app's own version history.  macOS's Revert To / Browse
-                // All Versions are NSDocument features Downright does not use.
                 .commands([.versionTimeline]),
                 .commands([.share, .shareAsPDF]),
-                // Quick Look sits with the other "look at this file" items and
-                // above them, the way Finder's File menu orders it.
                 .commands([.quickLook, .revealInFinder, .copyPath, .copyDocumentLink, .openInEditor, .compareFiles]),
                 .standard([StandardItem(
                     title: L10n.tr("Page Setup…"),
@@ -194,8 +151,6 @@ enum MainMenu {
                         selector: #selector(NSTextView.toggleAutomaticSpellingCorrection(_:))
                     ),
                 ]),
-                // Off by default so source bytes survive typing (§6.4); this is
-                // where the user turns them on if they want them.
                 .standardSubmenu(title: L10n.tr("Substitutions"), items: [
                     StandardItem(
                         title: L10n.tr("Show Substitutions"),
@@ -316,12 +271,8 @@ enum MainMenu {
             ]
 
         case .help:
-            // Titles here are what the Help menu's search field indexes, so
-            // they are written the way a user would ask for them.
             return [
                 .standard([
-                    // The start window retires its tour button after a few
-                    // launches; this is where it goes to stay reachable.
                     StandardItem(
                         title: L10n.tr("Take the Tour"),
                         selector: #selector(AppDelegate.takeTour(_:))
@@ -347,8 +298,6 @@ enum MainMenu {
             ]
         }
     }
-
-    // MARK: - Building
 
     private static func menuItem(for menu: Command.Menu) -> NSMenuItem {
         let item = NSMenuItem()
@@ -430,8 +379,6 @@ enum MainMenu {
         return host
     }
 
-    // MARK: - Items
-
     static func commandItem(_ command: Command) -> NSMenuItem {
         let item = NSMenuItem(
             title: command.title,
@@ -452,17 +399,11 @@ enum MainMenu {
         (item.representedObject as? String).flatMap(Command.init(rawValue:))
     }
 
-    /// Menu validation, derived from the command table's preconditions.
-    ///
-    /// Both `AppDelegate` and `DocumentWindowController` route their
-    /// `NSMenuItemValidation` here, so "is Save available?" has one answer.
-    /// Items that carry no command are left to whoever owns them.
     static func validate(_ item: NSMenuItem, in context: CommandContext) -> Bool {
         guard let command = command(for: item) else { return true }
         return command.isEnabled(in: context)
     }
 
-    /// Rebuilds shortcut display after the user remaps a binding.
     static func refreshKeyEquivalents(in menu: NSMenu) {
         for item in menu.items {
             if let command = command(for: item) { applyKeyEquivalent(to: item, command: command) }
@@ -485,18 +426,11 @@ enum MainMenu {
     }
 }
 
-/// Any object in the responder chain that can run a `Command`.
 @MainActor
 @objc protocol CommandResponder {
     @objc func performDownrightCommand(_ sender: Any?)
 }
 
-// MARK: - Update check revalidation
-
-/// Keeps "Check for Updates…" honest.  The item itself is an ordinary command
-/// item now; this only forces a menu revalidation pass whenever the updater's
-/// state changes, so `canCheckForUpdates` (KVO-backed by Sparkle) reaches the
-/// menu without polling.
 @MainActor
 final class UpdateCheckMenuItem: NSObject {
     static let shared = UpdateCheckMenuItem()
@@ -520,10 +454,6 @@ final class UpdateCheckMenuItem: NSObject {
     }
 }
 
-// MARK: - Help links
-
-/// Target for the Help menu's documentation links.  A menu item's URL lives in
-/// its `representedObject`, so adding a link is one line in `groups(in:)`.
 @MainActor
 final class HelpLinkTarget: NSObject {
     static let shared = HelpLinkTarget()
@@ -534,8 +464,6 @@ final class HelpLinkTarget: NSObject {
         NSWorkspace.shared.open(url)
     }
 }
-
-// MARK: - Dynamic submenus
 
 final class RecentsMenuDelegate: NSObject, NSMenuDelegate {
     static let shared = RecentsMenuDelegate()
@@ -556,8 +484,6 @@ final class RecentsMenuDelegate: NSObject, NSMenuDelegate {
                 keyEquivalent: ""
             )
             item.representedObject = recent.path
-            // The first heading is a far better identifier than the filename
-            // for agent output, which is full of `output.md` and `plan.md`.
             if !recent.firstHeading.isEmpty {
                 item.toolTip = recent.firstHeading
             }
