@@ -119,8 +119,12 @@ targets:
       - path: Tests/DownrightUITests
     dependencies:
       - target: Downright
+      # The runner is its own process and reads the renderer's themes, so it
+      # links the renderer with its resources rather than the app's framework.
       - package: Downright
-        product: DownrightEngine
+        product: MarkdownCore
+      - package: Downright
+        product: MarkdownRender
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ezzy.downright.uitests
