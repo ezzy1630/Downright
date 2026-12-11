@@ -246,20 +246,16 @@ final class DocumentWindowController: NSWindowController {
     lazy var presentationSwipe = PresentationSwipeCoordinator(
         host: PresentationSwipeCoordinator.Host(
             panes: { [weak self] in self?.documentPanes ?? [] },
-            styleSheet: { [weak self] in self?.activeStyleSheet ?? .current },
+            reduceMotion: { [weak self] in self?.activeStyleSheet.reduceMotion ?? true },
             selectedSegment: { [weak self] in self?.presentationSegment ?? 0 },
-            commitSegment: { [weak self] segment in
-                self?.changePresentation(to: segment)
+            setSegment: { [weak self] segment in
+                self?.setPresentationSegment(segment)
             },
             trackRail: { [weak self] position in
                 self?.toolbarPresentationControl?.trackSwipe(position: position)
             },
             settleRail: { [weak self] segment in
                 self?.toolbarPresentationControl?.settleSwipe(at: segment)
-            },
-            documentLines: { [weak self] in self?.documentLineCount ?? 0 },
-            setSegment: { [weak self] segment in
-                self?.setPresentationSegment(segment)
             }
         )
     )
@@ -521,6 +517,7 @@ final class DocumentWindowController: NSWindowController {
 
     /// Clears find / conflict / change chrome that must not survive a document hop.
     func resetTransientChrome() {
+        presentationSwipe.cancelInFlight(finishingSwitch: false)
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
         cancelSiblingSearch()
@@ -2926,6 +2923,7 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func toggleSplitView() {
+        presentationSwipe.cancelInFlight()
         if let split = splitViewContainer {
             // Preserve the pane the user was actually working in. Removing a
             // focused split pane without handing its caret and camera back to
@@ -3111,6 +3109,7 @@ final class DocumentWindowController: NSWindowController {
     func documentWillClose() -> Bool {
         guard discardChangesOnClose || !markdownDocument.isDirty || saveDocument() else { return false }
         discardChangesOnClose = false
+        presentationSwipe.cancelInFlight(finishingSwitch: false)
         stopSpeaking()
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
@@ -3200,8 +3199,7 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
-        // A resize reflows both presentations, so a swipe in flight is holding
-        // stills that no longer describe the document. Ground it first.
+        // A resize invalidates any viewport captured at the previous size.
         presentationSwipe.cancelInFlight()
         historySwipe.cancelInFlight()
         updateFocusDimmingViews()

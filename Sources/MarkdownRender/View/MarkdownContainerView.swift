@@ -18,6 +18,12 @@ public final class MarkdownContainerView: NSView {
     private let backgroundOverlay: MarkdownDecorationOverlay
     private let foregroundOverlay: MarkdownDecorationOverlay
 
+    /// Back-to-front viewport surfaces that move with the text during a
+    /// presentation swipe. The density map and breadcrumb stay anchored.
+    public var presentationContentViews: [NSView] {
+        [backgroundOverlay, scrollView, foregroundOverlay, gutter, footnoteMargin]
+    }
+
     public var styleSheet: StyleSheet {
         get { textView.styleSheet }
         set {

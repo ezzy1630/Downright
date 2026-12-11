@@ -40,6 +40,7 @@ every release; Sparkle orders updates by it.
 
 ### Fixed
 
+- Two-finger swipes between **Document** and **Source** start moving the page as soon as the swipe catches, even on long documents. Let go early and the page returns to the same reading position.
 - Editing a link reference definition updates its links elsewhere in the document right away.
 - Inline formulas and other attachments keep their positions while you edit nearby text.
 - Saving a UTF-8 file preserves a leading zero-width character after its encoding marker.

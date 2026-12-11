@@ -2,8 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-private final class PresentationSnapshotLayer: CALayer {}
-
 /// Small actions the context menus and delegates reach for.
 extension DocumentWindowController {
 
@@ -500,140 +498,25 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             || (splitContainer.map { $0.textView.sourceFocus != .none } ?? false) ? 1 : 0
     }
 
-    /// Switch presentation.  Shared by the rail and the two-finger swipe, so
-    /// both land on exactly one transition and one cost — the swipe adds no
-    /// rendering of its own precisely because this is not cheap.
-    /// How many lines the open document has.  The swipe asks, because whether
-    /// it can afford to drag the next presentation in under the fingers is a
-    /// question about this document's length.
-    var documentLineCount: Int {
-        markdownDocument.parsed.lineStarts.count
-    }
-
-    /// Switch presentation with no transition of its own.
-    ///
-    /// The live drag takes this rather than `changePresentation(to:)`: it is
-    /// already drawing the transition itself, it drives the rail itself, and it
-    /// performs the switch *behind* a still of the outgoing page — so a second
-    /// animation would flicker and a rail refresh would snap the indicator out
-    /// from under the fingers.  It also has to be able to put the mode back
-    /// when a drag is abandoned, which an animated switch cannot do quietly.
+    /// Shared by the rail and the swipe. The active pane keeps the editing
+    /// focus, and each pane preserves its own selection and reading position.
     func setPresentationSegment(_ segment: Int) {
-        let showSource = segment == 1
-        let started = DispatchTime.now().uptimeNanoseconds
+        let editor = containerTextView
         for pane in documentPanes {
-            if showSource {
+            if segment == 1 {
                 pane.textView.focusEntireSource()
             } else {
                 pane.textView.clearSourceFocus()
             }
         }
-        recordPresentationSwitchCost(since: started)
-    }
-
-    /// Feed what the switch actually cost back into the swipe's budget, so the
-    /// estimate is calibrated on this machine and this document rather than on
-    /// the one the constant was measured on.
-    private func recordPresentationSwitchCost(since started: UInt64) {
-        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-        PresentationSwitchBudget.record(cost: elapsed, lines: documentLineCount)
+        refreshSourceFocusToolbar()
+        if window?.firstResponder !== editor {
+            window?.makeFirstResponder(editor)
+        }
     }
 
     func changePresentation(to selectedSegment: Int) {
-        let showSource = selectedSegment == 1
-        let started = DispatchTime.now().uptimeNanoseconds
-        for pane in documentPanes {
-            let outgoing = activeStyleSheet.reduceMotion ? nil : snapshot(of: pane)
-            if showSource {
-                pane.textView.focusEntireSource()
-            } else {
-                pane.textView.clearSourceFocus()
-            }
-            animatePresentationChange(in: pane, outgoing: outgoing, showSource: showSource)
-        }
-        recordPresentationSwitchCost(since: started)
-        refreshSourceFocusToolbar()
-        // The mode control should change presentation, then return the user to
-        // the editor. Leaving first responder on the toolbar makes an editable
-        // Document mode feel inert until a second click.
-        window?.makeFirstResponder(primaryContainer.textView)
-    }
-
-    private func snapshot(of view: NSView) -> CALayer? {
-        autoreleasepool {
-            view.wantsLayer = true
-            guard let parent = view.layer else { return nil }
-            for case let previous as PresentationSnapshotLayer in parent.sublayers ?? [] {
-                previous.removeAllAnimations()
-                previous.contents = nil
-                previous.removeFromSuperlayer()
-            }
-            guard !view.bounds.isEmpty,
-                  let image = PresentationStill.capture(of: view, scale: 0.5)
-            else { return nil }
-            // A layer-backed NSView can allocate a second Retina bitmap when
-            // AppKit redisplays it. This still owns only the captured image.
-            let snapshot = PresentationSnapshotLayer()
-            snapshot.frame = view.bounds
-            snapshot.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-            snapshot.masksToBounds = true
-            snapshot.contents = image
-            snapshot.contentsGravity = .resize
-            snapshot.contentsScale = 0.5
-            parent.addSublayer(snapshot)
-            return snapshot
-        }
-    }
-
-    /// Keep the viewport fixed while the two presentations pass each other.
-    /// The direction communicates the state change; the short overlap hides
-    /// TextKit's synchronous fragment rebuild without turning it into a flash.
-    private func animatePresentationChange(
-        in pane: MarkdownContainerView,
-        outgoing: CALayer?,
-        showSource: Bool
-    ) {
-        guard !activeStyleSheet.reduceMotion, let outgoing,
-              let incomingLayer = pane.textView.layer
-        else {
-            outgoing?.contents = nil
-            outgoing?.removeFromSuperlayer()
-            return
-        }
-        let direction: CGFloat = showSource ? 1 : -1
-        pane.textView.wantsLayer = true
-        let incomingTransform = CABasicAnimation(keyPath: "transform")
-        incomingTransform.fromValue = CATransform3DMakeTranslation(12 * direction, 0, 0)
-        incomingTransform.toValue = CATransform3DIdentity
-        let incomingOpacity = CABasicAnimation(keyPath: "opacity")
-        incomingOpacity.fromValue = 0
-        incomingOpacity.toValue = 1
-        let incoming = CAAnimationGroup()
-        incoming.animations = [incomingTransform, incomingOpacity]
-        incoming.duration = Motion.liquidSettle
-        incoming.timingFunction = Motion.timing(.decelerate)
-        incomingLayer.opacity = 1
-        incomingLayer.transform = CATransform3DIdentity
-        incomingLayer.add(incoming, forKey: "presentation-in")
-
-        let outgoingTransform = CABasicAnimation(keyPath: "transform")
-        outgoingTransform.fromValue = CATransform3DIdentity
-        outgoingTransform.toValue = CATransform3DMakeTranslation(-9 * direction, 0, 0)
-        let outgoingOpacity = CABasicAnimation(keyPath: "opacity")
-        outgoingOpacity.fromValue = 1
-        outgoingOpacity.toValue = 0
-        let leaving = CAAnimationGroup()
-        leaving.animations = [outgoingTransform, outgoingOpacity]
-        leaving.duration = Motion.deliberate
-        leaving.timingFunction = Motion.timing(.structural)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak outgoing] in
-            outgoing?.contents = nil
-            outgoing?.removeFromSuperlayer()
-        }
-        outgoing.opacity = 0
-        outgoing.add(leaving, forKey: "presentation-out")
-        CATransaction.commit()
+        presentationSwipe.changeSegment(to: selectedSegment)
     }
 
     func refreshSourceFocusToolbar() {
