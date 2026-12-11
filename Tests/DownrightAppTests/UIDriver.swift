@@ -159,7 +159,6 @@ final class UIDriver {
         )
     }
 
-    func hover(onText text: String) throws { try input.move(to: point(onText: text)) }
 
     @discardableResult
     func scroll(lines: Int32, trackpad: Bool = false) throws -> String {
@@ -200,11 +199,6 @@ final class UIDriver {
         if ProcessInfo.processInfo.environment["DOWNRIGHT_UI_TRACE_INPUT"] == "1" { print(trace) }
         try #require(editorReceivedDelta, "The editor did not receive the wheel. \(trace)")
         return trace
-    }
-
-    func resize(width: CGFloat) {
-        window.setContentSize(NSSize(width: width, height: window.contentView?.bounds.height ?? window.frame.height))
-        layout()
     }
 
     func press(_ key: WindowInput.Key, modifiers: NSEvent.ModifierFlags = []) throws {

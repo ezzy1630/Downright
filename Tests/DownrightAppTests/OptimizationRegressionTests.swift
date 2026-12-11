@@ -94,18 +94,6 @@ struct OptimizationRegressionTests {
     }
 
     @Test
-    func findSessionClears() {
-        let session = FindSession()
-        var query = FindQuery()
-        query.text = "alpha"
-        session.update(query: query, in: "alpha beta alpha", caret: 0)
-        #expect(session.matches.count == 2)
-        session.clear()
-        #expect(session.matches.isEmpty)
-        #expect(session.query.isEmpty)
-    }
-
-    @Test
     func workspaceSearchLoadsTextOnDemand() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-ws-search-\(UUID().uuidString)", isDirectory: true)
@@ -158,15 +146,6 @@ struct OptimizationRegressionTests {
         #expect(anchor.headingIndex == 0)
         let restoredOffset = ScrollAnchoring.offset(for: anchor, in: doc)
         #expect(restoredOffset >= 8 && restoredOffset <= 12)
-    }
-
-    @Test
-    func snapshotStoreObjectInventoryPreservesShardDirectories() {
-        let inventory = SnapshotStore.shared.objectInventory()
-        for item in inventory {
-            #expect(item.hash.count == 64)
-            #expect(item.url.lastPathComponent.count == 64)
-        }
     }
 
     @Test

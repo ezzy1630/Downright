@@ -1,5 +1,4 @@
 import AppKit
-import NativeUITestSupport
 import Testing
 
 @testable import DownrightApp
@@ -70,12 +69,4 @@ struct TableMathPresentationTests {
         }
     }
 
-    private func layoutFragment(at sourceOffset: Int, in textView: MarkdownTextView) throws -> NSTextLayoutFragment {
-        let layout = try #require(textView.textLayoutManager)
-        let storage = try #require(layout.textContentManager)
-        let offset = textView.currentDisplayMap.textKitOffset(forSource: sourceOffset)
-        let location = try #require(storage.location(storage.documentRange.location, offsetBy: offset))
-        layout.ensureLayout(for: NSTextRange(location: location))
-        return try #require(layout.textLayoutFragment(for: location))
-    }
 }

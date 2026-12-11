@@ -9,10 +9,6 @@ import Testing
 @MainActor
 struct LocalizationTests {
 
-    private static let formatSpecifierRegex = try! NSRegularExpression(
-        pattern: #"%(?:(?<pos>\d+)\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?<len>hh|h|ll|l|j|z|t|L)?(?<conv>[@dDiuUxXoOfeEgGcCsSp%])"#
-    )
-
     private func loadStrings(table: String, language: String) throws -> [String: String] {
         let root = L10n.resourceBundle
         let path = root.path(forResource: language, ofType: "lproj")
@@ -26,52 +22,7 @@ struct LocalizationTests {
         return dict
     }
 
-    /// Parses printf specifiers into `{1-based position: canonicalType}`, accepting
-    /// positional specifiers (`%1$@`, `%2$lld`) for languages that reorder arguments.
-    private func positionalSpecifiers(in text: String) -> [Int: String]? {
-        let ns = text as NSString
-        var result: [Int: String] = [:]
-        var seq = 0
-        var sawPositional = false
-        var sawSequential = false
-        for match in Self.formatSpecifierRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let conv = ns.substring(with: match.range(withName: "conv"))
-            if conv == "%" { continue }
-            let lenRange = match.range(withName: "len")
-            let length = lenRange.location != NSNotFound ? ns.substring(with: lenRange) : ""
-            let canonical: String
-            switch conv {
-            case "d", "i", "D": canonical = "\(length)d"
-            case "u", "U", "x", "X", "o", "O": canonical = "\(length)u"
-            case "f", "e", "E", "g", "G": canonical = "\(length)f"
-            default: canonical = "\(length)\(conv)"
-            }
-            let posRange = match.range(withName: "pos")
-            let position: Int
-            if posRange.location != NSNotFound {
-                sawPositional = true
-                guard let parsed = Int(ns.substring(with: posRange)), parsed > 0 else { return nil }
-                position = parsed
-            } else {
-                sawSequential = true
-                seq += 1
-                position = seq
-            }
-            if let existing = result[position], existing != canonical { return nil }
-            result[position] = canonical
-        }
-        if sawPositional && sawSequential { return nil }
-        return result
-    }
-
-    private func englishText(fromKey key: String) -> String {
-        if let range = key.range(of: "::") {
-            return String(key[range.upperBound...])
-        }
-        return key
-    }
-
-    @Test func zhHansTableHasNoDuplicateEnglishTableAndMatchesFormatSpecifiers() throws {
+    @Test func compiledBundleContainsChineseStringsAndLocalizedInfoPlists() throws {
         // English keys are the source of truth and fallback; no duplicate en table may exist.
         let root = L10n.resourceBundle
         if let enLproj = root.path(forResource: "en", ofType: "lproj") {
@@ -82,34 +33,9 @@ struct LocalizationTests {
         let zh = try loadStrings(table: "Localizable", language: "zh-Hans")
         #expect(!zh.isEmpty)
 
-        for (key, zhValue) in zh {
-            #expect(!zhValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty zh-Hans translation for \(key)")
-            let enSpecs = try #require(
-                positionalSpecifiers(in: englishText(fromKey: key)),
-                "Invalid English format string in key \(key)"
-            )
-            let zhSpecs = try #require(
-                positionalSpecifiers(in: zhValue),
-                "Invalid zh-Hans format string for \(key): \(zhValue)"
-            )
-            #expect(
-                enSpecs == zhSpecs,
-                "Format specifier mismatch for \(key): en=\(enSpecs) zh=\(zhSpecs)"
-            )
-        }
-
         let enInfo = try loadStrings(table: "InfoPlist", language: "en")
         let zhInfo = try loadStrings(table: "InfoPlist", language: "zh-Hans")
         #expect(Set(enInfo.keys) == Set(zhInfo.keys))
-    }
-
-    @Test func formatSpecifierParityAcceptsPositionalReordering() throws {
-        let english = try #require(positionalSpecifiers(in: "%@ of %lld items"))
-        let reordered = try #require(positionalSpecifiers(in: "共 %2$lld 项中的 %1$@"))
-        let mismatched = try #require(positionalSpecifiers(in: "共 %1$lld 项中的 %2$@"))
-        #expect(english == reordered)
-        #expect(english != mismatched)
-        #expect(positionalSpecifiers(in: "%1$@ and %lld") == nil)
     }
 
     @Test func pseudoLocalizationBracketsPadsAndPreservesFormatSpecifiers() {

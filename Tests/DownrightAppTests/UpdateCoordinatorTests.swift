@@ -271,17 +271,18 @@ struct UpdateConfigurationTests {
 
 // MARK: - Coordinator flows
 
+@MainActor
+private func makeCoordinator() -> (UpdateCoordinator, FakeUpdateEngine) {
+    let engine = FakeUpdateEngine()
+    let coordinator = UpdateCoordinator(engine: engine)
+    coordinator.suppressUIForTesting = true
+    try? engine.start()
+    return (coordinator, engine)
+}
+
 @Suite(.serialized)
 @MainActor
 struct UpdateCoordinatorFlowTests {
-    private func makeCoordinator() -> (UpdateCoordinator, FakeUpdateEngine) {
-        let engine = FakeUpdateEngine()
-        let coordinator = UpdateCoordinator(engine: engine)
-        coordinator.suppressUIForTesting = true
-        try? engine.start()
-        return (coordinator, engine)
-    }
-
     // MARK: Exactly-once through the coordinator
 
     @Test func installReplyIsExactlyOnce() {
@@ -951,14 +952,6 @@ struct UpdateWindowLayoutTests {
 @Suite(.serialized)
 @MainActor
 struct UpdateNowPressTests {
-    private func makeCoordinator() -> (UpdateCoordinator, FakeUpdateEngine) {
-        let engine = FakeUpdateEngine()
-        let coordinator = UpdateCoordinator(engine: engine)
-        coordinator.suppressUIForTesting = true
-        try? engine.start()
-        return (coordinator, engine)
-    }
-
     @Test func onlyActionableStatesOfferAnInstall() {
         #expect(UpdatePillModel.updateNow(version: "1.1.0", isReady: false).offersInstall)
         #expect(UpdatePillModel.restartToUpdate.offersInstall)

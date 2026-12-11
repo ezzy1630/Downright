@@ -34,19 +34,6 @@ struct PresentationSwipeBudgetTests {
         return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     }
 
-    private func scroll(_ deltaX: CGFloat, phase: CGScrollPhase, at seconds: Double) throws -> NSEvent {
-        let raw = try #require(CGEvent(
-            scrollWheelEvent2Source: nil, units: .pixel,
-            wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0
-        ))
-        raw.flags = []
-        raw.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        raw.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: Double(deltaX))
-        raw.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
-        raw.timestamp = UInt64(seconds * 1_000_000_000)
-        return try #require(NSEvent(cgEvent: raw))
-    }
-
     @Test(arguments: [240, 2_000, 10_000])
     func swipingAndAbandoningRendersNothing(lines: Int) throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -70,20 +57,20 @@ struct PresentationSwipeBudgetTests {
         controller.primaryContainer.textView.prepareForDisplay()
 
         let swipe = controller.presentationSwipe
-        _ = swipe.handle(try scroll(0, phase: .began, at: 0))
+        _ = swipe.handle(try SyntheticScroll.event(deltaX: 0, phase: .began, at: 0))
 
-        let engage = elapsed { _ = swipe.handle(try! self.scroll(-20, phase: .changed, at: 0.008)) }
+        let engage = elapsed { _ = swipe.handle(try! SyntheticScroll.event(deltaX: -20, phase: .changed, at: 0.008)) }
         #expect(swipe.isTracking)
 
         let frames = 100
         let tracking = elapsed {
             for step in 2...(frames + 1) {
-                _ = swipe.handle(try! self.scroll(-0.2, phase: .changed, at: Double(step) * 0.008))
+                _ = swipe.handle(try! SyntheticScroll.event(deltaX: -0.2, phase: .changed, at: Double(step) * 0.008))
             }
         }
 
         // Released short and slow: the reader thought better of it.
-        let abandon = elapsed { _ = swipe.handle(try! self.scroll(0, phase: .ended, at: 4)) }
+        let abandon = elapsed { _ = swipe.handle(try! SyntheticScroll.event(deltaX: 0, phase: .ended, at: 4)) }
         swipe.cancelInFlight()
 
         #expect(engage < Self.engagementBudget,

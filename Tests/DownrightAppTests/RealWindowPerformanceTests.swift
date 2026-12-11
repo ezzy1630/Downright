@@ -108,19 +108,6 @@ struct RealWindowPerformanceTests {
         }
     }
 
-    private func pumpMainRunLoop(
-        until condition: () -> Bool,
-        timeout: TimeInterval = 15
-    ) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() && Date() < deadline {
-            RunLoop.main.run(mode: .common, before: min(
-                deadline, Date().addingTimeInterval(0.005)
-            ))
-        }
-        return condition()
-    }
-
     private func forceFrame(_ window: NSWindow, _ textView: MarkdownTextView) {
         window.layoutIfNeeded()
         window.contentView?.layoutSubtreeIfNeeded()

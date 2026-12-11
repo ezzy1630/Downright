@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import MarkdownCore
 import Testing
 
 @testable import MarkdownRender
@@ -19,17 +18,6 @@ import Testing
 @Suite("Code block geometry")
 @MainActor
 struct CodeBlockGeometryTests {
-
-    private static func makeContainer(_ text: String) -> MarkdownContainerView {
-        let storage = NSTextStorage(string: text)
-        let container = MarkdownContainerView(storage: storage)
-        container.frame = NSRect(x: 0, y: 0, width: 1000, height: 900)
-        container.layoutSubtreeIfNeeded()
-        container.textView.mode = .read
-        container.textView.update(document: MarkdownParser.parse(text), dirty: .wholesale)
-        container.textView.resizeToFitContent()
-        return container
-    }
 
     /// `headIndent` here is the block's *first-line* indent.  A wrapped code
     /// row hangs by a continuation indent, so `headIndent` proper is two
@@ -64,7 +52,7 @@ struct CodeBlockGeometryTests {
     @Test("top-level band is flush with the column, right edge on the bleed lane")
     func topLevelBandFlushesWithColumn() {
         let text = "# Top\n\n```swift\nfunc top() {}\n```\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.codeFragments(in: container)
         let column = container.textView.columnWidth
 
@@ -88,7 +76,7 @@ struct CodeBlockGeometryTests {
         ("- Intro\n\n  ```swift\n  let sample = 1\n  ```\n\nAfter.\n", "  let sample = 1"),
     ])
     func codeCopyIsReachableAtOpeningAndClosingFences(text: String, expected: String) throws {
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let view = container.textView
         let layout = try #require(view.textLayoutManager)
         layout.ensureLayout(for: layout.documentRange)
@@ -118,7 +106,7 @@ struct CodeBlockGeometryTests {
     @Test("prose keeps the reading measure while code takes the lane")
     func proseKeepsTheMeasure() {
         let text = "Some prose.\n\n```swift\nfunc top() {}\n```\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let sheet = container.textView.styleSheet
         guard let storage = container.textView.textStorage else { return }
         let prose = storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
@@ -139,7 +127,7 @@ struct CodeBlockGeometryTests {
     @Test("code wraps on word boundaries and hangs its continuations")
     func codeWrapsOnWordBoundaries() {
         let text = "```swift\nfunc decorate(_ storage: NSTextStorage, document: ParsedDocument) {}\n```\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         guard let storage = container.textView.textStorage else { return }
         let codeStart = (text as NSString).range(of: "func decorate").location
         let style = storage.attribute(.paragraphStyle, at: codeStart, effectiveRange: nil) as? NSParagraphStyle
@@ -152,7 +140,7 @@ struct CodeBlockGeometryTests {
     @Test("nested code inside a list keeps its chrome and its list indent")
     func nestedCodeKeepsChromeAndListIndent() {
         let text = "- Item:\n\n  ```python\n  def nested():\n      pass\n  ```\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.codeFragments(in: container)
         let column = container.textView.columnWidth
 
@@ -178,7 +166,7 @@ struct CodeBlockGeometryTests {
         // The fence line's paragraph starts at the `> ` marker, not at the
         // block's range, so the probe must walk the quote prefix too.
         let text = "> ```swift\n> func quoted() {}\n> ```\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.codeFragments(in: container)
 
         let roles: [CodeBlockFragment.Role] = [.openChrome, .body, .closeChrome]
@@ -190,7 +178,7 @@ struct CodeBlockGeometryTests {
 
     @Test func lastLineOfUnclosedFenceAcceptsCaret() throws {
         let text = "```text\nfirst line\nclick this line"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let view = container.textView
         view.mode = .live
         view.prepareForDisplay()
@@ -205,7 +193,7 @@ struct CodeBlockGeometryTests {
     @Test("deeper list nesting keeps the band on the item's content edge")
     func deepNestingKeepsBandOnContentEdge() {
         let text = "- One\n  - Two\n\n    ```python\n    def deep():\n        pass\n    ```\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.codeFragments(in: container)
         let column = container.textView.columnWidth
 
@@ -230,7 +218,7 @@ struct CodeBlockGeometryTests {
     @Test("the closing band never overhangs its own frame vertically")
     func closingBandStaysInsideItsFrame() {
         let text = "# Top\n\n```swift\nfunc a() {}\n```\n\nAfter.\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.codeFragments(in: container)
 
         guard let close = fragments.first(where: { $0.role == .closeChrome }) else {
@@ -249,7 +237,7 @@ struct CodeBlockGeometryTests {
     @Test("header and footer bands are exactly their own chrome heights")
     func chromeBandsAreFlushWithTheirFrames() {
         let text = "# Top\n\n```swift\nfunc a() {}\n```\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.codeFragments(in: container)
 
         let open = fragments.first { $0.role == .openChrome }

@@ -131,9 +131,13 @@ struct FindSessionReplacementTests {
         session.update(query: FindQuery(text: "foo"), in: "foo", caret: 0)
         #expect(session.replacementEdit(in: "bar", template: "new", caret: 0) == nil)
         #expect(session.matches.isEmpty)
-        session.update(query: FindQuery(text: "foo"), in: "foo", caret: 0)
+        let text = "foo foo"
+        session.update(query: FindQuery(text: "foo"), in: text, caret: 0)
+        #expect(session.matches.count == 2)
         session.clear()
-        #expect(session.replacementEdit(in: "foo", template: "new", caret: 0) == nil)
+        #expect(session.matches.isEmpty)
+        #expect(session.query.isEmpty)
+        #expect(session.replacementEdit(in: text, template: "new", caret: 0) == nil)
     }
 
     @Test func changingQueryReplacesCachedMatchesAndKeepsLiteralTemplate() throws {

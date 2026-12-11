@@ -576,14 +576,15 @@ import Testing
         #expect(doc.root.children.isEmpty)
     }
 
-    @Test func smartPunctuationIsNeverApplied() {
-        // §3.1 and §6.4: the bytes are the truth and quotes stay straight.
-        let text = "He said \"hello\" -- really.\n"
-        let doc = MarkdownParser.parse(text)
-        #expect(doc.text == text)
-        let paragraph = doc.root.children.first!
-        #expect(doc.substring(paragraph.contentRange).contains("\"hello\""))
-        #expect(doc.substring(paragraph.contentRange).contains("--"))
+    @Test func imageAltTextKeepsStraightQuotesAndHyphens() throws {
+        let doc = MarkdownParser.parse(#"![He said "hello" -- really.](image.png)"#)
+        let image = try #require(doc.root.children.first?.inlines.first)
+        guard case let .image(source, alt) = image.kind else {
+            Issue.record("Expected an image")
+            return
+        }
+        #expect(source == "image.png")
+        #expect(alt == #"He said "hello" -- really."#)
     }
 
     @Test func inlineMarkersAreExactlyTheDelimiters() {
