@@ -32,6 +32,16 @@ struct ExportSnapshotTests {
         #expect(!off.contains("<br>"))
     }
 
+    /// Swift sees a quote followed by a combining mark as one character that is
+    /// not a quote. A browser sees the quote.
+    @Test func aQuoteWithACombiningMarkCannotEndAnAttribute() {
+        let source = "[x](https://example.com \"t\\\"\u{301} onmouseover=alert(1) x\")\n"
+        let html = HTMLExporter(document: MarkdownParser.parse(source), theme: .fallback,
+                                title: "Quote", baseDirectory: nil, imageProvider: nil).html()
+        #expect(html.range(of: "&quot;\u{301}", options: .literal) != nil)
+        #expect(html.range(of: "\"\u{301}", options: .literal) == nil)
+    }
+
     @Test func fullWidthExportHasNoCharacterCap() {
         var theme = ThemeStore.shared.current
         theme.typography.measureCharacters = TypographyConfig.fullWidthMeasure

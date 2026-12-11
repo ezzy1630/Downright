@@ -287,7 +287,7 @@ struct HTMLExporter {
     private func resolveHref(_ destination: String) -> String {
         // A relative link to another markdown file points at that file's
         // exported sibling, so a folder of exports stays navigable.
-        guard !hasURLScheme(destination), !destination.hasPrefix("//") else { return destination }
+        guard !HTMLText.hasURLScheme(destination), !destination.hasPrefix("//") else { return destination }
         let suffixStart = destination.firstIndex(where: { $0 == "?" || $0 == "#" }) ?? destination.endIndex
         let path = destination[..<suffixStart]
         guard path.hasSuffix(".md") else { return destination }
@@ -304,12 +304,12 @@ struct HTMLExporter {
     /// scheme is one a reader could legitimately follow.
     private func linkIsSafe(_ destination: String) -> Bool {
         let lower = destination.lowercased()
-        guard let colon = lower.firstIndex(of: ":") else { return true }
-        let before = lower[..<colon]
+        let before = lower.unicodeScalars.prefix { $0 != ":" }
+        guard before.endIndex < lower.unicodeScalars.endIndex else { return true }
         // A colon inside a *path* (rare) is preceded by a `/`, so this still
         // parses such destinations as path content, not as a scheme.
         guard !before.isEmpty,
-              before.rangeOfCharacter(from: CharacterSet(charactersIn: "/?#\\")) == nil
+              !before.contains(where: { "/?#\\".unicodeScalars.contains($0) })
         else { return true }
         return Self.linkSchemeAllowlist.contains(String(before))
     }
@@ -322,7 +322,7 @@ struct HTMLExporter {
         // request, while `file://` can expose a local path outside the
         // document folder. Only confined relative assets may become live
         // image sources below.
-        guard !hasURLScheme(source), !source.hasPrefix("//") else {
+        guard !HTMLText.hasURLScheme(source), !source.hasPrefix("//") else {
             return missingImage(source: source, alt: alt, caption: caption)
         }
         guard let base = baseDirectory else {
@@ -367,14 +367,6 @@ struct HTMLExporter {
         return candidate.path.hasPrefix(prefix) ? candidate : nil
     }
 
-    private func hasURLScheme(_ source: String) -> Bool {
-        guard let colon = source.firstIndex(of: ":") else { return false }
-        let prefix = source[..<colon]
-        guard !prefix.isEmpty else { return false }
-        let scheme = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-."))
-        return prefix.unicodeScalars.allSatisfy { scheme.contains($0) }
-    }
-
     private func missingImage(source: String, alt: String, caption: String) -> String {
         "<figure class=\"missing\"><span>\(escape(source))</span>\(caption)</figure>"
     }
@@ -400,20 +392,7 @@ struct HTMLExporter {
         }
     }
 
-    private func escape(_ text: String) -> String {
-        var out = ""
-        out.reserveCapacity(text.count)
-        for character in text {
-            switch character {
-            case "&": out += "&amp;"
-            case "<": out += "&lt;"
-            case ">": out += "&gt;"
-            case "\"": out += "&quot;"
-            default: out.append(character)
-            }
-        }
-        return out
-    }
+    private func escape(_ text: String) -> String { HTMLText.escaped(text) }
 
     // MARK: - Stylesheet
 
