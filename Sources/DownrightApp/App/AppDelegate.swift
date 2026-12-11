@@ -804,7 +804,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if entry.fullScreen == true, let restoredWindow = controller.window {
                 DispatchQueue.main.async { restoredWindow.toggleFullScreen(nil) }
             }
-            if let group = entry.tabGroup, groupHosts[group] == nil, let window = controller.window {
+            // Each tab goes in right after its host, so the host is the last one.
+            if let group = entry.tabGroup, let window = controller.window {
                 groupHosts[group] = window
             }
             if entry.selectedTab == true, let window = controller.window {
