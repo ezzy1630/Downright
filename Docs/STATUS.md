@@ -3,51 +3,11 @@
 An honest accounting of what this build does, what is approximate, and where it
 departs from the original design. Read this before filing a bug.
 
-## Environment constraints this build was made under
+## Build and packaging
 
-The whole project builds with the **Command Line Tools only**. Xcode is on the
-development machine now and the `project.yml` path is exercised there, but no
-part of the app requires it, and most of this build was written before it was
-installed. That shaped three things:
-
-### Tests use swift-testing, and must be run through `Scripts/check.sh`
-
-XCTest ships with Xcode; the Command Line Tools do not include
-`XCTest.framework` at all, so `import XCTest` cannot compile here. swift-testing
-*does* ship with the CLT, but outside SwiftPM's default framework search path.
-
-This produces a genuinely dangerous failure mode worth stating plainly: SwiftPM
-wraps its generated test runner's swift-testing entry point in
-`#if canImport(Testing)`. Without the search path that condition is false, the
-branch compiles out, and **bare `swift test` exits 0 having run nothing** — a
-green result that tested zero code. `Scripts/check.sh` passes the flag and then
-asserts a non-zero test count, so the silent no-op fails loudly instead.
-
-```bash
-Scripts/check.sh
-```
-
-### Quick Look is built on the CLT-only path
-
-`Scripts/bundle-quicklook.sh` builds the preview and thumbnail `.appex`
-bundles as ordinary bundles (executables using `NSExtensionMain`) and embeds
-them, keeping every target on the same Command-Line-Tools-only path as the app
-— no Xcode needed. `Scripts/bundle-xcode-app.sh` remains an alternative for
-machines with Xcode and `xcodegen`. `Sources/DownrightQL/` and
-`Sources/DownrightThumb/` also compile as libraries in CI and carry the full
-memory discipline §10 demands.
-
-To make this real rather than aspirational, `DensityGutterView` was moved out of
-the app and into `MarkdownRender`, so the extension draws **the same rail** the
-app draws rather than a second implementation that could drift.
-
-### Sparkle is embedded via SPM, released via the workflow
-
-Sparkle 2.10.1 is a SwiftPM dependency linked by the host app. Update checks are
-gated on the Sparkle Info.plist block, which only signed production bundles
-carry — dev/ad-hoc bundles disable the updater. Signing, notarization,
-stapling, and appcast production run through
-`.github/workflows/release.yml`; [RELEASE.md](RELEASE.md) has the steps.
+See [CI and test evidence](CI.md#local-entry-points) for the build and test
+commands, [Quick Look](QUICKLOOK.md#building-the-extensions) for building the
+Finder extensions, and [Releasing Downright](RELEASE.md) for packaging and updates.
 
 ## Deliberate deviations from the spec
 
@@ -212,32 +172,10 @@ Approximate:
 
 ## Performance
 
-The budget in §12 is the product promise, so it is measured rather than
-asserted. `Sources/drbench/` is that measurement, runnable:
-
-```bash
-swift run -c release drbench
-```
-
-It prints p50/p95 for parse, AST diff, text diff, synchronous typing response,
-incremental decoration, end-to-end semantic convergence, and cold open. Parse
-and diff run outside the synchronous typing path.
-
-Run `RUN_DRBENCH=1 Scripts/check.sh` for current release-mode typing and semantic
-convergence results. Each result belongs to its measured checkout and machine.
-
-See [PERFORMANCE.md](PERFORMANCE.md) for recorded comparisons and the remaining
-large-document peak-memory limitation.
+See [Downright Performance](PERFORMANCE.md) for budgets, benchmarks, and
+the remaining large-document memory limits.
 
 ## Test suites
 
-`Scripts/check.sh` reports the executed test count and fails on zero tests or
-unexpected known-issue suppressions. Activated-app acceptance runs separately
-through `Scripts/check-app.sh` on hosted CI.
-
-| Suite | Covers |
-|---|---|
-| `MarkdownCoreTests` | Byte-identical round trips over a tricky corpus, source-range invariants, every extension pass including the negative math cases (`echo $PATH` must not be math), AST diff locality, text diff, tidy idempotence, restructuring, and zoom plans. |
-| `MarkdownRenderTests` | Theme decoding and colour resolution, type scale and measure cap, VS Code theme import, the lexer per language, decoration byte-identity across all three modes, the source↔display index map round-tripping every offset, and the keystroke benchmark. |
-| `DownrightAppTests` | Scroll anchoring, change-mark shifting and navigation, snapshot restore, selection and split-view restore, find/regex/replace, path resolution, key bindings, jump history, export, sibling scanning, native integrations, local AI, speech, and offscreen rendering in all three modes. |
-| `MarkdownCLITests` | Command parsing, health checks, render-target checks, outline output, JSON output, and error policy. |
+See [CI coverage boundaries](CI.md#coverage-boundaries) for what the source and
+native app checks exercise.
