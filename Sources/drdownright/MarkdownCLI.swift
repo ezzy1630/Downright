@@ -612,12 +612,7 @@ public enum MarkdownCLI {
         return settings
     }
 
-    private static func escape(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
+    private static func escape(_ value: String) -> String { HTMLText.escaped(value) }
 
     private static func inline(_ value: String) -> String {
         var result = escape(value)
@@ -660,21 +655,16 @@ public enum MarkdownCLI {
         let trimmed = removingURLLineBreaks(destination)
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        guard let colon = trimmed.firstIndex(of: ":") else { return true }
-        let prefix = String(trimmed[..<colon])
-        if prefix.rangeOfCharacter(from: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-.")).inverted) != nil {
-            // A character a URL scheme cannot contain means this parses as a
-            // relative path (browsers never treat it as a scheme), so it is
-            // inert by construction — no fuzzy substring block needed.
-            return true
-        }
-        return linkSchemeAllowlist.contains(prefix)
+        // Anything a scheme cannot be spelled with before the colon makes this
+        // a relative path, which is inert.
+        guard HTMLText.hasURLScheme(trimmed) else { return true }
+        return linkSchemeAllowlist.contains(String(trimmed.unicodeScalars.prefix { $0 != ":" }))
     }
 
     private static func imageSourceIsSafe(_ source: String) -> Bool {
         guard !source.hasPrefix("/"),
               !source.hasPrefix("\\"),
-              !hasURLScheme(removingURLLineBreaks(source))
+              !HTMLText.hasURLScheme(removingURLLineBreaks(source))
         else { return false }
         let decoded = source.removingPercentEncoding ?? source
         guard let path = decoded.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: {
@@ -682,14 +672,6 @@ public enum MarkdownCLI {
         }).first, !path.isEmpty else { return false }
         let normalized = path.replacingOccurrences(of: "\\", with: "/")
         return !normalized.split(separator: "/", omittingEmptySubsequences: false).contains("..")
-    }
-
-    private static func hasURLScheme(_ source: String) -> Bool {
-        guard let colon = source.firstIndex(of: ":") else { return false }
-        let prefix = source[..<colon]
-        guard !prefix.isEmpty else { return false }
-        let scheme = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-."))
-        return prefix.unicodeScalars.allSatisfy { scheme.contains($0) }
     }
 
     private static func replacingMatches(

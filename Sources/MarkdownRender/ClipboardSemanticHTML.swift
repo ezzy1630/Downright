@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 
 /// A deliberately small, safe Markdown-to-HTML projection for the system
 /// clipboard. It is an interchange representation, not Downright's renderer:
@@ -268,12 +269,7 @@ enum ClipboardSemanticHTML {
         return output.replacingOccurrences(of: "  \n", with: "<br>\n")
     }
 
-    private static func escape(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
+    private static func escape(_ value: String) -> String { HTMLText.escaped(value) }
 
     private static func escapeAttribute(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

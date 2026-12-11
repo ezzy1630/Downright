@@ -249,6 +249,14 @@ struct MarkdownCLITests {
         #expect(!html.lowercased().contains("href=\"vscode:"))
     }
 
+    /// Swift sees a quote followed by a combining mark as one character that is
+    /// not a quote. A browser sees the quote.
+    @Test func aQuoteWithACombiningMarkCannotEndAnAttribute() {
+        let html = MarkdownCLI.html(for: "![a\"\u{301} onerror=alert(1)](x.png)")
+        #expect(html.range(of: "&quot;\u{301}", options: .literal) != nil)
+        #expect(html.range(of: "\"\u{301}", options: .literal) == nil)
+    }
+
     @Test func htmlExportRejectsObfuscatedSchemes() {
         let html = MarkdownCLI.html(for: "[bad](javascript/foo:alert(1))")
         #expect(!html.contains("href=\"javascript/foo:alert(1)\""))
