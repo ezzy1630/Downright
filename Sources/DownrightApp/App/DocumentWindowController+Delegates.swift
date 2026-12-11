@@ -704,11 +704,10 @@ extension DocumentWindowController: FindBarDelegate {
 
 extension DocumentWindowController: ConflictBarDelegate {
     func conflictBarDidRequestReview(_ bar: ConflictBarView) {
-        guard let conflict = pendingConflict, let url = markdownDocument.url else { return }
+        guard let conflict = pendingConflict, markdownDocument.url != nil else { return }
         let controller = CompareWindowController(
             leftText: markdownDocument.text, leftTitle: L10n.tr("Yours"),
-            rightText: conflict.incomingText, rightTitle: L10n.tr("On disk"),
-            documentURL: url
+            rightText: conflict.incomingText, rightTitle: L10n.tr("On disk")
         )
         controller.showWindow(nil)
         retainTimeline(controller)

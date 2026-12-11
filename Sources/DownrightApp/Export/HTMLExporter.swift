@@ -316,12 +316,12 @@ struct HTMLExporter {
         // document folder. Only confined relative assets may become live
         // image sources below.
         guard !HTMLText.hasURLScheme(source), !source.hasPrefix("//") else {
-            return missingImage(source: source, alt: alt, caption: caption)
+            return missingImage(source: source, caption: caption)
         }
         guard let base = baseDirectory else {
             // An unsaved document has no asset root. Do not let the browser
             // resolve an unverified path relative to the eventual export.
-            return missingImage(source: source, alt: alt, caption: caption)
+            return missingImage(source: source, caption: caption)
         }
         // Confined to `baseDirectory`.  No containment check here and a source
         // of `../../.ssh/id_rsa` would resolve (and be base64-inlined) into the
@@ -329,7 +329,7 @@ struct HTMLExporter {
         // Resolve with symlinks followed so a link inside the folder that
         // points out of it is treated as outside too, never embedded.
         guard let url = confinedURL(for: source, relativeTo: base) else {
-            return missingImage(source: source, alt: alt, caption: caption)
+            return missingImage(source: source, caption: caption)
         }
         // Cap the embed size: a data URI must not balloon to hundreds of
         // megabytes for one (or many) assets.  Oversized files stay referenced
@@ -337,7 +337,7 @@ struct HTMLExporter {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
         // unreadable-ok: the export shows the missing-image placeholder.
         guard size > 0, size <= Self.maxEmbeddedAssetBytes, let data = try? Data(contentsOf: url) else {
-            return missingImage(source: source, alt: alt, caption: caption)
+            return missingImage(source: source, caption: caption)
         }
         let mime = HTMLExporter.mimeType(forExtension: url.pathExtension)
         let uri = "data:\(mime);base64,\(data.base64EncodedString())"
@@ -360,7 +360,7 @@ struct HTMLExporter {
         return candidate.path.hasPrefix(prefix) ? candidate : nil
     }
 
-    private func missingImage(source: String, alt: String, caption: String) -> String {
+    private func missingImage(source: String, caption: String) -> String {
         "<figure class=\"missing\"><span>\(escape(source))</span>\(caption)</figure>"
     }
 

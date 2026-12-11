@@ -51,7 +51,6 @@ struct DocumentLensItem: Identifiable, Sendable {
     let range: NSRange
     let kind: DocumentLensItemKind
     let severity: DocumentLensSeverity?
-    let isResolved: Bool?
 
     init(
         id: String,
@@ -59,8 +58,7 @@ struct DocumentLensItem: Identifiable, Sendable {
         detail: String = "",
         range: NSRange,
         kind: DocumentLensItemKind,
-        severity: DocumentLensSeverity? = nil,
-        isResolved: Bool? = nil
+        severity: DocumentLensSeverity? = nil
     ) {
         self.id = id
         self.title = title
@@ -68,7 +66,6 @@ struct DocumentLensItem: Identifiable, Sendable {
         self.range = range
         self.kind = kind
         self.severity = severity
-        self.isResolved = isResolved
     }
 }
 
@@ -299,7 +296,7 @@ struct DocumentLensModel: Sendable {
             DocumentLensItem(
                 id: "task:\(task.markRange.location):\(index)", title: task.text,
                 detail: task.isChecked ? L10n.tr("Done") : L10n.tr("Open"), range: task.contentRange,
-                kind: .task, isResolved: task.isChecked
+                kind: .task
             )
         }
         return DocumentLensSection(tab: .tasks, groups: [DocumentLensGroup(id: "tasks", title: L10n.tr("Tasks"), items: items)])

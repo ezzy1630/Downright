@@ -29,11 +29,6 @@ enum MainMenu {
         return root
     }
 
-    /// Commands deliberately kept out of the menu bar.  Empty today; it exists
-    /// so that hiding a command is a decision recorded here rather than an
-    /// omission nobody notices.  `CommandTableTests` allows exactly these.
-    static let commandsHiddenFromMenuBar: Set<Command> = []
-
     // MARK: - Menu description
 
     /// One separated run inside a menu.

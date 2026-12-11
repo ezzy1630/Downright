@@ -65,7 +65,7 @@ public enum TextDiff {
                 hunks.append(ChangeHunk(
                     kind: .modified, newRange: newRange, oldRange: oldRange,
                     wordRanges: changedWords(
-                        old: oldNS.substring(with: oldRange), oldRange: oldRange,
+                        old: oldNS.substring(with: oldRange),
                         new: newNS.substring(with: newRange), newRange: newRange
                     )
                 ))
@@ -160,7 +160,7 @@ public enum TextDiff {
     /// Word-level ranges *within the new text* that differ from the old — the
     /// highlight set for §8.1's changed-words-in-rendered-prose.
     static func changedWords(
-        old: String, oldRange: NSRange, new: String, newRange: NSRange
+        old: String, new: String, newRange: NSRange
     ) -> [NSRange] {
         let oldWords = words(in: old as NSString)
         let newWords = words(in: new as NSString)

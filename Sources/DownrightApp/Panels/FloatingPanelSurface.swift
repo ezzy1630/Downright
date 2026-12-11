@@ -585,12 +585,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         ChromeGlass.glassTint(styleSheet, tint: .panel)
     }
 
-    private static func glassMaterialAlpha(_ styleSheet: StyleSheet) -> CGFloat {
-        // Alpha scales the complete native effect, including its lensing and
-        // specular response. Keep clear glass at full optical strength.
-        1
-    }
-
     private static func isDarkBackground(_ color: NSColor) -> Bool {
         ChromeGlass.isDarkBackground(color)
     }
@@ -612,7 +606,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
             if #available(macOS 26.0, *) {
                 glassEffect?.appearance = ChromeGlass.materialAppearance(styleSheet)
                 glassEffect?.tintColor = nil
-                glassEffect?.alphaValue = Self.glassMaterialAlpha(styleSheet)
                 glassLayoutContent?.layer?.backgroundColor = styleSheet.floatingPanelWash.cgColor
             }
         }
@@ -632,7 +625,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         material.style = .clear
         material.appearance = ChromeGlass.materialAppearance(styleSheet)
         material.tintColor = nil
-        material.alphaValue = Self.glassMaterialAlpha(styleSheet)
         material.cornerRadius = Top.cornerRadius
         material.wantsLayer = true
         material.layer?.cornerCurve = .continuous
@@ -664,7 +656,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         guard usesGlass, #available(macOS 26.0, *) else { return }
         glassEffect?.appearance = ChromeGlass.materialAppearance(styleSheet)
         glassEffect?.tintColor = nil
-        glassEffect?.alphaValue = Self.glassMaterialAlpha(styleSheet)
         glassLayoutContent?.layer?.backgroundColor = styleSheet.floatingPanelWash.cgColor
         applySurfaceStyle()
     }

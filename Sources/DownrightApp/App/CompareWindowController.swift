@@ -41,14 +41,13 @@ final class CompareWindowController: NSWindowController {
         self.init(
             leftText: leftSide.text, leftTitle: left.lastPathComponent,
             rightText: rightSide.text, rightTitle: right.lastPathComponent,
-            documentURL: left,
             leftError: leftSide.error, rightError: rightSide.error
         )
     }
 
     init(
         leftText: String, leftTitle: String, rightText: String, rightTitle: String,
-        documentURL: URL?, leftError: String? = nil, rightError: String? = nil
+        leftError: String? = nil, rightError: String? = nil
     ) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),

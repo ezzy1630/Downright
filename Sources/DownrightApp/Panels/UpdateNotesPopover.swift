@@ -161,7 +161,7 @@ final class UpdateNotesPopover {
         panel.setAccessibilityRole(.popover)
         panel.setAccessibilityLabel(L10n.tr("Release notes for %@", metadata.displayVersionString))
 
-        let root = UpdateNotesRootView(liveInset: Layout.shadowMargin)
+        let root = UpdateNotesRootView()
         root.frame = NSRect(origin: .zero, size: windowSize)
         surface.frame = NSRect(
             x: Layout.shadowMargin,
@@ -275,14 +275,6 @@ final class UpdateNotesPopover {
 /// shadow room — and none of that margin may swallow a click.
 private final class UpdateNotesRootView: NSView {
     var liveRegion: NSRect = .zero
-    private let liveInset: CGFloat
-
-    init(liveInset: CGFloat) {
-        self.liveInset = liveInset
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) { fatalError("not supported") }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard liveRegion.contains(point) else { return nil }

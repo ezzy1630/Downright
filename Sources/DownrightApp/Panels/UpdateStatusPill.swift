@@ -172,7 +172,7 @@ final class UpdateStatusPill: NSButton {
         widthConstraint = widthAnchor.constraint(equalToConstant: 0)
         widthConstraint.isActive = true
         heightAnchor.constraint(equalToConstant: Metrics.height).isActive = true
-        setHidden(true, animated: false)
+        setHidden(true)
 
         stateObserver = NotificationCenter.default.addObserver(
             forName: UpdateCoordinator.stateDidChange, object: nil, queue: .main
@@ -499,7 +499,7 @@ final class UpdateStatusPill: NSButton {
         }
     }
 
-    private func setHidden(_ hidden: Bool, animated: Bool) {
+    private func setHidden(_ hidden: Bool) {
         isHidden = hidden
         shell.alphaValue = hidden ? 0 : 1
         // 1pt rather than 0 — see `refreshFromCoordinator`.
