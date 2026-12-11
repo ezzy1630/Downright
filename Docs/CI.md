@@ -111,7 +111,8 @@ input, output, and failure. The stdlib linter checks Swift and Python for
 fixed waits, common assertion retries, time-limit overrides, undocumented
 `withKnownIssue` calls, and common behavior-replacing test types. The
 `Scripts/test-lint-allowlist.json` counts are exact for each file and rule, and
-each entry gives its reason and an expiry date, after which it fails.
+each entry gives its reason, who approved it, and an expiry date, after which
+it fails.
 Remove or lower the entry when resolving violations. The linter covers
 recognizable source patterns, so review still needs to assess test behavior.
 
