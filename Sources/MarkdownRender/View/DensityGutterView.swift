@@ -128,7 +128,6 @@ public final class DensityGutterView: Motion.SpringSurfaceView {
     /// the gutter is where that information lives in this app.
     public var metricsSummary: String = ""
 
-    public var preferredWidth: CGFloat { DensityGutterView.width }
     /// Narrower than this and the rail is noise rather than signal, so hosts
     /// whose width varies — the Quick Look panel especially (§10, "density
     /// gutter shown if the panel is wide enough") — leave it out.
@@ -202,8 +201,6 @@ public final class DensityGutterView: Motion.SpringSurfaceView {
     /// Gap from the resting mark's leading edge to the first pip.
     static let pipLeadingGap: CGFloat = 5
 
-    /// Optical boost on click / scrub release (points of extra width).
-    static let jumpPunchBoost: CGFloat = 4
     /// Current-mark glow (same hue, very low opacity).
     static let currentGlowRadius: CGFloat = 10
     static let currentGlowOpacity: Float = 0.12
@@ -232,8 +229,6 @@ public final class DensityGutterView: Motion.SpringSurfaceView {
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
     private var previousCurrentFraction: CGFloat?
-    private var progressWashLayer: CALayer?
-    private var spineLayer: CALayer?
 
     // MARK: Rail motion
 

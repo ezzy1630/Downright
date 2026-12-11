@@ -150,19 +150,6 @@ public enum TextDiff {
         }
     }
 
-    /// Lines including their terminators, so a hunk's range covers whole lines
-    /// and re-decoration never lands mid-line.
-    static func lines(of text: NSString) -> [NSRange] {
-        var out: [NSRange] = []
-        var index = 0
-        while index < text.length {
-            let end = text.lineEnd(after: index)
-            out.append(NSRange(location: index, length: end - index))
-            index = end
-        }
-        return out
-    }
-
     private static func span(_ ranges: [NSRange]) -> NSRange {
         guard let first = ranges.first, let last = ranges.last else {
             return NSRange(location: 0, length: 0)

@@ -171,8 +171,6 @@ final class LocalAILatestWinsController {
 
     init(provider: LocalAIProvider) { self.provider = provider }
 
-    var availability: LocalAIAvailability { provider.availability }
-
     func submit(
         _ request: LocalAIRequest,
         onResult: @escaping @MainActor (Result<LocalAIResult, Error>) -> Void

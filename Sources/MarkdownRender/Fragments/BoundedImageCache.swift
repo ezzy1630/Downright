@@ -109,13 +109,6 @@ final class BoundedImageCache<Key: Hashable> {
         lock.unlock()
     }
 
-    func removeAll() {
-        lock.lock()
-        entries.removeAll(keepingCapacity: true)
-        totalCost = 0
-        lock.unlock()
-    }
-
     var countForTesting: Int {
         lock.lock()
         defer { lock.unlock() }

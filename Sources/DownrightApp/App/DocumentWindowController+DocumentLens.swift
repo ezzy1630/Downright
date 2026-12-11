@@ -35,7 +35,7 @@ extension DocumentWindowController: DocumentLensViewDelegate {
         // useful for local files because the target is injected and can later
         // be replaced by a user profile without changing the view.
         let report = MarkdownCompatibility.diagnose(parsed, for: panel.renderTargetProfile)
-        let changes = markdownDocument.changes.visibleMarks.enumerated().map { index, mark in
+        let changes = markdownDocument.changes.unreadMarks.enumerated().map { index, mark in
             DocumentLensChange(id: "\(index):\(mark.range.location)", kind: mark.kind, range: mark.range, wordRanges: mark.wordRanges)
         }
         // The rows caption themselves by line number, which needs the source

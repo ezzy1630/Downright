@@ -1799,12 +1799,6 @@ final class MarkdownDocument: NSObject {
         return snapshotStore.versions(for: url)
     }
 
-    /// Whether a historical version can still be shown, so the timeline can
-    /// distinguish "pruned" from "damaged" instead of showing an empty pane.
-    func content(of version: SnapshotStore.VersionRecord) -> SnapshotStore.Content {
-        snapshotStore.content(for: version)
-    }
-
     /// Restores a historical version into the buffer as a normal, undoable edit.
     /// Choosing a version is a review decision, so the baseline moves with it:
     /// the next agent write is measured against what the user just chose.

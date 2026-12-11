@@ -166,10 +166,6 @@ final class InspectorHostView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func syncCloseVisibilityWithPointer() {
-        closeButton.alphaValue = 1
-    }
-
     private enum Metrics {
         static let horizontalInset: CGFloat = 18
         static let closeTrailingInset: CGFloat = 14

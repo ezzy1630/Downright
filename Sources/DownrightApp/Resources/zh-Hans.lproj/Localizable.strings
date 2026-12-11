@@ -152,7 +152,6 @@
 "All" = "全部";
 "All Headings" = "所有标题";
 "All done" = "全部完成";
-"All headings" = "所有标题";
 "All of your custom shortcuts go back to the ones Downright ships with. This can't be undone." = "您的所有自定义快捷键都将恢复为 Downright 默认设置，此操作无法撤销。";
 "Allow Once" = "仅允许本次";
 "Allow this action once" = "仅允许本次操作";
@@ -1169,7 +1168,6 @@
 "menu::View" = "显示";
 "menu::Window" = "窗口";
 "menuSection::Share" = "共享";
-"now" = "刚刚";
 "prefix::Replaced" = "已替换";
 "pt" = "pt";
 "readerProfile::Academic" = "学术论文";

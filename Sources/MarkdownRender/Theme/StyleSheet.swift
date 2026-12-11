@@ -524,22 +524,6 @@ public struct StyleSheet {
         return background.withAlphaComponent(1)
     }
 
-    /// What a mark drawn *on* the accent must be painted in — the tick inside a
-    /// ticked checkbox, a glyph on an accent pill.
-    ///
-    /// It used to be `background` everywhere, which assumes the page is always
-    /// the far side of the accent.  A warm light theme has a near-white page
-    /// and a mid-value accent, and a white tick on a light accent is the one
-    /// state in the app a reader could not see.  Picking whichever of the page
-    /// and its text stands further from the accent keeps the mark legible in
-    /// every theme without a per-theme token (§11.2).
-    public var onAccent: NSColor {
-        let distance = { (color: NSColor) in
-            abs(StyleSheet.relativeLuminance(color) - StyleSheet.relativeLuminance(accent))
-        }
-        return distance(background) >= distance(text) ? background : text
-    }
-
     // MARK: - Task checkbox (§8.5, §11.4)
     //
     // The document's ornament and the Tasks panel's control are one checkbox,

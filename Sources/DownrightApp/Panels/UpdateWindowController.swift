@@ -1146,7 +1146,6 @@ final class UpdatePanelButton: NSButton {
 
     private let kind: Kind
     private let buttonTitle: String
-    var isPrimary: Bool { kind == .primary }
     private var sheet: StyleSheet
     private let actionTarget: ActionTarget
     private var isHovered = false

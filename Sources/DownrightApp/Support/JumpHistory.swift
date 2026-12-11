@@ -61,9 +61,4 @@ final class JumpHistory {
         guard index >= 0, index < entries.count else { return }
         entries[index] = entry
     }
-
-    func clear() {
-        entries.removeAll()
-        index = -1
-    }
 }

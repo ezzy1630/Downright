@@ -77,14 +77,6 @@ public struct DocumentHealthResolver: Sendable {
     }
 }
 
-public struct DocumentHealthReport: Sendable {
-    public let diagnostics: [DocumentHealthDiagnostic]
-
-    public init(diagnostics: [DocumentHealthDiagnostic]) {
-        self.diagnostics = diagnostics
-    }
-}
-
 public enum DocumentHealth {
     public static func analyze(
         _ text: String,
@@ -95,35 +87,11 @@ public enum DocumentHealth {
     }
 
     public static func analyze(
-        _ text: String,
-        options: DocumentHealthOptions = .default,
-        resolver: @escaping @Sendable (String) -> Bool
-    ) -> [DocumentHealthDiagnostic] {
-        analyze(text, options: options, resolver: DocumentHealthResolver(exists: resolver))
-    }
-
-    public static func analyze(
         _ document: ParsedDocument,
         options: DocumentHealthOptions = .default,
         resolver: DocumentHealthResolver? = nil
     ) -> [DocumentHealthDiagnostic] {
         HealthPass(document: document, options: options, resolver: resolver).run()
-    }
-
-    public static func analyze(
-        _ document: ParsedDocument,
-        options: DocumentHealthOptions = .default,
-        resolver: @escaping @Sendable (String) -> Bool
-    ) -> [DocumentHealthDiagnostic] {
-        analyze(document, options: options, resolver: DocumentHealthResolver(exists: resolver))
-    }
-
-    public static func report(
-        _ text: String,
-        options: DocumentHealthOptions = .default,
-        resolver: DocumentHealthResolver? = nil
-    ) -> DocumentHealthReport {
-        DocumentHealthReport(diagnostics: analyze(text, options: options, resolver: resolver))
     }
 }
 

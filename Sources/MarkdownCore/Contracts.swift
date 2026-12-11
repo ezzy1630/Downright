@@ -113,18 +113,6 @@ public enum TidyRule: String, Sendable, CaseIterable {
     case orderedListNumbers   // renumber 1. 2. 3.
     case listMarkers          // normalise to a single bullet char
     case trailingWhitespace   // strip, except a deliberate two-space break
-
-    public var title: String {
-        switch self {
-        case .headingLevels: return "Fix skipped heading levels"
-        case .tablePipes: return "Align table pipes"
-        case .blankLines: return "Collapse blank line runs"
-        case .codeFenceLanguages: return "Add code fence languages"
-        case .orderedListNumbers: return "Renumber ordered lists"
-        case .listMarkers: return "Normalize list markers"
-        case .trailingWhitespace: return "Trim trailing whitespace"
-        }
-    }
 }
 
 /// One accept/reject-able edit.  Everything the app mutates a document with

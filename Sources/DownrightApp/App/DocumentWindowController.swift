@@ -738,14 +738,6 @@ final class DocumentWindowController: NSWindowController {
         FileHandle.standardError.write(Data("captured to \(directory)\n".utf8))
     }
 
-    func adopt(text: String, title: String) {
-        markdownDocument.adopt(text: text, displayURL: nil)
-        window?.title = title
-        applyMode(.live)
-        primaryContainer.textView.update(document: markdownDocument.lastParse, dirty: .wholesale)
-        refreshDerivedUI()
-    }
-
     // MARK: - Interface
 
     private func buildInterface() {
@@ -2357,24 +2349,6 @@ final class DocumentWindowController: NSWindowController {
         auxiliaryWindows.removeAll { $0.window === window }
     }
 
-    /// The host fills the pane, top to bottom.  The inspector used to offer a
-    /// fit-to-content card mode for short panels: a required height constraint
-    /// on the card reached the window's constraint-driven sizing
-    /// (`_changeWindowFrameFromConstraintsIfNecessary`) and *resized the whole
-    /// window* to the card's height when the panel opened.  Docked columns
-    /// only — a panel never sizes the window.
-    private func install(_ view: NSView, in pane: NSView) {
-        for existing in pane.subviews { existing.removeFromSuperview() }
-        view.translatesAutoresizingMaskIntoConstraints = false
-        pane.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            view.topAnchor.constraint(equalTo: pane.topAnchor),
-            view.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
-        ])
-    }
-
 
     // MARK: - Find (§9.4)
 
@@ -3189,10 +3163,6 @@ extension DocumentWindowController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         // Intentionally empty. Explicit close, Esc, the ring, or an outside
         // click owns dismissal; Cmd-Tab must not destroy work-in-progress.
-    }
-
-    func windowDidBecomeVisible(_ notification: Notification) {
-        restoreInitialReadingPositionIfReady()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {

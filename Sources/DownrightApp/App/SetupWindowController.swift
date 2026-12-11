@@ -43,15 +43,6 @@ final class SetupWindowController: NSWindowController {
             }
         }
 
-        var icon: String {
-            switch self {
-            case .moveToApplications: return "arrow.down.app"
-            case .defaultApplication: return "doc.text"
-            case .commandLineTool: return "terminal"
-            case .agentIntegration: return "sparkles"
-            }
-        }
-
         var detail: String {
             switch self {
             case .moveToApplications:

@@ -813,7 +813,6 @@ struct SiblingSearchTests {
         case .timedOut:
             Issue.record("small search must not time out")
         }
-        #expect(FindEngine.replaceAllEdits(in: "foo foo", query: FindQuery(text: "foo"), template: "bar").count == 2)
 
         // Shorten the bound so the timeout path is deterministic: 600k
         // matches cannot enumerate within 50 ms on any machine.
@@ -827,8 +826,6 @@ struct SiblingSearchTests {
         case .edits(let edits):
             Issue.record("timed-out search reported \(edits.count) edits")
         }
-        // The legacy wrapper still maps the timeout to no edits.
-        #expect(FindEngine.replaceAllEdits(in: text, query: FindQuery(text: "foo"), template: "bar").isEmpty)
     }
 
     @Test

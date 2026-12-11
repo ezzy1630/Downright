@@ -1,5 +1,4 @@
 import AppKit
-import MarkdownCore
 
 /// The single view the app installs.
 ///

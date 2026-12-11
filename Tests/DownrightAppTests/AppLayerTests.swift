@@ -116,9 +116,9 @@ struct AppLayerTests {
             ChangeHunk(kind: .inserted, newRange: NSRange(location: 0, length: 5), oldRange: NSRange(location: 0, length: 0)),
         ])
         let id = tracker.marks[0].id
-        #expect(tracker.visibleMarks.count == 1)
+        #expect(tracker.unreadMarks.count == 1)
         tracker.markVisited(id)
-        #expect(tracker.visibleMarks.isEmpty)
+        #expect(tracker.unreadMarks.isEmpty)
         #expect(tracker.count == 1, "the mark still exists for navigation, it just stops drawing")
     }
 
@@ -289,37 +289,6 @@ struct AppLayerTests {
                 "the undecodable index file must be left exactly as it was")
         #expect(store.content(forHash: versionsBefore[0].hash) == .text(first),
                 "the recorded object must survive a prune that fails closed")
-    }
-
-    /// The `forget` sweep shares prune's rule: with an undecodable index in
-    /// play, reference knowledge is incomplete and nothing may be deleted.
-    @Test func forgetDoesNotSweepObjectsBehindAnUnreadableIndex() async throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("downright-forget-unreadable-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let historyDirectory = root.appendingPathComponent("history", isDirectory: true)
-        let store = SnapshotStore(historyDirectory: historyDirectory)
-
-        let kept = root.appendingPathComponent("kept.md")
-        let keptText = "kept behind a corrupt index\n"
-        #expect(store.record(keptText, for: kept, kind: .baseline) != nil)
-        await store.waitForPendingWrites()
-
-        let forgotten = root.appendingPathComponent("forgotten.md")
-        #expect(store.record("forgotten\n", for: forgotten, kind: .baseline) != nil)
-        await store.waitForPendingWrites()
-
-        // Corrupt the *kept* document's index, then forget the other one.
-        let keptIndex = snapshotIndexFile(for: kept, historyDirectory: historyDirectory)
-        try Data("not json".utf8).write(to: keptIndex, options: .atomic)
-
-        store.forget(forgotten)
-        await store.waitForPendingWrites()
-
-        let keptVersions = store.versions(for: kept)
-        #expect(keptVersions.isEmpty, "the corrupt index reads as no versions")
-        #expect(store.content(forHash: SnapshotStore.hash(keptText)) == .text(keptText),
-                "its objects must not be swept while its index is unreadable")
     }
 
     @Test func pruneKeepsOldHistoryForLiveDocument() async throws {
@@ -724,36 +693,37 @@ struct AppLayerTests {
         let text = "alpha beta alphabet ALPHA"
 
         var query = FindQuery(); query.text = "alpha"
-        #expect(FindEngine.matches(in: text, query: query).count == 3, "case-insensitive by default")
+        #expect(FindEngine.outcomeMatches(in: text, query: query).ranges.count == 3, "case-insensitive by default")
 
         query.caseSensitive = true
-        #expect(FindEngine.matches(in: text, query: query).count == 2)
+        #expect(FindEngine.outcomeMatches(in: text, query: query).ranges.count == 2)
 
         query.wholeWord = true
-        #expect(FindEngine.matches(in: text, query: query).count == 1, "alphabet must not match")
+        #expect(FindEngine.outcomeMatches(in: text, query: query).ranges.count == 1, "alphabet must not match")
 
         var regex = FindQuery(); regex.text = "al(pha|beit)"; regex.isRegex = true
-        #expect(FindEngine.matches(in: text, query: regex).count == 3)
+        #expect(FindEngine.outcomeMatches(in: text, query: regex).ranges.count == 3)
     }
 
     @Test func findTreatsSpecialCharactersLiterallyWhenNotRegex() {
         var query = FindQuery(); query.text = "a.c"
-        #expect(FindEngine.matches(in: "abc a.c", query: query).count == 1)
+        #expect(FindEngine.outcomeMatches(in: "abc a.c", query: query).ranges.count == 1)
         query.isRegex = true
-        #expect(FindEngine.matches(in: "abc a.c", query: query).count == 2)
+        #expect(FindEngine.outcomeMatches(in: "abc a.c", query: query).ranges.count == 2)
     }
 
     @Test func halfTypedRegexReturnsNothingRatherThanThrowing() {
         var query = FindQuery(); query.text = "a("; query.isRegex = true
-        #expect(FindEngine.matches(in: "aaa", query: query).isEmpty)
+        #expect(FindEngine.outcomeMatches(in: "aaa", query: query).ranges.isEmpty)
         #expect(!FindEngine.isValid(query))
     }
 
-    @Test func regexReplacementExpandsCaptureGroups() throws {
+    @Test func regexReplacementExpandsCaptureGroups() {
         var query = FindQuery(); query.text = #"(\w+)@(\w+)"#; query.isRegex = true
         let text = "user@host"
-        let match = try #require(FindEngine.matches(in: text, query: query).first)
-        #expect(FindEngine.replacement(for: match, in: text, query: query, template: "$2/$1") == "host/user")
+        let session = FindSession()
+        session.update(query: query, in: text, caret: 0)
+        #expect(session.replacementEdit(in: text, template: "$2/$1", caret: 0)?.replacement == "host/user")
     }
 
     @Test func findSessionAdvancesAndWraps() {

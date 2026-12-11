@@ -16,7 +16,7 @@ struct DocumentLinkCommandTests {
 
         var palette = CommandPaletteModel(bindings: { _ in [] })
         palette.updateQuery("Copy Link to Document")
-        #expect(palette.results.first?.command == .copyDocumentLink)
+        #expect(palette.listedCommands.first == .copyDocumentLink)
         #expect(Command.copyDocumentLink.isEnabled(in: CommandContext(hasDocument: true, documentHasFile: true)))
         #expect(!Command.copyDocumentLink.isEnabled(in: CommandContext(hasDocument: true)))
     }

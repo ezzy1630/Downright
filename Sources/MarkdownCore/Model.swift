@@ -459,17 +459,6 @@ public struct InlineSpan: Sendable {
             stack.append(contentsOf: span.children.reversed())
         }
     }
-
-    /// Innermost span touching `offset`, used to decide what to reveal.
-    public func span(touching offset: Int) -> InlineSpan? {
-        guard range.touches(offset: offset) else { return nil }
-        var current = self
-        while true {
-            guard let next = current.children.first(where: { $0.range.touches(offset: offset) })
-            else { return current }
-            current = next
-        }
-    }
 }
 
 // MARK: - Document

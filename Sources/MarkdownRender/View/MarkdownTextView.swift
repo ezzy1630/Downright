@@ -786,7 +786,6 @@ public final class MarkdownTextView: NSTextView {
     /// display link so the lifecycle rules are written once — park when the
     /// view leaves its window, park in `deinit` (§11.4).
     private var motionDriver: Motion.SpringDriver?
-    var checkboxPulseDisplayLink: CADisplayLink?
     private var resizeGeneration: UInt = 0
     /// Cancels late AppKit caret-camera repairs when a newer parse commit or
     /// deliberate user navigation supersedes them.
@@ -2864,11 +2863,6 @@ public final class MarkdownTextView: NSTextView {
         invalidateAllFragments()
     }
 
-    /// Collapse state for one block, without walking the document.
-    func isCollapsed(_ payload: FragmentPayload) -> Bool {
-        codeCollapseOverrides[payload.sourceRange.location] ?? payload.isCollapsed
-    }
-
     // MARK: - Overlays: search, changes, paths
 
     private func reapplyOverlays(invalidating ranges: [NSRange], invalidateFragments: Bool = true) {
@@ -3838,13 +3832,6 @@ public final class MarkdownTextView: NSTextView {
         )
         motionDriver = driver
         driver.arm()
-    }
-
-    func parkMotionDriver() {
-        motionDriver?.park()
-        scrollSpringIsActive = false
-        scrollSpringClip = nil
-        pendingScrollY = nil
     }
 
     /// The display link follows the actual screen refresh rate and only

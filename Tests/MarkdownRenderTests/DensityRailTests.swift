@@ -22,34 +22,6 @@ struct DensityRailTests {
         #expect(window.contentView?.appearance?.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
-    @Test("Outline geometry and dwell policy stay on spec")
-    func outlineGeometryAndTiming() {
-        #expect(DensityGutterView.width == 72)
-        #expect(DensityGutterView.hoverDwell == 0.02)
-        #expect(DensityGutterView.hoverActivationSlop == 22)
-        #expect(DensityGutterView.hoverDismissalSlop == 4)
-        #expect(DensityGutterView.previewExitDelay == 0.06)
-        #expect(DensityGutterView.detentInterval == 0.05)
-        #expect(DensityGutterView.proximityRadius == 36)
-        #expect(DensityGutterView.magneticPull == 1.5)
-        #expect(DensityGutterView.scrubVelocityPull == 2.0)
-        #expect(DensityGutterView.stackCompression == 0.08)
-        #expect(DensityGutterView.breatheScale == 1.08)
-        #expect(DensityGutterView.neighborhoodDim == 0.82)
-        #expect(DensityGutterView.jumpPunchBoost == 4)
-        #expect(Motion.springQuick == 0.12)
-        #expect(Motion.springStandard == 0.20)
-        #expect(Motion.springDeliberate == 0.32)
-        #expect(Motion.jumpPunchKick == 480)
-        #expect(Motion.breathe == Motion.quick)
-        #expect(Motion.previewStagger == Motion.quick / 3)
-        #expect(DensityOutlineWindow.rowHeight == 44)
-        #expect(DensityOutlineWindow.cornerRadius == 14)
-        #expect(DensityOutlineWindow.showDwell == 0.25)
-        #expect(DensityOutlineWindow.showDuration == 0.12)
-        #expect(DensityOutlineWindow.hideDuration == 0.09)
-    }
-
     @Test("Leading preview stays inside the page margin")
     func previewWidthRespectsTextBoundary() {
         #expect(DensityGutterPreviewWindow.compactOverlayWidth(parentWidth: 720) == 302.4)

@@ -19,7 +19,6 @@ public struct DensityOutlineEntry: Equatable, Sendable {
 final class DensityOutlineWindow: NSPanel, NSTableViewDataSource, NSTableViewDelegate {
     static let rowHeight: CGFloat = 44
     static let cornerRadius: CGFloat = 14
-    static let showDwell: TimeInterval = 0.25
     static let hideDelay: TimeInterval = 0.09
     static let showDuration: TimeInterval = 0.12
     static let hideDuration: TimeInterval = 0.09

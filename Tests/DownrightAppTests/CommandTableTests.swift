@@ -92,13 +92,13 @@ struct CommandTableTests {
     @Test func contentsOutlineKeepsOneCanonicalCommandAndPaletteNames() {
         #expect(Command.documentLens.title == "Contents / Outline")
         let model = CommandPaletteModel(commands: [.documentLens], bindings: { _ in [] })
-        #expect(model.results.map(\.command) == [.documentLens])
+        #expect(model.listedCommands == [.documentLens])
         var outline = model
         outline.updateQuery("outline")
-        #expect(outline.results.map(\.command) == [.documentLens])
+        #expect(outline.listedCommands == [.documentLens])
         var contents = model
         contents.updateQuery("contents")
-        #expect(contents.results.map(\.command) == [.documentLens])
+        #expect(contents.listedCommands == [.documentLens])
     }
 
     /// The standard items the Edit and Window menus were missing.

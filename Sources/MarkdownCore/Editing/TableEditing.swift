@@ -9,10 +9,6 @@ public enum TableEditOperation: Sendable {
     case insertColumn(index: Int, header: String, cells: [String])
     case deleteColumn(index: Int)
     case moveColumn(from: Int, to: Int)
-
-    public static func align(column: Int, to alignment: TableAlignment) -> Self {
-        .setAlignment(column: column, alignment: alignment)
-    }
 }
 
 public enum TableSourceFallback: String, Error, Equatable, Sendable {
@@ -73,17 +69,6 @@ public enum TableEditing {
             return TableEditResult(proposal: nil, fallback: .tableNotFound)
         }
         return propose(document, block: tables[tableIndex].block, data: tables[tableIndex].data, operation: operation)
-    }
-
-    public static func propose(
-        _ document: ParsedDocument,
-        table: TableData,
-        operation: TableEditOperation
-    ) -> TableEditResult {
-        guard let found = tableBlocks(in: document).first(where: { sameTable($0.data, table) }) else {
-            return TableEditResult(proposal: nil, fallback: .tableNotFound)
-        }
-        return propose(document, block: found.block, data: found.data, operation: operation)
     }
 
     public static func proposal(
@@ -322,10 +307,6 @@ public enum TableEditing {
             if case let .table(data) = block.content { found.append((block, data)) }
         }
         return found
-    }
-
-    private static func sameTable(_ lhs: TableData, _ rhs: TableData) -> Bool {
-        lhs.delimiterRange == rhs.delimiterRange && lhs.rows.map(\.range) == rhs.rows.map(\.range)
     }
 
     private static func cellSegments(_ line: String) -> [NSRange] {

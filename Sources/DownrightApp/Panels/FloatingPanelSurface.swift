@@ -331,11 +331,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
         content.layoutSubtreeIfNeeded()
     }
 
-    func setContentLayoutHeight(_ height: CGFloat) {
-        contentLayoutHeight = max(0, height)
-        needsLayout = true
-    }
-
     /// Height changes use the shared rect spring. A resize can retarget both
     /// axes, but a live resize settles immediately so the trailing edge stays
     /// welded to the window while the user drags it.
@@ -863,22 +858,6 @@ final class FloatingPanelSurface: Motion.SpringSurfaceView {
             control2: CGPoint(x: rect.maxX, y: rect.maxY - radius + radius * kappa)
         )
         return path
-    }
-
-    /// Prime content while the travelling glass is still the visible body.
-    /// The six-point lift is small enough to keep text rasterised at its final
-    /// size; it only gives the handoff a direction when content condenses in.
-    func prepareForMorphArrival() {
-        isDismissing = false
-        content.wantsLayer = true
-        content.layer?.removeAnimation(forKey: "floating-content-arrival")
-        content.layer?.transform = CATransform3DMakeTranslation(0, -6, 0)
-    }
-
-    func prepareForMorphDismissal() {
-        isDismissing = true
-        arrivalGlint.removeAllAnimations()
-        content.layer?.removeAnimation(forKey: "floating-content-arrival")
     }
 
     /// The vessel calls this at the empty-glass handoff. Content and the

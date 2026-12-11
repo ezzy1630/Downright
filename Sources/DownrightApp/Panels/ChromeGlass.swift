@@ -216,12 +216,6 @@ final class ChromeGlass: Motion.SpringSurfaceView {
         PanelBackdrop.resolveDetachedGlass(in: contentView)
     }
 
-    func refreshGlassAfterWindowAttach() {
-        guard usesGlass, #available(macOS 26.0, *) else { return }
-        mountGlass()
-        applyStyle()
-    }
-
     override func layout() {
         super.layout()
         material?.frame = bounds
@@ -355,6 +349,4 @@ final class ChromeGlass: Motion.SpringSurfaceView {
         path.closeSubpath()
         return path
     }
-
-    var rendersOpaqueFallbackForTesting: Bool { !usesGlass && fallback.superview === self }
 }

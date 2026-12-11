@@ -249,28 +249,4 @@ final class SiblingScanner {
     }
 
     // MARK: - Cycling (§8.7, ⌥⌘← / ⌥⌘→)
-
-    func neighbour(after url: URL, forward: Bool) -> URL? {
-        guard siblings.count > 1 else { return nil }
-        guard let index = siblings.firstIndex(where: {
-            $0.url.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
-        }) else {
-            return siblings.first?.url
-        }
-        let next = forward
-            ? (index + 1) % siblings.count
-            : (index - 1 + siblings.count) % siblings.count
-        return siblings[next].url
-    }
-
-    /// Groups for the sidebar's section headers, preserving scan order.
-    func grouped() -> [(group: String?, items: [Sibling])] {
-        var order: [String?] = []
-        var buckets: [String?: [Sibling]] = [:]
-        for sibling in siblings {
-            if buckets[sibling.group] == nil { order.append(sibling.group) }
-            buckets[sibling.group, default: []].append(sibling)
-        }
-        return order.map { ($0, buckets[$0] ?? []) }
-    }
 }

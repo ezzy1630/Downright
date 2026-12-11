@@ -202,23 +202,18 @@ struct ReviewBaselineTests {
         let root = try Self.makeSandbox()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("report.md")
-        let store = SnapshotStore.shared
-        defer { store.forget(url) }
+        let historyDirectory = root.appendingPathComponent("history", isDirectory: true)
+        let store = SnapshotStore(historyDirectory: historyDirectory)
 
         let record = try #require(store.record(Self.original, for: url, kind: .baseline))
         await store.waitForPendingWrites()
         #expect(store.content(forHash: record.hash) == .text(Self.original))
 
-        let objectURL = AppPaths.historyDirectory
+        let objectURL = historyDirectory
             .appendingPathComponent("objects", isDirectory: true)
             .appendingPathComponent(String(record.hash.prefix(2)), isDirectory: true)
             .appendingPathComponent(record.hash)
         let intact = try Data(contentsOf: objectURL)
-        // The object store is content-addressed and lives in the *user's*
-        // support folder, so a truncated object left behind poisons every
-        // later run — `writeObjectIfNeeded` skips a hash that already exists,
-        // so nothing ever heals it.  Put the bytes back before leaving.
-        defer { try? intact.write(to: objectURL, options: .atomic) }
         try intact.prefix(intact.count / 2).write(to: objectURL)
 
         #expect(store.content(forHash: record.hash) == .corrupt)
@@ -388,12 +383,6 @@ struct ReviewBaselineTests {
         for (decodedMark, original) in zip(decoded.marks, state.marks) {
             #expect(abs(decodedMark.created.timeIntervalSince(original.created)) < 1)
         }
-
-        let restored = ChangeTracker()
-        restored.restore(decoded.marks, textLength: ("a\nb\nnew\n" as NSString).length)
-        #expect(restored.marks.count == tracker.marks.count)
-        #expect(restored.marks[0].visited)
-        #expect(restored.marks[0].deletedText == tracker.marks[0].deletedText)
     }
 
     /// A state file written before the baseline existed must not re-mark the

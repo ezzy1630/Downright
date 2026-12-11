@@ -66,7 +66,6 @@ final class DocumentStatusBarView: NSView {
     private let cursorLabel = NSTextField(labelWithString: "")
     private let unsavedDot = NSView()
     private let divider = NSView()
-    private var trackingAreaRef: NSTrackingArea?
 
     init(styleSheet: StyleSheet) {
         self.styleSheet = styleSheet

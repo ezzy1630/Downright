@@ -147,9 +147,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
     }
     var statusLineForTesting: String { worklist.statusLine }
     var captionForTesting: String { worklist.countLine }
-    var rowCountForTesting: Int { rows.count }
     var contentDocumentHeightForTesting: CGFloat { scroll.documentView?.bounds.height ?? 0 }
-    var contentViewportHeightForTesting: CGFloat { scroll.contentView.bounds.height }
     var measuredListHeightForTesting: CGFloat {
         let width = measurementWidth(tableWidth: table.bounds.width)
         return rows.isEmpty

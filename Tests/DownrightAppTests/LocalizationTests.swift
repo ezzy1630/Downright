@@ -115,7 +115,7 @@ struct LocalizationTests {
     @Test func pseudoLocalizationBracketsPadsAndPreservesFormatSpecifiers() {
         L10n.withLanguage("pseudo") {
             #expect(L10n.currentLanguage == "pseudo")
-            #expect(L10n.isPseudo)
+            #expect(L10n.currentLanguage == "pseudo")
             let simple = L10n.tr("Open File")
             #expect(simple.hasPrefix("["))
             #expect(simple.hasSuffix("]"))
@@ -180,16 +180,16 @@ struct LocalizationTests {
             var model = CommandPaletteModel(commands: [.exportPDF, .documentLens, .preferences], bindings: { _ in [] })
 
             model.updateQuery("导出")
-            #expect(model.results.map(\.command).contains(.exportPDF))
+            #expect(model.listedCommands.contains(.exportPDF))
 
             model.updateQuery("export pdf")
-            #expect(model.results.map(\.command).contains(.exportPDF))
+            #expect(model.listedCommands.contains(.exportPDF))
 
             model.updateQuery("目录")
-            #expect(model.results.map(\.command).contains(.documentLens))
+            #expect(model.listedCommands.contains(.documentLens))
 
             model.updateQuery("outline")
-            #expect(model.results.map(\.command).contains(.documentLens))
+            #expect(model.listedCommands.contains(.documentLens))
 
             // Empty-query ordering sorts equal-score Chinese titles by Pinyin
             // ("查找…" chazhao < "打开…" dakai < "导出 PDF…" daochu < "设置…" shezhi < "新建…" xinjian),
@@ -198,7 +198,7 @@ struct LocalizationTests {
                 commands: [.newDocument, .preferences, .exportPDF, .open, .find],
                 bindings: { _ in [] }
             )
-            let titles = sortingModel.results.map(\.title)
+            let titles = sortingModel.quickResults.map(\.title)
             #expect(titles == ["查找…", "打开…", "导出 PDF…", "设置…", "新建…"])
         }
     }
@@ -255,11 +255,6 @@ struct LocalizationTests {
         #expect(bytesSmallZh == "512 字节")
         #expect(bytesMBEn == "1.5 MB")
         #expect(bytesMBZh == "1.5 MB")
-
-        let listEn = L10n.withLanguage("en") { L10n.formatList(["A", "B", "C"]) }
-        let listZh = L10n.withLanguage("zh-Hans") { L10n.formatList(["甲", "乙", "丙"]) }
-        #expect(listEn.contains("and"))
-        #expect(listZh.contains("、"))
     }
 
     @Test func localeNeutralOutputsNeverContainLocalizedUIUnderChinese() {

@@ -105,31 +105,6 @@ enum FuzzyMatcher {
         return Match(score: score[n - 1][last], positions: positions)
     }
 
-    /// Highlights the matched characters.  Kept here so the character-offset →
-    /// UTF-16 conversion exists in exactly one place.
-    static func highlighted(
-        _ haystack: String,
-        positions: [Int],
-        base: [NSAttributedString.Key: Any],
-        highlight: [NSAttributedString.Key: Any]
-    ) -> NSAttributedString {
-        let attributed = NSMutableAttributedString(string: haystack, attributes: base)
-        guard !positions.isEmpty else { return attributed }
-
-        var utf16Offset = 0
-        var characterIndex = 0
-        let wanted = Set(positions)
-        for character in haystack {
-            let width = String(character).utf16.count
-            if wanted.contains(characterIndex) {
-                attributed.addAttributes(highlight, range: NSRange(location: utf16Offset, length: width))
-            }
-            utf16Offset += width
-            characterIndex += 1
-        }
-        return attributed
-    }
-
     // MARK: - Scoring pieces
 
     private static func transition(gap: Int) -> Int {

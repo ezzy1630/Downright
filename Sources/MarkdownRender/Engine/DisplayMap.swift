@@ -82,8 +82,6 @@ public struct ParagraphIndex: Sendable, Equatable {
         return best
     }
 
-    public func start(containing offset: Int) -> Int { starts[index(containing: offset)] }
-
     public func end(ofParagraphAt index: Int) -> Int {
         index + 1 < starts.count ? starts[index + 1] : length
     }

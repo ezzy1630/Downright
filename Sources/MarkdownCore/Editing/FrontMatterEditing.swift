@@ -8,8 +8,6 @@ public enum FrontMatterValue: Equatable, Sendable {
     case boolean(Bool)
     case number(Double)
     case list([String])
-
-    public static func string(_ value: String) -> Self { .text(value) }
 }
 
 public enum FrontMatterEditOperation: Sendable {
@@ -88,13 +86,6 @@ public enum FrontMatterEditing {
             return make(document, frontMatter: front, operation: operation)
         }
         return FrontMatterEditResult(proposal: nil, fallback: failure)
-    }
-
-    public static func proposal(
-        _ document: ParsedDocument,
-        operation: FrontMatterEditOperation
-    ) -> FrontMatterEditProposal? {
-        propose(document, operation: operation).proposal
     }
 
     public static func set(

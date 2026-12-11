@@ -51,7 +51,6 @@ enum L10n {
     private static var cachedDecimalFormatters: [String: NumberFormatter] = [:]
     private static var cachedDateFormatters: [String: DateFormatter] = [:]
     private static var cachedTemplateDateFormatters: [String: DateFormatter] = [:]
-    private static var cachedListFormatters: [String: ListFormatter] = [:]
 
     /// Read `DOWNRIGHT_LANGUAGE` once at process launch rather than querying
     /// the environment dictionary on every lookup.
@@ -162,14 +161,6 @@ enum L10n {
             return normalizedLanguage(explicit)
         }
         return resolveSystemLanguage(preferredLanguages: Locale.preferredLanguages)
-    }
-
-    static var isEnglish: Bool {
-        currentLanguage == "en"
-    }
-
-    static var isPseudo: Bool {
-        currentLanguage == "pseudo"
     }
 
     /// Locale matching the active in-app language for formatters and collation.
@@ -321,12 +312,6 @@ enum L10n {
         return String(format: template, arguments: arguments)
     }
 
-    /// Looks up a disambiguated localized format string and formats it.
-    static func tr(_ format: String, context: String, _ arguments: CVarArg...) -> String {
-        let template = tr(format, context: context)
-        return String(format: template, arguments: arguments)
-    }
-
     // MARK: - Locale-aware formatters and collation
 
     /// Locale-aware collation for sorting user-visible titles (uses Pinyin order
@@ -445,25 +430,6 @@ enum L10n {
         return tr("%@ TB", decimal(value / 1_000_000_000_000, maxFractionDigits: 2))
     }
 
-    static func formatList(_ items: [String]) -> String {
-        guard !items.isEmpty else { return "" }
-        let activeLocale = locale
-        let key = activeLocale.identifier
-        lock.lock()
-        let formatter: ListFormatter
-        if let cached = cachedListFormatters[key] {
-            formatter = cached
-        } else {
-            let f = ListFormatter()
-            f.locale = activeLocale
-            cachedListFormatters[key] = f
-            formatter = f
-        }
-        let result = formatter.string(from: items) ?? items.joined(separator: ", ")
-        lock.unlock()
-        return result
-    }
-
     // MARK: - Domain display-name mappers
 
     /// Translates built-in theme names for UI presentation only.
@@ -520,16 +486,6 @@ enum L10n {
         case .orderedListNumbers: return tr("Renumber ordered lists")
         case .listMarkers: return tr("Normalize list markers")
         case .trailingWhitespace: return tr("Trim trailing whitespace")
-        }
-    }
-
-    static func zoomLevelTitle(_ level: ZoomLevel) -> String {
-        switch level {
-        case .h1: return tr("Top level")
-        case .h2: return tr("Two levels")
-        case .headings: return tr("All headings")
-        case .skeleton: return tr("Skeleton")
-        case .everything: return tr("Everything")
         }
     }
 

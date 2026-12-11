@@ -6,7 +6,6 @@ enum WelcomeTour {
     enum Error: Swift.Error, Equatable {
         case malformedToken(String)
         case unknownCommand(String)
-        case missingBinding(Command)
     }
 
     /// Renders `{{shortcut:commandName}}` and `{{command:commandName}}` tokens.

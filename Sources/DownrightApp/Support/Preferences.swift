@@ -314,8 +314,6 @@ final class Preferences {
         return typography
     }
 
-    var largeFileThresholdBytes: Int { values.largeFileThresholdMegabytes * 1024 * 1024 }
-
     func themeName(for appearance: NSAppearance) -> String {
         let isDark = values.followsSystemAppearance
             ? appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua

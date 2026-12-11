@@ -147,7 +147,6 @@ struct AgentIntegrationTests {
         for step in SetupWindowController.Step.allCases {
             #expect(!step.title.isEmpty)
             #expect(!step.detail.isEmpty)
-            #expect(!step.icon.isEmpty)
         }
     }
 

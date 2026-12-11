@@ -86,14 +86,10 @@ enum PaletteSearch {
 /// Pure search and selection state for the command palette.
 struct CommandPaletteModel {
     private final class PaletteResultCache {
-        var resultsQuery: String?
-        var results: [CommandPaletteEntry]?
         var quickQuery: String?
         var quickResults: [QuickOpenResult]?
 
         func invalidate() {
-            resultsQuery = nil
-            results = nil
             quickQuery = nil
             quickResults = nil
         }
@@ -178,26 +174,6 @@ struct CommandPaletteModel {
     }
 
     // MARK: - Results
-
-    var results: [CommandPaletteEntry] {
-        if cache.results == nil || cache.resultsQuery != query {
-            cache.results = Self.computeResults(entries: entries, recentCommands: recentCommands, query: query)
-            cache.resultsQuery = query
-        }
-        return cache.results!
-    }
-
-    private static func computeResults(
-        entries: [CommandPaletteEntry], recentCommands: [Command], query: String
-    ) -> [CommandPaletteEntry] {
-        ordered(rankedEntries(entries, query: query), recents: recentCommands)
-    }
-
-    var selectedEntry: CommandPaletteEntry? {
-        let values = results
-        guard values.indices.contains(selectedIndex) else { return nil }
-        return values[selectedIndex]
-    }
 
     /// One ranked list for commands and every injected Quick Open provider.
     var quickResults: [QuickOpenResult] {
