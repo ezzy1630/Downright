@@ -60,11 +60,11 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
                        length: originalTable.range.length + document.length - originalLength)
     }
 
-    var draftEdit: TableEditProposal? {
+    var draftEdit: SourceEditProposal? {
         guard let originalTable, let draftRange else { return nil }
         let replacement = document.substring(draftRange)
         guard !replacement.utf16.elementsEqual(originalTable.text.utf16) else { return nil }
-        return TableEditProposal(
+        return SourceEditProposal(
             range: originalTable.range,
             replacement: replacement,
             summary: "Edit Table",

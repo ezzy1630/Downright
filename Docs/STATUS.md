@@ -27,9 +27,7 @@ independent source of version drift.
 So `MarkdownRender/Syntax/` implements a single-pass scanner over `[UInt16]`
 (so `NSRange` offsets come free and no per-token `String` is allocated),
 parameterised by per-language *data*: keyword tables, comment and string forms,
-raw-string shapes, sigils. It sits behind the `SyntaxHighlighter` protocol
-precisely so a tree-sitter backend can replace it later without the decoration
-engine noticing.
+raw-string shapes, sigils.
 
 Throughput: **≈250 MB/s** (1.7 ms for a 218 KB Swift block).
 

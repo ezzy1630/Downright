@@ -2799,38 +2799,28 @@ public final class MarkdownTextView: NSTextView {
         } else {
             definitionElisions = []
         }
+        let elidedRanges = RangeSet.normalized(elision.elidedRanges + definitionElisions)
         fragmentContext.elision = ElisionPlan(
-            elidedRanges: RangeSet.normalized(elision.elidedRanges + definitionElisions),
+            elidedRanges: elidedRanges,
             forcedVisibleRanges: elision.forcedVisibleRanges
         )
-        applyElidedAttribute()
+        applyElidedAttribute(elidedRanges, isIdentity: elision.isIdentity && definitionElisions.isEmpty)
         if rebuildingMap {
             rebuildDisplayMap(fullRefresh: true)
             gutterRail?.reload()
         }
     }
 
-    private func applyElidedAttribute() {
+    private func applyElidedAttribute(_ ranges: [NSRange], isIdentity identity: Bool) {
         guard let storage = textStorage, storage.length > 0 else { return }
         // The common case by far is no zoom and no folds; sweeping the whole
         // document for that on every keystroke would be pure waste (§12).
-        let definitionElisions: [NSRange]
-        if effectivePolicy.hidesBlockMarkers {
-            let source = storage.string as NSString
-            definitionElisions = (
-                parsedDocument.linkReferences.values.map(\.range)
-                    + parsedDocument.footnotes.values.map(\.range)
-            ).map { source.paragraphRange(for: $0) }
-        } else {
-            definitionElisions = []
-        }
-        let identity = elision.isIdentity && definitionElisions.isEmpty
         defer { elisionWasIdentity = identity }
         if identity && elisionWasIdentity { return }
         let whole = NSRange(location: 0, length: storage.length)
         storage.beginEditing()
         storage.removeAttribute(.drElided, range: whole)
-        for range in RangeSet.normalized(elision.elidedRanges + definitionElisions) {
+        for range in ranges {
             guard range.upperBound <= storage.length, range.length > 0 else { continue }
             storage.addAttribute(.drElided, value: true, range: range)
         }
@@ -3165,18 +3155,7 @@ public final class MarkdownTextView: NSTextView {
                 pathExistsFor: resolvable.token
             ) ?? true
             pathExistence[resolvable.token] = exists
-            storage.addAttribute(.drPathExists, value: exists, range: range)
-            if exists {
-                storage.addAttribute(.foregroundColor, value: styleSheet.textSecondary, range: range)
-                storage.removeAttribute(.underlineStyle, range: range)
-                storage.removeAttribute(.underlineColor, range: range)
-            } else {
-                storage.addAttributes([
-                    .foregroundColor: styleSheet.textSecondary,
-                    .underlineStyle: NSUnderlineStyle.patternDot.rawValue | NSUnderlineStyle.single.rawValue,
-                    .underlineColor: styleSheet.textFaint,
-                ], range: range)
-            }
+            stylePath(exists: exists, range: range, in: storage)
         }
         storage.endEditing()
         needsDisplay = true
@@ -3214,20 +3193,23 @@ public final class MarkdownTextView: NSTextView {
                 exists = markdownDelegate?.markdownTextView(self, pathExistsFor: resolvable.token) ?? true
                 pathExistence[resolvable.token] = exists
             }
-            storage.addAttribute(.drPathExists, value: exists, range: range)
-            if exists {
-                storage.addAttribute(.foregroundColor, value: styleSheet.textSecondary, range: range)
-                storage.removeAttribute(.underlineStyle, range: range)
-                storage.removeAttribute(.underlineColor, range: range)
-            } else {
-                storage.addAttributes([
-                    .foregroundColor: styleSheet.textSecondary,
-                    .underlineStyle: NSUnderlineStyle.patternDot.rawValue | NSUnderlineStyle.single.rawValue,
-                    .underlineColor: styleSheet.textFaint,
-                ], range: range)
-            }
+            stylePath(exists: exists, range: range, in: storage)
         }
         storage.endEditing()
+    }
+
+    private func stylePath(exists: Bool, range: NSRange, in storage: NSTextStorage) {
+        storage.addAttribute(.drPathExists, value: exists, range: range)
+        storage.addAttribute(.foregroundColor, value: styleSheet.textSecondary, range: range)
+        if exists {
+            storage.removeAttribute(.underlineStyle, range: range)
+            storage.removeAttribute(.underlineColor, range: range)
+        } else {
+            storage.addAttributes([
+                .underlineStyle: NSUnderlineStyle.patternDot.rawValue | NSUnderlineStyle.single.rawValue,
+                .underlineColor: styleSheet.textFaint,
+            ], range: range)
+        }
     }
 
     private func clampToStorage(_ range: NSRange) -> NSRange? {

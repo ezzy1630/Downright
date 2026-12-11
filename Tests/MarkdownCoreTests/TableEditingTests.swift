@@ -3,7 +3,7 @@ import Testing
 @testable import MarkdownCore
 
 @Suite struct TableEditingTests {
-    private func proposal(_ source: String, _ operation: TableEditOperation) throws -> TableEditProposal {
+    private func proposal(_ source: String, _ operation: TableEditOperation) throws -> SourceEditProposal {
         let result = TableEditing.propose(MarkdownParser.parse(source), operation: operation)
         return try #require(result.proposal)
     }

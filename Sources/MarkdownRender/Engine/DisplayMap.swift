@@ -123,8 +123,6 @@ public enum RangeSet {
         return out
     }
 
-    /// End of a paragraph's content, i.e. the paragraph range minus its
-    /// terminator.
     /// Sorted and non-overlapping, but *adjacent* ranges stay separate.
     ///
     /// `normalized` fuses `[0,3)` with `[3,5)`, which is right for a set of
@@ -159,6 +157,8 @@ public enum RangeSet {
         return out
     }
 
+    /// End of a paragraph's content, i.e. the paragraph range minus its
+    /// terminator.
     public static func contentEnd(ofParagraph range: NSRange, text: NSString) -> Int {
         var e = Swift.min(range.upperBound, text.length)
         guard e > range.location else { return range.location }
@@ -924,23 +924,7 @@ public struct DisplayMap {
         }
         guard !local.isEmpty else { return nil }
 
-        let out = NSMutableAttributedString()
-        var cursor = paragraphRange.location
-        for sub in local {
-            guard sub.sourceRange.location >= cursor,
-                  sub.sourceRange.upperBound <= paragraphRange.upperBound else { continue }
-            if sub.sourceRange.location > cursor {
-                out.append(storage.attributedSubstring(
-                    from: NSRange(location: cursor, length: sub.sourceRange.location - cursor)))
-            }
-            if let replacement = sub.resolvedReplacement(in: storage) { out.append(replacement) }
-            cursor = sub.sourceRange.upperBound
-        }
-        if cursor < paragraphRange.upperBound {
-            out.append(storage.attributedSubstring(
-                from: NSRange(location: cursor, length: paragraphRange.upperBound - cursor)))
-        }
-        return out
+        return displayString(forSourceRange: paragraphRange, applying: local, in: storage)
     }
 
     /// The grouped-element counterpart to `displayString(forParagraphAt:)`.
@@ -953,9 +937,17 @@ public struct DisplayMap {
         let local = substitutions(in: sourceRange)
         guard !local.isEmpty else { return nil }
 
+        return displayString(forSourceRange: sourceRange, applying: local, in: storage)
+    }
+
+    private func displayString(
+        forSourceRange sourceRange: NSRange,
+        applying substitutions: some Sequence<DisplaySubstitution>,
+        in storage: NSAttributedString
+    ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         var cursor = sourceRange.location
-        for substitution in local {
+        for substitution in substitutions {
             guard substitution.sourceRange.location >= cursor,
                   substitution.sourceRange.upperBound <= sourceRange.upperBound else { continue }
             if substitution.sourceRange.location > cursor {

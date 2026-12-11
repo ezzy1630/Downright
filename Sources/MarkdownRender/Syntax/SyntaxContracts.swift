@@ -8,10 +8,6 @@ import Foundation
 // time and binary size, and the Quick Look extension (§10, <400ms, <60MB) has
 // to pay for them too.  So the shipped implementation is a hand-written
 // single-pass lexer.
-//
-// `SyntaxHighlighter` is the seam that keeps the decision reversible: a
-// tree-sitter backend conforms to this protocol and is swapped in at the one
-// place the decoration engine reads a highlighter from, with no other change.
 
 /// A highlight class.  Deliberately small — a themeable palette, not a grammar
 /// taxonomy — because `CodeTheme` has exactly these slots and VS Code / Shiki
@@ -32,15 +28,4 @@ public struct SyntaxRun: Sendable, Equatable {
         self.range = range
         self.token = token
     }
-}
-
-/// Pluggable so a tree-sitter backend can replace the built-in one later
-/// without touching the decoration engine.
-///
-/// Implementations must return runs that are ascending, non-overlapping, and
-/// entirely inside the input.  The decoration engine applies them in order and
-/// does not sort or clamp.
-public protocol SyntaxHighlighter: AnyObject {
-    func highlight(_ code: String, language: String?) -> [SyntaxRun]
-    func supports(language: String) -> Bool
 }

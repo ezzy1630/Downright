@@ -29,40 +29,11 @@ public enum FrontMatterSourceFallback: String, Error, Equatable, Sendable {
     case sourceChanged
 }
 
-/// One source-local front matter edit.  `expected` prevents an old card from
-/// changing a newer buffer.  Callers can apply the proposal as one undo step.
-public struct FrontMatterEditProposal: Sendable {
-    public let range: NSRange
-    public let replacement: String
-    public let summary: String
-    public let expected: String
-
-    public init(range: NSRange, replacement: String, summary: String, expected: String) {
-        self.range = range
-        self.replacement = replacement
-        self.summary = summary
-        self.expected = expected
-    }
-
-    public var edit: TextEdit {
-        TextEdit(range: range, replacement: replacement, summary: summary)
-    }
-
-    public func applying(to source: String) -> String? {
-        let ns = source as NSString
-        guard range.location >= 0, range.upperBound <= ns.length,
-              ns.substring(with: range) == expected else { return nil }
-        let output = NSMutableString(string: source)
-        output.replaceCharacters(in: range, with: replacement)
-        return output as String
-    }
-}
-
 public struct FrontMatterEditResult: Sendable {
-    public let proposal: FrontMatterEditProposal?
+    public let proposal: SourceEditProposal?
     public let fallback: FrontMatterSourceFallback?
 
-    public init(proposal: FrontMatterEditProposal?, fallback: FrontMatterSourceFallback? = nil) {
+    public init(proposal: SourceEditProposal?, fallback: FrontMatterSourceFallback? = nil) {
         self.proposal = proposal
         self.fallback = fallback
     }
@@ -168,7 +139,7 @@ public enum FrontMatterEditing {
             return FrontMatterEditResult(proposal: nil, fallback: .invalidSourceRange)
         }
         return FrontMatterEditResult(
-            proposal: FrontMatterEditProposal(
+            proposal: SourceEditProposal(
                 range: range, replacement: replacement,
                 summary: summary, expected: ns.substring(with: range)
             )

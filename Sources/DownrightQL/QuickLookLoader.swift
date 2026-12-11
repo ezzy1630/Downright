@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 
 /// The result of a bounded Quick Look load.  A file that was small when the
 /// preview request began can grow before its handle is opened; in that case it
@@ -49,64 +50,39 @@ enum QuickLookLoader {
         }
     }
 
+    /// Reads the encoding the way `DocumentIO` does, so the preview agrees with
+    /// the app; only a bounded read's torn last character is handled here.
     private static func decode(_ data: Data, nextByte: UInt8?) -> String? {
-        let bytes = [UInt8](data.prefix(4))
-        let bomLength: Int
-        let encoding: String.Encoding
-        let codeUnitWidth: Int
-
-        if bytes.count >= 4, bytes == [0xFF, 0xFE, 0x00, 0x00] {
-            bomLength = 4
-            encoding = .utf32LittleEndian
-            codeUnitWidth = 4
-        } else if bytes.count >= 4, bytes == [0x00, 0x00, 0xFE, 0xFF] {
-            bomLength = 4
-            encoding = .utf32BigEndian
-            codeUnitWidth = 4
-        } else if bytes.count >= 3, bytes.prefix(3).elementsEqual([0xEF, 0xBB, 0xBF]) {
-            bomLength = 3
-            encoding = .utf8
-            codeUnitWidth = 1
-        } else if bytes.count >= 2, bytes.prefix(2).elementsEqual([0xFF, 0xFE]) {
-            bomLength = 2
-            encoding = .utf16LittleEndian
-            codeUnitWidth = 2
-        } else if bytes.count >= 2, bytes.prefix(2).elementsEqual([0xFE, 0xFF]) {
-            bomLength = 2
-            encoding = .utf16BigEndian
-            codeUnitWidth = 2
-        } else if let guessed = sniffBOMlessEncoding(data) {
-            bomLength = 0
-            encoding = guessed.encoding
-            codeUnitWidth = guessed.width
-        } else {
+        let bom = DocumentIO.detectBOM(data)
+        let encoding = bom?.encoding ?? DocumentIO.sniffBOMlessUTF16or32(data)
+        let text: String?
+        switch encoding {
+        case nil:
             // An otherwise UTF-8 prefix can end partway through a scalar.
             // Recover it before treating the whole file as Latin-1.
-            return (decodeUTF8(data, nextByte: nextByte)
-                ?? String(data: data, encoding: .isoLatin1)).map(normalizeLineEndings)
-        }
-
-        var body = Data(data.dropFirst(min(bomLength, data.count)))
-        if codeUnitWidth > 1, body.count % codeUnitWidth != 0 {
-            body = Data(body.prefix(body.count - (body.count % codeUnitWidth)))
-        }
-
-        if encoding == .utf8 {
+            text = decodeUTF8(data, nextByte: nextByte) ?? String(data: data, encoding: .isoLatin1)
+        case .utf8:
             // The BOM settles the encoding, so a scalar torn at the end of the
             // file (not only at the cap) is trimmed rather than failing.
-            // The decoder consumes the BOM itself; given `body` it would take
+            // The decoder consumes the BOM itself; without it, it would take
             // a second U+FEFF, which is text.
-            return decodeUTF8(data, nextByte: nextByte, encodingIsKnown: true).map(normalizeLineEndings)
+            text = decodeUTF8(data, nextByte: nextByte, encodingIsKnown: true)
+        case let encoding?:
+            let body = data.dropFirst(bom?.length ?? 0)
+            let whole = Data(body.prefix(body.count - body.count % encoding.codeUnitWidth))
+            text = decodeWide(whole, as: encoding, wasCut: nextByte != nil)
         }
-        if let decoded = String(data: body, encoding: encoding) {
-            return normalizeLineEndings(decoded)
-        }
+        return text.map { DocumentIO.normalizingLineEndings($0).text }
+    }
+
+    private static func decodeWide(_ data: Data, as encoding: TextEncodingKind, wasCut: Bool) -> String? {
+        if let text = String(data: data, encoding: encoding.stringEncoding) { return text }
         // A UTF-16 cap can land on a whole code unit but leave its partner
         // surrogate unread. Remove the high surrogate only at a known cut.
-        guard nextByte != nil, codeUnitWidth == 2,
-              let highByte = encoding == .utf16LittleEndian ? body.last : body.suffix(2).first,
+        guard wasCut, encoding.codeUnitWidth == 2,
+              let highByte = encoding == .utf16LE ? data.last : data.suffix(2).first,
               (0xD8...0xDB).contains(highByte) else { return nil }
-        return String(data: body.dropLast(2), encoding: encoding).map(normalizeLineEndings)
+        return String(data: data.dropLast(2), encoding: encoding.stringEncoding)
     }
 
     private static func decodeUTF8(_ data: Data, nextByte: UInt8?, encodingIsKnown: Bool = false) -> String? {
@@ -124,60 +100,5 @@ enum QuickLookLoader {
             }
         }
         return nil
-    }
-
-    private static func sniffBOMlessEncoding(_ data: Data) -> (encoding: String.Encoding, width: Int)? {
-        guard data.count >= 4 else { return nil }
-        let bytes = [UInt8](data.prefix(min(data.count, 256)))
-        var evenNULs = 0
-        var oddNULs = 0
-        for (index, byte) in bytes.enumerated() where byte == 0 {
-            if index.isMultiple(of: 2) { evenNULs += 1 } else { oddNULs += 1 }
-        }
-        let count = Double(bytes.count)
-        let evenRatio = Double(evenNULs) / count
-        let oddRatio = Double(oddNULs) / count
-        if evenRatio >= 0.3, evenRatio > oddRatio * 2 {
-            return (.utf16BigEndian, 2)
-        }
-        if oddRatio >= 0.3, oddRatio > evenRatio * 2 {
-            return (.utf16LittleEndian, 2)
-        }
-        if evenRatio >= 0.45, oddRatio >= 0.45,
-           let firstNonZero = bytes.firstIndex(where: { $0 != 0 }) {
-            return (firstNonZero.isMultiple(of: 4) ? .utf32LittleEndian : .utf32BigEndian, 4)
-        }
-        return nil
-    }
-
-    private static func normalizeLineEndings(_ text: String) -> String {
-        var sawLF = false
-        var sawCRLF = false
-        var sawCR = false
-        var previousWasCR = false
-        for scalar in text.unicodeScalars {
-            if previousWasCR {
-                if scalar == "\n" {
-                    sawCRLF = true
-                    previousWasCR = false
-                    continue
-                }
-                sawCR = true
-                previousWasCR = false
-            }
-            if scalar == "\r" {
-                previousWasCR = true
-            } else if scalar == "\n" {
-                sawLF = true
-            }
-        }
-        if previousWasCR { sawCR = true }
-        if sawCRLF, !sawLF, !sawCR {
-            return text.replacingOccurrences(of: "\r\n", with: "\n")
-        }
-        if sawCR, !sawLF, !sawCRLF {
-            return text.replacingOccurrences(of: "\r", with: "\n")
-        }
-        return text
     }
 }

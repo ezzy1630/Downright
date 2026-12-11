@@ -1,15 +1,18 @@
 import Foundation
 
-/// The shipped `SyntaxHighlighter` (see `SyntaxContracts.swift` for why this is
-/// a hand-written lexer rather than tree-sitter).
+/// A hand-written lexer; `SyntaxContracts.swift` says why it is not
+/// tree-sitter.
 ///
 /// Stateless and therefore safe to share; `shared` exists so the decoration
 /// engine does not rebuild language tables per code block.
-public final class BuiltinSyntaxHighlighter: SyntaxHighlighter {
+public final class BuiltinSyntaxHighlighter {
     public static let shared = BuiltinSyntaxHighlighter()
 
     public init() {}
 
+    /// Runs are ascending, non-overlapping and inside the input; the decoration
+    /// engine applies them without sorting or clamping.
+    ///
     /// An unknown or absent language yields no runs — the code block still gets
     /// its mono font and tint, it is simply uncoloured.  That is the right
     /// failure: guessing a language colours the wrong words confidently.
