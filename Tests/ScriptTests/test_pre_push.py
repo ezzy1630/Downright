@@ -121,6 +121,25 @@ class PrePushTests(unittest.TestCase):
         result = self.push(self.git("rev-parse", "HEAD"))
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_app_changes_need_release_notes(self):
+        base = self.commit("base")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        # 86d993c, d27da25 and 1ed7748: fixes whose notes arrived later, in their own commit.
+        revision = self.commit_files(Sources__App_swift="// feature")
+        result = self.push(revision)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CHANGELOG.md", result.stderr)
+
+        self.commit_files(**{"CHANGELOG.md": "- Feature."})
+        self.assertEqual(self.push(self.git("rev-parse", "HEAD")).returncode, 0)
+
+    def test_a_change_nobody_would_notice_can_say_so(self):
+        base = self.commit("base")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.commit_files(Sources__App_swift="// refactor")
+        self.git("commit", "-q", "--amend", "-m", "refactor\n\nchangelog: none")
+        self.assertEqual(self.push(self.git("rev-parse", "HEAD")).returncode, 0)
+
     def test_only_unbuilt_code_changes_are_compiled(self):
         self.fake_swift()
         self.commit("base")

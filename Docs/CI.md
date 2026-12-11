@@ -74,7 +74,9 @@ and waits for hosted CI. Use `--fast` for local lint only.
   an existing custom hook. Each proposed commit is archived into a disposable
   directory and checked there, including pushes from a dirty checkout. A commit
   that changes compiled code must also build with its tests, in an incremental
-  cache at `.git/push-build` shared by every worktree. Deleted
+  cache at `.git/push-build` shared by every worktree. A branch that changes
+  `Sources/` must also change `CHANGELOG.md`, or say `changelog: none` in a
+  commit message. Deleted
   refs have no tree to check. Snapshot initialization and checks clear Git's
   repository-local hook environment so linked worktrees cannot redirect them
   into the real repository. The hook never pushes or modifies the proposed
