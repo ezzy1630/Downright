@@ -60,6 +60,11 @@ import Testing
         try assertRoundTrip(utf16, "utf16 LE BOM")
     }
 
+    @Test func utf8FileKeepsAnInBandBOMAfterItsEncodingMarker() throws {
+        let bytes = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF])
+        try assertRoundTrip(bytes, "UTF-8 with an encoding marker followed by a source U+FEFF")
+    }
+
     @Test func roundTripsTabsAndTrailingSpaces() throws {
         try assertRoundTrip(Data("\t\tdeep\n  \n trailing   \n\n\n".utf8), "whitespace")
     }

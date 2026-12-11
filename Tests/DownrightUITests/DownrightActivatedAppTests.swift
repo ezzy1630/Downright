@@ -23,7 +23,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Keep first-run registration UI out of this acceptance case. The app
         // still launches normally; only its state is isolated to this fixture.
-        let preferences = #"{"hasAnsweredSetup":true,"restoreSession":false,"defaultMode":"live"}"#
+        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":false,"defaultMode":"live"}"#
         try Data(preferences.utf8).write(
             to: support.appendingPathComponent("preferences.json"),
             options: .atomic
@@ -66,6 +66,7 @@ final class DownrightActivatedAppTests: XCTestCase {
             ]
         }
         app.launchEnvironment["DOWNRIGHT_SUPPORT_DIRECTORY"] = support.path
+        app.launchEnvironment["DOWNRIGHT_SHOW_ON_SCREEN"] = "1"
         app.launchEnvironment["DOWNRIGHT_DEBUG_LAYOUT"] = "1"
     }
 
@@ -269,6 +270,226 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 10), app.windows.debugDescription)
     }
 
+    func testVerticalTabsInTheForegroundWindow() throws {
+        let files = [try XCTUnwrap(fixture), root.appendingPathComponent("Beta.md"), root.appendingPathComponent("Gamma.md")]
+        let names = files.map(\.lastPathComponent)
+        for file in files {
+            try Data(verticalTabSource(file.lastPathComponent).utf8).write(to: file, options: .atomic)
+        }
+        let preferences = """
+        {"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":true,"defaultMode":"source","autosaveEnabled":false,
+         "appearancePreferenceVersion":1,"followsSystemAppearance":false,"themeName":"Paper Light",
+         "verticalTabs":{"isOn":true,"side":"left","isCollapsed":false}}
+        """
+        let support = root.appendingPathComponent("support", isDirectory: true)
+        try Data(preferences.utf8).write(to: support.appendingPathComponent("preferences.json"), options: .atomic)
+        app.launchArguments.insert(contentsOf: files.dropFirst().map(\.path), at: 0)
+        // The layout dump raises background tabs, masking the session's selected tab.
+        app.launchEnvironment["DOWNRIGHT_DEBUG_LAYOUT"] = nil
+        app.launchEnvironment["DOWNRIGHT_LANGUAGE"] = "en"
+        app.launch()
+        app.activate()
+
+        let window = app.windows.firstMatch
+        let list = window.groups["Vertical tabs"]
+        let editor = window.textViews["Markdown source editor"]
+        let page = window.scrollViews.containing(.textView, identifier: "Markdown source editor").firstMatch
+        waitForVerticalTabs("all documents in one visible list") {
+            list.exists && self.verticalTabRows(in: list).count == names.count && page.exists && editor.isHittable
+        }
+        let order = verticalTabRows(in: list).map(\.label)
+        XCTAssertEqual(Set(order), Set(names))
+        XCTAssertEqual(app.windows.allElementsBoundByIndex.filter {
+            $0.textViews["Markdown source editor"].firstMatch.isHittable
+        }.count, 1)
+        XCTAssertLessThanOrEqual(list.frame.maxX, page.frame.minX + 1, "The list overlaps the page")
+        for name in names {
+            XCTAssertFalse(nativeTab(name, in: window).isHittable, "AppKit's tab is still visible: \(name)")
+        }
+        retainVerticalTabScreenshot(window, "Expanded vertical tabs")
+
+        app.menuBars.menuBarItems["Window"].click()
+        let showTabBar = app.menuItems.matching(NSPredicate(format: "title IN %@", ["Show Tab Bar", "Hide Tab Bar"])).firstMatch
+        XCTAssertTrue(showTabBar.waitForExistence(timeout: 5))
+        XCTAssertFalse(showTabBar.isEnabled, "The Window menu can bring back AppKit's tab bar")
+        app.typeKey(.escape, modifierFlags: [])
+
+        let initial = try XCTUnwrap(verticalTabRows(in: list).first(where: \.isSelected)?.label)
+        let next = try XCTUnwrap(order.dropLast().first { $0 != initial })
+        verticalTabCenter(next, in: list).click()
+        assertVerticalTab(next, order: order, list: list, editor: editor)
+        retainVerticalTabScreenshot(window, "Another tab selected")
+
+        let expandedWidth = list.frame.width
+        // Accessibility reports the centered text column, not the scroll view's edge.
+        let expandedPageLeft = page.frame.minX
+        let collapse = window.buttons["Collapse Vertical Tabs"].firstMatch
+        let expand = window.buttons["Expand Vertical Tabs"].firstMatch
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+        collapse.click()
+        waitForVerticalTabs("the list to become an icon rail") {
+            expand.isHittable && list.frame.width < expandedWidth / 2
+        }
+        XCTAssertLessThanOrEqual(list.frame.maxX, page.frame.minX + 1)
+        XCTAssertEqual(verticalTabRows(in: list).map(\.label), order)
+        retainVerticalTabScreenshot(window, "Collapsed icon rail")
+        verticalTabCenter(initial, in: list).click()
+        assertVerticalTab(initial, order: order, list: list, editor: editor)
+        expand.click()
+        waitForVerticalTabs("the names to regain their space") {
+            collapse.isHittable && abs(list.frame.width - expandedWidth) <= 1
+        }
+
+        // Restore opens the saved rows in order. Selecting an earlier row
+        // makes this fail if restore simply leaves the last one active.
+        verticalTabCenter(next, in: list).click()
+        assertVerticalTab(next, order: order, list: list, editor: editor)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("session.json").path))
+        app.launchArguments.removeFirst(files.count)
+        app.launch()
+        app.activate()
+        assertVerticalTab(next, order: order, list: list, editor: editor)
+        retainVerticalTabScreenshot(window, "Restored vertical tabs and selected document")
+
+        // Type without refocusing the editor after switching tabs.
+        verticalTabCenter(initial, in: list).click()
+        assertVerticalTab(initial, order: order, list: list, editor: editor)
+        app.typeText("!")
+        waitForVerticalTabs("the new tab's editor to receive typing") {
+            (editor.value as? String)?.contains("!") == true
+        }
+        let editedSource = try XCTUnwrap(editor.value as? String)
+        verticalTabCenter(next, in: list).click()
+        assertVerticalTab(next, order: order, list: list, editor: editor)
+        let editedRow = list.buttons[initial].firstMatch
+        XCTAssertEqual(editedRow.value as? String, "Edited")
+
+        // The close glyph is a hover-only pointer target. Assistive technology
+        // has a separate Close Tab action that would bypass this gesture.
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        let clean = try XCTUnwrap(order.first { $0 != next && $0 != initial })
+        let cleanClose = verticalTabCloseTarget(row: list.buttons[clean].firstMatch, list: list, window: window)
+        let unhovered = try XCTUnwrap(verticalTabCloseContrast(at: cleanClose.screenPoint, in: window))
+        cleanClose.hover()
+        waitForVerticalTabs("the close glyph to appear on hover") {
+            (self.verticalTabCloseContrast(at: cleanClose.screenPoint, in: window) ?? 0) > unhovered + 0.2
+        }
+        let close = verticalTabCloseTarget(row: editedRow, list: list, window: window)
+        close.hover()
+        retainVerticalTabScreenshot(window, "Hovered background tab with its close button")
+        close.click()
+        let alert = app.dialogs.firstMatch
+        let cancel = alert.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        let editedFile = try XCTUnwrap(files.first { $0.lastPathComponent == initial })
+        XCTAssertTrue(alert.staticTexts["Save changes to \(editedFile.deletingPathExtension().lastPathComponent)?"].exists)
+        XCTAssertTrue(alert.buttons["Save"].exists)
+        XCTAssertTrue(alert.buttons["Discard"].exists)
+        cancel.click()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        assertVerticalTab(initial, order: order, list: list, editor: editor, source: editedSource)
+        XCTAssertEqual(try String(contentsOf: editedFile, encoding: .utf8), verticalTabSource(initial))
+        app.typeKey("z", modifierFlags: .command)
+        assertVerticalTab(initial, order: order, list: list, editor: editor)
+
+        toggleVerticalTabSetting()
+        waitForVerticalTabs("AppKit's tab bar to return") {
+            !list.exists && names.allSatisfy { self.nativeTab($0, in: window).isHittable }
+        }
+        waitForVerticalTabs("the page to take back the list's space") {
+            page.frame.minX <= expandedPageLeft - expandedWidth / 2 + 1
+        }
+        retainVerticalTabScreenshot(window, "Native tab bar after turning off vertical tabs")
+
+        toggleVerticalTabSetting()
+        assertVerticalTab(initial, order: order, list: list, editor: editor)
+        // Drag the selected bottom row to the upper edge of the first row.
+        let last = try XCTUnwrap(order.last)
+        let dragged = verticalTabCenter(last, in: list)
+        dragged.click()
+        assertVerticalTab(last, order: order, list: list, editor: editor)
+        let destination = list.buttons[order[0]].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        dragged.click(forDuration: 0.1, thenDragTo: destination)
+        assertVerticalTab(last, order: [last] + order.dropLast(), list: list, editor: editor)
+        retainVerticalTabScreenshot(window, "Reordered vertical tabs")
+    }
+
+    private func verticalTabSource(_ name: String) -> String {
+        "# \(name)\n\nSource belonging to \(name).\n"
+    }
+
+    private func verticalTabRows(in list: XCUIElement) -> [XCUIElement] {
+        list.buttons.matching(identifier: "verticalTabCell").allElementsBoundByAccessibilityElement
+            .sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    private func verticalTabCenter(_ name: String, in list: XCUIElement) -> XCUICoordinate {
+        list.buttons[name].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+
+    private func nativeTab(_ name: String, in window: XCUIElement) -> XCUIElement {
+        window.tabGroups.descendants(matching: .any).matching(identifier: name).firstMatch
+    }
+
+    private func assertVerticalTab(
+        _ name: String, order: [String], list: XCUIElement, editor: XCUIElement, source: String? = nil,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        waitForVerticalTabs("the selected tab and editor for \(name), with rows \(order)", file: file, line: line) {
+            guard list.exists, editor.isHittable, editor.value as? String == (source ?? self.verticalTabSource(name))
+            else { return false }
+            let rows = self.verticalTabRows(in: list)
+            return rows.map(\.label) == order && rows.filter(\.isSelected).map(\.label) == [name]
+        }
+    }
+
+    private func waitForVerticalTabs(
+        _ expected: String, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
+    ) {
+        let arrived = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [arrived], timeout: 8), .completed, expected, file: file, line: line)
+    }
+
+    private func toggleVerticalTabSetting() {
+        app.menuBars.menuBarItems["View"].click()
+        app.menuItems["Vertical Tabs"].click()
+    }
+
+    private func retainVerticalTabScreenshot(_ window: XCUIElement, _ name: String) {
+        let capture = XCTAttachment(screenshot: window.screenshot())
+        capture.name = name
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
+    private func verticalTabCloseTarget(row: XCUIElement, list: XCUIElement, window: XCUIElement) -> XCUICoordinate {
+        // The button is centered 24 points from the list's trailing edge.
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: list.frame.maxX - window.frame.minX - 24, dy: row.frame.midY - window.frame.minY
+        ))
+    }
+
+    private func verticalTabCloseContrast(at point: CGPoint, in window: XCUIElement) -> CGFloat? {
+        guard let bitmap = NSBitmapImageRep(data: window.screenshot().pngRepresentation), window.frame.width > 0
+        else { return nil }
+        let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
+        let x = Int((point.x - window.frame.minX) * scale)
+        let y = Int((point.y - window.frame.minY) * scale)
+        let radius = Int(6 * scale)
+        var darkest: CGFloat = 1
+        var lightest: CGFloat = 0
+        for px in (x - radius)...(x + radius) {
+            for py in (y - radius)...(y + radius) {
+                guard let pixel = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { return nil }
+                darkest = min(darkest, pixel.redComponent)
+                lightest = max(lightest, pixel.redComponent)
+            }
+        }
+        return lightest - darkest
+    }
+
     func testBundledCLIReopensRunningDocumentAtRequestedLineInReview() throws {
         try writeCLIReviewFixture(to: fixture)
         app.launchArguments += ["--mode", "source"]
@@ -296,6 +517,40 @@ final class DownrightActivatedAppTests: XCTestCase {
         let window = app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", target.lastPathComponent)).firstMatch
         try assertCLIReview(in: window)
         XCTAssertEqual(window.tabGroups.count, 1)
+    }
+
+    func testPublicDocumentLinkReopensTheExistingTabAtTheRequestedLine() throws {
+        try writeCLIReviewFixture(to: fixture)
+        app.launchArguments += ["--mode", "source"]
+        app.launch()
+        let documentWindows = app.windows.matching(NSPredicate(
+            format: "title BEGINSWITH %@", fixture.lastPathComponent
+        ))
+        let window = documentWindows.firstMatch
+        XCTAssertTrue(window.textViews["Markdown source editor"].waitForExistence(timeout: 10))
+        _ = try waitForScrollPosition(in: window) { $0 < 0.01 }
+
+        var components = URLComponents()
+        components.scheme = "downright"
+        components.host = "open"
+        components.queryItems = [
+            URLQueryItem(name: "path", value: fixture.path),
+            URLQueryItem(name: "line", value: "100"),
+            URLQueryItem(name: "review", value: "1"),
+        ]
+        let link = try XCTUnwrap(components.url)
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.allowsRunningApplicationSubstitution = false
+        let delivered = XCTestExpectation(description: "Launch Services delivered the Downright link")
+        NSWorkspace.shared.open([link], withApplicationAt: host, configuration: configuration) { running, error in
+            XCTAssertNil(error)
+            XCTAssertNotNil(running)
+            delivered.fulfill()
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 20), .completed)
+
+        try assertCLIReview(in: window)
+        XCTAssertEqual(documentWindows.count, 1)
     }
 
     private func writeCLIReviewFixture(to url: URL) throws {
@@ -425,7 +680,7 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     func testLastDocumentClosePreferences() throws {
         for behavior in ["showStartWindow", "doNothing", "quit"] {
-            let preferences = "{\"hasAnsweredSetup\":true,\"restoreSession\":false,\"lastDocumentCloseBehavior\":\"\(behavior)\"}"
+            let preferences = "{\"hasAnsweredSetup\":true,\"lastSeenVersion\":\"999.0.0\",\"restoreSession\":false,\"lastDocumentCloseBehavior\":\"\(behavior)\"}"
             try Data(preferences.utf8).write(to: root.appendingPathComponent("support/preferences.json"))
             app.launch()
             app.activate()
@@ -608,7 +863,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         let sibling = root.appendingPathComponent("Second document.md")
         try Data("# Second document\n".utf8).write(to: sibling, options: .atomic)
         let support = root.appendingPathComponent("support", isDirectory: true)
-        let preferences = #"{"hasAnsweredSetup":true,"restoreSession":true,"defaultMode":"live","autosaveEnabled":false}"#
+        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":true,"defaultMode":"live","autosaveEnabled":false}"#
         try Data(preferences.utf8).write(to: support.appendingPathComponent("preferences.json"), options: .atomic)
         app.launchArguments.insert(sibling.path, at: 0)
         // The layout dump raises every window it opens, which hides the restored tab selection.

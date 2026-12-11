@@ -122,6 +122,31 @@ final class ToolbarDocumentIdentityView: NSView {
     private var editedObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
     private var activationObservers: [NSObjectProtocol] = []
+    private lazy var proxyLeading = proxyButton.leadingAnchor.constraint(equalTo: leadingAnchor)
+
+    /// A control that sits with the document's name. It lives in here, not in
+    /// a toolbar item of its own, because toolbars that share an identifier
+    /// mirror inserts and removals by position and would drop each other's
+    /// items.
+    var leadingAccessory: NSView? {
+        didSet {
+            guard leadingAccessory !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            proxyLeading.constant = leadingAccessoryWidth
+            invalidateIntrinsicContentSize()
+            guard let leadingAccessory else { return }
+            leadingAccessory.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(leadingAccessory)
+            NSLayoutConstraint.activate([
+                leadingAccessory.leadingAnchor.constraint(equalTo: leadingAnchor),
+                leadingAccessory.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ])
+        }
+    }
+
+    private var leadingAccessoryWidth: CGFloat {
+        leadingAccessory.map { $0.intrinsicContentSize.width + 6 } ?? 0
+    }
 
     var isEdited: Bool = false {
         didSet {
@@ -151,7 +176,7 @@ final class ToolbarDocumentIdentityView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: Metrics.width, height: Metrics.height)
+        NSSize(width: Metrics.width + leadingAccessoryWidth, height: Metrics.height)
     }
 
     init(window: NSWindow) {
@@ -222,7 +247,7 @@ final class ToolbarDocumentIdentityView: NSView {
         setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         NSLayoutConstraint.activate([
-            proxyButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            proxyLeading,
             proxyButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             proxyButton.widthAnchor.constraint(equalToConstant: Metrics.proxySize + 2),
             proxyButton.heightAnchor.constraint(equalToConstant: Metrics.proxySize + 2),
@@ -275,6 +300,9 @@ final class ToolbarDocumentIdentityView: NSView {
         // `point` is in the superview's coordinate space.
         let pointInSelf = convert(point, from: superview)
         guard !isHidden, bounds.contains(pointInSelf) else { return nil }
+        if let leadingAccessory, leadingAccessory.frame.contains(pointInSelf) {
+            return leadingAccessory
+        }
         if proxyButton.frame.insetBy(dx: -2, dy: -2).contains(pointInSelf) {
             return proxyButton
         }
@@ -754,10 +782,8 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
         }
     }
 
-    /// Track a gesture that owns the mode change itself — the two-finger
-    /// swipe over the document.  Unlike `updateScrub`, this never calls
-    /// `onChange`: the document has already switched behind the transition,
-    /// and switching again on release would undo it.
+    /// The page swipe owns the eventual mode change. Scrub the indicator
+    /// without calling the toolbar's `onChange`.
     ///
     /// `position` runs `0` at Document to `1` at Source.
     func trackSwipe(position: CGFloat) {

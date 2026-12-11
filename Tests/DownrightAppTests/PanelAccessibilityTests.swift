@@ -150,7 +150,7 @@ struct PanelAccessibilityTests {
         #expect((view.accessibilityValue() as? String) == "No tasks")
         #expect(view.visibleTaskCountForTesting == 0)
         #expect(view.captionForTesting == "")
-        #expect(view.emptyAddButtonForTesting.title == "Add Markdown task")
+        #expect(view.emptyAddButtonForTesting.title == "Add Markdown Task")
         #expect(view.emptyAddButtonForTesting.toolTip == "Insert a - [ ] checkbox into this document")
         #expect(view.emptyAddButtonForTesting.accessibilityRole() == .button)
         view.emptyAddButtonForTesting.performClick(nil)

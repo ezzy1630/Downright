@@ -63,7 +63,7 @@ final class DocumentWindowController: NSWindowController {
     var changeSummaryBar: ChangeSummaryBarView?
     /// Held for layout tests and the transient toast's fixed corner inset.
     var changeSummaryTopConstraint: NSLayoutConstraint?
-    private var changeSummaryDismissWorkItem: DispatchWorkItem?
+    var changeSummaryDismissWorkItem: DispatchWorkItem?
     var searchResults: SearchResultsPanelView?
     /// Sibling search is a presentation state, not a mode to keep in sync.
     /// Deriving it from the visible inspector also lets an in-place document
@@ -133,6 +133,7 @@ final class DocumentWindowController: NSWindowController {
     var visualDebuggerPanel: VisualDebuggerView?
     var visualDebuggerThemeObservation: ThemeObservation?
     var reviewPanel: ReviewPanelView?
+    var reviewPanelLocalOnly = false
     lazy var reviewStore: LocalReviewSidecarStore = LocalReviewSidecarStore()
     var healthPanel: DocumentHealthView?
     var renderTargetsPanel: RenderTargetsView?
@@ -156,8 +157,20 @@ final class DocumentWindowController: NSWindowController {
     var workspaceSearch: MultiFileSearchSession?
     var workspaceGraph: WorkspaceLinkGraph = .empty
 
+    // Vertical tabs (opt-in); see DocumentWindowController+VerticalTabs.
+    var verticalTabs: VerticalTabsView?
+    var verticalTabsObserver: DocumentTabObserver?
+    var verticalTabsButton: ToolbarActionButton?
+    /// The settings a drag of the list's edge would save if it ended now.
+    var verticalTabsDrag: VerticalTabsSettings?
+
     // Layout containers
-    private var rootView: NSView!
+    private(set) var rootView: NSView!
+    /// Where the document and its bars live: all of `rootView`, less the
+    /// vertical tab list on whichever side that is on.
+    let documentArea = NSLayoutGuide()
+    private(set) var documentAreaLeading: NSLayoutConstraint!
+    private(set) var documentAreaTrailing: NSLayoutConstraint!
     var barStack: NSStackView!
     private var windowSplitController: NSSplitViewController!
     /// A surface must never become an arbitrary child of the split view. On
@@ -233,20 +246,16 @@ final class DocumentWindowController: NSWindowController {
     lazy var presentationSwipe = PresentationSwipeCoordinator(
         host: PresentationSwipeCoordinator.Host(
             panes: { [weak self] in self?.documentPanes ?? [] },
-            styleSheet: { [weak self] in self?.activeStyleSheet ?? .current },
+            reduceMotion: { [weak self] in self?.activeStyleSheet.reduceMotion ?? true },
             selectedSegment: { [weak self] in self?.presentationSegment ?? 0 },
-            commitSegment: { [weak self] segment in
-                self?.changePresentation(to: segment)
+            setSegment: { [weak self] segment in
+                self?.setPresentationSegment(segment)
             },
             trackRail: { [weak self] position in
                 self?.toolbarPresentationControl?.trackSwipe(position: position)
             },
             settleRail: { [weak self] segment in
                 self?.toolbarPresentationControl?.settleSwipe(at: segment)
-            },
-            documentLines: { [weak self] in self?.documentLineCount ?? 0 },
-            setSegment: { [weak self] segment in
-                self?.setPresentationSegment(segment)
             }
         )
     )
@@ -281,6 +290,7 @@ final class DocumentWindowController: NSWindowController {
                 case .forward: return self.jumpHistory.canGoForward
                 }
             },
+            takePage: { [weak self] in self?.presentationSwipe.cancelInFlight() },
             move: { [weak self] direction in
                 switch direction {
                 case .back: self?.goBack()
@@ -404,11 +414,12 @@ final class DocumentWindowController: NSWindowController {
         }
         wireDocument()
         observeTheme()
+        installVerticalTabs()
     }
 
     // MARK: - Opening
 
-    func open(_ url: URL, mode: RenderMode) throws {
+    func open(_ url: URL, mode: RenderMode, linkData: Data? = nil) throws {
         isOpeningDocument = true
         defer { isOpeningDocument = false }
         resetTransientChrome()
@@ -417,7 +428,8 @@ final class DocumentWindowController: NSWindowController {
         implicitSaveSuppressed = false
         setSplitView(false)
         let previousProfile = markdownDocument.state.readerProfile
-        try markdownDocument.open(url)
+        try markdownDocument.open(url, linkData: linkData)
+        reviewPanelLocalOnly = linkData != nil
         if markdownDocument.state.readerProfile != previousProfile {
             refreshReaderProfilePresentation()
         }
@@ -438,7 +450,7 @@ final class DocumentWindowController: NSWindowController {
         primaryContainer.textView.foldedHeadingSlugs = markdownDocument.state.foldedHeadings
         // The full initial tree is ready before the first decoration.
         primaryContainer.textView.update(
-            document: markdownDocument.parsed,
+            document: markdownDocument.lastParse,
             dirty: .wholesale,
             preservingSelection: false
         )
@@ -506,6 +518,7 @@ final class DocumentWindowController: NSWindowController {
 
     /// Clears find / conflict / change chrome that must not survive a document hop.
     func resetTransientChrome() {
+        presentationSwipe.cancelInFlight(finishingSwitch: false)
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
         cancelSiblingSearch()
@@ -729,7 +742,7 @@ final class DocumentWindowController: NSWindowController {
         markdownDocument.adopt(text: text, displayURL: nil)
         window?.title = title
         applyMode(.live)
-        primaryContainer.textView.update(document: markdownDocument.parsed, dirty: .wholesale)
+        primaryContainer.textView.update(document: markdownDocument.lastParse, dirty: .wholesale)
         refreshDerivedUI()
     }
 
@@ -773,6 +786,9 @@ final class DocumentWindowController: NSWindowController {
         statusBarView = DocumentStatusBarView(styleSheet: activeStyleSheet)
         statusBarView.isVisible = Preferences.shared.values.showStatusBar
 
+        rootView.addLayoutGuide(documentArea)
+        documentAreaLeading = documentArea.leadingAnchor.constraint(equalTo: rootView.leadingAnchor)
+        documentAreaTrailing = documentArea.trailingAnchor.constraint(equalTo: rootView.trailingAnchor)
         for view in [toolbarGlassBand, primaryContainer, barStack, statusBarView] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(view)
@@ -798,17 +814,22 @@ final class DocumentWindowController: NSWindowController {
         installFloatingSurfaceRetargeting()
 
         NSLayoutConstraint.activate([
-            primaryContainer!.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            primaryContainer.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            documentAreaLeading,
+            documentAreaTrailing,
+            documentArea.topAnchor.constraint(equalTo: rootView.topAnchor),
+            documentArea.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+
+            primaryContainer!.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            primaryContainer.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             primaryContainer.topAnchor.constraint(equalTo: barStack.bottomAnchor),
             primaryContainer.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
 
-            statusBarView.leadingAnchor.constraint(equalTo: primaryContainer!.leadingAnchor),
-            statusBarView.trailingAnchor.constraint(equalTo: primaryContainer.trailingAnchor),
+            statusBarView.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            statusBarView.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             statusBarView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
 
-            barStack.leadingAnchor.constraint(equalTo: primaryContainer!.leadingAnchor),
-            barStack.trailingAnchor.constraint(equalTo: primaryContainer.trailingAnchor),
+            barStack.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            barStack.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             barStack.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
 
             toolbarGlassBand.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
@@ -1055,7 +1076,7 @@ final class DocumentWindowController: NSWindowController {
             return
         }
         isClearingDisabledPathState = false
-        pathResolver?.warm(markdownDocument.parsed.pathTokens.map(\.token)) { [weak self] in
+        pathResolver?.warm(markdownDocument.lastParse.pathTokens.map(\.token)) { [weak self] in
             guard let self, self.resolvesPathTokens else { return }
             for pane in self.documentPanes {
                 pane.textView.invalidatePathExistenceCache()
@@ -1125,6 +1146,8 @@ final class DocumentWindowController: NSWindowController {
         breadcrumbView.styleSheet = activeStyleSheet
         densityGutterView.styleSheet = activeStyleSheet
         statusBarView.styleSheet = activeStyleSheet
+        verticalTabs?.styleSheet = activeStyleSheet
+        verticalTabsButton?.styleSheet = activeStyleSheet
         progressRing.styleSheet = activeStyleSheet
         taskPanel?.styleSheet = activeStyleSheet
         floatingSurface?.styleSheet = activeStyleSheet
@@ -1359,7 +1382,7 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func refreshDerivedUI() {
-        let parsed = markdownDocument.parsed
+        let parsed = markdownDocument.lastParse
         let source = containerTextView
         let metrics = sectionMetrics(for: parsed)
         if let taskPanel, isTaskPanelFloating {
@@ -1421,7 +1444,7 @@ final class DocumentWindowController: NSWindowController {
     func refreshDensityBands(metrics: [ReadingMetrics]? = nil) {
         primaryContainer.refreshMarginNotes()
         splitContainer?.refreshMarginNotes()
-        let parsed = markdownDocument.parsed
+        let parsed = markdownDocument.lastParse
         _ = metrics ?? sectionMetrics(for: parsed)
         let wordCount = cachedWordCount
         let readMinutes = max(1, (wordCount + 199) / 200)
@@ -1450,7 +1473,7 @@ final class DocumentWindowController: NSWindowController {
     func refreshBreadcrumb() {
         breadcrumbView.zoomLevel = containerTextView.zoomLevel
         let offset = containerTextView.topVisibleOffset
-        let headings = markdownDocument.parsed.headings
+        let headings = markdownDocument.lastParse.headings
         let resolved = visibleHeadingIndex(at: offset)
         let cacheKey = resolved ?? -1
         guard cacheKey != lastBreadcrumbHeadingIndex else { return }
@@ -1472,7 +1495,7 @@ final class DocumentWindowController: NSWindowController {
     /// Last heading beginning at or before `offset`, resolved in logarithmic
     /// time. Scroll callbacks use this once and share the answer across chrome.
     func visibleHeadingIndex(at offset: Int) -> Int? {
-        let headings = markdownDocument.parsed.headings
+        let headings = markdownDocument.lastParse.headings
         var low = 0
         var high = headings.count
         while low < high {
@@ -1595,7 +1618,7 @@ final class DocumentWindowController: NSWindowController {
             bar.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(bar, positioned: .above, relativeTo: nil)
             let top = bar.topAnchor.constraint(
-                equalTo: rootView.topAnchor,
+                equalTo: rootView.safeAreaLayoutGuide.topAnchor,
                 constant: changeSummaryTopInset
             )
             changeSummaryTopConstraint = top
@@ -1615,7 +1638,7 @@ final class DocumentWindowController: NSWindowController {
         rootView.needsLayout = true
         rootView.layoutSubtreeIfNeeded()
         animateChangeSummaryInIfNeeded()
-        scheduleChangeSummaryDismissal()
+        if changeSummaryBar?.isHovered != true { scheduleChangeSummaryDismissal() }
     }
 
     func showConflictBar(_ message: String, situation: ConflictBarView.Situation = .changed) {
@@ -1653,7 +1676,8 @@ final class DocumentWindowController: NSWindowController {
         rootView.needsLayout = true
     }
 
-    private func scheduleChangeSummaryDismissal() {
+    func scheduleChangeSummaryDismissal() {
+        changeSummaryDismissWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.animateChangeSummaryOut() }
         changeSummaryDismissWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
@@ -2052,7 +2076,7 @@ final class DocumentWindowController: NSWindowController {
             ? topInset + margin
             : target.bounds.height - topInset - height - margin
         return NSRect(
-            x: target.bounds.width - width - margin,
+            x: target.bounds.width + documentAreaTrailing.constant - width - margin,
             y: y,
             width: width,
             height: height
@@ -2253,7 +2277,7 @@ final class DocumentWindowController: NSWindowController {
     private func refreshInspectorContent(for section: InspectorSection?) {
         switch section {
         case .tasks:
-            let parsed = markdownDocument.parsed
+            let parsed = markdownDocument.lastParse
             taskPanel?.update(tasks: parsed.tasks, headings: parsed.headings)
         case .history:
             historyInspector?.versions = markdownDocument.versions()
@@ -2446,10 +2470,10 @@ final class DocumentWindowController: NSWindowController {
             NSLayoutConstraint.activate([
                 width,
                 created.widthAnchor.constraint(
-                    lessThanOrEqualTo: rootView.widthAnchor,
+                    lessThanOrEqualTo: documentArea.widthAnchor,
                     constant: -2 * PanelMetrics.inset
                 ),
-                created.centerXAnchor.constraint(equalTo: rootView.centerXAnchor),
+                created.centerXAnchor.constraint(equalTo: documentArea.centerXAnchor),
                 created.topAnchor.constraint(
                     equalTo: rootView.safeAreaLayoutGuide.topAnchor,
                     constant: 14
@@ -2804,7 +2828,7 @@ final class DocumentWindowController: NSWindowController {
         let offset = containerTextView.topVisibleOffset
         return JumpHistory.Entry(
             url: markdownDocument.url, offset: offset, label: label,
-            anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.parsed)
+            anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.currentParse())
         )
     }
 
@@ -2813,7 +2837,7 @@ final class DocumentWindowController: NSWindowController {
             from: readingHistoryEntry(label: "Reading position"),
             to: JumpHistory.Entry(
                 url: markdownDocument.url, offset: offset, label: label,
-                anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.parsed)
+                anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.currentParse())
             )
         )
     }
@@ -2876,7 +2900,7 @@ final class DocumentWindowController: NSWindowController {
     private func restoreHistoryAnchor(_ entry: JumpHistory.Entry, changesDocument: Bool) {
         markdownDocument.ensureParsedCurrent()
         prepareForExplicitNavigation()
-        let offset = entry.anchor.map { ScrollAnchoring.offset(for: $0, in: markdownDocument.parsed) }
+        let offset = entry.anchor.map { ScrollAnchoring.offset(for: $0, in: markdownDocument.currentParse()) }
             ?? entry.offset
         let source = containerTextView
         source.scroll(toOffset: offset, position: .top, animated: false)
@@ -2900,6 +2924,7 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func toggleSplitView() {
+        presentationSwipe.cancelInFlight()
         if let split = splitViewContainer {
             // Preserve the pane the user was actually working in. Removing a
             // focused split pane without handing its caret and camera back to
@@ -2922,8 +2947,8 @@ final class DocumentWindowController: NSWindowController {
             primaryContainer.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(primaryContainer)
             NSLayoutConstraint.activate([
-                primaryContainer.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-                primaryContainer.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+                primaryContainer.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+                primaryContainer.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
                 primaryContainer.topAnchor.constraint(equalTo: barStack.bottomAnchor),
                 primaryContainer.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
             ])
@@ -2968,8 +2993,8 @@ final class DocumentWindowController: NSWindowController {
         split.addArrangedSubview(second)
         rootView.addSubview(split)
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            split.leadingAnchor.constraint(equalTo: documentArea.leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: documentArea.trailingAnchor),
             split.topAnchor.constraint(equalTo: barStack.bottomAnchor),
             split.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
         ])
@@ -3085,6 +3110,7 @@ final class DocumentWindowController: NSWindowController {
     func documentWillClose() -> Bool {
         guard discardChangesOnClose || !markdownDocument.isDirty || saveDocument() else { return false }
         discardChangesOnClose = false
+        presentationSwipe.cancelInFlight(finishingSwitch: false)
         stopSpeaking()
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
@@ -3143,6 +3169,7 @@ final class DocumentWindowController: NSWindowController {
             refreshChangeSummaryTopInset()
             focusModeApplied = false
         }
+        refreshVerticalTabs(animated: false)
         refreshToolbarSelectionState()
     }
 }
@@ -3173,11 +3200,11 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
-        // A resize reflows both presentations, so a swipe in flight is holding
-        // stills that no longer describe the document. Ground it first.
+        // A resize invalidates any viewport captured at the previous size.
         presentationSwipe.cancelInFlight()
         historySwipe.cancelInFlight()
         updateFocusDimmingViews()
+        refreshVerticalTabs(animated: false)
         refitFloatingSurface()
     }
 

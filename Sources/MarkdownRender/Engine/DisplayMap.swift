@@ -566,7 +566,7 @@ public struct DisplayMap {
         }
         return DisplayMap(
             paragraphs: newParagraphs,
-            base: substitutions,
+            base: Self.ordered(substitutions),
             firstInParagraph: firstInParagraph,
             overrideParagraph: nil,
             overrideEntries: [],
@@ -648,8 +648,7 @@ public struct DisplayMap {
         return result
     }
 
-    /// Ascending by location.  Already-ordered input — which is what every
-    /// caller in this package produces — skips the sort after one linear check.
+    /// Already-ordered input skips the sort after one linear check.
     private static func ordered(_ subs: [DisplaySubstitution]) -> [DisplaySubstitution] {
         var isSorted = true
         for i in 1..<Swift.max(1, subs.count)

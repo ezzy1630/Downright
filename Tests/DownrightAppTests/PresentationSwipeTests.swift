@@ -161,19 +161,29 @@ struct PresentationSwipeTests {
     }
 
     @Test
-    func thePageGivesAgainstTheFingersAndNeverArrives() {
-        let limit = PresentationSwipePolicy.maximumGive
-        #expect(PresentationSwipePolicy.give(0) == 0)
-        // It answers immediately…
-        #expect(PresentationSwipePolicy.give(-8) < -1)
-        // …keeps its sign…
-        #expect(PresentationSwipePolicy.give(40) > 0)
-        #expect(PresentationSwipePolicy.give(-40) < 0)
-        // …grows monotonically…
-        #expect(abs(PresentationSwipePolicy.give(-40)) < abs(PresentationSwipePolicy.give(-140)))
-        // …and asymptotes rather than hitting a wall the hand can feel.
-        #expect(abs(PresentationSwipePolicy.give(-10_000)) < limit)
-        #expect(abs(PresentationSwipePolicy.give(-10_000)) > limit * 0.99)
+    func trackingSpendsTheIntentThresholdAndResistsAtTheFarEdge() {
+        #expect(PresentationSwipePolicy.pageTravel(distance: 12, paneWidth: 900) == 0)
+        #expect(PresentationSwipePolicy.pageTravel(distance: 18, paneWidth: 900) == 6)
+        #expect(PresentationSwipePolicy.pageTravel(distance: 40, paneWidth: 900) == 28)
+        for width in [CGFloat(260), 900, 1600] {
+            #expect(PresentationSwipePolicy.pageTravel(distance: 200, paneWidth: width) < width * 0.24)
+            #expect(PresentationSwipePolicy.pageTravel(distance: 100_000, paneWidth: width) < width * 0.24)
+        }
+    }
+
+    @Test
+    func aPauseAgesOutTheLastFlick() {
+        let velocity: CGFloat = -950
+        #expect(PresentationSwipePolicy.shouldCommit(
+            translation: -45,
+            velocity: PresentationSwipePolicy.releaseVelocity(velocity, idleFor: 0.008),
+            paneWidth: 900
+        ))
+        #expect(!PresentationSwipePolicy.shouldCommit(
+            translation: -45,
+            velocity: PresentationSwipePolicy.releaseVelocity(velocity, idleFor: 0.150),
+            paneWidth: 900
+        ))
     }
 
     // MARK: - Rail
@@ -326,62 +336,77 @@ struct PresentationSwipeTests {
     }
 
     @Test
-    func theGivePathRendersNothingUntilTheFingersLift() throws {
-        // Priced out of the drag on purpose. This is the path a long document
-        // takes, and its whole promise is that it builds nothing — so the test
-        // must not depend on how long the fixture happens to be.
-        PresentationSwitchBudget.resetCalibrationForTesting(millisecondsPerLine: 100)
-        defer { PresentationSwitchBudget.resetCalibrationForTesting() }
-
+    func aSwipeMovesTheLivePageAndItsDecorationsWithoutBuildingSource() throws {
         let controller = sizedController(reduceMotion: false)
-        defer {
-            controller.presentationSwipe.cancelInFlight()
-            controller.close()
+        let pane = controller.primaryContainer!
+        let swipe = controller.presentationSwipe
+        defer { swipe.cancelInFlight(); controller.close() }
+
+        _ = swipe.handle(try scroll(phase: .began, at: 0))
+        #expect(swipe.handle(try scroll(deltaX: -18, at: 0.008)))
+        #expect(controller.presentationSegment == 0)
+        for view in pane.presentationContentViews {
+            #expect(view.layer?.transform.m41 == -6)
         }
-        let paneSubviews = controller.primaryContainer.subviews.count
 
-        _ = controller.presentationSwipe.handle(try scroll(phase: .began, at: 0))
-        #expect(controller.presentationSwipe.handle(try scroll(deltaX: -40, at: 0.008)))
-        // The gesture asks for the backing store itself, so the layer only
-        // exists once a swipe has actually caught.
-        let scrollLayer = try #require(controller.primaryContainer.scrollView.layer)
-
-        // Mid-gesture the document has not been rebuilt and no surface has
-        // been added: the whole transition so far is one layer translation.
+        _ = swipe.handle(try scroll(deltaX: 240, at: 0.024))
+        _ = swipe.handle(try scroll(phase: .ended, at: 0.04))
         #expect(controller.presentationSegment == 0)
-        #expect(controller.primaryContainer.subviews.count == paneSubviews)
-        #expect(scrollLayer.transform.m41 < 0)
-        // …and it leans, rather than travelling: the give never promises the
-        // page is really going anywhere.
-        #expect(abs(scrollLayer.transform.m41) <= PresentationSwipePolicy.maximumGive)
-        #expect(controller.primaryContainer.layer?.masksToBounds == true)
-
-        controller.presentationSwipe.cancelInFlight()
-        #expect(controller.presentationSegment == 0)
-        #expect(scrollLayer.transform.m41 == 0)
+        #expect(pane.scrollView.layer?.transform.m41 == 0)
     }
 
     @Test
-    func theGivePutsThePageBackBeforeTheSwitchDraws() throws {
-        PresentationSwitchBudget.resetCalibrationForTesting(millisecondsPerLine: 100)
-        defer { PresentationSwitchBudget.resetCalibrationForTesting() }
+    func aSwipeCanReverseThePageWhileThePreviousSwitchIsSettling() throws {
         let controller = sizedController(reduceMotion: false)
-        defer { controller.close() }
-        _ = controller.presentationSwipe.handle(try scroll(phase: .began, at: 0))
-        for step in 1...10 {
-            _ = controller.presentationSwipe.handle(
-                try scroll(deltaX: -20, at: TimeInterval(step) * 0.008))
-        }
-        let scrollLayer = try #require(controller.primaryContainer.scrollView.layer)
-        #expect(scrollLayer.transform.m41 < 0)
-        #expect(controller.presentationSwipe.handle(try scroll(phase: .ended, at: 0.1)))
+        let swipe = controller.presentationSwipe
+        defer { swipe.cancelInFlight(); controller.close() }
 
-        // The mode change animates from the pane's resting frame, so the give
-        // has to be surrendered before it runs, not after.
-        #expect(scrollLayer.transform.m41 == 0)
+        _ = swipe.handle(try scroll(phase: .began, at: 0))
+        _ = swipe.handle(try scroll(deltaX: -180, at: 0.008))
+        _ = swipe.handle(try scroll(phase: .ended, at: 0.015))
         #expect(controller.presentationSegment == 1)
-        #expect(!controller.presentationSwipe.isTracking)
-        #expect(!controller.presentationSwipe.isSettling)
+        #expect(swipe.isSettling)
+        #expect(swipe.handle(try scroll(deltaX: -10, phase: nil, momentum: .continuous, at: 0.025)))
+
+        _ = swipe.handle(try scroll(phase: .began, at: 0.05))
+        #expect(swipe.isSettling)
+        #expect(swipe.handle(try scroll(deltaX: 22, at: 0.058)))
+        #expect(swipe.isTracking)
+        #expect(controller.presentationSegment == 1)
+        _ = swipe.handle(try scroll(deltaX: 140, at: 0.066))
+        _ = swipe.handle(try scroll(phase: .ended, at: 0.075))
+        #expect(controller.presentationSegment == 0)
+    }
+
+    @Test
+    func aGestureThatNeverEndedDoesNotLeaveThePageOutOfPlace() throws {
+        let controller = sizedController(reduceMotion: false)
+        let chain = controller.documentScrollGestures
+        let swipe = controller.presentationSwipe
+        defer { swipe.cancelInFlight(); controller.close() }
+
+        _ = chain.handle(try SyntheticScroll.event(phase: .began, at: 0))
+        _ = chain.handle(try SyntheticScroll.event(deltaX: -180, at: 0.008))
+        #expect(swipe.isTracking)
+        _ = chain.handle(try SyntheticScroll.event(phase: .began, at: 2))
+        #expect(!swipe.isTracking)
+        #expect(controller.primaryContainer.scrollView.layer?.transform.m41 == 0)
+        #expect(controller.presentationSegment == 0)
+    }
+
+    @Test
+    func aModifierGestureCanBeginDuringSettleAndOwnItsMomentum() throws {
+        let controller = sizedController(reduceMotion: false)
+        let chain = controller.documentScrollGestures
+        let swipe = controller.presentationSwipe
+        defer { swipe.cancelInFlight(); controller.close() }
+
+        _ = chain.handle(try SyntheticScroll.event(phase: .began, at: 0))
+        _ = chain.handle(try SyntheticScroll.event(deltaX: -180, at: 0.008))
+        _ = chain.handle(try SyntheticScroll.event(phase: .ended, at: 0.015))
+        #expect(swipe.isSettling)
+        #expect(chain.handle(try SyntheticScroll.event(phase: .began, modifiers: .command, at: 0.03)))
+        #expect(!swipe.handle(try SyntheticScroll.event(phase: nil, momentum: .continuous, at: 0.05)))
     }
 
     @Test
@@ -406,7 +431,7 @@ struct PresentationSwipeTests {
     }
 
     @Test
-    func aResizeMidSwipeGroundsItRatherThanFlyingStaleStills() throws {
+    func aResizeMidSwipeGroundsThePage() throws {
         let controller = sizedController(reduceMotion: false)
         defer { controller.close() }
 

@@ -4312,7 +4312,7 @@ public final class MarkdownTextView: NSTextView {
     /// Runs the coalesced responsive rebuild at the navigation destination
     /// or the reading line captured before reflow. A scroll supersedes the
     /// saved position, so sample the viewport again before rebuilding.
-    func flushResponsiveMeasure() {
+    public func flushResponsiveMeasure() {
         guard responsiveMeasureWorkItem != nil else { return }
         responsiveMeasureWorkItem?.cancel()
         responsiveMeasureWorkItem = nil

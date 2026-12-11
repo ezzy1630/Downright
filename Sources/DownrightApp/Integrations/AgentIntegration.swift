@@ -46,7 +46,8 @@ public enum AgentIntegration {
 
     static func isInstalled(settingsURL: URL, executable: String?) -> Bool {
         guard let executable else { return false }
-        return AgentBridge.isHookInstalled(in: loadSettings(at: settingsURL), executable: executable)
+        guard let settings = try? loadSettings(at: settingsURL) else { return false }
+        return AgentBridge.isHookInstalled(in: settings, executable: executable)
     }
 
     public enum Failure: LocalizedError, Equatable {
@@ -73,7 +74,7 @@ public enum AgentIntegration {
     @discardableResult
     static func install(settingsURL: URL, executable: String?) throws -> Bool {
         guard let executable else { throw Failure.commandLineToolMissing }
-        let result = AgentBridge.installingHook(into: loadSettings(at: settingsURL), executable: executable)
+        let result = AgentBridge.installingHook(into: try loadSettings(at: settingsURL), executable: executable)
         guard result.changed else { return false }
         try write(result.settings, to: settingsURL)
         return true
@@ -87,29 +88,24 @@ public enum AgentIntegration {
     @discardableResult
     static func uninstall(settingsURL: URL, executable: String?) throws -> Bool {
         guard let executable else { return false }
-        let result = AgentBridge.removingHook(from: loadSettings(at: settingsURL), executable: executable)
+        let result = AgentBridge.removingHook(from: try loadSettings(at: settingsURL), executable: executable)
         guard result.changed else { return false }
         try write(result.settings, to: settingsURL)
         return true
     }
 
-    /// A settings file we cannot parse is treated as absent for reading, but
-    /// `write` refuses to clobber it — see below.
-    private static func loadSettings(at url: URL) -> [String: Any] {
-        guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return [:] }
-        return object
+    /// Loads through the CLI's reader, which refuses damage rather than
+    /// reporting it as an empty file: `write` would then replace a config the
+    /// user spent time on with one containing nothing but our hook.
+    private static func loadSettings(at url: URL) throws -> [String: Any] {
+        do {
+            return try MarkdownCLI.loadSettings(at: url)
+        } catch {
+            throw Failure.cannotWrite("\(error.localizedDescription). Fix or move it, then try again.")
+        }
     }
 
     private static func write(_ settings: [String: Any], to url: URL) throws {
-        // Refuse to write over a file that exists but did not parse.  Treating
-        // unreadable JSON as an empty object would silently replace a config the
-        // user spent time on with one containing nothing but our hook.
-        if let data = try? Data(contentsOf: url), !data.isEmpty,
-           (try? JSONSerialization.jsonObject(with: data)) == nil {
-            throw Failure.cannotWrite("\(url.path) is not valid JSON. Fix or move it, then try again.")
-        }
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),

@@ -34,7 +34,7 @@ struct DocumentEditProjectionTests {
             frame: NSRect(x: 0, y: 0, width: 720, height: 420),
             storage: document.storage
         )
-        view.update(document: document.parsed, dirty: .wholesale)
+        view.update(document: document.lastParse, dirty: .wholesale)
 
         // Locate the fenced code block's payload in the decorated storage.
         let fenceLine = (source as NSString).range(of: "```swift")
@@ -82,7 +82,7 @@ struct DocumentEditProjectionTests {
             frame: NSRect(x: 0, y: 0, width: 720, height: 420),
             storage: document.storage
         )
-        view.update(document: document.parsed, dirty: .wholesale)
+        view.update(document: document.lastParse, dirty: .wholesale)
 
         let fenceLine = (source as NSString).range(of: "```swift")
         let payload = document.storage.attribute(

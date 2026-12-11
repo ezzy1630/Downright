@@ -98,6 +98,7 @@ final class Preferences {
         /// a live line-and-column readout while editing, which nothing else in
         /// the app provides.
         var showStatusBar: Bool = false
+        var verticalTabs = VerticalTabsSettings()
         /// Beyond this size Read mode switches to windowed rendering (§15 Q4).
         var largeFileThresholdMegabytes: Int = 5
 
@@ -108,9 +109,12 @@ final class Preferences {
         /// Set the first time the tour is opened, from anywhere.
         var hasTakenTour: Bool = false
         /// Set once the first-run setup panel has been answered, either way.
-        /// "Not now" is an answer: the panel does not come back uninvited.
+        /// "Not Now" is an answer: the panel does not come back uninvited.
         var hasAnsweredSetup: Bool = false
         var starPrompt = StarPromptUsage()
+        /// The version whose changes this person has been told about.  Empty
+        /// through 1.0.30, which kept no record.
+        var lastSeenVersion: String = ""
         /// Where the bundle was when LaunchServices and `pluginkit` were last
         /// told about it.  Both record an absolute path, so a moved or renamed
         /// app silently loses its Quick Look extensions until it re-registers.
@@ -157,11 +161,13 @@ final class Preferences {
             autosaveEnabled = get(.autosaveEnabled, false)
             revealMarkersAtAllCursors = get(.revealMarkersAtAllCursors, false)
             showStatusBar = get(.showStatusBar, false)
+            verticalTabs = get(.verticalTabs, VerticalTabsSettings())
             largeFileThresholdMegabytes = get(.largeFileThresholdMegabytes, 5)
             launchCount = get(.launchCount, 0)
             hasTakenTour = get(.hasTakenTour, false)
             hasAnsweredSetup = get(.hasAnsweredSetup, false)
             starPrompt = get(.starPrompt, StarPromptUsage())
+            lastSeenVersion = get(.lastSeenVersion, "")
             lastRegisteredBundlePath = get(.lastRegisteredBundlePath, "")
         }
     }
@@ -186,9 +192,15 @@ final class Preferences {
                 L10n.setPreferredLanguage(values.language, syncAppleLanguages: true)
             }
             persist()
-            // Local engagement bookkeeping must not redecorate every document.
+            if values.verticalTabs != oldValue.verticalTabs {
+                NotificationCenter.default.post(name: Preferences.verticalTabsDidChange, object: self)
+            }
+            // Local bookkeeping and the tab list must not
+            // redecorate every document.
             var previousSettings = oldValue
             previousSettings.starPrompt = values.starPrompt
+            previousSettings.verticalTabs = values.verticalTabs
+            previousSettings.lastSeenVersion = values.lastSeenVersion
             guard values != previousSettings else { return }
             NotificationCenter.default.post(name: Preferences.didChange, object: self)
         }
@@ -221,6 +233,7 @@ final class Preferences {
     var onPersistenceFailure: ((Error) -> Void)?
 
     static let didChange = Notification.Name("com.ezzy.downright.preferencesDidChange")
+    static let verticalTabsDidChange = Notification.Name("com.ezzy.downright.verticalTabsDidChange")
 
     init(fileURL: URL, publishPreviewAppearance: @escaping (Values) -> Void = { _ in }) {
         self.fileURL = fileURL
@@ -253,39 +266,10 @@ final class Preferences {
     /// read failure (permissions, a directory in its place, an I/O error)
     /// takes the same recovered path as a decode failure.
     static func read(contentsOf url: URL) -> (Values?, Load) {
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            let cocoa = error as NSError
-            let missing = cocoa.domain == NSCocoaErrorDomain
-                && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(cocoa.code)
-            guard !missing else { return (nil, .absent) }
-            return (nil, .recovered(backup: moveAside(url)))
-        }
-        if let decoded = try? JSONDecoder().decode(Values.self, from: data) {
-            return (decoded, .loaded)
-        }
-        return (nil, .recovered(backup: moveAside(url)))
-    }
-
-    /// Moves an unreadable settings file to `preferences.json.bad` (or the
-    /// next free `bad.N` name, so an earlier backup is never destroyed) so
-    /// the next write does not destroy it.  Returns where it went, or nil
-    /// if even that failed, in which case this instance leaves the file alone.
-    private static func moveAside(_ url: URL) -> URL? {
-        let manager = FileManager.default
-        var backup = url.appendingPathExtension("bad")
-        var counter = 1
-        while manager.fileExists(atPath: backup.path) {
-            backup = url.appendingPathExtension("bad.\(counter)")
-            counter += 1
-        }
-        do {
-            try manager.moveItem(at: url, to: backup)
-            return backup
-        } catch {
-            return nil
+        switch SavedFile.read(url, decode: { try JSONDecoder().decode(Values.self, from: $0) }) {
+        case .missing: return (nil, .absent)
+        case .loaded(let values): return (values, .loaded)
+        case .unreadable: return (nil, .recovered(backup: FileManager.default.moveAside(url)))
         }
     }
 

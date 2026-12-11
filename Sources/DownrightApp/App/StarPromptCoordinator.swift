@@ -91,7 +91,7 @@ final class StarPromptCoordinator {
             && NSApp.modalWindow == nil
         usage.recordForegroundTime(readingClock.sample(at: now, isReading: isReading))
 
-        guard allowPresentation, usage.isEligible, isReading,
+        guard allowPresentation, usage.isEligible, isReading, QuietNotice.current == nil,
               let controller, let window,
               !controller.isFocusModeEnabled, controller.findBar == nil,
               controller.conflictBar == nil, controller.inspectorHost?.selectedSection == nil,

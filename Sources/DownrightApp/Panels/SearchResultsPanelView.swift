@@ -258,7 +258,7 @@ extension SearchResultsPanelView: NSTableViewDataSource, NSTableViewDelegate {
             let identifier = NSUserInterfaceItemIdentifier("resultsGroup")
             let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? PanelGroupRowView
                 ?? PanelGroupRowView(identifier: identifier)
-            cell.configure(text: "\(name.uppercased())  ·  \(count)", color: styleSheet.textFaint)
+            cell.configure(text: "\(name)  ·  \(count)", color: styleSheet.textFaint)
             return cell
 
         case .hit(let index):
@@ -344,7 +344,7 @@ private final class SearchHitRowView: NSView {
         if offset >= 0, length > 0 {
             attributed.addAttributes([
                 .foregroundColor: styleSheet.text,
-                .backgroundColor: styleSheet.searchHit,
+                .backgroundColor: styleSheet.searchHit.withAlphaComponent(0.22),
                 .font: PanelFont.rowEmphasised,
             ], range: NSRange(location: offset, length: length))
         }

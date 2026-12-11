@@ -21,12 +21,8 @@ final class DensityGutterPreviewWindow: NSWindow {
 
     private let content: PreviewContentView
     static let preferredWidth: CGFloat = 320
-    /// Narrowest card worth showing.  With the rail pinned to the window wall
-    /// the margin between rail and prose is `(measure-centred) / 2` minus the
-    /// rail lane, which at a ~1020pt window is only ~166pt — an 180pt floor
-    /// meant the hover card *never appeared* at ordinary window widths.  140
-    /// still fits a title plus two wrapped snippet lines (9pt padding, 12pt
-    /// body) and only gives up when the margin is genuinely a sliver.
+    /// Narrowest margin the card squeezes into: a title and two wrapped
+    /// snippet lines. In less, it lies over the prose.
     static let minimumUsefulWidth: CGFloat = 140
     static let anchorGap: CGFloat = 8
     static func compactOverlayWidth(parentWidth: CGFloat) -> CGFloat {
@@ -82,8 +78,7 @@ final class DensityGutterPreviewWindow: NSWindow {
         over parent: NSWindow,
         maximumTrailingX: CGFloat? = nil,
         reduceMotion: Bool,
-        interactive: Bool,
-        allowContentOverlap: Bool = false
+        interactive: Bool
     ) {
         presentationGeneration &+= 1
         let titleChanged = content.update(title: title, snippet: snippet, footer: footer)
@@ -113,15 +108,12 @@ final class DensityGutterPreviewWindow: NSWindow {
                 opensInward: false
             )
         }
-        let usesCompactOverlay = resolvedWidth == nil && allowContentOverlap
-        let maximumWidth: CGFloat
-        if let resolvedWidth {
-            maximumWidth = resolvedWidth
-        } else if usesCompactOverlay {
-            maximumWidth = min(available, Self.compactOverlayWidth(parentWidth: parent.frame.width))
-        } else {
-            maximumWidth = 0
-        }
+        // Larger text or a narrower window can leave no margin to sit in. Lie
+        // over the prose then: a rail that stops answering the pointer reads
+        // as broken, and the card goes when the pointer does.
+        let usesCompactOverlay = resolvedWidth == nil
+        let maximumWidth = resolvedWidth
+            ?? min(available, Self.compactOverlayWidth(parentWidth: parent.frame.width))
         guard maximumWidth >= Self.minimumUsefulWidth else {
             hide(immediately: true)
             return

@@ -314,6 +314,7 @@ final class ImageRenderCache {
     private static func downsampledImage(at url: URL, maxPixelDimension: Int) -> NSImage? {
         if url.pathExtension.lowercased() == "svg" {
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  // unreadable-ok: the image draws as missing.
                   size <= 20 * 1024 * 1024, let data = try? Data(contentsOf: url) else { return nil }
             return SVGImageDecoder.decode(data, maxPixelDimension: maxPixelDimension)
         }

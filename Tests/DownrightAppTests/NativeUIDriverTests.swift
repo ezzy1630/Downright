@@ -311,7 +311,7 @@ struct NativeUIDriverTests {
             let expected = (source as NSString).replacingCharacters(in: NSRange(location: caret, length: 0), with: "x")
             try #require(ui.source == expected)
             if timing != .beforeResize {
-                try #require(document.parsed.text != expected,
+                try #require(document.lastParse.text != expected,
                              "The source edit should still be waiting on its parse")
                 delivery = .success(try deliverWheelAndMoveClip())
             }
@@ -321,8 +321,8 @@ struct NativeUIDriverTests {
             let anchor = try #require(destination)
             do {
                 try await ui.wait(until: {
-                    guard document.parsed.text == expected, document.lastCompletedParseRevision == document.revision,
-                          view.parsedDocument === document.parsed, view.pendingResizeRequestForTesting == nil,
+                    guard document.lastParse.text == expected, document.lastCompletedParseRevision == document.revision,
+                          view.parsedDocument === document.lastParse, view.pendingResizeRequestForTesting == nil,
                           let line = view.rect(forOffset: anchor.offset) else { return false }
                     let gap = clip.bounds.minY - clip.convert(line, from: view).minY
                     return abs(gap - anchor.gap) < 1
@@ -361,7 +361,7 @@ struct NativeUIDriverTests {
             try ui.press(.return)
             try ui.type("n")
             try await ui.wait(until: {
-                document.parsed.text == source + "\nn" && document.lastCompletedParseRevision == document.revision &&
+                document.lastParse.text == source + "\nn" && document.lastCompletedParseRevision == document.revision &&
                     view.pendingResizeRequestForTesting == nil
             }, "Return to finish the bottom-edge layout repair")
             ui.check(ui.source == source + "\nn" && ui.selectedSourceRange == NSRange(location: end + 2, length: 0),

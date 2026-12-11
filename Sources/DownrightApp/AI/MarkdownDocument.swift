@@ -100,8 +100,8 @@ final class MarkdownDocument: NSObject {
     /// are data, not an absence of evidence: only `.unchanged` permits an
     /// implicit write.
     enum DiskState {
-        case unchanged(data: Data, fidelity: ByteFidelity)
-        case changed(text: String, hunks: [ChangeHunk], data: Data, fidelity: ByteFidelity)
+        case unchanged(text: String, data: Data, fidelity: ByteFidelity)
+        case changed(text: String, data: Data, fidelity: ByteFidelity)
         case missing
         case unreadable(Error, inspectedData: Data?)
     }
@@ -135,6 +135,7 @@ final class MarkdownDocument: NSObject {
         var changedBlockCount: Int
         var incomingFidelity: ByteFidelity? = nil
         var incomingByteHash: String? = nil
+        var createdByUndo = false
     }
 
     enum ExternalEvent {
@@ -174,7 +175,12 @@ final class MarkdownDocument: NSObject {
     let storage = NSTextStorage()
     private(set) var url: URL?
     private(set) var fidelity: ByteFidelity = .default
-    private(set) var parsed: ParsedDocument = .empty
+    /// The newest finished parse. Typing parses off-main, so this lags
+    /// `storage` while one is in flight: draw from it, but never take a range
+    /// to edit, copy or jump to. `currentParse()` is for that.
+    private(set) var lastParse: ParsedDocument = .empty
+    @available(*, unavailable, message: "Use currentParse() for anything you edit, copy, export or jump to. Use lastParse only to draw or to validate a menu: it lags typing.")
+    var parsed: ParsedDocument { fatalError() }
     private(set) var isDirty = false
     /// Hash of what is currently on disk, as far as we know.
     private(set) var diskHash: String = ""
@@ -359,18 +365,24 @@ final class MarkdownDocument: NSObject {
 
     // MARK: - Opening and saving
 
-    func open(_ fileURL: URL) throws {
+    func open(_ fileURL: URL, linkData: Data? = nil) throws {
         // Canonicalise once, up front.  A `.atomic` write renames a new file
         // over the destination, which would *replace a symlink with a regular
         // file* while the link's target kept its stale content.  Resolving here
         // makes the identity, the watcher, and the write path agree, so saving
         // a file opened through a symlink edits the target it points at rather
         // than clobbering the link itself (§8.1).
-        let canonical = fileURL.resolvingSymlinksInPath()
+        let canonical = linkData == nil ? fileURL.resolvingSymlinksInPath() : fileURL
         // Read before touching any state: a file that vanishes between the
         // link-follow and the read must leave the document exactly as the
         // caller's `close()` left it, not half-torn-down.
-        let snapshot = try DocumentIO.readSnapshot(contentsOf: canonical)
+        let snapshot: (text: String, fidelity: ByteFidelity, data: Data)
+        if let linkData {
+            let decoded = try DocumentIO.decodeSnapshot(linkData, sourceURL: canonical)
+            snapshot = (decoded.text, decoded.fidelity, linkData)
+        } else {
+            snapshot = try DocumentIO.readSnapshot(contentsOf: canonical)
+        }
         let (text, fidelity) = (snapshot.text, snapshot.fidelity)
 
         isClosed = false
@@ -404,7 +416,7 @@ final class MarkdownDocument: NSObject {
         // decoration, and maps during the highest-memory part of an open.
         // Publish full semantics once; subsequent typing still parses off-main.
         let document = MarkdownParser.parse(text)
-        parsed = document
+        lastParse = document
         lastCompletedParseRevision = revision
 
         snapshotStore.record(text, for: canonical, kind: .baseline)
@@ -465,8 +477,9 @@ final class MarkdownDocument: NSObject {
         }
         changes.apply(hunks: hunks, newText: currentText, oldText: previous)
         // Re-anchor the persisted set over the freshly computed one so review
-        // progress survives the close/reopen: same kind, same range, same mark.
-        changes.merge(persisted: state.marks)
+        // progress survives reopening. Legacy marks lack a source hash, so
+        // only restore their progress when the full disk generation matches.
+        changes.merge(persisted: state.marks, allowLegacy: state.lastSeenHash == diskHash)
         unreadChanges = .marked(count: changes.count)
     }
 
@@ -534,32 +547,23 @@ final class MarkdownDocument: NSObject {
         switch intent {
         case .normal, .keepMine:
             if case .normal = intent, let conflict = pendingConflict {
-                throw presentBlockingConflict(conflict, incoming: conflict.incomingText, incomingHash: nil)
+                throw presentBlockingConflict(conflict)
             }
+            let diskText: String
+            let diskData: Data
+            let diskFidelity: ByteFidelity
+            let requiresApproval: Bool
             switch inspectDiskState() {
-            case .unchanged(let data, let freshFidelity):
-                expectedDiskData = data
-                fidelity = freshFidelity
-            case .changed(let incoming, let hunks, let data, let freshFidelity):
-                let incomingHash = SnapshotStore.hash(incoming)
-                let approvedHash = pendingConflict.map { SnapshotStore.hash($0.incomingText) }
-                guard case .keepMine = intent, incomingHash == approvedHash else {
-                    let conflict = Conflict(
-                        comparedText: storage.string,
-                        incomingText: incoming,
-                        hunks: hunks,
-                        changedBlockCount: hunks.count,
-                        incomingFidelity: freshFidelity,
-                        incomingByteHash: DocumentIO.contentHash(data)
-                    )
-                    throw presentBlockingConflict(
-                        conflict, incoming: incoming, incomingHash: incomingHash
-                    )
-                }
-                // Keep Mine is explicit about content. Preserve the latest
-                // readable encoding, BOM, and line endings.
-                expectedDiskData = data
-                fidelity = freshFidelity
+            case .unchanged(let text, let data, let fidelity):
+                diskText = text
+                diskData = data
+                diskFidelity = fidelity
+                requiresApproval = pendingConflict != nil && !text.utf16.elementsEqual(storage.string.utf16)
+            case .changed(let text, let data, let fidelity):
+                diskText = text
+                diskData = data
+                diskFidelity = fidelity
+                requiresApproval = true
             case .missing:
                 let error = SaveError.fileMissing(url)
                 publishSaveFailure(error)
@@ -569,6 +573,15 @@ final class MarkdownDocument: NSObject {
                 publishSaveFailure(error)
                 throw error
             }
+            if requiresApproval {
+                guard case .keepMine = intent,
+                      let approved = pendingConflict,
+                      approved.incomingText.utf16.elementsEqual(diskText.utf16) else {
+                    throw presentBlockingConflict(makeConflict(text: diskText, data: diskData, fidelity: diskFidelity))
+                }
+            }
+            expectedDiskData = diskData
+            fidelity = diskFidelity
         case .recreateFile(let approvedURL, let expected):
             guard url == approvedURL else {
                 let error = SaveError.recoveryTargetChanged
@@ -613,15 +626,8 @@ final class MarkdownDocument: NSObject {
                 }
             }
             switch inspectDiskState() {
-            case .changed(let incoming, let hunks, let data, let freshFidelity):
-                let conflict = Conflict(
-                    comparedText: storage.string,
-                    incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
-                    incomingFidelity: freshFidelity, incomingByteHash: DocumentIO.contentHash(data)
-                )
-                throw presentBlockingConflict(
-                    conflict, incoming: incoming, incomingHash: SnapshotStore.hash(incoming)
-                )
+            case .changed(let incoming, let data, let freshFidelity):
+                throw presentBlockingConflict(makeConflict(text: incoming, data: data, fidelity: freshFidelity))
             case .missing:
                 let missing = SaveError.fileMissing(url)
                 publishSaveFailure(missing)
@@ -673,7 +679,7 @@ final class MarkdownDocument: NSObject {
         let incomingHash = SnapshotStore.hash(incoming)
         let incomingByteHash = DocumentIO.contentHash(data)
         guard incomingByteHash != diskByteHash else {
-            return .unchanged(data: data, fidelity: snapshot.fidelity)
+            return .unchanged(text: incoming, data: data, fidelity: snapshot.fidelity)
         }
         // The decoded generation is still the one we opened; only its byte
         // representation changed externally. Adopt those facts even when the
@@ -682,22 +688,18 @@ final class MarkdownDocument: NSObject {
         if incomingHash == diskHash {
             diskByteHash = incomingByteHash
             fidelity = snapshot.fidelity
-            return .unchanged(data: data, fidelity: snapshot.fidelity)
+            return .unchanged(text: incoming, data: data, fidelity: snapshot.fidelity)
         }
-        // If the disk already holds the buffer's bytes, writing is a no-op and
-        // there is nothing being clobbered.  A trailing-newline-only difference
-        // is likewise not a content change: it is an artifact `DocumentIO` will
-        // reconcile on this very write, so it must not surface as a conflict or
-        // block an autosave.
+        // If the disk already holds the buffer's text, writing won't clobber
+        // a different edit. Keep the encoding of the file we just inspected.
         guard incomingHash != SnapshotStore.hash(storage.string) else {
             diskHash = incomingHash
             diskByteHash = incomingByteHash
             fidelity = snapshot.fidelity
-            return .unchanged(data: data, fidelity: snapshot.fidelity)
+            return .unchanged(text: incoming, data: data, fidelity: snapshot.fidelity)
         }
         return .changed(
             text: incoming,
-            hunks: TextDiff.hunks(old: storage.string, new: incoming),
             data: data,
             fidelity: snapshot.fidelity
         )
@@ -725,16 +727,24 @@ final class MarkdownDocument: NSObject {
         return strippedNewline(a).utf16.elementsEqual(strippedNewline(b).utf16)
     }
 
+    private func makeConflict(text: String, data: Data, fidelity: ByteFidelity) -> Conflict {
+        let current = storage.string
+        let hunks = TextDiff.hunks(old: current, new: text)
+        return Conflict(
+            comparedText: current, incomingText: text, hunks: hunks, changedBlockCount: hunks.count,
+            incomingFidelity: fidelity, incomingByteHash: DocumentIO.contentHash(data)
+        )
+    }
+
     /// Records the external snapshot, marks the conflict pending, publishes the
     /// conflict event, and returns the blocking error that cancels the save.
     /// The event (conflict bar) is the only surface — no `onSaveFailure` alert,
     /// because a refused save here is a deliberate, visible outcome.
-    private func presentBlockingConflict(
-        _ conflict: Conflict, incoming: String, incomingHash: String?
-    ) -> SaveError {
+    private func presentBlockingConflict(_ conflict: Conflict) -> SaveError {
         pendingConflict = conflict
-        if let incomingHash { diskHash = incomingHash }
-        if let url { snapshotStore.record(incoming, for: url, kind: .external) }
+        diskHash = DocumentIO.contentHash(conflict.incomingText)
+        if let byteHash = conflict.incomingByteHash { diskByteHash = byteHash }
+        if let url { snapshotStore.record(conflict.incomingText, for: url, kind: .external) }
         publishPresentationState(PresentationState(
             phase: .conflict,
             provenance: presentationState.provenance,
@@ -773,6 +783,7 @@ final class MarkdownDocument: NSObject {
     /// Drops local edits and their undo history without writing to disk.
     func discardUnsavedChanges() {
         let replacement: String
+        // unreadable-ok: the last text we read or saved stands in, and nothing is written.
         if let url, let snapshot = try? DocumentIO.readSnapshot(contentsOf: url) {
             replacement = snapshot.text
             fidelity = snapshot.fidelity
@@ -828,7 +839,7 @@ final class MarkdownDocument: NSObject {
         state.reviewBaselineHash = reviewBaselineHash
         state.marks = changes.persistedMarks
         if let top = currentTopOffsetProvider?() {
-            state.anchor = ScrollAnchoring.anchor(for: top, in: parsed)
+            state.anchor = ScrollAnchoring.anchor(for: top, in: lastParse)
         }
         state.lastOpened = Date()
         self.state = state
@@ -837,7 +848,7 @@ final class MarkdownDocument: NSObject {
 
     /// Restores the reader's place from persisted state (§8.2).
     func restoredOffset() -> Int {
-        ScrollAnchoring.offset(for: state.anchor, in: parsed)
+        ScrollAnchoring.offset(for: state.anchor, in: lastParse)
     }
 
     /// Keep reference-valued fragment metadata aligned with the storage while
@@ -964,7 +975,7 @@ final class MarkdownDocument: NSObject {
             // pass above (back-to-front landing keeps lower ranges intact).
             let tidyLiveText = storage.string as NSString
             var tidyLastStart = Int.max
-            for edit in TidyDocument.plan(parsed, rules: tidyRules)
+            for edit in TidyDocument.plan(lastParse, rules: tidyRules)
                 .sorted(by: { $0.range.location > $1.range.location }) {
                 guard edit.range.location >= 0,
                       edit.range.upperBound <= tidyLastStart,
@@ -989,8 +1000,7 @@ final class MarkdownDocument: NSObject {
     /// Persist a standalone toggle immediately (§7.1, §8.5). An already-dirty
     /// buffer keeps its normal save policy for this edit and the others.
     func toggleTask(atMarkOffset offset: Int) {
-        ensureParsedCurrent()
-        guard let edit = Restructure.toggleTask(parsed, atMarkOffset: offset) else { return }
+        guard let edit = Restructure.toggleTask(currentParse(), atMarkOffset: offset) else { return }
         let shouldSaveImmediately = url != nil && !isDirty
         apply([edit], actionName: "Toggle Task")
         if shouldSaveImmediately { _ = saveIfNeeded() }
@@ -1055,6 +1065,12 @@ final class MarkdownDocument: NSObject {
         updatePresentationState(state)
     }
 
+    private func publishFileMissing() {
+        updatePresentationState(PresentationState(
+            phase: .changedOnDisk, provenance: presentationState.provenance, detail: "File missing"
+        ))
+    }
+
     private func updatePresentationState(_ state: PresentationState) {
         savedStateWorkItem?.cancel()
         savedStateWorkItem = nil
@@ -1114,7 +1130,7 @@ final class MarkdownDocument: NSObject {
 
     private func finishUndoRedo() {
         refreshDirtyState()
-        guard !undoRedoEditedRanges.isEmpty || !parsed.text.utf16.elementsEqual(storage.string.utf16) else { return }
+        guard !undoRedoEditedRanges.isEmpty || !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
         // A grouped undo/redo can invoke several inverse closures. Keep the
         // renderer suspended for the whole transaction, then publish exactly
         // one parsed/display-map repair after AppKit has finished mutating the
@@ -1122,10 +1138,17 @@ final class MarkdownDocument: NSObject {
         reparseNow()
     }
 
-    /// Forces convergence before an operation that reads the tree.  Commands
-    /// that rewrite source must never plan edits from an older async parse.
+    /// The parse of exactly what is in `storage` now. Commands must never plan
+    /// an edit, copy or jump from an older async parse.
+    func currentParse() -> ParsedDocument {
+        ensureParsedCurrent()
+        return lastParse
+    }
+
+    /// Converges without reading the tree, for a command whose next step reads
+    /// the screen or calls something that reads it.
     func ensureParsedCurrent() {
-        guard !parsed.text.utf16.elementsEqual(storage.string.utf16) else { return }
+        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
         reparseNow()
     }
 
@@ -1138,7 +1161,7 @@ final class MarkdownDocument: NSObject {
             // Finish the comparison before replacing the model, so the caller
             // does not pin the old tree throughout fresh decoration/layout.
             var dirty: DirtySet? = notifying
-                ? (wholesale ? .wholesale : ASTDiff.dirtySet(old: parsed, new: fresh))
+                ? (wholesale ? .wholesale : ASTDiff.dirtySet(old: lastParse, new: fresh))
                 : nil
             if notifying, !undoRedoEditedRanges.isEmpty {
                 if dirty?.isWholesale == false, storage.length > 0 {
@@ -1152,7 +1175,7 @@ final class MarkdownDocument: NSObject {
                 undoRedoEditedRanges.removeAll(keepingCapacity: true)
                 undoRedoShiftStart = nil
             }
-            parsed = fresh
+            lastParse = fresh
             lastCompletedParseRevision = revision
             if let dirty { onReparse?(fresh, dirty) }
         }
@@ -1161,7 +1184,7 @@ final class MarkdownDocument: NSObject {
     private func startAsyncReparse() {
         guard !suppressReparse, !isClosed else { return }
         let text = storage.string
-        let previous = parsed
+        let previous = lastParse
         let parseRevision = revision
         let coordinator = parseCoordinator
         enqueueParseControl { await $0.submit(MarkdownParseRequest(
@@ -1184,7 +1207,7 @@ final class MarkdownDocument: NSObject {
         guard !suppressReparse, !isClosed else { return }
         let request = MarkdownParseRequest(
             text: storage.string,
-            previous: parsed,
+            previous: lastParse,
             revision: revision
         )
         let coordinator = parseCoordinator
@@ -1203,7 +1226,7 @@ final class MarkdownDocument: NSObject {
               result.revision == revision,
               result.text == storage.string,
               result.document.text == result.text else { return }
-        parsed = result.document
+        lastParse = result.document
         lastCompletedParseRevision = result.revision
         let dirty = nextExternalDirtyOverride ?? result.dirty
         nextExternalDirtyOverride = nil
@@ -1290,11 +1313,7 @@ final class MarkdownDocument: NSObject {
         switch event {
         case .removed:
             cancelPendingExternalWrite()
-            updatePresentationState(PresentationState(
-                phase: .changedOnDisk,
-                provenance: presentationState.provenance,
-                detail: "File missing"
-            ))
+            publishFileMissing()
             onExternalEvent?(.fileRemoved)
         case .restored:
             onExternalEvent?(.fileRestored)
@@ -1365,14 +1384,14 @@ final class MarkdownDocument: NSObject {
 
     private struct PreparedExternalWrite: @unchecked Sendable {
         let url: URL
-        let capturedText: String
+        var capturedText: String
         let baseline: String
         let incoming: String
         let fidelity: ByteFidelity
         let incomingHash: String
         let incomingByteHash: String
-        let baselineHunks: [ChangeHunk]
-        let applicationHunks: [ChangeHunk]
+        var baselineHunks: [ChangeHunk]
+        var applicationHunks: [ChangeHunk]
     }
 
     private func absorbExternalWrite() -> Task<Void, Never>? {
@@ -1457,13 +1476,15 @@ final class MarkdownDocument: NSObject {
             return
         }
 
-        // A local edit that landed while the background diff ran wins. The
-        // captured clean snapshot is no longer safe to apply, so compute the
-        // conflict against the current buffer on a fresh background turn.
+        // The captured buffer moved while the background diff ran. Recompute
+        // against the current source, which may now be dirty or clean.
         guard storage.string.utf16.elementsEqual(prepared.capturedText.utf16) else {
             let current = storage.string
             Task.detached(priority: .userInitiated) { [weak self] in
                 let hunks = TextDiff.hunks(old: current, new: prepared.incoming)
+                // Skipped earlier if the buffer matched the file back then.
+                var prepared = prepared
+                prepared.baselineHunks = TextDiff.hunks(old: prepared.baseline, new: prepared.incoming)
                 await self?.finishPreparedConflict(generation: generation, prepared: prepared, comparedText: current, hunks: hunks)
             }
             return
@@ -1512,6 +1533,13 @@ final class MarkdownDocument: NSObject {
         comparedText: String, hunks: [ChangeHunk]
     ) {
         guard !isClosed, url == prepared.url, generation == externalPreparationGeneration else { return }
+        if !isDirty, pendingConflict == nil {
+            var refreshed = prepared
+            refreshed.capturedText = comparedText
+            refreshed.applicationHunks = hunks
+            finishExternalPreparation(generation: generation, prepared: refreshed)
+            return
+        }
         defer {
             publishExternalReadFailure(nil)
             endBurstIfNeeded()
@@ -1575,6 +1603,7 @@ final class MarkdownDocument: NSObject {
     ) {
         // Adopting the on-disk version resolves any outstanding conflict.
         pendingConflict = nil
+        lastCommittedText = incoming
         let previousText = storage.string
 
         // External replacement is a new immutable source generation just like
@@ -1616,14 +1645,7 @@ final class MarkdownDocument: NSObject {
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { document in
             MainActor.assumeIsolated {
-                // Undo groups unwind last-in-first-out, so after newer local
-                // edits have unwound the buffer contains this generation's
-                // incoming text. Reading it here avoids retaining a second
-                // whole-document copy in every external-change undo group.
-                document.revertExternalBuffer(
-                    to: previous,
-                    incoming: document.storage.string
-                )
+                document.revertExternalBuffer(to: previous)
             }
         }
         undoManager.setActionName("External Change")
@@ -1685,52 +1707,75 @@ final class MarkdownDocument: NSObject {
         restore?()
     }
 
-    /// Undo of an external absorb.  The buffer goes back to what the reader had;
-    /// the file on disk still holds the agent's version, so that is an
-    /// unresolved conflict and is shown as one.
-    private func revertExternalBuffer(to previous: String, incoming: String) {
-        undoManager.beginUndoGrouping()
-        undoManager.registerUndo(withTarget: self) { document in
-            MainActor.assumeIsolated {
-                document.adoptExternalBuffer(incoming)
-                document.setDirty(false)
-                document.pendingConflict = nil
-                document.reparseNow()
-            }
-        }
-        undoManager.setActionName("External Change")
-        undoManager.endUndoGrouping()
-
-        storage.beginEditing()
-        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: previous)
-        storage.endEditing()
+    /// Undo and redo change the buffer. The version on disk can have moved
+    /// since the external change was first applied.
+    private func revertExternalBuffer(to previous: String) {
+        invalidateParseWorkForEdit()
+        adoptExternalBuffer(previous)
         reparseNow()
         changes.reset()
-        setDirty(true)
+        unreadChanges = .none
+        refreshDirtyState()
 
-        let hunks = TextDiff.hunks(old: previous, new: incoming)
+        if let conflict = pendingConflict, !conflict.createdByUndo {
+            return
+        }
+        // With no file there is nothing on disk to conflict with.
+        if let url, !FileManager.default.fileExists(atPath: url.path) {
+            if !isDirty { pendingConflict = nil }
+            publishFileMissing()
+            return
+        }
+        guard isDirty else {
+            if pendingConflict != nil {
+                pendingConflict = nil
+                publishPresentationState(.neutral)
+                onExternalEvent?(.conflictResolved)
+            }
+            return
+        }
+        let hunks = TextDiff.hunks(old: previous, new: lastCommittedText)
         let conflict = Conflict(
-            comparedText: previous, incomingText: incoming, hunks: hunks, changedBlockCount: hunks.count,
-            incomingFidelity: fidelity, incomingByteHash: diskByteHash
+            comparedText: previous, incomingText: lastCommittedText, hunks: hunks, changedBlockCount: hunks.count,
+            incomingFidelity: fidelity, incomingByteHash: diskByteHash, createdByUndo: true
         )
         pendingConflict = conflict
-        unreadChanges = .none
+        publishPresentationState(PresentationState(
+            phase: .conflict, provenance: presentationState.provenance, detail: "Changed on disk"
+        ))
         onExternalEvent?(.conflict(conflict))
     }
 
     /// Conflict resolution: take the version on disk, dropping local edits.
     @discardableResult
     func resolveConflictTakingTheirs(_ conflict: Conflict) -> Bool {
-        guard presentationState.externalReadFailure == nil else { return false }
-        // The accepted generation is also the recovery baseline. A subsequent
-        // deletion and Discard must not revive the text from before the conflict.
-        lastCommittedText = conflict.incomingText
-        // Text and byte facts travel together even if the path changes again
-        // while the user is reviewing the conflict.
-        if let incomingFidelity = conflict.incomingFidelity { fidelity = incomingFidelity }
-        diskHash = DocumentIO.contentHash(conflict.incomingText)
-        if let incomingByteHash = conflict.incomingByteHash { diskByteHash = incomingByteHash }
-        applyExternalText(conflict.incomingText, hunks: conflict.hunks, baseline: conflict.comparedText)
+        guard let url else { return false }
+        var accepted = conflict
+        do {
+            let current = try DocumentIO.readSnapshot(contentsOf: url)
+            let byteHash = DocumentIO.contentHash(current.data)
+            guard current.text.utf16.elementsEqual(conflict.incomingText.utf16) else {
+                cancelPendingExternalWrite()
+                publishExternalReadFailure(nil)
+                _ = presentBlockingConflict(makeConflict(text: current.text, data: current.data, fidelity: current.fidelity))
+                return false
+            }
+            accepted.incomingFidelity = current.fidelity
+            accepted.incomingByteHash = byteHash
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // The user can still choose the captured readable version before
+            // the removal event arrives. It becomes the recovery baseline.
+            guard presentationState.externalReadFailure == nil else { return false }
+        } catch {
+            publishExternalReadFailure(error)
+            return false
+        }
+        cancelPendingExternalWrite()
+        if let incomingFidelity = accepted.incomingFidelity { fidelity = incomingFidelity }
+        diskHash = DocumentIO.contentHash(accepted.incomingText)
+        if let incomingByteHash = accepted.incomingByteHash { diskByteHash = incomingByteHash }
+        applyExternalText(accepted.incomingText, hunks: accepted.hunks, baseline: accepted.comparedText)
+        publishExternalReadFailure(nil)
         publishPresentationState(.neutral)
         return true
     }
@@ -1835,7 +1880,7 @@ extension MarkdownDocument: NSTextStorageDelegate {
         // parse before this delegate hop runs. Do not schedule a second parse
         // merely because NSTextStorage delivered the callback later.
         refreshDirtyState()
-        guard !parsed.text.utf16.elementsEqual(storage.string.utf16) else { return }
+        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
         // `NSTextStorageDelegate` is delivered on a later main-actor turn. The
         // external transaction already submitted this exact snapshot; consume
         // only its callback above. A subsequent user edit must take the normal

@@ -433,6 +433,30 @@ struct HistorySwipeTests {
         #expect(controller.jumpHistory.canGoBack)
     }
 
+    @Test
+    func goingBackWhileAnotherSwipeSettlesTakesThePageFromIt() throws {
+        let controller = sizedController(reduceMotion: false)
+        defer {
+            controller.historySwipe.cancelInFlight()
+            controller.presentationSwipe.cancelInFlight()
+            controller.close()
+        }
+        controller.recordJump(to: 40, label: "Test")
+        let chain = controller.documentScrollGestures
+        _ = chain.handle(try scroll(phase: .began, modifiers: [], at: 0))
+        _ = chain.handle(try scroll(deltaX: -180, modifiers: [], at: 0.008))
+        _ = chain.handle(try scroll(phase: .ended, modifiers: [], at: 0.015))
+        #expect(controller.presentationSwipe.isSettling)
+
+        _ = chain.handle(try scroll(phase: .began, at: 0.03))
+        _ = chain.handle(try scroll(deltaX: 60, at: 0.038))
+        #expect(controller.historySwipe.isTracking)
+        #expect(!controller.presentationSwipe.isSettling)
+        #expect(controller.presentationSegment == 1)
+        let travel = controller.primaryContainer.scrollView.layer?.transform.m41 ?? 0
+        #expect(travel > 0 && travel < 60)
+    }
+
     // MARK: - Wired into the window
 
     @Test

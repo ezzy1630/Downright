@@ -3,22 +3,11 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// The two-finger swipe must cost nothing while it is happening.
-///
-/// This is a budget rather than a curiosity because the obvious design fails
-/// it badly.  Dragging the Source presentation in under the fingers was built
-/// and measured first: Source has to be rendered before it can be dragged, and
-/// that rebuild is ~400 ms on a two-thousand-line document — a dead trackpad
-/// at the moment the gesture catches, plus the same again to undo an abandoned
-/// swipe.  The shipped gesture renders nothing at all; it translates one layer
-/// and switches on release.  These numbers are what keeps it that way.
+/// Catch, tracking, and abandon must fit within a frame regardless of
+/// document length. The viewport is live until a release commits.
 @Suite(.serialized)
 @MainActor
 struct PresentationSwipeBudgetTests {
-    /// Generous against the measured cost — engagement and abandonment are
-    /// hundredths of a millisecond in release, and a frame is 8 ms even at
-    /// 120 Hz with room to spare.  A budget this loose still fails instantly
-    /// if anything starts rendering inside the gesture again.
     private static let engagementBudget: Double = 8
     private static let trackingFrameBudget: Double = 1
 
@@ -36,7 +25,7 @@ struct PresentationSwipeBudgetTests {
             default: out += "Plain paragraph \(index).\n\n"
             }
         }
-        return out
+        return out.split(separator: "\n", omittingEmptySubsequences: false).prefix(lines).joined(separator: "\n")
     }
 
     private func elapsed(_ body: () -> Void) -> Double {
@@ -50,6 +39,7 @@ struct PresentationSwipeBudgetTests {
             scrollWheelEvent2Source: nil, units: .pixel,
             wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0
         ))
+        raw.flags = []
         raw.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         raw.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: Double(deltaX))
         raw.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
@@ -57,9 +47,8 @@ struct PresentationSwipeBudgetTests {
         return try #require(NSEvent(cgEvent: raw))
     }
 
-    @Test
-    func swipingAndAbandoningALargeDocumentRendersNothing() throws {
-        let lines = 2_000
+    @Test(arguments: [240, 2_000, 10_000])
+    func swipingAndAbandoningRendersNothing(lines: Int) throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("swipe-budget-\(ProcessInfo.processInfo.processIdentifier)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -69,6 +58,11 @@ struct PresentationSwipeBudgetTests {
 
         let controller = DocumentWindowController()
         defer { controller.close() }
+        controller.activeStyleSheet = StyleSheet(
+            theme: controller.activeStyleSheet.theme,
+            appearance: controller.primaryContainer.effectiveAppearance,
+            reduceMotionOverride: false
+        )
         controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1020, height: 728), display: false)
         try controller.open(file, mode: .live)
         controller.window?.layoutIfNeeded()
@@ -78,8 +72,6 @@ struct PresentationSwipeBudgetTests {
         let swipe = controller.presentationSwipe
         _ = swipe.handle(try scroll(0, phase: .began, at: 0))
 
-        // Engagement: the frame the gesture is claimed on. This is where the
-        // rejected design spent half a second.
         let engage = elapsed { _ = swipe.handle(try! self.scroll(-20, phase: .changed, at: 0.008)) }
         #expect(swipe.isTracking)
 

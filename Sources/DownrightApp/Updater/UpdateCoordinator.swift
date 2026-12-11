@@ -939,17 +939,6 @@ final class UpdateCoordinator: NSObject, SPUUserDriver, SPUUpdaterDelegate {
         return L10n.tr("Updating…")
     }
 
-    /// "Version 1.0.0 (42) · Last check: …" for the Updates settings pane.
-    func statusLine() -> String {
-        let bundle = Bundle.main
-        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
-        let check = lastUpdateCheckDate.map { date in
-            L10n.formatDate(date, dateStyle: .medium, timeStyle: .short)
-        } ?? L10n.tr("never")
-        return L10n.tr("Version %@ (%@) · Last check: %@", version, build, check)
-    }
-
     private func notifyStateChanged() {
         NotificationCenter.default.post(name: UpdateCoordinator.stateDidChange, object: self)
     }

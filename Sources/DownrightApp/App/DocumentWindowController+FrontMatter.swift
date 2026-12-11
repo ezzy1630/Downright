@@ -17,8 +17,8 @@ extension DocumentWindowController: FrontMatterEditorDelegate {
             frontMatterEditor = created
             editor = created
         }
-        editor.document = markdownDocument.parsed
-        installTrailing(editor, title: Command.frontMatterEditor.panelTitle)
+        editor.document = markdownDocument.lastParse
+        installTrailing(editor)
         viewportRepairs.forEach { $0() }
         DispatchQueue.main.async { [weak editor] in
             viewportRepairs.forEach { $0() }
@@ -39,10 +39,9 @@ extension DocumentWindowController: FrontMatterEditorDelegate {
         _ editor: FrontMatterEditorView,
         didRequest operation: FrontMatterEditOperation
     ) {
-        markdownDocument.ensureParsedCurrent()
-        let result = FrontMatterEditing.propose(markdownDocument.parsed, operation: operation)
+        let result = FrontMatterEditing.propose(markdownDocument.currentParse(), operation: operation)
         guard let proposal = result.proposal else {
-            editor.document = markdownDocument.parsed
+            editor.document = markdownDocument.currentParse()
             NSSound.beep()
             return
         }
@@ -51,11 +50,11 @@ extension DocumentWindowController: FrontMatterEditorDelegate {
         // document undo manager.  The editor never writes NSTextStorage itself.
         markdownDocument.apply([proposal.edit], actionName: proposal.summary)
         markdownDocument.reparseNow()
-        editor.document = markdownDocument.parsed
+        editor.document = markdownDocument.currentParse()
     }
 
     func frontMatterEditorWantsSourceMode(_ editor: FrontMatterEditorView) {
-        if let front = markdownDocument.parsed.frontMatter {
+        if let front = markdownDocument.currentParse().frontMatter {
             primaryContainer.textView.focusSource(in: front.range)
             window?.makeFirstResponder(primaryContainer.textView)
         }

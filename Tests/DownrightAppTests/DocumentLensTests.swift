@@ -41,6 +41,36 @@ struct DocumentLensModelTests {
         #expect(model.section(.renderTarget).count > 0)
     }
 
+    /// With few headings the list is mostly the writing between them, so each
+    /// row has to say which paragraph it is.
+    @Test
+    func blocksAreNamedByHowTheyStart() {
+        let document = MarkdownParser.parse("""
+        # Notes
+
+        A **short** paragraph.
+
+        - Milk
+        - Eggs
+
+        > Quoted words
+
+        ```swift
+        let x = 1
+        let y = 2
+        ```
+
+        | Area | Owner |
+        | --- | --- |
+        | Docs | Ana |
+        """)
+        let items = DocumentLensModel(input: DocumentLensInput(document: document)).section(.structure).items
+        #expect(items.map(\.title) == [
+            "Notes", "A short paragraph.", "Milk", "Quoted words", "let x = 1", "Area, Owner",
+        ])
+        #expect(items.map(\.detail) == ["H1", "Paragraph", "List", "Block quote", "Code · swift", "Table"])
+    }
+
     @Test
     func groupsHealthAndAssetsWithoutChangingOrder() throws {
         let document = MarkdownParser.parse("# A\n\n![alt](missing.png)\n")
@@ -75,6 +105,16 @@ struct DocumentLensViewTests {
         // The callback contract is exercised through the view's test hook.
         view.selectItemForTesting(at: 1)
         #expect(delegate.range == document.tasks.first?.contentRange)
+    }
+
+    @Test
+    func anEmptyTabSaysSoInsteadOfShowingABareHeading() {
+        let view = DocumentLensView()
+        view.model = DocumentLensModel(input: DocumentLensInput(document: MarkdownParser.parse("Just words.\n")))
+        view.selectedTab = .links
+        #expect(view.numberOfRows(in: NSTableView()) == 0)
+        view.selectedTab = .structure
+        #expect(view.numberOfRows(in: NSTableView()) == 2)
     }
 }
 

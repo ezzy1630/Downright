@@ -1,4 +1,5 @@
 import AppKit
+import drdownright
 import MarkdownCore
 import MarkdownRender
 import ObjectiveC
@@ -34,13 +35,13 @@ extension DocumentWindowController {
         guard selection.length == 0 else { return selection }
         // With no selection, commands act on the caret's block, which is what
         // makes ⌘B and the convert commands usable without selecting first.
-        guard let block = markdownDocument.parsed.root.block(at: selection.location) else { return selection }
+        guard let block = markdownDocument.currentParse().root.block(at: selection.location) else { return selection }
         return block.contentRange
     }
 
     func currentHeadingIndex() -> Int? {
         let offset = caretOffset()
-        return markdownDocument.parsed.headings.lastIndex { $0.range.location <= offset }
+        return markdownDocument.currentParse().headings.lastIndex { $0.range.location <= offset }
     }
 
     // MARK: - Copy flavours (§9.5)
@@ -54,7 +55,7 @@ extension DocumentWindowController {
         // first, as `selectionRange()` does for wrap/convert commands.
         markdownDocument.ensureParsedCurrent()
         let range = containerTextView.sourceSelectedRange
-        let effective = range.length > 0 ? range : NSRange(location: 0, length: markdownDocument.parsed.length)
+        let effective = range.length > 0 ? range : NSRange(location: 0, length: markdownDocument.currentParse().length)
         copy(range: effective, flavour: flavour)
     }
 
@@ -75,7 +76,7 @@ extension DocumentWindowController {
             }
             text = attributed.string
         case .plain:
-            text = PlainTextRenderer.render(markdownDocument.parsed, range: range)
+            text = PlainTextRenderer.render(markdownDocument.currentParse(), range: range)
         }
         guard item.setString(text, forType: .string) else { return }
         pasteboard.clearContents()
@@ -83,9 +84,8 @@ extension DocumentWindowController {
     }
 
     func copyCurrentSection(to pasteboard: NSPasteboard = .general) {
-        markdownDocument.ensureParsedCurrent()
         guard let index = currentHeadingIndex() else { return }
-        copy(range: markdownDocument.parsed.headings[index].sectionRange, flavour: .markdown, to: pasteboard)
+        copy(range: markdownDocument.currentParse().headings[index].sectionRange, flavour: .markdown, to: pasteboard)
     }
 
     /// Copies a link to a section.  `index` names the heading the user pointed
@@ -97,9 +97,9 @@ extension DocumentWindowController {
     /// nothing about it either way.
     func copySectionLink(index: Int? = nil) {
         guard let index = index ?? currentHeadingIndex(),
-              markdownDocument.parsed.headings.indices.contains(index),
+              markdownDocument.currentParse().headings.indices.contains(index),
               let url = markdownDocument.url else { return }
-        let heading = markdownDocument.parsed.headings[index]
+        let heading = markdownDocument.currentParse().headings[index]
         let link = "[\(heading.title)](\(url.lastPathComponent)#\(heading.slug))"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(link, forType: .string)
@@ -126,6 +126,20 @@ extension DocumentWindowController {
         pasteboard.clearContents()
         guard pasteboard.setString(url[keyPath: component], forType: .string) else { return false }
         announceTransientStatus(status)
+        return true
+    }
+
+    func copyDocumentLink(to pasteboard: NSPasteboard = .general) -> Bool {
+        guard let url = markdownDocument.url else { return false }
+        let line = markdownDocument.currentParse().line(at: caretOffset())
+        guard let file = LocalLinkFile.open(url.path, requiresMarkdown: true),
+              let link = DocumentLink.url(path: file.url.path, line: line > 1 ? line : nil) else {
+            announceTransientStatus(L10n.tr("Couldn’t copy document link"))
+            return false
+        }
+        pasteboard.clearContents()
+        guard pasteboard.setString(link.absoluteString, forType: .string) else { return false }
+        announceTransientStatus(L10n.tr("Copied link to document"))
         return true
     }
 
@@ -219,9 +233,8 @@ extension DocumentWindowController {
 
     func exporter(forPrint: Bool) -> HTMLExporter {
         // Export captures the current buffer even while its async parse is pending.
-        markdownDocument.ensureParsedCurrent()
         return HTMLExporter(
-            document: markdownDocument.parsed,
+            document: markdownDocument.currentParse(),
             theme: currentStyleSheet.theme,
             title: markdownDocument.displayName,
             baseDirectory: markdownDocument.url?.deletingLastPathComponent(),
@@ -301,7 +314,7 @@ extension DocumentWindowController {
         sheetWindow.minSize = NSSize(width: 560, height: 400)
 
         let sheet = TidySheetView(
-            document: markdownDocument.parsed,
+            document: markdownDocument.currentParse(),
             revision: markdownDocument.revision,
             edits: edits,
             styleSheet: currentStyleSheet

@@ -52,8 +52,8 @@ final class SnapshotStore: @unchecked Sendable {
         case text(String)
         /// No object with that hash — pruned by age or size, or never written.
         case missing
-        /// The object exists but does not decompress, does not decode as UTF-8,
-        /// or does not hash back to the name it is filed under.
+        /// The object exists but cannot be read, does not decompress, does not
+        /// decode as UTF-8, or does not hash back to the name it is filed under.
         case corrupt
     }
 
@@ -212,7 +212,12 @@ final class SnapshotStore: @unchecked Sendable {
     func content(forHash hash: String) -> Content {
         guard !hash.isEmpty else { return .missing }
         let url = objectURL(for: hash)
-        guard let stored = try? Data(contentsOf: url) else { return .missing }
+        let stored: Data
+        switch SavedFile.read(url, decode: { $0 }) {
+        case .missing: return .missing
+        case .unreadable: return .corrupt
+        case .loaded(let data): stored = data
+        }
 
         if let raw = try? (stored as NSData).decompressed(using: .zlib) as Data,
            let text = String(data: raw, encoding: .utf8),
@@ -328,24 +333,16 @@ final class SnapshotStore: @unchecked Sendable {
         indexDirectory.appendingPathComponent(Self.documentKey(for: url) + ".json")
     }
 
-    /// The three answers an index file can give. "Absent" and "present but
-    /// undecodable" must stay distinct: overwriting the latter replaces every
-    /// version it references with a one-entry index, and the following prune
-    /// garbage-collects those now-unreferenced objects — permanent history
-    /// loss caused by a repairable bit of corruption.
-    private enum IndexLoad {
-        case loaded(Index)
-        case missing
-        case unreadable
+    /// Overwriting an unreadable index replaces every version it references
+    /// with a one-entry index, and the following prune garbage-collects those
+    /// now-unreferenced objects — permanent history loss caused by a
+    /// repairable bit of corruption. So callers see all three answers.
+    private func loadIndexState(for url: URL) -> SavedFile<Index> {
+        Self.readIndex(at: indexURL(for: url))
     }
 
-    private func loadIndexState(for url: URL) -> IndexLoad {
-        let fileURL = indexURL(for: url)
-        guard fm.fileExists(atPath: fileURL.path) else { return .missing }
-        guard let data = try? Data(contentsOf: fileURL),
-              let index = try? JSONDecoder.snapshotDecoder.decode(Index.self, from: data)
-        else { return .unreadable }
-        return .loaded(index)
+    private static func readIndex(at file: URL) -> SavedFile<Index> {
+        SavedFile.read(file) { try JSONDecoder.snapshotDecoder.decode(Index.self, from: $0) }
     }
 
     private func saveIndex(_ index: Index, for url: URL) {
@@ -397,9 +394,7 @@ final class SnapshotStore: @unchecked Sendable {
         var liveIndexes: [URL] = []
         for indexFile in indexes where indexFile.pathExtension == "json" {
             let documentKey = indexFile.deletingPathExtension().lastPathComponent
-            guard let data = try? Data(contentsOf: indexFile),
-                  var index = try? JSONDecoder.snapshotDecoder.decode(Index.self, from: data)
-            else {
+            guard case .loaded(var index) = Self.readIndex(at: indexFile) else {
                 hasIncompleteReferenceKnowledge = true
                 continue
             }
@@ -466,9 +461,7 @@ final class SnapshotStore: @unchecked Sendable {
         }
 
         for indexFile in liveIndexes {
-            guard let data = try? Data(contentsOf: indexFile),
-                  var index = try? JSONDecoder.snapshotDecoder.decode(Index.self, from: data)
-            else { continue }
+            guard case .loaded(var index) = Self.readIndex(at: indexFile) else { continue }
             let documentKey = indexFile.deletingPathExtension().lastPathComponent
             let before = index.versions.count
             index.versions.removeAll { dropped.contains($0.hash) }
@@ -489,9 +482,7 @@ final class SnapshotStore: @unchecked Sendable {
         var referenced = Set<String>()
         let indexes = (try? fm.contentsOfDirectory(at: indexDirectory, includingPropertiesForKeys: nil)) ?? []
         for indexFile in indexes where indexFile.pathExtension == "json" {
-            guard let data = try? Data(contentsOf: indexFile),
-                  let index = try? JSONDecoder.snapshotDecoder.decode(Index.self, from: data)
-            else {
+            guard case .loaded(let index) = Self.readIndex(at: indexFile) else {
                 // An index that cannot be decoded may be the only thing
                 // referencing its objects. Same fail-closed rule as prune():
                 // with incomplete reference knowledge, delete nothing.

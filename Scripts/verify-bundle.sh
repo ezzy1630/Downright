@@ -36,6 +36,12 @@ check() {
 
 echo "==> Verifying $APP"
 
+# --- URL handoffs ------------------------------------------------------------
+CLI_SCHEME="$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw -o - "$CONTENTS/Info.plist" 2>/dev/null || true)"
+DOCUMENT_SCHEME="$(plutil -extract CFBundleURLTypes.1.CFBundleURLSchemes.0 raw -o - "$CONTENTS/Info.plist" 2>/dev/null || true)"
+check "$([ "$CLI_SCHEME" = "downright-cli" ] && echo 1 || echo 0)" "private downright-cli URL scheme"
+check "$([ "$DOCUMENT_SCHEME" = "downright" ] && echo 1 || echo 0)" "public downright URL scheme"
+
 # --- Sparkle -----------------------------------------------------------------
 FW="$CONTENTS/Frameworks/Sparkle.framework"
 if [ -d "$FW" ]; then
@@ -105,6 +111,8 @@ check "$([ -f "$CONTENTS/Resources/Downright_MarkdownRender.bundle/Themes/paper-
       "host carries the MarkdownRender themes"
 check "$([ -f "$CONTENTS/Resources/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math.otf" ] && echo 1 || echo 0)" \
       "host carries the SwiftMath math fonts"
+check "$([ -s "$CONTENTS/Resources/CHANGELOG.md" ] && echo 1 || echo 0)" \
+      "host carries the changelog for What's New"
 check "$([ -f "$CONTENTS/Resources/en.lproj/InfoPlist.strings" ] && [ ! -f "$CONTENTS/Resources/en.lproj/Localizable.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/InfoPlist.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/Localizable.strings" ] && echo 1 || echo 0)" \
       "host carries English InfoPlist and Simplified Chinese localizations without duplicate en Localizable.strings"
 

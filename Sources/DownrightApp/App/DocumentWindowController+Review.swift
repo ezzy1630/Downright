@@ -3,7 +3,7 @@ import MarkdownCore
 
 @MainActor
 extension DocumentWindowController: ReviewPanelViewDelegate {
-    func showReviewPanel() {
+    func showReviewPanel(localOnly: Bool = false) {
         if let reviewPanel {
             dismissTrailing(reviewPanel)
             self.reviewPanel = nil
@@ -12,15 +12,16 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         let panel = ReviewPanelView(styleSheet: activeStyleSheet)
         panel.delegate = self
         reviewPanel = panel
+        reviewPanelLocalOnly = localOnly
         configureReviewPanel(panel)
-        installTrailing(panel, title: Command.reviewPanel.panelTitle)
+        installTrailing(panel)
     }
 
     /// Command-line review requests are idempotent: reopening an already
     /// visible panel should leave it visible rather than toggling it closed.
-    func ensureReviewPanelVisible() {
+    func ensureReviewPanelVisible(localOnly: Bool = false) {
         guard reviewPanel == nil else { return }
-        showReviewPanel()
+        showReviewPanel(localOnly: localOnly)
     }
 
     func configureReviewPanel(_ panel: ReviewPanelView) {
@@ -30,10 +31,10 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
             return
         }
         do {
-            panel.reviews = try reviewStore.load(for: url).reviews
+            panel.reviews = try reviewStore.load(for: url, localOnly: reviewPanelLocalOnly).reviews
         } catch {
             panel.reviews = []
-            presentOperationError("Couldn’t read document reviews", error: error)
+            if !reviewPanelLocalOnly { presentOperationError("Couldn’t read document reviews", error: error) }
         }
     }
 
@@ -103,6 +104,30 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
     func reviewPanel(_ panel: ReviewPanelView, didReject review: ReviewItem) {
         updateReview(review.id, state: .rejected)
         configureReviewPanel(panel)
+    }
+
+    func reviewPanelDidRequestCopy(_ panel: ReviewPanelView) {
+        perform(.copyComments)
+    }
+
+    func copyComments(to pasteboard: NSPasteboard = .general) -> Bool {
+        guard let url = markdownDocument.url else { return false }
+        let reviews: [ReviewItem]
+        do {
+            reviews = try reviewStore.load(for: url, localOnly: reviewPanelLocalOnly).reviews
+        } catch {
+            presentOperationError("Couldn’t read document reviews", error: error)
+            return false
+        }
+        guard let text = ReviewExport.markdown(reviews, documentURL: url, document: markdownDocument.currentParse())
+        else { return false }
+        pasteboard.clearContents()
+        guard pasteboard.setString(text, forType: .string) else { return false }
+        let count = reviews.filter { $0.state == .open }.count
+        let status = count == 1 ? L10n.tr("Copied 1 comment") : L10n.tr("Copied %lld comments", count)
+        reviewPanel?.report(status)
+        announceTransientStatus(status)
+        return true
     }
 
     func presentAddReview(kind: ReviewKind) {

@@ -174,9 +174,9 @@ func launch(_ app: URL, request: CommandLineOpenRequest, options: MarkdownCLI.Op
     configuration.activates = !options.background
     configuration.createsNewApplicationInstance = options.newWindow
     configuration.allowsRunningApplicationSubstitution = false
-    if let support = ProcessInfo.processInfo.environment["DOWNRIGHT_SUPPORT_DIRECTORY"] {
-        configuration.environment = ["DOWNRIGHT_SUPPORT_DIRECTORY": support]
-    }
+    let inherited = ["DOWNRIGHT_SUPPORT_DIRECTORY", "DOWNRIGHT_SHOW_ON_SCREEN"]
+    let environment = ProcessInfo.processInfo.environment.filter { inherited.contains($0.key) }
+    if !environment.isEmpty { configuration.environment = environment }
     // Keep the CLI alive for the Launch Services handoff, or until the exact
     // receiver terminates when --wait was given.
     let handoff: URL
@@ -329,6 +329,14 @@ case .doctor(let json, let appPath):
         print(DownDoctor.humanReadable(report))
     }
     exit(report.hasFailures ? 1 : 0)
+case .link(let path, let line):
+    let expanded = (path as NSString).expandingTildeInPath
+    let absolute = expanded.hasPrefix("/") ? expanded : FileManager.default.currentDirectoryPath + "/" + expanded
+    guard !absolute.hasSuffix("/"),
+          let file = LocalLinkFile.open(absolute, requiresMarkdown: true),
+          let link = DocumentLink.url(path: file.url.path, line: line)
+    else { writeError("\(path): expected an existing local Markdown file", status: 66) }
+    print(link.absoluteString)
 case .open(let options, let paths):
     if options.reveal {
         exit(reveal(paths))

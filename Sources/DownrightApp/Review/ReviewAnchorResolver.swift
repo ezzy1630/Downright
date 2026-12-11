@@ -32,15 +32,18 @@ enum ReviewAnchorResolver {
 
         var cursor = 0
         var foundSelected = false
+        var shifted: NSRange?
         while cursor < source.length {
-            let match = source.range(of: anchor.selectedText, options: [], range: NSRange(location: cursor, length: source.length - cursor))
+            let match = source.range(of: anchor.selectedText, options: .literal, range: NSRange(location: cursor, length: source.length - cursor))
             guard match.location != NSNotFound else { break }
             foundSelected = true
             if matches(anchor, at: match.location, in: source, contextLength: contextLength) {
-                return ReviewResolution(status: .shifted, range: match)
+                guard shifted == nil else { return ReviewResolution(status: .stale, range: nil) }
+                shifted = match
             }
-            cursor = match.location + max(1, match.length)
+            cursor = match.location + 1
         }
+        if let shifted { return ReviewResolution(status: .shifted, range: shifted) }
         return ReviewResolution(status: foundSelected ? .stale : .orphan, range: nil)
     }
 
@@ -57,7 +60,7 @@ enum ReviewAnchorResolver {
         let selectedLength = (anchor.selectedText as NSString).length
         guard location >= 0, selectedLength <= source.length,
               location <= source.length - selectedLength else { return false }
-        guard source.substring(with: NSRange(location: location, length: selectedLength)) == anchor.selectedText else { return false }
+        guard source.substring(with: NSRange(location: location, length: selectedLength)).utf16.elementsEqual(anchor.selectedText.utf16) else { return false }
         let beforeStart = max(0, location - contextLength)
         let before = source.substring(with: NSRange(location: beforeStart, length: location - beforeStart))
         let afterLocation = location + selectedLength

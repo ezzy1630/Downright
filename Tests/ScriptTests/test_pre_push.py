@@ -74,6 +74,84 @@ class PrePushTests(unittest.TestCase):
         self.assertEqual(self.git("config", "--bool", "core.bare"), "false")
         self.assertEqual(self.git("rev-parse", "--show-toplevel"), str(self.root.resolve()))
 
+    def fake_swift(self):
+        """A stand-in compiler that rejects any tree holding Sources/Broken.swift."""
+        tools = self.root / "tools"
+        tools.mkdir()
+        swift = tools / "swift"
+        swift.write_text('#!/bin/bash\necho build >> "$PUSH_TEST_LOG.swift"\n'
+                         'if [ -e Sources/Broken.swift ]; then\n'
+                         '  echo "$PWD/Sources/Broken.swift:532:68: error: passing non-escaping parameter"\n'
+                         '  exit 1\nfi\n')
+        swift.chmod(0o755)
+        self.environment["PATH"] = f"{tools}:{self.environment['PATH']}"
+
+    def builds(self):
+        log = self.root / "observed.swift"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def commit_files(self, **files):
+        for name, text in files.items():
+            path = self.root / name.replace("__", "/").replace("_swift", ".swift")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+            self.git("add", str(path.relative_to(self.root)))
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def push(self, revision):
+        return self.push_input(f"refs/heads/fix {revision} refs/heads/fix {'0' * 40}\n")
+
+    def test_code_that_does_not_compile_is_not_pushed(self):
+        # Runs 47786367487 and eight more on 7 December: each push was a
+        # compile error nobody had built, found ten minutes later by CI.
+        self.fake_swift()
+        self.commit("base")
+        broken = self.commit_files(Package_swift="//", Sources__Broken_swift="//")
+        result = self.push(broken)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Sources/Broken.swift:532:68: error:", result.stderr)
+        self.assertIn("does not compile", result.stderr)
+
+        (self.root / "Sources/Broken.swift").unlink()
+        self.git("add", "-A", "Sources")
+        self.git("commit", "-qm", "fixed")
+        (self.root / "Sources").mkdir(exist_ok=True)
+        (self.root / "Sources/Broken.swift").write_text("// uncommitted\n")
+        result = self.push(self.git("rev-parse", "HEAD"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_app_changes_need_release_notes(self):
+        base = self.commit("base")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        # 86d993c, d27da25 and 1ed7748: fixes whose notes arrived later, in their own commit.
+        revision = self.commit_files(Sources__App_swift="// feature")
+        result = self.push(revision)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CHANGELOG.md", result.stderr)
+
+        self.commit_files(**{"CHANGELOG.md": "- Feature."})
+        self.assertEqual(self.push(self.git("rev-parse", "HEAD")).returncode, 0)
+
+    def test_a_change_nobody_would_notice_can_say_so(self):
+        base = self.commit("base")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.commit_files(Sources__App_swift="// refactor")
+        self.git("commit", "-q", "--amend", "-m", "refactor\n\nchangelog: none")
+        self.assertEqual(self.push(self.git("rev-parse", "HEAD")).returncode, 0)
+
+    def test_only_unbuilt_code_changes_are_compiled(self):
+        self.fake_swift()
+        self.commit("base")
+        code = self.commit_files(Package_swift="//", Sources__App_swift="//")
+        self.assertEqual(self.push(code).returncode, 0)
+        self.assertEqual(self.push(code).returncode, 0)
+        self.assertEqual(self.builds(), 1)
+
+        self.git("update-ref", "refs/remotes/origin/main", code)
+        self.assertEqual(self.push(self.commit("documentation")).returncode, 0)
+        self.assertEqual(self.builds(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

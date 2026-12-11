@@ -379,7 +379,7 @@ struct RealWindowPerformanceTests {
         var scrollFrames: [Double] = []
         var sample = 0
         let deadline = ContinuousClock.now + .seconds(15)
-        while fixture.controller.markdownDocument.parsed.text != incoming,
+        while fixture.controller.markdownDocument.lastParse.text != incoming,
               ContinuousClock.now < deadline {
             let offset = min(
                 fixture.controller.markdownDocument.storage.length - 1,
@@ -392,7 +392,7 @@ struct RealWindowPerformanceTests {
             sample += 1
             await drainTestMainQueue()
         }
-        let converged = fixture.controller.markdownDocument.parsed.text == incoming
+        let converged = fixture.controller.markdownDocument.lastParse.text == incoming
         #expect(converged, "external rewrite did not converge in the 15-second acceptance window")
         #expect(!scrollFrames.isEmpty, "no scroll frames were sampled during external convergence")
         assertFrameBudget(scrollFrames, label: "external-convergence scrolling→frame", budget: budget)

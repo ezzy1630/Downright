@@ -9,6 +9,45 @@ final class DocumentWindow: NSWindow {
     var onFloatingCancel: (() -> Void)?
     weak var floatingSurface: NSView?
 
+    /// Vertical tabs list this window's tab group themselves, so AppKit's own
+    /// tab bar steps aside. The tabs keep working; only the strip collapses.
+    var hidesNativeTabBar = false {
+        didSet { if hidesNativeTabBar != oldValue { syncNativeTabBar() } }
+    }
+    private let hiddenTabBars = NSHashTable<NSTitlebarAccessoryViewController>.weakObjects()
+
+    override func addTitlebarAccessoryViewController(_ childViewController: NSTitlebarAccessoryViewController) {
+        super.addTitlebarAccessoryViewController(childViewController)
+        syncNativeTabBar()
+    }
+
+    override func insertTitlebarAccessoryViewController(
+        _ childViewController: NSTitlebarAccessoryViewController, at index: Int
+    ) {
+        super.insertTitlebarAccessoryViewController(childViewController, at: index)
+        syncNativeTabBar()
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if hidesNativeTabBar, item.action == #selector(toggleTabBar(_:)) { return false }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// AppKit mounts the tab bar as a bottom titlebar accessory, and Downright
+    /// adds no accessories of its own.
+    func syncNativeTabBar() {
+        if hidesNativeTabBar {
+            for accessory in titlebarAccessoryViewControllers
+            where accessory.layoutAttribute == .bottom && !accessory.isHidden {
+                accessory.isHidden = true
+                hiddenTabBars.add(accessory)
+            }
+        } else {
+            hiddenTabBars.allObjects.forEach { $0.isHidden = false }
+            hiddenTabBars.removeAllObjects()
+        }
+    }
+
     static func shouldDismissFloatingClick(
         at locationInWindow: NSPoint,
         content: NSView,

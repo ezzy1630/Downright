@@ -224,6 +224,7 @@ final class SiblingScanner {
             return cached
         }
 
+        // unreadable-ok: a neighbor file we only list; it has no hash to show.
         guard let data = try? Data(contentsOf: url),
               String(data: data, encoding: .utf8) != nil else { return nil }
         let hash = DocumentIO.contentHash(data)

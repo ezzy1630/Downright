@@ -9,6 +9,9 @@ Sources, tests, and license notices are retained unchanged except:
   resolution, including task items that share the ordinary item constant.
 - The converter reads source ranges only where the result is consumed;
   leaves read their range in conversion and containers retain their ENTER range.
+- Top-level paragraph ranges account for leading reference definitions removed
+  by cmark before inline parsing. The converted paragraph and its inlines point
+  into the original source, using cmark's original reference resolution.
 - `MarkupChildren.Iterator` retains the raw parent once rather than repeatedly
   unpacking the public existential parent for each child. Parent metadata and
   public traversal behavior are unchanged.

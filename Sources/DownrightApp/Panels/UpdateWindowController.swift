@@ -2,11 +2,14 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-private enum UpdateWindowLayout {
+enum UpdateWindowLayout {
     static let width: CGFloat = 540
-    static let regularHeight: CGFloat = 480
-    static let compactHeight: CGFloat = 340
-    static let minimumHeight: CGFloat = 320
+    static let regularHeight: CGFloat = 498
+    static let compactHeight: CGFloat = 358
+    static let minimumHeight: CGFloat = 338
+    /// Clears the close button, which sits over the content in a transparent
+    /// title bar.
+    static let headerTop: CGFloat = 36
 }
 
 /// The one nonmodal update surface.  Documents stay usable while it is open;
@@ -100,7 +103,7 @@ final class UpdatePanelView: NSView {
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
             header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: UpdateWindowLayout.headerTop),
 
             contentContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
             contentContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
@@ -190,7 +193,7 @@ final class UpdatePanelView: NSView {
 // MARK: - Header
 
 @MainActor
-private final class UpdatePanelHeader: NSView {
+final class UpdatePanelHeader: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let versionsLabel = NSTextField(labelWithString: "")
@@ -243,6 +246,11 @@ private final class UpdatePanelHeader: NSView {
     func apply(sheet: StyleSheet) {
         titleLabel.textColor = sheet.text
         versionsLabel.textColor = sheet.textSecondary
+    }
+
+    func update(title: String, detail: String) {
+        titleLabel.stringValue = title
+        versionsLabel.stringValue = detail
     }
 
     func update(coordinator: UpdateCoordinator) {
@@ -496,6 +504,53 @@ final class UpdatePanelContent {
     }
 }
 
+// MARK: - Notes card
+
+/// The framed, scrolling list of changes, shared by the update window and
+/// What's New.
+@MainActor
+final class UpdateNotesCard: NSView {
+    let scroll = NSScrollView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    func apply(sheet: StyleSheet) {
+        let contrast = sheet.increaseContrast
+        layer?.backgroundColor = sheet.text.withAlphaComponent(contrast ? 0.05 : 0.025).cgColor
+        layer?.borderColor = sheet.rule.withAlphaComponent(contrast ? 0.70 : 0.45).cgColor
+    }
+
+    func show(_ notes: String, sheet: StyleSheet) {
+        let textView = UpdateNotes.textView(for: notes, width: scroll.contentSize.width, sheet: sheet)
+        textView.textContainerInset = NSSize(width: 6, height: 8)
+        scroll.documentView = textView
+    }
+}
+
 // MARK: - Notes view (release notes through the real renderer)
 
 @MainActor
@@ -544,41 +599,17 @@ final class UpdateNotesView: NSView {
         notesTitle.textColor = sheet.textSecondary
         stack.addArrangedSubview(notesTitle)
 
-        let notesCard = NSView()
-        notesCard.translatesAutoresizingMaskIntoConstraints = false
-        notesCard.wantsLayer = true
-        notesCard.layer?.cornerRadius = 10
-        notesCard.layer?.cornerCurve = .continuous
-        notesCard.layer?.masksToBounds = true
-        let contrast = sheet.increaseContrast
-        notesCard.layer?.backgroundColor = sheet.text.withAlphaComponent(contrast ? 0.05 : 0.025).cgColor
-        notesCard.layer?.borderWidth = 1
-        notesCard.layer?.borderColor = sheet.rule.withAlphaComponent(contrast ? 0.70 : 0.45).cgColor
+        let notesCard = UpdateNotesCard()
+        notesCard.apply(sheet: sheet)
         notesCard.setContentHuggingPriority(.defaultLow, for: .vertical)
         notesCard.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         stack.addArrangedSubview(notesCard)
         notesCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         notesCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
 
-        let scroll = NSScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        notesCard.addSubview(scroll)
-
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: notesCard.leadingAnchor, constant: 8),
-            scroll.trailingAnchor.constraint(equalTo: notesCard.trailingAnchor, constant: -8),
-            scroll.topAnchor.constraint(equalTo: notesCard.topAnchor, constant: 8),
-            scroll.bottomAnchor.constraint(equalTo: notesCard.bottomAnchor, constant: -8),
-        ])
-
         switch notesState {
         case .loaded(let data):
-            scroll.documentView = UpdateNotesView.releaseNotesTextView(for: data, sheet: sheet)
+            notesCard.scroll.documentView = UpdateNotesView.releaseNotesTextView(for: data, sheet: sheet)
         case .failed:
             let failed = NSTextField(wrappingLabelWithString: L10n.tr("Release notes couldn't be downloaded."))
             failed.font = PanelFont.row
@@ -587,9 +618,7 @@ final class UpdateNotesView: NSView {
         case .none:
             let notes = UpdateNotes.relevant(from: metadata?.itemDescription)
             if !notes.isEmpty {
-                let textView = UpdateNotes.textView(for: notes, width: scroll.contentSize.width, sheet: sheet)
-                textView.textContainerInset = NSSize(width: 6, height: 8)
-                scroll.documentView = textView
+                notesCard.show(notes, sheet: sheet)
             } else if let url = metadata?.releaseNotesURL {
                 let loading = NSTextField(wrappingLabelWithString: L10n.tr("Loading release notes from %@…", url.host ?? ""))
                 loading.font = PanelFont.row
@@ -1025,7 +1054,11 @@ private final class UpdateFailureView: NSView {
                 .foregroundColor: sheet.textSecondary,
             ]
         )
-        detailDisclosure.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        detailDisclosure.alignment = .center
+        detailDisclosure.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        detailDisclosure.widthAnchor.constraint(
+            equalToConstant: ceil(detailDisclosure.fittingSize.width) + 20
+        ).isActive = true
         detailDisclosure.setContentHuggingPriority(.required, for: .horizontal)
         detailDisclosure.target = self
         detailDisclosure.action = #selector(toggleDetail)
@@ -1118,6 +1151,7 @@ final class UpdatePanelButton: NSButton {
     private let actionTarget: ActionTarget
     private var isHovered = false
     private var isPressed = false
+    private var isFocused = false
 
     override var intrinsicContentSize: NSSize {
         let textWidth = (attributedTitle.size().width).rounded(.up)
@@ -1184,6 +1218,18 @@ final class UpdatePanelButton: NSButton {
         updateVisuals()
     }
 
+    override func becomeFirstResponder() -> Bool {
+        isFocused = super.becomeFirstResponder()
+        updateVisuals()
+        return isFocused
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isFocused = !super.resignFirstResponder()
+        updateVisuals()
+        return !isFocused
+    }
+
     func apply(sheet: StyleSheet) {
         self.sheet = sheet
         updateVisuals()
@@ -1192,7 +1238,6 @@ final class UpdatePanelButton: NSButton {
     private func updateVisuals() {
         let sheet = self.sheet
         let contrast = sheet.increaseContrast
-        let isFocused = window?.firstResponder === self && window?.isKeyWindow == true
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center

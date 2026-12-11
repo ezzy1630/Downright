@@ -130,7 +130,7 @@ enum MainMenu {
                 .commands([.share, .shareAsPDF]),
                 // Quick Look sits with the other "look at this file" items and
                 // above them, the way Finder's File menu orders it.
-                .commands([.quickLook, .revealInFinder, .copyPath, .openInEditor, .compareFiles]),
+                .commands([.quickLook, .revealInFinder, .copyPath, .copyDocumentLink, .openInEditor, .compareFiles]),
                 .standard([StandardItem(
                     title: L10n.tr("Page Setup…"),
                     selector: #selector(NSApplication.runPageLayout(_:)),
@@ -166,6 +166,7 @@ enum MainMenu {
                     StandardItem(title: L10n.tr("Select All"), selector: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
                 ]),
                 .commands([.copyAsMarkdown, .copyAsRichText, .copyAsPlainText, .copySection, .copySectionLink]),
+                .commands([.copyComments]),
                 .submenu(
                     title: L10n.tr("Find", context: "menu"),
                     commands: [.find, .findNext, .findPrevious, .useSelectionForFind, .findReplace, .findInSiblings]
@@ -264,6 +265,7 @@ enum MainMenu {
                 .commands([.documentHealth, .renderTargets, .visualDebugger, .reviewPanel]),
                 .commands([.workspace, .localAI]),
                 .commands([.focusMode, .typewriterScrolling, .statusBar]),
+                .commands([.verticalTabs, .collapseVerticalTabs]),
                 .dynamicSubmenu(title: L10n.tr("Theme"), delegate: ThemeMenuDelegate.shared),
                 .commands([.reloadTheme]),
             ]
@@ -333,6 +335,7 @@ enum MainMenu {
                     ),
                     .link(L10n.tr("Markdown Reference"), "https://commonmark.org/help/"),
                 ]),
+                .commands([.whatsNew]),
                 .standard([
                     .link(L10n.tr("Report an Issue"), "https://github.com/ezzy1630/Downright/issues/new"),
                     StandardItem(

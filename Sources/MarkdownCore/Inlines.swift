@@ -537,6 +537,14 @@ extension InlineSpan {
                     location: max(offset, span.contentRange.location),
                     length: max(0, span.contentRange.upperBound - max(offset, span.contentRange.location))
                 )
+                span.leadingMarkerRange = span.leadingMarkerRange.flatMap { marker in
+                    let clipped = NSIntersectionRange(marker, span.range)
+                    return clipped.length == 0 ? nil : clipped
+                }
+                span.trailingMarkerRange = span.trailingMarkerRange.flatMap { marker in
+                    let clipped = NSIntersectionRange(marker, span.range)
+                    return clipped.length == 0 ? nil : clipped
+                }
                 span.children = clipLeading(span.children, to: offset)
             }
             out.append(span)
