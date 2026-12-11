@@ -16,13 +16,19 @@ def git(*arguments, **options):
     return subprocess.check_output(["git", *arguments], text=True, **options).strip()
 
 
-def changed_paths(commit, remote):
-    """Paths this commit changes relative to the remote's main, or None if unknown."""
+def branch_base(commit, remote):
+    """Where this commit left the remote's main, or None if unknown."""
     base = subprocess.run(["git", "merge-base", commit, f"refs/remotes/{remote}/main"],
                           capture_output=True, text=True)
-    if base.returncode:
-        return None
-    return git("diff", "--name-only", base.stdout.strip(), commit).splitlines()
+    return base.stdout.strip() if base.returncode == 0 else None
+
+
+def missing_changelog(base, commit, changed):
+    """Whether app code changes here without release notes or a stated reason."""
+    if "CHANGELOG.md" in changed or not any(path.startswith("Sources/") for path in changed):
+        return False
+    messages = git("log", "--format=%B", f"{base}..{commit}")
+    return not re.search(r"^changelog:\s*none\b", messages, re.IGNORECASE | re.MULTILINE)
 
 
 def compile_commit(commit, environment):
@@ -105,7 +111,13 @@ def main():
                                     env=environment)
             if result.returncode:
                 return result.returncode
-        changed = changed_paths(commit, remote)
+        base = branch_base(commit, remote)
+        changed = git("diff", "--name-only", base, commit).splitlines() if base else None
+        if base and missing_changelog(base, commit, changed):
+            print("pre-push: this changes the app but not CHANGELOG.md, which becomes the in-app update "
+                  "notes. Add a plain-language line under [Unreleased], or write 'changelog: none' in a "
+                  "commit message if nobody using the app would notice.", file=sys.stderr)
+            return 1
         is_package = subprocess.run(["git", "cat-file", "-e", commit + ":Package.swift"],
                                     stderr=subprocess.DEVNULL).returncode == 0
         if is_package and (changed is None or any(path.startswith(COMPILED) for path in changed)):
