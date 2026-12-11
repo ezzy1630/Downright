@@ -118,15 +118,7 @@ final class ChangeTracker {
         decoratedMarks.filter { !$0.visited }
     }
 
-    /// Historical name for `unreadMarks`, kept because callers that genuinely
-    /// want only-unvisited read better this way.  Anything that *draws* should
-    /// use `marks` and dim on `Mark.visited`.
-    var visibleMarks: [Mark] { unreadMarks }
-
     var unreadCount: Int { unreadMarks.count }
-
-    /// Number of changed *blocks*, which is what the conflict bar reports.
-    var changedBlockCount: Int { marks.count }
 
     // MARK: - Applying a diff
 
@@ -281,38 +273,6 @@ final class ChangeTracker {
         if changed { onChange?() }
     }
 
-    /// Re-anchors persisted marks into a document of `textLength` characters.
-    /// A mark that no longer fits is dropped rather than clamped: a highlight
-    /// over the wrong words is worse than a missing one.
-    ///
-    /// A mark that has outlived `lifetime` is dropped too, and for the same
-    /// reason.  The set survives a close/reopen cycle so that closing a window
-    /// is not a claim to have read anything — but that is an argument about
-    /// *minutes*, not about weeks, and a stored mark restored long after the
-    /// reading session it belongs to points at text nobody is still reviewing.
-    func restore(_ persisted: [PersistedMark], textLength: Int, now: Date = Date()) {
-        let cutoff = now.addingTimeInterval(-lifetime)
-        marks = persisted.compactMap { stored in
-            guard let kind = ChangeKind(rawValue: stored.kind) else { return nil }
-            guard stored.created > cutoff else { return nil }
-            let range = stored.range.range
-            guard range.location >= 0, range.upperBound <= textLength else { return nil }
-            return Mark(
-                id: stored.id,
-                kind: kind,
-                range: range,
-                wordRanges: stored.wordRanges.map(\.range).filter { $0.upperBound <= textLength },
-                deletedText: stored.deletedText,
-                created: stored.created,
-                visited: stored.visited,
-                sourceHash: stored.sourceHash
-            )
-        }
-        marks.sort { $0.range.location < $1.range.location }
-        scheduleFadeCheck()
-        onChange?()
-    }
-
     // MARK: - Staying valid under editing
 
     /// Adjusts marks for a local edit so they keep pointing at the same text.
@@ -348,10 +308,6 @@ final class ChangeTracker {
     func previous(before offset: Int) -> Mark? {
         let marks = decoratedMarks
         return marks.last { $0.range.upperBound < offset } ?? marks.last
-    }
-
-    func mark(at offset: Int) -> Mark? {
-        decoratedMarks.first { $0.range.touches(offset: offset) }
     }
 
     /// Explicit "I have read this one".  **Not** to be called on arrival at a
@@ -390,13 +346,6 @@ final class ChangeTracker {
             }
         }
         if changed { onChange?() }
-    }
-
-    /// Ranges to decorate, grouped by kind, for the decorator and the density
-    /// gutter to consume without knowing about `Mark`.  Includes visited marks;
-    /// the caller dims them.
-    func ranges(of kind: ChangeKind) -> [NSRange] {
-        decoratedMarks.filter { $0.kind == kind }.map(\.range)
     }
 
     // MARK: - Fading

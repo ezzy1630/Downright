@@ -97,7 +97,7 @@ struct DiagnosticsViewTests {
     }
 
     @Test
-    func healthLocalIgnoreCanBeReset() throws {
+    func ignoringAFindingHidesIt() throws {
         let source = "# Title\n\n#### Café\n"
         let finding = try #require(DocumentHealth.analyze(source).first { $0.id == "heading.skipped-level" })
         let view = DocumentHealthView()
@@ -106,9 +106,6 @@ struct DiagnosticsViewTests {
         view.selectFindingForTesting(at: 1)
         view.ignoreSelectionForTesting()
         #expect(view.numberOfRows(in: NSTableView()) == 0)
-        // Reset is intentionally local.  It does not change the source or the report.
-        view.resetIgnoredFindings()
-        #expect(view.numberOfRows(in: NSTableView()) == 2)
     }
 
     @Test

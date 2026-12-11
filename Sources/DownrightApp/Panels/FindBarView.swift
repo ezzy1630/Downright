@@ -787,15 +787,6 @@ final class FindBarView: NSView {
         CATransaction.commit()
     }
 
-    func cancelLiquidEntrance() {
-        entranceGeneration &+= 1
-        layer?.removeAnimation(forKey: "find-liquid-presence")
-        layer?.mask = nil
-        rows.layer?.removeAnimation(forKey: "find-content-arrival")
-        rows.alphaValue = 1
-        rows.layer?.setAffineTransform(.identity)
-    }
-
     /// Stop an in-flight entrance without snapping the pill back to its
     /// identity transform. The controller uses this handoff for dismissal:
     /// the current presentation frame becomes the first frame of the exit,

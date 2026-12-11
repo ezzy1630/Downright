@@ -60,17 +60,6 @@ enum FindEngine {
     /// can shorten it; nothing in production mutates it.
     static var maximumSearchDuration: TimeInterval = 1.0
 
-    /// All matches, ascending.  Returns empty rather than throwing on a
-    /// half-typed regex — the user is still typing and an error dialog per
-    /// keystroke would be intolerable.
-    static func matches(
-        in text: String,
-        query: FindQuery,
-        shouldCancel: @escaping @Sendable () -> Bool = { false }
-    ) -> [NSRange] {
-        outcomeMatches(in: text, query: query, shouldCancel: shouldCancel).ranges
-    }
-
     /// Matches plus whether the search stopped at its deadline or with an
     /// internal regex error. The ranges from an incomplete search are partial.
     static func outcomeMatches(
@@ -158,18 +147,6 @@ enum FindEngine {
         return (try? NSRegularExpression(pattern: pattern, options: query.options)) != nil
     }
 
-    /// Expands `$1`-style references when the query is a regex; otherwise the
-    /// template is literal, which is what a non-regex user expects of a `$`.
-    static func replacement(for match: NSRange, in text: String, query: FindQuery, template: String) -> String {
-        guard query.isRegex,
-              let search = search(in: text, query: query),
-              let result = search.results.first(where: { $0.range == match })
-        else { return template }
-        // Preserve the original search scope: narrowing it to the matched text
-        // changes lookarounds, anchors, and captures that depend on surrounding text.
-        return search.regex.replacementString(for: result, in: text, offset: 0, template: template)
-    }
-
     /// Outcome of a Replace All pass. A timed-out search found only part of
     /// the document, so its partial set must never act as exhaustive — and
     /// it must not look like "no matches" either, or the UI reports a
@@ -191,13 +168,6 @@ enum FindEngine {
                 summary: "Replace"
             )
         })
-    }
-
-    static func replaceAllEdits(in text: String, query: FindQuery, template: String) -> [TextEdit] {
-        switch replaceAllOutcome(in: text, query: query, template: template) {
-        case .edits(let edits): return edits
-        case .timedOut: return []
-        }
     }
 }
 
@@ -221,7 +191,6 @@ final class FindSession {
     /// generation guard still decides whether a result may be applied.
     private var pendingSearch: (token: SiblingSearchCancellationToken, text: String, caret: Int)?
 
-    var isEmpty: Bool { matches.isEmpty }
     var count: Int { matches.count }
 
     var statusText: String {

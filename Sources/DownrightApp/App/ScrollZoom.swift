@@ -1,5 +1,4 @@
 import AppKit
-import MarkdownRender
 
 /// Decisions for the two modifier zooms on the wheel, kept pure so the detent
 /// can be tuned and tested without a trackpad or a mouse under it.

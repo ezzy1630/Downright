@@ -170,9 +170,9 @@ struct CopyCommentsTests {
         #expect(edit.items.contains { MainMenu.command(for: $0) == .copyComments })
         var palette = CommandPaletteModel(bindings: { _ in [] })
         palette.updateQuery("Copy Comments")
-        #expect(palette.results.first?.command == .copyComments)
+        #expect(palette.listedCommands.first == .copyComments)
         palette.updateQuery("review")
-        #expect(palette.results.first?.command == .reviewPanel)
+        #expect(palette.listedCommands.first == .reviewPanel)
     }
 
     @Test(arguments: ["en", "zh-Hans"])

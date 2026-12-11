@@ -57,8 +57,6 @@ public enum Motion {
     /// A control briefly asserting itself — a value flashing as it commits.
     public static let emphasis: TimeInterval = 0.11
 
-    /// Whole-rail breathe on pointer enter / leave.
-    public static let breathe: TimeInterval = quick
     /// Preview title lands first; snippet follows.
     public static let previewStagger: TimeInterval = quick / 3
 
@@ -300,11 +298,6 @@ public enum Motion {
             y.retune(perceptualDuration: perceptualDuration)
         }
 
-        public mutating func retune(perceptualDuration: TimeInterval, bounce: CGFloat?) {
-            x.retune(perceptualDuration: perceptualDuration, bounce: bounce)
-            y.retune(perceptualDuration: perceptualDuration, bounce: bounce)
-        }
-
         @discardableResult
         public mutating func advance(dt: CGFloat) -> Bool {
             var moving = false
@@ -340,11 +333,6 @@ public enum Motion {
         public mutating func retune(perceptualDuration: TimeInterval) {
             width.retune(perceptualDuration: perceptualDuration)
             height.retune(perceptualDuration: perceptualDuration)
-        }
-
-        public mutating func retune(perceptualDuration: TimeInterval, bounce: CGFloat?) {
-            width.retune(perceptualDuration: perceptualDuration, bounce: bounce)
-            height.retune(perceptualDuration: perceptualDuration, bounce: bounce)
         }
 
         @discardableResult
@@ -412,11 +400,6 @@ public enum Motion {
         public mutating func retune(perceptualDuration: TimeInterval) {
             centre.retune(perceptualDuration: perceptualDuration)
             size.retune(perceptualDuration: perceptualDuration)
-        }
-
-        public mutating func retune(perceptualDuration: TimeInterval, bounce: CGFloat?) {
-            centre.retune(perceptualDuration: perceptualDuration, bounce: bounce)
-            size.retune(perceptualDuration: perceptualDuration, bounce: bounce)
         }
 
         @discardableResult
@@ -505,13 +488,6 @@ public enum Motion {
 
         public var value: NSColor {
             OKLab.sRGB(L: lab.L.value, a: lab.a.value, b: lab.b.value, alpha: alpha.value)
-        }
-
-        /// The colour this spring is heading for — for a surface that has to
-        /// abandon the journey and land (live resize, a trip with no display
-        /// to fly on).
-        public var target: NSColor {
-            OKLab.sRGB(L: lab.L.target, a: lab.a.target, b: lab.b.target, alpha: alpha.target)
         }
     }
 
@@ -633,8 +609,6 @@ public enum Motion {
             self.advance = advance
             self.apply = apply
         }
-
-        public var isRunning: Bool { clock.isRunning }
 
         /// Arm the link. A parked driver that is armed again gets a fresh link;
         /// an already-running driver is left strictly alone.
@@ -964,46 +938,6 @@ public enum Motion {
             self.frame = frame
             self.cornerRadius = cornerRadius
             self.tint = tint
-        }
-    }
-
-    /// Content-cut windows for a morph. The travelling glass is continuous;
-    /// the *contents* rasterise across a narrow progress band so the eye never
-    /// has to watch two full-resolution surfaces crosscut:
-    ///
-    /// * outgoing p ∈ [0.00, 0.30] — the source's content hands it off.
-    /// * gap      p ∈ [0.30, 0.35] — empty glass in flight.
-    /// * incoming p ∈ [0.35, 0.75] — the destination's content fills it in.
-    ///
-    /// The gap is the whole trick: one clear window beats any crossfade.
-    public enum MorphCut {
-        /// The progress at which the outgoing content has fully handed off and
-        /// the vessel is empty glass.  Anything the *container* around a morph
-        /// has to do — a pane giving its width back, a divider moving — belongs
-        /// here rather than at the landing: by this point nothing the reader is
-        /// reading is still on screen, so the layout may change without the
-        /// text appearing to jump underneath it.
-        public static let handoff: CGFloat = 0.30
-
-        /// p ∈ [0, 0.30], 1 → 0.
-        public static func outgoing(_ p: CGFloat) -> CGFloat {
-            clamp01(1 - p / handoff)
-        }
-
-        /// p ∈ [0.35, 0.75], 0 → 1.
-        public static func incoming(_ p: CGFloat) -> CGFloat {
-            guard p > 0.35 else { return 0 }
-            guard p < 0.75 else { return 1 }
-            return (p - 0.35) / 0.40
-        }
-
-        /// The glass is alone and resting: p ∈ (0.30, 0.35).
-        public static func inFlight(_ p: CGFloat) -> Bool {
-            p > 0.30 && p < 0.35
-        }
-
-        private static func clamp01(_ v: CGFloat) -> CGFloat {
-            min(1, max(0, v))
         }
     }
 }

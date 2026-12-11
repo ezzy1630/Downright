@@ -125,6 +125,5 @@ struct InlineImageDisplayTests {
         typography.measureCharacters = TypographyConfig.fullWidthMeasure
         let restored = try JSONDecoder().decode(TypographyConfig.self, from: JSONEncoder().encode(typography))
         #expect(restored.measureCharacters == TypographyConfig.fullWidthMeasure)
-        #expect(TypographyConfig.measureTitle(restored.measureCharacters) == "Full width")
     }
 }

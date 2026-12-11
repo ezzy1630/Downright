@@ -108,12 +108,10 @@ struct QuickOpenResult: Identifiable, Equatable {
 }
 
 protocol QuickOpenProvider {
-    var id: String { get }
     func results(for query: QuickOpenQuery) -> [QuickOpenResult]
 }
 
 struct CurrentDocumentQuickOpenProvider: QuickOpenProvider {
-    let id = "current-document"
     let document: ParsedDocument
 
     func results(for query: QuickOpenQuery) -> [QuickOpenResult] {
@@ -174,7 +172,6 @@ struct CurrentDocumentQuickOpenProvider: QuickOpenProvider {
 }
 
 struct WorkspaceQuickOpenProvider: QuickOpenProvider {
-    let id = "workspace"
     let files: [URL]
     let symbols: [QuickOpenResult]
 
@@ -193,7 +190,6 @@ struct WorkspaceQuickOpenProvider: QuickOpenProvider {
 }
 
 struct RecentFilesQuickOpenProvider: QuickOpenProvider {
-    let id = "recent-files"
     let files: [URL]
 
     func results(for query: QuickOpenQuery) -> [QuickOpenResult] {

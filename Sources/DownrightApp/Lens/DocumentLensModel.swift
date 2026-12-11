@@ -85,8 +85,8 @@ struct DocumentLensSection: Identifiable, Sendable {
     let groups: [DocumentLensGroup]
 
     var id: String { tab.id }
-    var count: Int { groups.reduce(0) { $0 + $1.items.count } }
     var items: [DocumentLensItem] { groups.flatMap(\.items) }
+    var count: Int { items.count }
 }
 
 /// A small, Sendable representation of a change mark.  The app keeps the

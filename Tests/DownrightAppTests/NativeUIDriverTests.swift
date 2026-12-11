@@ -415,7 +415,7 @@ struct NativeUIDriverTests {
             let width = try #require(popups.first { $0.accessibilityLabel() == "Line width" })
             let oldMeasure = ui.textView.styleSheet.measureWidth
             let characterCount: CGFloat = previous.typography.measureCharacters == 60 ? 120 : 60
-            width.selectItem(withTitle: TypographyConfig.measureTitle(characterCount))
+            width.selectItem(withTitle: L10n.measureTitle(characterCount))
             let widthAction = try #require(width.action)
             try #require(width.sendAction(widthAction, to: width.target))
             ui.check(Preferences.shared.values.typography.measureCharacters == characterCount &&

@@ -40,10 +40,7 @@ enum PanelMetrics {
     /// Group headers sit under their own rule: they carry one small caption.
     static let groupRowHeight: CGFloat = 22
 
-    /// Thin enough to replace a scrollbar rather than become a sidebar (§8.6).
-    static let gutterWidth: CGFloat = 14
     static let barHeight: CGFloat = 32
-    static let reviewBarHeight: CGFloat = 30
     static let inset: CGFloat = 10
     static let headerTopPadding: CGFloat = 8
     /// One radius family for detached glass and the surfaces nested inside it.
@@ -115,12 +112,6 @@ enum PanelMetrics {
         // A capsule's radius is half its height, including for tiny controls.
         // A fixed 4pt floor turns a 4pt-high shape into a rounded rectangle.
         max(0, height / 2)
-    }
-
-    /// Small controls use the same inset capsule as the ring's hover plate
-    /// and the segmented switcher. Keep this policy out of individual views.
-    static func controlRadius(forHeight height: CGFloat) -> CGFloat {
-        min(nestedSurfaceRadius, capsuleRadius(forHeight: height))
     }
 }
 
@@ -221,20 +212,8 @@ enum PanelAnimation {
 
 enum RelativeTime {
     private static let lock = NSLock()
-    private static var abbreviatedFormatters: [String: RelativeDateTimeFormatter] = [:]
     private static var namedFormatters: [String: RelativeDateTimeFormatter] = [:]
     private static var stampFormatters: [String: DateFormatter] = [:]
-
-    private static func abbreviatedFormatter(for localeID: String) -> RelativeDateTimeFormatter {
-        lock.lock()
-        defer { lock.unlock() }
-        if let cached = abbreviatedFormatters[localeID] { return cached }
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated
-        f.locale = Locale(identifier: localeID)
-        abbreviatedFormatters[localeID] = f
-        return f
-    }
 
     private static func namedFormatter(for localeID: String) -> RelativeDateTimeFormatter {
         lock.lock()
@@ -258,12 +237,6 @@ enum RelativeTime {
         f.locale = Locale(identifier: localeID)
         stampFormatters[localeID] = f
         return f
-    }
-
-    /// "2m", "3h" — for a list where the column is a few characters wide.
-    static func short(_ date: Date, now: Date = Date()) -> String {
-        if now.timeIntervalSince(date) < 60 { return L10n.tr("now") }
-        return abbreviatedFormatter(for: L10n.locale.identifier).localizedString(for: date, relativeTo: now)
     }
 
     /// "3 minutes ago", "yesterday".
@@ -631,14 +604,6 @@ final class ButtonAction: NSObject {
 }
 
 enum PanelButton {
-    /// One size and weight for every chrome glyph.  Unconfigured symbols draw
-    /// at text weight and go wispy on the themed surfaces; a medium 13pt glyph
-    /// holds its own next to the medium-weight labels it sits beside.
-    private static let symbolConfiguration = NSImage.SymbolConfiguration(
-        pointSize: 13,
-        weight: .medium
-    )
-
     static func symbol(
         _ name: String,
         label: String,
@@ -1103,8 +1068,6 @@ final class PanelSegmentedControl: NSView {
         if enabled { disabledIndices.remove(index) } else { disabledIndices.insert(index) }
         applySelectionColors()
     }
-
-    func isEnabled(segment index: Int) -> Bool { !disabledIndices.contains(index) }
 
     init(items: [String], selectedIndex: Int = 0, styleSheet: StyleSheet) {
         self.items = items
@@ -1918,9 +1881,6 @@ final class PanelEmptyStateView: NSView {
     private let symbolView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
-
-    var title: String { titleLabel.stringValue }
-    var subtitle: String { subtitleLabel.stringValue }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

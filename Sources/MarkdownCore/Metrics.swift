@@ -16,12 +16,6 @@ enum PlainText {
         return out
     }
 
-    static func of(spans: [InlineSpan], in text: NSString) -> String {
-        var out = ""
-        append(spans: spans, in: text, to: &out)
-        return out
-    }
-
     private static func append(block: MDBlock, in text: NSString, to out: inout String) {
         switch block.content {
         case .codeBlock, .mermaid, .mathBlock, .htmlBlock, .frontMatter, .thematicBreak:

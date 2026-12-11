@@ -188,9 +188,6 @@ public class DownrightFragment: NSTextLayoutFragment {
     /// there is nothing to draw into either.
     var styleSheet: StyleSheet? { context?.styleSheet }
 
-    /// Cache token for anything expensive this fragment renders.
-    var styleToken: Int { context?.styleToken ?? 0 }
-
     /// Extra height this fragment adds above and below its glyph run.
     var verticalPadding: (top: CGFloat, bottom: CGFloat) { (0, 0) }
 
@@ -260,17 +257,6 @@ public class DownrightFragment: NSTextLayoutFragment {
     func drawObject(at point: CGPoint, in context: CGContext) {}
 
     // MARK: Helpers
-
-    /// Rect of this fragment in its own drawing space, anchored at `point`.
-    func bounds(at point: CGPoint) -> CGRect {
-        CGRect(x: point.x, y: point.y, width: contentWidth, height: layoutFragmentFrame.height)
-    }
-
-    /// Text of the fragment's source range, straight from the storage.
-    func sourceText(_ range: NSRange) -> String {
-        guard let storage = context?.storage, range.upperBound <= storage.length, range.length > 0 else { return "" }
-        return storage.attributedSubstring(from: range).string
-    }
 
     /// Paragraph style the engine put on this block, the authority on the
     /// block's indentation.
@@ -625,7 +611,6 @@ struct RectCorners: OptionSet {
     static let topRight = RectCorners(rawValue: 1 << 1)
     static let bottomLeft = RectCorners(rawValue: 1 << 2)
     static let bottomRight = RectCorners(rawValue: 1 << 3)
-    static let all: RectCorners = [.topLeft, .topRight, .bottomLeft, .bottomRight]
 }
 
 extension CGContext {

@@ -186,13 +186,4 @@ enum ReviewSidecarEngine {
         guard source == review.anchor.selectedText else { return .stale(.stale) }
         return .applied(TextEdit(range: range, replacement: replacement, summary: "Apply Suggestion"))
     }
-
-    static func criticMarkupRanges(in text: String) -> [NSRange] {
-        let patterns = ["\\+\\+[^+]+\\+\\+", "\\{--[^-]+--\\}", "==[^=]+=="]
-        let source = text as NSString
-        return patterns.flatMap { pattern in
-            guard let expression = try? NSRegularExpression(pattern: pattern) else { return [NSRange]() }
-            return expression.matches(in: text, range: NSRange(location: 0, length: source.length)).map { $0.range }
-        }
-    }
 }

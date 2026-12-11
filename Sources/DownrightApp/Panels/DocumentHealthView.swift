@@ -185,11 +185,6 @@ final class DocumentHealthView: NSView, PanelSurface {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func resetIgnoredFindings() {
-        ignoredIDs.removeAll()
-        reload()
-    }
-
     func selectFindingForTesting(at row: Int) {
         guard row >= 0, row < rows.count, case .diagnostic = rows[row] else { return }
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)

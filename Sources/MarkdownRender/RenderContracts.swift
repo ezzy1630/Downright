@@ -437,10 +437,6 @@ public struct TypographyConfig: Codable, Sendable, Equatable {
     public static let fullWidthMeasure: CGFloat = 1000
     public static let measureChoices = Array(60...120).map(CGFloat.init) + [fullWidthMeasure]
 
-    public static func measureTitle(_ value: CGFloat) -> String {
-        value == fullWidthMeasure ? "Full width" : "\(Int(clampedMeasureCharacters(value))) characters"
-    }
-
     public static func clampedMeasureCharacters(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return 70 }
         if value == fullWidthMeasure { return fullWidthMeasure }

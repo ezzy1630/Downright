@@ -1,5 +1,4 @@
 import AppKit
-import MarkdownCore
 
 /// A horizontal rule as a hairline with generous space (§11.3), not a thick
 /// divider.  Most of the element is the air around it: a rule that shouts is a

@@ -3,8 +3,6 @@ import Foundation
 /// Where Downright keeps its state.  Unsandboxed (§3.4), so these are real
 /// paths in Application Support rather than a container.
 enum AppPaths {
-    static let bundleIdentifier = "com.ezzy.downright"
-
     static var supportDirectory: URL {
         if let override = ProcessInfo.processInfo.environment["DOWNRIGHT_SUPPORT_DIRECTORY"],
            !override.isEmpty

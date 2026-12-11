@@ -188,13 +188,6 @@ final class RenderTargetsView: NSView, PanelSurface {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func selectFindingForTesting(at row: Int) {
-        guard row >= 0, row < rows.count, case .diagnostic = rows[row] else { return }
-        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        selectedIndex = diagnosticIndex(for: row)
-        reloadPreview()
-    }
-
     func applySafeFixesForTesting() { applySafeFixes() }
 
     var actionStatusForTesting: String? { actionStatus }

@@ -294,8 +294,6 @@ private final class StartView: NSView {
     private var sheet: StyleSheet
     private var didPlayEntrance = false
     private var keyObserver: NSObjectProtocol?
-    /// Clear of traffic lights; keep content below chrome.
-    private static let titlebarClearance: CGFloat = 30
 
     var preferredFirstResponder: NSView { hero.leadButton }
 

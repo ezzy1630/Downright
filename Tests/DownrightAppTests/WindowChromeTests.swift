@@ -21,7 +21,6 @@ struct WindowChromeTests {
             ToolbarChromePolicy.indicatorOpacity(isWindowActive: true, increaseContrast: false)
                 > ToolbarChromePolicy.indicatorOpacity(isWindowActive: false, increaseContrast: false)
         )
-        #expect(ToolbarChromePolicy.selectionDuration < 0.2)
     }
 
     @Test

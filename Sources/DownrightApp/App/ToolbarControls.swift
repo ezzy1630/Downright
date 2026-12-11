@@ -21,7 +21,6 @@ enum ToolbarChromePolicy {
     static let hoverDuration: CFTimeInterval = Motion.hover
     static let pressInDuration: CFTimeInterval = Motion.pressIn
     static let pressOutDuration: CFTimeInterval = Motion.pressOut
-    static let selectionDuration: CFTimeInterval = Motion.selection
     static let emphasisDuration: CFTimeInterval = Motion.emphasis
     static let pressedScale: CGFloat = 0.985
     /// The task ring's press dips further than a plate button's: the glyph

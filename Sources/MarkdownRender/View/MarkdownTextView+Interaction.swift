@@ -855,11 +855,6 @@ extension MarkdownTextView {
         )
     }
 
-    /// Called by the gutter rail when a marker or anchor glyph is clicked.
-    func activateHeadingAnchor(_ index: Int, modifiers: NSEvent.ModifierFlags) {
-        markdownDelegate?.markdownTextView(self, didActivateHeadingAnchor: index, modifiers: modifiers)
-    }
-
     // MARK: - Editing, in source coordinates
 
     /// Every mutation in the view funnels through here.  The range is a

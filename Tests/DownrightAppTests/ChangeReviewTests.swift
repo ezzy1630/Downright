@@ -355,8 +355,14 @@ struct ChangeReviewTests {
     private func tracker(marksAgedBy ages: [TimeInterval]) -> ChangeTracker {
         let tracker = ChangeTracker()
         let now = Date()
-        tracker.restore(
-            ages.enumerated().map { index, age in
+        tracker.apply(
+            hunks: ages.indices.map {
+                ChangeHunk(kind: .modified, newRange: NSRange(location: $0 * 20, length: 10), oldRange: NSRange(location: 0, length: 0))
+            },
+            newText: String(repeating: "x", count: 1000)
+        )
+        tracker.merge(
+            persisted: ages.enumerated().map { index, age in
                 ChangeTracker.PersistedMark(
                     id: UUID(),
                     kind: ChangeKind.modified.rawValue,
@@ -367,8 +373,7 @@ struct ChangeReviewTests {
                     visited: false
                 )
             },
-            textLength: 1000,
-            now: now
+            allowLegacy: true
         )
         return tracker
     }
@@ -381,7 +386,7 @@ struct ChangeReviewTests {
     @Test("Expired marks leave the page")
     func expiredMarksAreNotDecorated() {
         let tracker = tracker(marksAgedBy: [30, 10_000])
-        #expect(tracker.count == 1, "an expired mark never comes back from disk")
+        #expect(tracker.decoratedMarks.count == 1, "an expired mark never comes back from disk")
 
         let fresh = ChangeTracker()
         fresh.apply(hunks: [], newText: "", oldText: "")
@@ -390,11 +395,11 @@ struct ChangeReviewTests {
 
     /// Restoring is what makes closing a window not a claim to have read
     /// anything — but that is an argument about minutes, not weeks.
-    @Test("Restore drops marks that outlived their session")
-    func restoreDropsExpiredMarks() {
-        #expect(tracker(marksAgedBy: [1, 2, 3]).count == 3)
-        #expect(tracker(marksAgedBy: [1, 10_000, 3]).count == 2)
-        #expect(tracker(marksAgedBy: [10_000, 20_000]).count == 0)
+    @Test("Reopening hides marks that outlived their session")
+    func reopeningHidesExpiredMarks() {
+        #expect(tracker(marksAgedBy: [1, 2, 3]).decoratedMarks.count == 3)
+        #expect(tracker(marksAgedBy: [1, 10_000, 3]).decoratedMarks.count == 2)
+        #expect(tracker(marksAgedBy: [10_000, 20_000]).decoratedMarks.count == 0)
     }
 
     /// Ageing out is the queue emptying itself, not the reader saying they read

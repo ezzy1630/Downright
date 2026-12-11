@@ -89,7 +89,6 @@ final class SnapshotStore: @unchecked Sendable {
         var droppedVersions: [String: Int] = [:]
         /// Bytes reclaimed from the object store.
         var freedBytes: Int = 0
-        var isEmpty: Bool { droppedVersions.isEmpty }
     }
 
     private let queue = DispatchQueue(label: "com.ezzy.downright.history", qos: .utility)
@@ -272,33 +271,6 @@ final class SnapshotStore: @unchecked Sendable {
         return total
     }
 
-    /// Drops one document's entire history — the "Forget this document's
-    /// history" action.  The index goes immediately; the objects go on the
-    /// sweep that follows, because another document may share them.
-    func forget(_ url: URL) {
-        let documentKey = Self.documentKey(for: url)
-        pendingLock.lock()
-        // Keep a loaded empty state until the queued deletion runs.  A new
-        // record immediately after forget must not read the old index again.
-        storeState(DocumentState(isLoaded: true), forKey: documentKey)
-        evictedVersionsByDocument.removeValue(forKey: documentKey)
-        pendingLock.unlock()
-
-        queue.async { [self] in
-            try? fm.removeItem(at: indexURL(for: url))
-            pendingLock.lock()
-            if stateByDocument[documentKey]?.newestHash == nil {
-                stateByDocument.removeValue(forKey: documentKey)
-                stateOrder.removeAll { $0 == documentKey }
-            }
-            pendingLock.unlock()
-            // Deleting the index only unreferences the objects.  Sweep now so
-            // "forget" actually reclaims the disk the user asked us to give
-            // back, rather than waiting up to five minutes for the next write.
-            collectUnreferencedObjects()
-        }
-    }
-
     /// This cache only coalesces writes. Evicting an old entry is safe because
     /// the next write reloads its compact index from disk.
     private func storeState(_ state: DocumentState, forKey key: String) {
@@ -474,25 +446,6 @@ final class SnapshotStore: @unchecked Sendable {
         }
         recordPrune(report)
         return report
-    }
-
-    /// Removes objects no index mentions.  Split out of `prune()` so `forget`
-    /// can reclaim one document's disk without a full age/size pass.
-    private func collectUnreferencedObjects() {
-        var referenced = Set<String>()
-        let indexes = (try? fm.contentsOfDirectory(at: indexDirectory, includingPropertiesForKeys: nil)) ?? []
-        for indexFile in indexes where indexFile.pathExtension == "json" {
-            guard case .loaded(let index) = Self.readIndex(at: indexFile) else {
-                // An index that cannot be decoded may be the only thing
-                // referencing its objects. Same fail-closed rule as prune():
-                // with incomplete reference knowledge, delete nothing.
-                return
-            }
-            referenced.formUnion(index.versions.map(\.hash))
-        }
-        for object in objectInventory() where !referenced.contains(object.hash) {
-            try? fm.removeItem(at: object.url)
-        }
     }
 
     func objectInventory() -> [(url: URL, size: Int, date: Date, hash: String)] {

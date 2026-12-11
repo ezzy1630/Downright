@@ -81,10 +81,6 @@ public struct SafeHTMLDocument: Sendable, Equatable {
 /// marked unsafe so callers can render the original bytes as inert literal
 /// text. This is not used by HTML export, whose safety rules remain separate.
 public enum SafeHTMLParser {
-    public static func parse(_ text: String, range: NSRange? = nil) -> SafeHTMLDocument? {
-        parse(text as NSString, range: range)
-    }
-
     // The Markdown parser already holds NSString source. Avoid bridging and
     // allocating a paragraph substring merely to rule out HTML on every edit.
     static func parse(_ source: NSString, range: NSRange? = nil) -> SafeHTMLDocument? {

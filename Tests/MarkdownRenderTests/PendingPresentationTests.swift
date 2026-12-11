@@ -33,7 +33,7 @@ struct PendingPresentationTests {
         }
     }
 
-    @Test func deferredThemeRefreshPreservesSelectionAndCollapseChoice() throws {
+    @Test func deferredThemeRefreshPreservesSelectionAndCollapseChoice() {
         let original = "```swift\nlet value = 1\n```\n\nLast paragraph.\n"
         let replacement = original.replacingOccurrences(of: "Last", with: "Final")
         let storage = NSTextStorage(string: original)
@@ -48,8 +48,7 @@ struct PendingPresentationTests {
         view.styleSheet = sheet
         let changed = (replacement as NSString).range(of: "Final")
         view.update(document: MarkdownParser.parse(replacement), dirty: DirtySet(ranges: [changed], isWholesale: false))
-        let payload = try #require(storage.attribute(.drFragment, at: 0, effectiveRange: nil) as? FragmentPayload)
-        #expect(view.isCollapsed(payload))
+        #expect(view.fragmentContext.collapseOverrides[0] == true)
         #expect(view.sourceSelectedRange == selection)
         #expect(storage.string == replacement)
     }

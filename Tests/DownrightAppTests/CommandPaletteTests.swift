@@ -30,28 +30,28 @@ struct CommandPaletteTests {
     @Test func titleAndSynonymSearchMatchAllTerms() {
         var model = CommandPaletteModel(entries: entries)
         model.updateQuery("yaml")
-        #expect(model.results.map(\.command) == [.frontMatterEditor])
+        #expect(model.listedCommands == [.frontMatterEditor])
 
         model.updateQuery("edit cells")
-        #expect(model.results.map(\.command) == [.tableEditor])
+        #expect(model.listedCommands == [.tableEditor])
     }
 
     @Test func fuzzySearchRanksPrefixBeforeLooseMatch() {
         var model = CommandPaletteModel(entries: entries)
         model.updateQuery("find")
-        #expect(model.results.first?.command == .find)
+        #expect(model.listedCommands.first == .find)
         model.updateQuery("fm")
-        #expect(model.results.first?.command == .frontMatterEditor)
+        #expect(model.listedCommands.first == .frontMatterEditor)
     }
 
     @Test func recentCommandsLeadEmptyQueryAndTieBreakSearch() {
         var model = CommandPaletteModel(entries: entries, recentCommands: [.tableEditor, .find])
-        #expect(model.results.map(\.command) == [.tableEditor, .find, .frontMatterEditor])
+        #expect(model.listedCommands == [.tableEditor, .find, .frontMatterEditor])
         model.updateQuery("e")
-        #expect(model.results.first?.command == .tableEditor)
+        #expect(model.listedCommands.first == .tableEditor)
         model.record(.frontMatterEditor)
         model.updateQuery("")
-        #expect(model.results.first?.command == .frontMatterEditor)
+        #expect(model.listedCommands.first == .frontMatterEditor)
     }
 
     @Test func selectionWrapsAndQueryResetsSelection() {
@@ -63,7 +63,7 @@ struct CommandPaletteTests {
         model.select(index: 2)
         model.updateQuery("find")
         #expect(model.selectedIndex == 0)
-        #expect(model.selectedEntry?.command == .find)
+        #expect(model.selectedResult?.action == .command(.find))
     }
 
     @Test func entryExposesBindingAndMenuForAccessibleRows() {
