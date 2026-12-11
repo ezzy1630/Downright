@@ -1,25 +1,4 @@
 #!/bin/bash
-# Package a built Downright.app into a drag-install DMG.
-#
-# Usage:
-#   Scripts/make-dmg.sh [path/to/Downright.app]
-#
-# With no argument the script looks for the app produced by the most recent
-# build pipeline:
-#   * $APP env var, if set
-#   * .build-xcode/Build/Products/Release/Downright.app   (bundle-xcode-app.sh)
-#   * .build-main/bundle/Downright.app                    (bundle-app.sh)
-#
-# Env:
-#   OUT_DIR   where the DMG lands (default: $ROOT/dist)
-#   VOLNAME   volume name override (default: "Install Downright")
-#   DMG_LAYOUT 1 arranges the Finder window, which opens on screen. Default: 1
-#             on CI or with DOWNRIGHT_SHOW_ON_SCREEN=1, otherwise 0.
-#
-# Produces OUT_DIR/Downright-<MARKETING_VERSION>.dmg containing the app and an
-# /Applications symlink, so double-click → drag to Applications. For release,
-# package the signed and notarized app, then sign, notarize, and staple the DMG
-# as described in Docs/RELEASE.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -103,9 +82,6 @@ hdiutil create \
     -format UDRW \
     "$RW_DMG" >/dev/null
 
-# Best-effort Finder polish. The image remains valid when Finder is not
-# available (for example on a headless CI runner), but local release builds
-# get a predictable window, icon scale, and drag-to-Applications layout.
 if [ "$DMG_LAYOUT" = "1" ] && [ -f "$STAGING/.background/dmg-background.png" ] && command -v osascript >/dev/null 2>&1; then
     MOUNT_OUTPUT="$(hdiutil attach -nobrowse -noautoopen "$RW_DMG" 2>/dev/null || true)"
     MOUNT_POINT="$(printf '%s\n' "$MOUNT_OUTPUT" | sed -n 's#.*\(/Volumes/.*\)$#\1#p' | head -n 1)"
@@ -147,7 +123,6 @@ APPLESCRIPT
     fi
 fi
 
-# UDZO (zlib) is the safe default: readable by every macOS since 10.6.
 hdiutil convert "$RW_DMG" \
     -format UDZO \
     -ov \

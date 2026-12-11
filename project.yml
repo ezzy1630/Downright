@@ -13,11 +13,6 @@ settings:
   base:
     DOWNRIGHT_HOST_BUNDLE_IDENTIFIER: com.ezzy.downright
 packages:
-  # The root package brings its own dependencies with it, including the
-  # vendored SwiftMath at Vendor/SwiftMath (a path dependency in Package.swift).
-  # It is deliberately not listed here: no target links it directly, and a
-  # second reference to the same local package only invites two copies of it in
-  # the resolved graph.
   Downright:
     path: .
   Sparkle:

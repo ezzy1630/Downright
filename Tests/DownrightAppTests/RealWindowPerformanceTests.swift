@@ -4,13 +4,6 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// Acceptance coverage for the path a reader actually uses: an activated
-/// `NSWindow`, a TextKit 2 document view, and a running display cycle.
-///
-/// The test target also runs on headless CI. In that environment AppKit cannot
-/// deliver a real display frame. Disabled coverage is reported as skipped;
-/// explicitly enabling this suite requires a working window server. Layout and
-/// parser suites remain the non-window fallback for that machine.
 @Suite("Real window performance", .serialized,
        .enabled(if: ProcessInfo.processInfo.environment["RUN_REAL_WINDOW_PERF"] == "1",
                 "Requires RUN_REAL_WINDOW_PERF=1 and a window server"))
@@ -35,17 +28,10 @@ struct RealWindowPerformanceTests {
             "\(refreshRate) Hz / frame \(String(format: "%.2f", frameMilliseconds)) ms / hitch \(String(format: "%.2f", hitchMilliseconds)) ms"
         }
 
-        /// A real AppKit display cycle can span several compositor turns while
-        /// TextKit materializes a large document. Five frames is a bounded,
-        /// enforceable hitch budget while retaining the 60/120 Hz distinction.
         var hitchMilliseconds: Double {
             frameMilliseconds * 5
         }
 
-        /// The prepared external snapshot commits source plus a rebuilt
-        /// source/display coordinate map. It is off the immediate input frame,
-        /// but still bounded so asynchronous work cannot become an unmeasured
-        /// multi-second main-actor stall on large documents.
         var externalCommitMilliseconds: Double { 150 }
     }
 
@@ -60,10 +46,6 @@ struct RealWindowPerformanceTests {
             throw WindowUnavailable.noWindowScreen
         }
 
-        // Express the hitch ceiling in display frames, not an arbitrary wall
-        // clock number. A ProMotion screen therefore gets the 120 Hz budget;
-        // ordinary displays use the 60 Hz budget. Unknown display rates use
-        // the conservative 60 Hz gate.
         let refreshRate = max(1, screen.maximumFramesPerSecond)
         let frameMilliseconds = refreshRate >= 100 ? 1_000 / 120.0 : 1_000 / 60.0
         return FrameBudget(refreshRate: refreshRate, frameMilliseconds: frameMilliseconds)
@@ -163,9 +145,6 @@ struct RealWindowPerformanceTests {
         )
     }
 
-    /// One corpus exercises the same blocks that make large agent-written
-    /// README files expensive: images, display math, tables, Mermaid, tasks,
-    /// links, and fenced code interleaved with ordinary paragraphs.
     private func fixtureText(lines target: Int) -> String {
         var lines: [String] = []
         lines.reserveCapacity(target)
@@ -220,7 +199,6 @@ struct RealWindowPerformanceTests {
         let textView = fixture.controller.primaryContainer.textView
         window.makeFirstResponder(textView)
 
-        // Warm up TextKit's viewport and the local-edit path before measuring.
         textView.setSourceSelectedRanges([NSRange(
             location: fixture.controller.markdownDocument.storage.length / 2,
             length: 0
@@ -352,9 +330,6 @@ struct RealWindowPerformanceTests {
         let before = textView.topVisibleOffset
         #expect(before > 0)
 
-        // Write before entering the measured path. This keeps filesystem I/O
-        // out of the UI number while still exercising the exact atomic replace
-        // and document reconciliation used by the file watcher.
         let incoming = "# External heading\n\n" + fixture.controller.markdownDocument.text
         var commitMilliseconds: Double?
         let existingReparse = fixture.controller.markdownDocument.onReparse

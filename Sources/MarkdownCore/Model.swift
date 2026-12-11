@@ -1,16 +1,5 @@
 import Foundation
 
-// MARK: - Positions
-//
-// Every range in this model is an `NSRange` of UTF-16 offsets into the
-// document's `text`.  That is not an implementation detail — it is the contract
-// that lets the render layer hand ranges straight to `NSTextStorage` without a
-// conversion step, and it is why §3.1 ("raw text is the only source of truth")
-// holds all the way down.  Nothing here ever stores a copy of document text
-// that could drift from the buffer; content is addressed, not duplicated.
-
-// Foundation already provides `NSRange.union(_:)`; adding one here would make
-// every call site ambiguous rather than convenient.
 extension NSRange {
     public func contains(offset: Int) -> Bool {
         offset >= location && offset < upperBound
@@ -22,8 +11,6 @@ extension NSRange {
         offset >= location && offset <= upperBound
     }
 }
-
-// MARK: - Blocks
 
 public enum CalloutKind: String, Sendable, CaseIterable {
     case note, tip, important, warning, caution, info, success, question, danger, example, quote, abstract, bug, todo
@@ -175,8 +162,6 @@ public final class MDBlock: @unchecked Sendable {
     /// Leading block marker — `"## "`, `"> "`, `"- [ ] "`.  Rendered in the
     /// gutter rather than inline (§6.1a), never at the start of the text.
     public var markerRange: NSRange?
-    /// Rare block data is boxed together so ordinary prose and tasks do not
-    /// reserve space for HTML annotations and a closing fence on every node.
     private final class ExtendedData: Sendable {
         let trailingMarkerRange: NSRange?
         let safeHTML: SafeHTMLDocument?
@@ -330,8 +315,6 @@ extension MDBlock {
     }
 }
 
-// MARK: - Inlines
-
 public struct PathToken: Hashable, Sendable {
     public var rawPath: String
     public var line: Int?
@@ -371,9 +354,6 @@ public indirect enum InlineKind: Sendable {
 }
 
 public struct InlineSpan: Sendable {
-    /// Most spans are plain text: their content is their source range and
-    /// both markers are absent. Immutable exceptional data keeps those spans
-    /// compact while preserving value semantics when a copied span is edited.
     private final class Details: Sendable {
         let contentRange: NSRange
         let leadingMarkerRange: NSRange?
@@ -472,8 +452,6 @@ public struct InlineSpan: Sendable {
     }
 }
 
-// MARK: - Document
-
 public enum TextEncodingKind: String, Sendable {
     case utf8, utf16LE, utf16BE, utf32LE, utf32BE, latin1
 
@@ -488,9 +466,6 @@ public enum TextEncodingKind: String, Sendable {
         }
     }
 
-    /// Approximate width of one code unit in bytes, used to repair a file that
-    /// was truncated mid-code-unit (a torn UTF-16 surrogate pair or a UTF-32
-    /// word sliced at a non-word boundary).
     var codeUnitWidth: Int {
         switch self {
         case .utf16LE, .utf16BE: return 2
@@ -616,8 +591,6 @@ public struct LinkReference: Sendable {
         self.range = range
     }
 }
-
-// MARK: - Derived structures
 
 public struct HeadingNode: Sendable {
     public var level: Int

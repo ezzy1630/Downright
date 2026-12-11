@@ -1,14 +1,6 @@
 import AppKit
 
-/// Every command in the app, in one declarative table (§7.2).
-///
-/// The menu bar, the keybinding editor, the command palette, and the context
-/// menus are all *derived* from this table.  That is the point: a binding you
-/// can see in the menu is by construction the binding the keyboard layer
-/// dispatches, and adding a command in one place makes it remappable, listed,
-/// and discoverable without touching four files.
 enum Command: String, CaseIterable, Codable {
-    // Modes and views
     case sourceMode, splitView, pinWindow, focusMode, typewriterScrolling
     case statusBar, verticalTabs, collapseVerticalTabs
     case taskPanel, versionTimeline, compareFiles
@@ -16,25 +8,16 @@ enum Command: String, CaseIterable, Codable {
     case commandPalette, documentLens, readerProfiles, loadRemoteImages
     case documentHealth, renderTargets, visualDebugger, reviewPanel, workspace, localAI
 
-    // Navigation
     case nextHeading, previousHeading, nextChange, previousChange
-    /// Clears every change mark and moves the review baseline forward (§8.1).
-    /// The only other way to reach this was the Review / Keep mine / Take
-    /// theirs bar, which is raised by a live external write and dismissed with
-    /// it — so a reader who came back to a rewritten file later had no way at
-    /// all to put the highlighting out.
     case markChangesReviewed
     case followLinkAtCaret, nextLink, previousLink
     case scrollDown, scrollUp, pageDown, pageUp, documentStart, documentEnd
     case goBack, goForward
 
-    // Structural zoom (§5.2)
     case zoomLevel1, zoomLevel2, zoomLevel3, zoomLevel4, zoomLevel5, zoomIn, zoomOut
 
-    // Find (§9.4)
     case find, findNext, findPrevious, findReplace, findInSiblings, useSelectionForFind
 
-    // Restructuring (§9.2)
     case promoteHeading, demoteHeading
     case headingLevel1, headingLevel2, headingLevel3, headingLevel4, headingLevel5, headingLevel6
     case headingToBody, moveBlockUp, moveBlockDown
@@ -43,34 +26,20 @@ enum Command: String, CaseIterable, Codable {
     case convertToTaskList, convertToBlockquote
     case sortListAlphabetically, sortListByState, insertTableOfContents, tidyDocument
 
-    // Editing (§6.4)
     case toggleBold, toggleItalic, insertLink, toggleStrikethrough, toggleInlineCode
     case indentList, outdentList, toggleTaskAtCaret
 
-    // Files and export (§9.5)
     case newDocument, open, save, saveAs, revealInFinder, openInEditor, copyPath, copyDocumentLink, close
-    /// Previews the file the caret is on — a path token, or a link to a local
-    /// file — in the system Quick Look panel, the same affordance Space gives
-    /// in Finder.  Embedded images take the app's own lightbox instead.
     case quickLook
     case copyAsMarkdown, copyAsRichText, copyAsPlainText, copySection, copySectionLink
-    /// The document’s open comments and suggestions, for someone else to act on.
     case copyComments
     case printDocument, exportHTML, exportPDF, exportSelectionAsImage
-    /// Hands the document to the system share sheet — Mail, Messages, AirDrop,
-    /// Notes.  Two commands rather than one submenu because a share sheet is
-    /// built around the items it was given: the reader chooses the
-    /// representation first and the destination second, and there is no way to
-    /// change the first once the sheet is up.
     case share, shareAsPDF
     case increaseTextSize, decreaseTextSize, resetTextSize
     case speakDocument, stopSpeaking
 
-    // App
     case preferences, reloadTheme, showKeybindings, checkForUpdates, whatsNew
-    /// Toggles between the light and dark theme without opening Settings.
     case toggleLightDark
-    /// Jumps to a line number in the document.
     case goToLine
 
     var title: String {
@@ -201,17 +170,10 @@ enum Command: String, CaseIterable, Codable {
         }
     }
 
-    /// Where the command appears in the menu bar.
-    ///
-    /// `MainMenu` builds every menu from this, and the keybinding editor shows
-    /// it in the "Menu" column, so a command placed here is a promise about
-    /// where the user will find it.  `CommandTableTests` holds us to it.
     enum Menu: String, CaseIterable {
         case application, file, edit, format, view, navigate, document, window, help
 
         var title: String {
-            // The app menu is named after the app, not after the enum case;
-            // "Application" would be a lie in both the menu bar and Settings.
             switch self {
             case .application: return "Downright"
             case .file: return L10n.tr("File", context: "menu")
@@ -262,10 +224,6 @@ enum Command: String, CaseIterable, Codable {
         case .splitView, .pinWindow:
             return .window
         case .preferences, .showKeybindings, .checkForUpdates, .toggleLightDark:
-            // Settings…, Keyboard Shortcuts…, and Check for Updates… live in
-            // the app menu on macOS, and that is what the editor must say.
-            // Toggle Light/Dark is here too — it's an app-wide toggle, not a
-            // per-document setting.
             return .application
         case .goToLine:
             return .navigate
@@ -274,7 +232,6 @@ enum Command: String, CaseIterable, Codable {
         }
     }
 
-    /// Modes in which the command is dispatchable.
     var scopes: Set<CommandScope> {
         switch self {
         case .toggleBold, .toggleItalic, .insertLink, .toggleStrikethrough, .toggleInlineCode,
@@ -285,9 +242,6 @@ enum Command: String, CaseIterable, Codable {
         }
     }
 
-    /// What must hold before this command can do its job.  Menu validation is
-    /// derived from this, so an item is never enabled in a state where running
-    /// it would be a no-op.
     var requires: CommandPrecondition {
         switch self {
         case .newDocument, .open, .preferences, .showKeybindings,
@@ -316,18 +270,8 @@ enum Command: String, CaseIterable, Codable {
         case .useSelectionForFind, .exportSelectionAsImage:
             return .selection
         case .quickLook:
-            // Not `.selection`: the caret sitting *on* a link is enough, and
-            // requiring a highlighted range would disable the command in the
-            // state it is most often wanted from.
             return .quickLookTarget
         case .share, .shareAsPDF:
-            // Deliberately `.document`, not `.documentWithFile`.  A never-saved
-            // buffer still holds something worth sending, and disabling Share
-            // for it would be the one state where the reader most wants it —
-            // notes typed into an Untitled window they have not filed yet.
-            // `DocumentShareSource` covers the gap by writing what is on screen
-            // to a real `.md` before the sheet opens, so AirDrop always carries
-            // a file the receiver can open rather than a nameless text blob.
             return .document
         case .nextChange, .previousChange, .markChangesReviewed:
             return .changeMarks
@@ -345,21 +289,11 @@ enum CommandScope: String, Codable, CaseIterable {
     case read, live, source
 }
 
-// MARK: - Preconditions
-
-/// The one condition a command needs before it can run.  A typed value rather
-/// than a hand-written `validateMenuItem` switch, so the menu bar, the palette,
-/// and any future toolbar all agree by construction.
 enum CommandPrecondition: String, CaseIterable {
-    /// Runs with no document open — the start-window state.
     case always
-    /// Needs a document window.
     case document
-    /// Needs a document that exists on disk (paths, siblings, history).
     case documentWithFile
-    /// Needs a non-empty selection.
     case selection
-    /// Needs a configured, idle updater.
     case updateCheck
     case unsavedChanges
     case findQuery
@@ -367,13 +301,9 @@ enum CommandPrecondition: String, CaseIterable {
     case forwardHistory
     case speaking
     case tableAtCaret
-    /// Needs at least one live change mark to walk or to retire.
     case changeMarks
-    /// Needs the caret to be on something with a file behind it.
     case quickLookTarget
-    /// Needs vertical tabs on, in a window wide enough to show names.
     case collapsibleTabs
-    /// Needs at least one comment or suggestion nobody has dealt with.
     case openComments
 
     func isSatisfied(in context: CommandContext) -> Bool {
@@ -398,8 +328,6 @@ enum CommandPrecondition: String, CaseIterable {
     }
 }
 
-/// The facts a `CommandPrecondition` is evaluated against.  Callers assemble
-/// one from whatever they own; the policy above stays pure and testable.
 struct CommandContext: Equatable {
     var hasDocument: Bool
     var documentHasFile: Bool
@@ -411,13 +339,9 @@ struct CommandContext: Equatable {
     var canGoForward: Bool
     var isSpeaking: Bool
     var caretIsInTable: Bool
-    /// At least one unexpired change mark is on the page.
     var hasChangeMarks: Bool
-    /// The caret or selection is on a link, path token, or image.
     var hasQuickLookTarget: Bool
-    /// Vertical tabs are showing and the window has room for both widths.
     var canCollapseTabs: Bool
-    /// The document's review file has an open comment or suggestion.
     var hasOpenComments: Bool
 
     init(
@@ -452,23 +376,13 @@ struct CommandContext: Equatable {
         self.hasOpenComments = hasOpenComments
     }
 
-    /// No document anywhere — what the app menu sees while only the start
-    /// window is up.
     static func applicationOnly(canCheckForUpdates: Bool) -> CommandContext {
         CommandContext(canCheckForUpdates: canCheckForUpdates)
     }
 }
 
-// MARK: - Key bindings
-
-/// A single chord.
-///
-/// Serialised as `{"key": "+", "modifiers": ["command"]}`.  The old
-/// `"cmd++"` string form is still *read* so existing files keep working, but
-/// it is never written: it could not represent `+` without ambiguity, and a
-/// binding it failed to parse took the whole keybindings file down with it.
 struct KeyBinding: Codable, Hashable {
-    var key: String                  // "e", "space", "left", "[", "+"
+    var key: String
     var modifiers: NSEvent.ModifierFlags
 
     init(_ key: String, _ modifiers: NSEvent.ModifierFlags = []) {
@@ -484,9 +398,6 @@ struct KeyBinding: Codable, Hashable {
         flags.intersection([.command, .shift, .option, .control, .numericPad])
     }
 
-    /// The modifier names used on disk.  A typed value, so an unknown name is
-    /// a decode error the user is told about rather than a silently dropped
-    /// modifier that changes what their shortcut does.
     enum Modifier: String, Codable, CaseIterable {
         case control, option, shift, command, numericPad
 
@@ -500,7 +411,6 @@ struct KeyBinding: Codable, Hashable {
             }
         }
 
-        /// Stable order, so the file does not churn between writes.
         static func names(in flags: NSEvent.ModifierFlags) -> [Modifier] {
             allCases.filter { flags.contains($0.flag) }
         }
@@ -510,20 +420,12 @@ struct KeyBinding: Codable, Hashable {
         }
     }
 
-    // MARK: Serialisation
-
     private enum CodingKeys: String, CodingKey { case key, modifiers }
 
-    /// Legacy string form, kept for reading old files and for diagnostics.
-    ///
-    /// `"cmd++"` (⌘ plus the `+` key) is the case that used to be unreadable:
-    /// splitting on `+` and dropping empty parts left no key at all.
     init?(parsing string: String) {
         var parts = string.lowercased()
             .split(separator: "+", omittingEmptySubsequences: false)
             .map(String.init)
-        // "+" → ["", ""] and "cmd++" → ["cmd", "", ""]: two empty tails are the
-        // literal `+` key, not two empty components.
         if parts.count >= 2, parts[parts.count - 1].isEmpty, parts[parts.count - 2].isEmpty {
             parts.removeLast(2)
             parts.append("+")
@@ -589,9 +491,6 @@ struct KeyBinding: Codable, Hashable {
         hasher.combine(KeyBinding.normalized(modifiers).rawValue)
     }
 
-    // MARK: Display
-
-    /// `⌘⇧O`, `⌥↓`, `space`.
     var displayString: String {
         var out = ""
         if modifiers.contains(.control) { out += "⌃" }
@@ -618,7 +517,6 @@ struct KeyBinding: Codable, Hashable {
         }
     }
 
-    /// The `keyEquivalent` string AppKit wants for a menu item.
     var menuKeyEquivalent: String {
         switch key {
         case "space": return " "
@@ -633,7 +531,6 @@ struct KeyBinding: Codable, Hashable {
         }
     }
 
-    /// Normalised key name for an incoming event, so lookup is a dictionary hit.
     static func key(for event: NSEvent) -> String? {
         switch Int(event.keyCode) {
         case 49: return "space"

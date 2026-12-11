@@ -6,8 +6,6 @@ import Testing
 
     private func apply(_ text: String, _ edits: [TextEdit]) -> String { edits.applied(to: text) }
 
-    // MARK: Promote / demote
-
     @Test func promoteMovesTheWholeSubtree() {
         let text = "# Top\n\n## Section\n\n### Sub\n\n#### Deep\n\n## Other\n"
         let doc = MarkdownParser.parse(text)
@@ -75,13 +73,6 @@ import Testing
         ) == "Title\n\nBody\n")
     }
 
-    // MARK: Headings inside containers (blockquote markers, list items)
-
-    /// Regression: a heading nested in a blockquote or list item does not
-    /// begin with `#` after its leading whitespace — the container marker
-    /// sits in front — so it used to take the setext-normalization branch,
-    /// which consumed the *following* line as an underline and silently
-    /// deleted the quoted body.
     @Test func demoteInsideBlockquoteKeepsTheQuotedBody() {
         let text = "# Top\n> ## Deep\n> hidden secret\n"
         let doc = MarkdownParser.parse(text)
@@ -96,8 +87,6 @@ import Testing
         #expect(out == "- intro\n- # Deep\n- tail\n")
     }
 
-    /// A setext heading inside a list item normalizes to ATX while keeping
-    /// the item marker and consuming exactly its own underline line.
     @Test func setextInsideListItemNormalizesWithoutStrayUnderline() {
         let text = "- Title\n  =====\n- tail\n"
         let doc = MarkdownParser.parse(text)
@@ -105,9 +94,6 @@ import Testing
         #expect(out == "- ## Title\n- tail\n")
     }
 
-    /// The old setext branch bailed out entirely when the heading was the
-    /// document's final line (no next line to index), so demote silently
-    /// did nothing.
     @Test func rewriteLevelWorksWithoutATrailingNewline() {
         for text in ["## Deep", "# Top\n## Deep"] {
             let doc = MarkdownParser.parse(text)
@@ -130,14 +116,10 @@ import Testing
         let deep = MarkdownParser.parse("###### A\n")
         #expect(Restructure.demoteHeading(deep, headingIndex: 0).isEmpty)
 
-        // A subtree that would push a descendant past H6 is refused whole,
-        // rather than flattened.
         let nested = MarkdownParser.parse("##### A\n\n###### B\n")
         let out = apply("##### A\n\n###### B\n", Restructure.demoteHeading(nested, headingIndex: 0))
         #expect(out == "##### A\n\n###### B\n")
     }
-
-    // MARK: Move block
 
     @Test func moveBlockSwapsSiblingsAndKeepsTheGap() {
         let text = "First para.\n\nSecond para.\n\nThird para.\n"
@@ -162,8 +144,6 @@ import Testing
         #expect(Restructure.moveBlock(doc, containing: 0, .up).isEmpty)
         #expect(Restructure.moveBlock(doc, containing: 3, .down).isEmpty)
     }
-
-    // MARK: Conversion
 
     @Test func convertsBetweenEveryForm() {
         let text = "alpha\nbeta\n"
@@ -198,8 +178,6 @@ import Testing
         #expect(apply(text, Restructure.convert(doc, range: all, to: .bulletList)) == "  - alpha\n")
     }
 
-    // MARK: Sorting
-
     @Test func sortsAlphabetically() {
         let text = "- charlie\n- alpha\n- bravo\n"
         let doc = MarkdownParser.parse(text)
@@ -223,8 +201,6 @@ import Testing
             == "1. alpha\n2. bravo\n3. charlie\n")
     }
 
-    // MARK: Table of contents
-
     @Test func generatesAnIndentedTableOfContents() {
         let doc = MarkdownParser.parse("# Doc\n\n## A\n\n### A1\n\n## B\n\n#### Deep\n")
         #expect(Restructure.tableOfContents(doc, maxLevel: 3) == """
@@ -235,8 +211,6 @@ import Testing
         """)
         #expect(Restructure.tableOfContents(doc, maxLevel: 1) == "- [Doc](#doc)")
     }
-
-    // MARK: Tasks
 
     @Test func toggleTaskIsAOneCharacterEdit() {
         let text = "- [ ] alpha\n- [x] beta\n"
@@ -265,8 +239,6 @@ import Testing
         #expect(Restructure.toggleTask(doc, atMarkOffset: 3) == nil)
     }
 
-    // MARK: Tasks — insert
-
     @Test func insertTaskGoesAfterTheLastTaskOfTheSection() {
         let text = "# A\n\n- [ ] one\n- [ ] two\n\n# B\n\n- [ ] three\n"
         let doc = MarkdownParser.parse(text)
@@ -275,14 +247,11 @@ import Testing
     }
 
     @Test func insertTaskLandsAfterTheWholeChildBlock() {
-        // The anchor is the last matching task, and its block extends over
-        // nested children, so the new line never splits a family.
         let text = "# S\n\n- [ ] a\n- [ ] b\n  - [ ] b1\n  - [ ] b2\n"
         let doc = MarkdownParser.parse(text)
         let out = apply(text, Restructure.insertTask(doc, text: "new", headingIndex: 0))
         #expect(out == "# S\n\n- [ ] a\n- [ ] b\n  - [ ] b1\n  - [ ] b2\n- [ ] new\n")
 
-        // Non-task children indented under the anchor ride along too.
         let continuation = "# S\n\n- [ ] a\n  - plain child\n\n# T\n\n- [ ] t\n"
         let out2 = apply(
             continuation,
@@ -316,12 +285,10 @@ import Testing
         #expect(apply(text, Restructure.insertTask(doc, text: "new", headingIndex: 1))
             == "# A\n\n- [ ] x\n\n- [ ] new\n")
 
-        // Already blank at EOF: no extra separation.
         let blank = "# A\n\n- [ ] x\n\n"
         #expect(apply(blank, Restructure.insertTask(MarkdownParser.parse(blank), text: "new", headingIndex: 1))
             == "# A\n\n- [ ] x\n\n- [ ] new\n")
 
-        // No trailing newline at all: the separator has to create the blank line.
         let prose = "Just prose."
         #expect(apply(prose, Restructure.insertTask(MarkdownParser.parse(prose), text: "new", headingIndex: nil))
             == "Just prose.\n\n- [ ] new\n")
@@ -331,8 +298,6 @@ import Testing
         let doc = MarkdownParser.parse("- [ ] one\n")
         #expect(Restructure.insertTask(doc, text: "  \n\t ", headingIndex: nil).isEmpty)
     }
-
-    // MARK: Tasks — move
 
     @Test func moveTaskDownOneSibling() {
         let text = "- [ ] a\n- [ ] b\n- [ ] c\n"
@@ -358,10 +323,8 @@ import Testing
     @Test func moveTaskCarriesItsChildren() {
         let text = "- [ ] a\n  - [ ] a1\n- [ ] b\n"
         let doc = MarkdownParser.parse(text)
-        // Lifting b over a leaves a's child attached to a.
         #expect(apply(text, Restructure.moveTask(doc, taskIndex: 2, before: 0))
             == "- [ ] b\n- [ ] a\n  - [ ] a1\n")
-        // Moving a to the end carries a1 along with it.
         #expect(apply(text, Restructure.moveTask(doc, taskIndex: 0, before: nil))
             == "- [ ] b\n- [ ] a\n  - [ ] a1\n")
     }
@@ -369,7 +332,6 @@ import Testing
     @Test func moveTaskTreatsBlankLineSplitListsAsOneSiblingGroup() {
         let text = "- [ ] a\n\n- [ ] b\n"
         let doc = MarkdownParser.parse(text)
-        // The blank line is the join's, not either task's — it stays put.
         #expect(apply(text, Restructure.moveTask(doc, taskIndex: 1, before: 0))
             == "- [ ] b\n- [ ] a\n\n")
     }
@@ -384,8 +346,6 @@ import Testing
     @Test func moveTaskRefusesAnotherIndentLevel() {
         let text = "- [ ] a\n  - [ ] a1\n- [ ] b\n"
         let doc = MarkdownParser.parse(text)
-        // Child before its parent, and parent before its child: re-parenting,
-        // not reordering.
         #expect(Restructure.moveTask(doc, taskIndex: 1, before: 0).isEmpty)
         #expect(Restructure.moveTask(doc, taskIndex: 0, before: 1).isEmpty)
     }
@@ -400,15 +360,11 @@ import Testing
     @Test func moveTaskPreservesAMissingFinalNewline() {
         let text = "- [ ] a\n- [ ] b"
         let doc = MarkdownParser.parse(text)
-        // Last to first: the cut borrows the newline before the block.
         #expect(apply(text, Restructure.moveTask(doc, taskIndex: 1, before: 0))
             == "- [ ] b\n- [ ] a")
-        // First to last: the paste brings its own leading separator.
         #expect(apply(text, Restructure.moveTask(doc, taskIndex: 0, before: nil))
             == "- [ ] b\n- [ ] a")
     }
-
-    // MARK: Tables (§6.3)
 
     private let table = "| a | bb |\n| --- | --- |\n| 1 | 2 |\n| 333 | 4 |\n"
 
@@ -423,8 +379,6 @@ import Testing
         let doc = MarkdownParser.parse(table)
         let range = doc.root.children[0].range
         let out = apply(table, Restructure.setColumnAlignment(doc, tableRange: range, column: 1, alignment: .right))
-        // The alignment colon lives inside the column's existing width rather
-        // than widening it, so realigning twice is a fixed point.
         #expect(out.contains("| --- | --: |"))
         #expect(out.contains("| a   |  bb |"))
     }
@@ -439,7 +393,6 @@ import Testing
         let deleted = apply(table, Restructure.deleteRow(doc, tableRange: range, row: 1))
         #expect(deleted == "| a   | bb  |\n| --- | --- |\n| 333 | 4   |\n")
 
-        // A GFM table without a header is not a table.
         #expect(Restructure.deleteRow(doc, tableRange: range, row: 0).isEmpty)
     }
 }

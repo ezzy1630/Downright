@@ -66,8 +66,6 @@ struct EditorContextMenuTests {
             ))
             #expect(titles(menu).first == "Paste")
             #expect(!titles(menu).contains("Cut"))
-            // Read-only stops the paste itself, so this checks the caret
-            // without touching the clipboard.
             view.isEditable = false
             let paste = menu.items[0]
             #expect(NSApp.sendAction(try #require(paste.action), to: paste.target, from: paste))

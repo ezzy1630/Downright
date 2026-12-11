@@ -1,16 +1,9 @@
 import Foundation
 import MarkdownCore
 
-/// The command-line surface shared by `down` and the `md` alias.
-///
-/// Parsing and pure document operations live in a library so they can be
-/// exercised without launching an app or touching the user's files.
 public enum MarkdownCLI {
     public static let version = "1.0.31"
 
-    /// Settings are user-owned configuration. Bound reads so a special file or
-    /// unexpectedly large document cannot make `down hook` consume unbounded
-    /// memory, and never turn a read failure into an empty configuration.
     public static let maximumSettingsBytes = 1_048_576
 
     public enum SettingsFileError: Error, CustomStringConvertible, LocalizedError, Sendable {
@@ -59,21 +52,13 @@ public enum MarkdownCLI {
         public init() {}
     }
 
-    /// `down notify` — the agent hook endpoint.  Reads a hook payload on stdin
-    /// and hands any Markdown file it names to Downright.
     public struct NotifyOptions: Equatable, Sendable {
-        /// Bring Downright to the front.  Off by default: the whole point is to
-        /// queue a change for review without pulling focus out of the terminal
-        /// the agent is running in.
         public var focus = false
-        /// Print the resolved paths instead of opening them, for wiring up a
-        /// hook without launching anything.
         public var dryRun = false
 
         public init() {}
     }
 
-    /// `down watch` — the no-hook fallback for agents with no hook system.
     public struct WatchOptions: Equatable, Sendable {
         public var focus = false
         public var debounce = AgentWatcher.defaultDebounce
@@ -81,8 +66,6 @@ public enum MarkdownCLI {
         public init() {}
     }
 
-    /// `down hook` — print or install the agent configuration that wires
-    /// `down notify` in.
     public struct HookOptions: Equatable, Sendable {
         public enum Mode: String, Equatable, Sendable {
             case print
@@ -456,8 +439,6 @@ public enum MarkdownCLI {
         return .export(format: format, output: output, paths: paths)
     }
 
-    /// A small, deterministic HTML writer for terminal exports. It deliberately
-    /// emits no external resources, scripts, or network references.
     public static func html(for markdown: String, title: String = "Markdown") -> String {
         let lines = markdown.components(separatedBy: .newlines)
         var body: [String] = []
@@ -556,8 +537,6 @@ public enum MarkdownCLI {
         DocumentIO.markdownExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
     }
 
-    /// Loads a hook settings object without ever treating damaged input as an
-    /// absent file. The caller may safely write only after this returns.
     public static func loadSettings(
         at url: URL,
         maximumBytes: Int = maximumSettingsBytes
@@ -602,7 +581,6 @@ public enum MarkdownCLI {
         guard data.count <= maximumBytes else {
             throw SettingsFileError.tooLarge(path: url.path, maximumBytes: maximumBytes)
         }
-        // Nothing written yet, so there is nothing to lose.
         guard !data.isEmpty else { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let settings = object as? [String: Any]

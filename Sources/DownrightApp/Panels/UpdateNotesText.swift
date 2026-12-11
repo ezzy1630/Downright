@@ -1,21 +1,12 @@
 import AppKit
 import MarkdownRender
 
-/// The release notes as one compact list: every change, in the panel's own
-/// type, for both the hover panel and the update window.
 enum UpdateNotes {
-    /// The notes for every version newer than `installed`, newest first.
-    ///
-    /// The feed carries the offered version followed by earlier ones under
-    /// `## X.Y.Z` headings, so someone who skipped releases sees all of them.
-    /// Without a readable installed version, only the offered one is shown.
     static func relevant(from markdown: String?, installed: String?) -> String {
         guard let markdown else { return "" }
         var kept: [String] = []
         for line in markdown.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            // The panel's header already names the version, and it has its own
-            // link to the history.
             if kept.isEmpty, trimmed.hasPrefix("# ") { continue }
             if trimmed.hasPrefix("_Full history:") { continue }
             if let version = version(inHeading: trimmed) {
@@ -41,12 +32,8 @@ enum UpdateNotes {
         return name.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) == nil ? nil : name
     }
 
-    // MARK: - Blocks
-
     enum Block: Equatable {
         case version(String)
-        /// A section title and how many changes it holds, so a list longer
-        /// than the panel says so before anyone scrolls.
         case section(String, count: Int)
         case item(String, depth: Int)
         case paragraph(String)
@@ -78,7 +65,6 @@ enum UpdateNotes {
                 }
                 continues = true
             } else if continues, let last = blocks.popLast() {
-                // A source line break inside an entry is only wrapping.
                 switch last {
                 case .item(let text, let depth): blocks.append(.item(text + " " + trimmed, depth: depth))
                 case .paragraph(let text): blocks.append(.paragraph(text + " " + trimmed))
@@ -91,8 +77,6 @@ enum UpdateNotes {
         }
         return blocks
     }
-
-    // MARK: - Text
 
     @MainActor
     static func attributedText(for markdown: String, sheet: StyleSheet) -> NSAttributedString {
@@ -107,7 +91,6 @@ enum UpdateNotes {
             if text.length > 0 { text.append(NSAttributedString(string: "\n")) }
             let start = text.length
             text.append(paragraph)
-            // The newline closes the paragraph before it, so it stays out.
             text.addAttribute(
                 .paragraphStyle, value: style, range: NSRange(location: start, length: paragraph.length)
             )
@@ -148,7 +131,6 @@ enum UpdateNotes {
         return text
     }
 
-    /// Bold, italic, code and links — the inline Markdown a changelog uses.
     @MainActor
     private static func inline(_ markdown: String, font: NSFont, color: NSColor) -> NSAttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -194,8 +176,6 @@ enum UpdateNotes {
     }
 }
 
-/// The hover panel never becomes key, so the first click has to be the one
-/// that follows a link.
 private final class UpdateNotesTextView: NSTextView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

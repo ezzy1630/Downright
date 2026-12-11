@@ -1,12 +1,10 @@
 import Foundation
 
-/// Which scanner a canonical language name uses.
 enum LanguageScanner {
     case generic(LanguageSpec)
     case markup
     case diff
     case markdown
-    /// A known language we deliberately do not colour.
     case unstyled
 
     func highlight(_ units: [Unit]) -> [SyntaxRun] {
@@ -20,9 +18,6 @@ enum LanguageScanner {
     }
 }
 
-/// The language table.  Specs are built on first use and cached: constructing
-/// twenty `WordTable`s eagerly would cost the launch budget (§12) for languages
-/// a given document never mentions.
 enum LanguageCatalog {
     static let canonicalNames: [String] = [
         "bash", "c", "cpp", "css", "diff", "go", "html", "java", "javascript",
@@ -30,8 +25,6 @@ enum LanguageCatalog {
         "sql", "swift", "toml", "tsx", "typescript", "xml", "yaml",
     ]
 
-    /// Alias → canonical.  Agents label fences with whatever the ecosystem calls
-    /// the language, so this has to be generous.
     static let aliases: [String: String] = [
         "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash", "shell-session": "bash",
         "c++": "cpp", "cxx": "cpp", "cc": "cpp", "hpp": "cpp", "h": "c",

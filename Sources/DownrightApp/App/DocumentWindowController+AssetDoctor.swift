@@ -1,11 +1,5 @@
 import AppKit
 
-/// Window actions for the Asset Doctor panel.
-///
-/// The panel itself only reports source ranges and proposals.  This extension
-/// supplies the document, local-only file probe, and the one-edit undo path.
-/// The owner may keep an `AssetDoctorView` in any inspector slot and call
-/// `configureAssetDoctor(_:)` after each parse.
 @MainActor
 extension DocumentWindowController: AssetDoctorViewDelegate {
     func toggleAssetDoctorPanel() {

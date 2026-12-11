@@ -1,7 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// The one-time suggestion to star Downright on GitHub.
 @MainActor
 final class StarPromptNotice: QuietNotice {
     private let title = NSTextField(labelWithString: L10n.tr("Enjoying Downright?"))

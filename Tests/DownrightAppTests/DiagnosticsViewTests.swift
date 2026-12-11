@@ -90,8 +90,6 @@ struct DiagnosticsViewTests {
 
         view.applySafeFixesForTesting()
 
-        // One fix was captured, but the validating apply refused it as stale:
-        // the announcement must not claim it landed.
         #expect(delegate.healthFixes.count == 1)
         #expect(view.actionStatusForTesting == L10n.tr("Applied %lld safe fixes.", 0))
     }
@@ -106,7 +104,6 @@ struct DiagnosticsViewTests {
         view.selectFindingForTesting(at: 1)
         view.ignoreSelectionForTesting()
         #expect(view.numberOfRows(in: NSTableView()) == 0)
-        // Reset is intentionally local.  It does not change the source or the report.
         view.resetIgnoredFindings()
         #expect(view.numberOfRows(in: NSTableView()) == 2)
     }
@@ -128,8 +125,6 @@ struct DiagnosticsViewTests {
         view.applySafeFixesForTesting()
         #expect(delegate.targetFixes.count == 1)
         #expect(delegate.targetFixes.first?.replacement == "[the notes](<Design Notes>)")
-        // The captured edit carries the text its range held when the report
-        // was diagnosed, so the validating apply can refuse it if stale.
         #expect(delegate.targetFixes.first?.expectedOriginal == "[[Design Notes|the notes]]")
         #expect(view.actionStatusForTesting == L10n.tr("Applied 1 safe fix."))
     }
@@ -145,10 +140,7 @@ struct DiagnosticsViewTests {
         view.applySafeFixesForTesting()
 
         let fix = try #require(delegate.targetFixes.first)
-        // Matching text: the validating apply lands the fix.
         #expect([fix].applied(to: source) == "See [the notes](<Design Notes>).\n")
-        // The text inside the captured range changed: refused, not written
-        // into whatever now occupies the range.
         let changed = "See [[Design Notes|the notez]].\n"
         #expect([fix].applied(to: changed) == changed)
     }
@@ -184,8 +176,6 @@ struct DiagnosticsViewTests {
 private final class RecordingDiagnosticsDelegate: DocumentHealthViewDelegate, RenderTargetsViewDelegate {
     var healthFixes: [TextEdit] = []
     var targetFixes: [TextEdit] = []
-    /// Landed count to report back; nil accepts everything captured.  Set it
-    /// to simulate the validating apply refusing stale fixes.
     var acceptedCount: Int?
 
     func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic) {}

@@ -18,7 +18,6 @@ struct AssetDoctorViewTests {
             diagnostic(code: .missing, severity: .warning, line: 3),
             diagnostic(code: .unsafe, severity: .error, line: 8),
         ]
-        // One group and one row per diagnostic.  Group order is stable by code.
         #expect(view.numberOfRows(in: NSTableView()) == 5)
         #expect(view.tableView(NSTableView(), isGroupRow: 0))
         #expect(!view.tableView(NSTableView(), isGroupRow: 1))

@@ -2,26 +2,22 @@ import Foundation
 import Testing
 @testable import DownrightApp
 
-// MARK: - pluginkit flag semantics
 //
 // The strings below are real `pluginkit -m -v -i …` output captured on macOS,
 // not invented fixtures.  They exist because the flag column reads backwards
 // from the obvious and the app got it wrong once: blank means *available*, and
 // testing for a leading "+" reports every healthy install as broken.
 
-/// A registered, working extension.  Five leading spaces, no flag.
 private let availableListing = """
      com.ezzy.downright.quicklook(1.0)\t6DFDA989-A19F-510C-999F-175575BC16CF\t2026-07-23 03:00:13 +0000\t/Applications/Downright.app/Contents/PlugIns/DownrightQL.appex
  (1 plug-in)
 """
 
-/// The user switched it on by hand in System Settings.
 private let explicitlyEnabledListing = """
 +    com.ezzy.downright.quicklook(1.0)\tUUID\t2026-07-23 03:00:13 +0000\t/Applications/Downright.app/Contents/PlugIns/DownrightQL.appex
  (1 plug-in)
 """
 
-/// The user switched it off.
 private let disabledListing = """
 -    com.ezzy.downright.quicklook(1.0)\tUUID\t2026-07-23 03:00:13 +0000\t/Applications/Downright.app/Contents/PlugIns/DownrightQL.appex
  (1 plug-in)
@@ -75,14 +71,8 @@ struct QuickLookPluginKitTests {
     }
 }
 
-// MARK: - What the app claims
-
 @Suite("Default application claims")
 struct DefaultApplicationClaimTests {
-    /// `.mdx`, `.qmd`, and `.rmd` belong to VS Code, Quarto, and RStudio.  The
-    /// bundle declares them so Downright shows up under Open With, but taking
-    /// them as the default without being asked is the behaviour that makes an
-    /// app feel like something to defend against.
     @Test("Only the plain-markdown family is claimed as a default")
     func claimsOnlyPlainMarkdown() {
         #expect(SystemIntegration.claimedExtensions == ["md", "markdown", "mdown", "mkd"])
@@ -91,8 +81,6 @@ struct DefaultApplicationClaimTests {
         }
     }
 
-    /// Every claimed extension still has to be one the app declares it opens,
-    /// or the setup panel would set a default for a file type it then refuses.
     @Test("Everything claimed is a declared document type")
     func claimsAreDeclared() {
         for ext in SystemIntegration.claimedExtensions {
@@ -107,15 +95,11 @@ struct DefaultApplicationClaimTests {
         #expect(Set(types).count == types.count)
     }
 
-    /// The whole file is gated on this: a `swift build` binary is not a bundle,
-    /// and offering to move one into Applications is nonsense.
     @Test("A test runner is not mistaken for an app bundle")
     func testRunnerIsNotAnAppBundle() {
         #expect(!SystemIntegration.isAppBundle)
     }
 }
-
-// MARK: - Tour retirement
 
 @Suite("Start window tour retirement")
 @MainActor

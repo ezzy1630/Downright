@@ -26,8 +26,6 @@ def fingerprint():
 
 
 def coverage(text):
-    # Callers supply raw test logs, not check.sh's echoed summary. Equal counts
-    # and rounded durations can belong to independent target executables.
     runs = re.findall(r"Test run with (\d+) tests?[^\n]*?(?:passed|failed) after ([\d.]+) seconds", text)
     skipped = sorted(set(re.findall(r"Test (.+?) skipped[^\n]*", text)))
     xcode = re.findall(
@@ -79,9 +77,6 @@ def compilation_logs(directory):
 def run(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    # A new directory binds test logs to this invocation, even when the output
-    # destination is reused. Retain it with the evidence rather than guessing
-    # freshness from filesystem timestamps.
     temporary = Path(tempfile.mkdtemp(prefix="run-", dir=output))
     start_source = fingerprint()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()

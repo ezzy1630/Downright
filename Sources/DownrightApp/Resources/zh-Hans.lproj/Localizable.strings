@@ -1,5 +1,3 @@
-/* DownrightApp Simplified Chinese (zh-Hans) Localization */
-
 "%@, line %lld: %@. Image %@" = "%@，第 %lld 行：%@。图片 %@";
 "%lld passages %@" = "%lld 处内容（%@）";
 "1 passage %@" = "1 处内容（%@）";

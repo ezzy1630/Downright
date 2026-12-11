@@ -1,9 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// Plans display-only substitutions for soft Markdown line breaks. The
-/// renderer keeps this planner separate from live TextKit integration: a
-/// replacement must preserve UTF-16 coordinates before it is safe to publish.
 enum HardWrapReflow {
     /// What a soft break shows as. A line separator breaks the line without
     /// ending the TextKit paragraph, so the block keeps its own spacing.
@@ -65,10 +62,6 @@ enum HardWrapReflow {
                     display: softBreak
                 ))
             })
-            // The indentation belongs to the *next* physical paragraph, so it
-            // cannot ride along in the terminator's substitution — `DisplayMap`
-            // refuses an entry that crosses a paragraph boundary.  It gets its
-            // own zero-width, length-preserving entry instead.
             substitutions.append(contentsOf: softBreaks.flatMap(\.indents).map {
                 .replaceHardWrap($0, with: zeroWidthReplacement(length: $0.length))
             })
@@ -88,10 +81,6 @@ enum HardWrapReflow {
         return Plan(ranges: ranges.sorted { $0.location < $1.location }, substitutions: substitutions)
     }
 
-    // MARK: - HTML paragraphs
-
-    /// A `<p>` or heading HTML block whose element spans the whole block:
-    /// README rows of links and badges, one `<a>` per source line.
     static func isParagraphLike(_ block: MDBlock, html: SafeHTMLDocument, text: NSString) -> Bool {
         guard html.isSafe, block.range.length > 0, block.range.upperBound <= text.length else { return false }
         var start = block.range.location
@@ -110,17 +99,6 @@ enum HardWrapReflow {
         }
     }
 
-    /// HTML's whitespace rule for one paragraph-like block: a run of line
-    /// breaks and indentation between two pieces of visible content shows as
-    /// one space; at the start or end of the block, or around a line that
-    /// holds only hidden tags, it shows as nothing.  So
-    ///
-    ///     <p align="center">
-    ///       <a href="…"><img …></a>
-    ///       <a href="…"><img …></a>
-    ///     </p>
-    ///
-    /// reads as one centred line of badges, as it does on GitHub.
     private static func htmlJoin(
         _ block: MDBlock, text: NSString, hiddenRanges: [NSRange]
     ) -> (range: NSRange, substitutions: [DisplaySubstitution])? {
@@ -130,7 +108,6 @@ enum HardWrapReflow {
             $0.location >= elementRange.location && $0.upperBound <= elementRange.upperBound
         }
 
-        // Physical lines inside the block, and whether each shows anything.
         var lines: [(content: NSRange, terminator: NSRange?)] = []
         var lineStart = block.range.location
         var cursor = lineStart
@@ -152,8 +129,6 @@ enum HardWrapReflow {
         var contentSinceSpace = false
         for (index, line) in lines.enumerated() {
             if visible[index] { contentSinceSpace = true }
-            // The block's own closing newline separates it from the next
-            // block; it is not joined.
             guard let terminator = line.terminator, terminator.upperBound < elementRange.upperBound else { continue }
             let contentFollows = visible[(index + 1)...].contains(true)
             let replacement: NSAttributedString
@@ -179,7 +154,6 @@ enum HardWrapReflow {
         return (elementRange, substitutions)
     }
 
-    /// Whether any character of `line` is neither whitespace nor hidden.
     private static func showsContent(_ line: NSRange, text: NSString, hidden: [NSRange]) -> Bool {
         var cursor = line.location
         while cursor < line.upperBound {
@@ -197,21 +171,11 @@ enum HardWrapReflow {
         isHorizontalWhitespace(character) || character == 0x0A || character == 0x0D
     }
 
-    /// A soft break to join, together with the continuation line's own
-    /// indentation.  The two are separate ranges because they sit on either
-    /// side of a paragraph boundary, but they are one editorial decision: the
-    /// join is only correct if the indentation disappears with the newline.
-    /// Leaving it behind put three spaces in the middle of every sentence a
-    /// list item wrapped.
     private struct SoftBreak {
         var terminator: NSRange
         var indents: [NSRange]
     }
 
-    /// Returns the paragraph's hard line breaks that may be softened, in
-    /// order.  A break inside an inline code, math, HTML or explicit-break
-    /// span is *skipped*, not fatal: one `inline code` spanning two lines must
-    /// not cost the whole paragraph its reflow.
     private static func softBreakRanges(
         in block: MDBlock,
         elementRange: NSRange,
@@ -249,12 +213,6 @@ enum HardWrapReflow {
         return result
     }
 
-    /// The indentation runs that open the continuation line, in order.
-    ///
-    /// A hidden line prefix — the `> ` of a quote or callout — is already
-    /// zero-width, so this steps over it and keeps looking for indentation
-    /// behind it.  That is what makes a hard-wrapped list *inside* a callout
-    /// join as cleanly as one at the top level.
     private static func continuationIndents(
         after terminator: NSRange,
         limit: Int,
@@ -262,8 +220,6 @@ enum HardWrapReflow {
         hiddenRanges: [NSRange]
     ) -> [NSRange] {
         var runs: [NSRange] = []
-        // A stale parsed document can outlive the buffer it was parsed from, so
-        // the caller's limit may run past `text.length`; clamp before indexing.
         let limit = Swift.min(limit, text.length)
         var cursor = terminator.upperBound
         while cursor < limit {
@@ -291,19 +247,6 @@ enum HardWrapReflow {
         return NSRange(location: block.range.location, length: block.range.length + length)
     }
 
-    /// Extends a group backwards across a hidden line prefix.
-    ///
-    /// A list item's paragraph starts *after* its `3. `, so the marker would be
-    /// clipped into a physical paragraph of its own — and a grouped element
-    /// beside it is a separate line, which put the marker on one row and the
-    /// item's first word on the next.  The marker is hidden syntax the ornament
-    /// fragment draws in the hanging column, so folding it into the group costs
-    /// nothing and keeps the item on one row.
-    ///
-    /// Refused when the group already opens on a terminator (a quoted or
-    /// callout paragraph, whose range begins at the newline of the line above):
-    /// extending there would swallow the `> [!NOTE]` header line that
-    /// `CalloutFragment` requires to be an element of its own.
     private static func extendedOverHiddenPrefix(
         _ range: NSRange, text: NSString, hiddenRanges: [NSRange]
     ) -> NSRange {
@@ -324,7 +267,6 @@ enum HardWrapReflow {
         return NSRange(location: start, length: range.upperBound - start)
     }
 
-    /// The first character of the physical line containing `offset`.
     private static func lineStart(before offset: Int, in text: NSString) -> Int {
         var cursor = Swift.min(offset, text.length)
         while cursor > 0, lineTerminatorLength(in: text, at: cursor - 1) == 0 {
@@ -375,15 +317,6 @@ enum HardWrapReflow {
             && text.character(at: before - 2) == 0x20
     }
 
-    /// One space, padded to the terminator's own length so the substitution
-    /// preserves UTF-16 coordinates.  Every terminator collapses to a *single*
-    /// space: a CRLF that became two spaces put a double space into the joined
-    /// sentence on Windows-authored files.
-    ///
-    /// A terminator that *opens* the element joins nothing — a quoted or callout
-    /// paragraph's range begins at the newline ending the line above it — so it
-    /// contributes no space.  As one it indented the first line of every callout
-    /// body by a space relative to the lines under it.
     private static func softBreakReplacement(
         for text: NSString, range: NSRange, opensElement: Bool, display: SoftBreakDisplay = .space
     ) -> NSAttributedString {

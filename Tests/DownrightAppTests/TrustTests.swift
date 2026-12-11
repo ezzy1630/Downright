@@ -76,10 +76,6 @@ struct DocumentTrustTests {
         #expect(DocumentTrust(grants: [grant]).decision(for: remoteImage) == .ask)
     }
 
-    /// One folder-scope approval of an external effect must answer only for
-    /// the exact URL that was approved — never for every future URL of that
-    /// effect under the folder, or a single "always allow" on a vscode:// link
-    /// would silently authorize a later shortcuts:// automation.
     @Test
     func folderGrantForAnExternalURLAuthorizesOnlyThatURL() {
         let document = URL(fileURLWithPath: "/workspace/README.md")
@@ -109,10 +105,6 @@ struct DocumentTrustTests {
         #expect(store.policy().decision(for: differentURL) == .ask)
     }
 
-    /// Grants persisted before external grants carried their URL must not
-    /// start answering for arbitrary URLs after an upgrade: they fail closed
-    /// for external effects (the next prompt re-records them with their URL)
-    /// while continuing to authorize the local effects they were created for.
     @Test
     func legacyExternalGrantFailsClosedForExternalEffectsButKeepsLocalOnes() throws {
         let document = try #require(DocumentTrust.canonicalFilePath(
@@ -242,22 +234,14 @@ struct DocumentTrustTests {
         #expect(store.grants().isEmpty)
     }
 
-    /// "Allow for Folder" on a directory must grant that directory, not its
-    /// parent — granting the parent authorizes every sibling the user never
-    /// consented to.
     @Test
     func folderScopeGrantsADirectoryItselfButAParentForAFile() {
         let directory = URL(fileURLWithPath: "/workspace/assets")
         let file = directory.appendingPathComponent("logo.png")
-        // `deletingLastPathComponent` keeps a trailing slash, so compare the
-        // path — both spellings name the same directory.
         #expect(DocumentTrust.folderScope(for: file, isDirectory: false).path == directory.path)
         #expect(DocumentTrust.folderScope(for: directory, isDirectory: true).path == directory.path)
     }
 
-    /// A second grant for the same path extends the earlier one; it must not
-    /// wipe the first effect, which is how folder-read and editor-launch kept
-    /// ping-ponging (granting one silently blocked the other).
     @Test
     func grantingASecondEffectExtendsTheExistingGrant() {
         let store = TrustStore(persistence: InMemoryTrustStorePersistence())
@@ -284,9 +268,6 @@ private final class FailingLoadTrustPersistence: TrustStorePersistence {
     func save(_ grants: [TrustGrant]) throws { Issue.record("save must not follow a failed load") }
 }
 
-/// Holds the first save while a second caller attempts to persist. Without
-/// TrustStore's ordered mutation/save boundary, the older snapshot lands last
-/// and silently drops the second grant.
 private final class DelayedFirstSaveTrustPersistence: TrustStorePersistence, @unchecked Sendable {
     let firstSaveStarted = DispatchSemaphore(value: 0)
     let secondSaveStarted = DispatchSemaphore(value: 0)

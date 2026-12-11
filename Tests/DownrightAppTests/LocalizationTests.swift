@@ -26,8 +26,6 @@ struct LocalizationTests {
         return dict
     }
 
-    /// Parses printf specifiers into `{1-based position: canonicalType}`, accepting
-    /// positional specifiers (`%1$@`, `%2$lld`) for languages that reorder arguments.
     private func positionalSpecifiers(in text: String) -> [Int: String]? {
         let ns = text as NSString
         var result: [Int: String] = [:]
@@ -72,7 +70,6 @@ struct LocalizationTests {
     }
 
     @Test func zhHansTableHasNoDuplicateEnglishTableAndMatchesFormatSpecifiers() throws {
-        // English keys are the source of truth and fallback; no duplicate en table may exist.
         let root = L10n.resourceBundle
         if let enLproj = root.path(forResource: "en", ofType: "lproj") {
             let enLocalizable = URL(fileURLWithPath: enLproj).appendingPathComponent("Localizable.strings")
@@ -191,9 +188,6 @@ struct LocalizationTests {
             model.updateQuery("outline")
             #expect(model.results.map(\.command).contains(.documentLens))
 
-            // Empty-query ordering sorts equal-score Chinese titles by Pinyin
-            // ("查找…" chazhao < "打开…" dakai < "导出 PDF…" daochu < "设置…" shezhi < "新建…" xinjian),
-            // never raw Unicode scalar order where "导出" would precede "打开".
             let sortingModel = CommandPaletteModel(
                 commands: [.newDocument, .preferences, .exportPDF, .open, .find],
                 bindings: { _ in [] }
@@ -207,7 +201,6 @@ struct LocalizationTests {
         L10n.withLanguage("zh-Hans") {
             let sorted = KeybindingsPane.sortedCommands([.save, .open, .exportPDF, .newDocument])
             let titles = sorted.map(\.title)
-            // Under File menu in Pinyin order: 保存 (baocun) < 打开… (dakai) < 导出 PDF… (daochu) < 新建… (xinjian)
             #expect(titles == ["保存", "打开…", "导出 PDF…", "新建…"])
 
             #expect(KeybindingsPane.filtered([.exportPDF, .open], query: "导出") == [.exportPDF])
@@ -292,7 +285,6 @@ struct LocalizationTests {
     @Test func chineseIMECompositionDoesNotFilterOrCommitInPaletteFindAndSettings() throws {
         _ = NSApplication.shared
 
-        // 1. Command Palette / Quick Open
         let palette = CommandPaletteView(
             styleSheet: .current,
             recentStore: UserDefaultsCommandPaletteRecentStore(),
@@ -342,7 +334,6 @@ struct LocalizationTests {
         palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: palette.searchFieldForTesting))
         #expect(palette.currentQueryForTesting == "导出")
 
-        // 2. Find Bar
         let findBar = FindBarView(styleSheet: .current)
         let findRecorder = FindBarRecorder()
         findBar.delegate = findRecorder
@@ -379,7 +370,6 @@ struct LocalizationTests {
         findBar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: findBar.searchFieldForTesting))
         #expect(findRecorder.queries.last == "查找")
 
-        // 3. Settings / Keybindings Search
         let prefs = PreferencesWindowController()
         prefs.select(.keys)
         prefs.showWindow(nil)
@@ -433,7 +423,6 @@ struct LocalizationTests {
         #expect(L10n.normalizedLanguage("en-US") == "en")
         #expect(L10n.normalizedLanguage("fr-FR") == "en")
 
-        // System preferred language list resolution (including Traditional Chinese users).
         #expect(L10n.resolveSystemLanguage(preferredLanguages: ["zh-Hans-CN", "en-US"]) == "zh-Hans")
         #expect(L10n.resolveSystemLanguage(preferredLanguages: ["zh-Hant-TW", "en-US"]) == "en")
         #expect(L10n.resolveSystemLanguage(preferredLanguages: ["zh-Hant-TW"]) == "en")

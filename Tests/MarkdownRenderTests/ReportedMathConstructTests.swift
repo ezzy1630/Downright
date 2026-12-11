@@ -4,23 +4,11 @@ import Testing
 
 @testable import MarkdownRender
 
-/// Two constructs from a Reddit report, reconstructed rather than copied.
-///
-/// A table cell cannot hold a newline, so display math in a cell is written
-/// `$$ <br> … <br> $$`. cmark splits each `<br>` into inline HTML before the
-/// math pass, which scans one text span at a time, so neither `$$` sees its
-/// partner and the cell shows raw LaTeX.
-///
-/// `\underbrace{…}_{label}` is not in SwiftMath, so the whole formula falls
-/// back to the "could not be typeset" box; `\longrightarrow` beside it is
-/// supported and is the control.
 @Suite
 @MainActor
 struct ReportedMathConstructTests {
     private static let style = StyleSheet(theme: .fallback,
                                           appearance: NSAppearance(named: .aqua) ?? .currentDrawing())
-
-    // MARK: - `$$ <br> … <br> $$` in a table cell
 
     @Test(arguments: [#"$$ <br> 30^\circ <br> $$"#, #"$$<br>+5\,J<br>$$"#, #"$$ <br/> \Delta x <br /> $$"#,
                       #"$$<BR>x^2<BR>$$"#])
@@ -37,7 +25,6 @@ struct ReportedMathConstructTests {
             .trimmingCharacters(in: .whitespaces)
         #expect(latex.map { $0.trimmingCharacters(in: .whitespaces) } == [body],
                 "The cell's math is \(latex), not one formula \(body.debugDescription)")
-        // Source offsets stay exact: the formula spans the cell's own bytes.
         let text = storage.string as NSString
         #expect(cell.inlines.count == 1 && cell.inlines.first.map { text.substring(with: $0.range) } == cellSource,
                 "The formula does not cover exactly \(cellSource.debugDescription)")
@@ -49,25 +36,19 @@ struct ReportedMathConstructTests {
                 "Delimiters or breaks leak into \(presented.string.debugDescription)")
     }
 
-    /// The `<br>` handling must not make other HTML, code or currency into math.
     @Test(arguments: ["a <br> b", "$5 <br> $10", "$$ <br> a", "$$ <br> `x` <br> $$", "$$ <b> x </b> $$"])
     func breaksAloneStayOutOfMath(cellSource: String) throws {
         let (cell, storage) = try firstBodyCell("| A | B |\n|---|---|\n| \(cellSource) | text |\n")
         #expect(mathLatex(in: cell, storage: storage).isEmpty, "\(cellSource.debugDescription) became math")
     }
 
-    // MARK: - `\underbrace`
-
     @Test func underbracedLineFromTheReportTypesets() throws {
-        // Control: the arrow between the two braces is already supported.
         try #require(render(#"a\quad\longrightarrow\quad b"#) != nil, "Control: \\longrightarrow failed")
         let line = #"\underbrace{\mathrm dW=\vec F\cdot\mathrm d\vec r}_{\text{small step}}"#
             + #"\quad\longrightarrow\quad\underbrace{W=\int_A^B\vec F\cdot\mathrm d\vec r}_{\text{whole path}}"#
         #expect(render(line) != nil, "The reported \\underbrace line still falls back to source")
     }
 
-    /// Typesetting must keep the brace and put the label under it, not drop
-    /// either or turn the label into a trailing subscript.
     @Test func underbraceDrawsABraceWithItsLabelBelow() throws {
         let base = try #require(render("x+y"), "Control: base failed")
         let label = try #require(render(#"\text{label}"#), "Control: label failed")
@@ -85,7 +66,6 @@ struct ReportedMathConstructTests {
         } else {
             Issue.record("\\underbrace with a label falls back to source")
         }
-        // A label narrower than the brace sits centred under it, inside its width.
         if let short = render(#"\underbrace{x+y}_{n}"#), let braced {
             #expect(abs(short.size.width - braced.size.width) < 1,
                     "A short label widened the formula: \(short.size) vs \(braced.size)")
@@ -94,8 +74,6 @@ struct ReportedMathConstructTests {
         }
     }
 
-    /// Past the widest brace variant (4 em) the brace is assembled from the
-    /// font's pieces, so its ink still spans the whole argument.
     @Test func wideUnderbraceSpansItsArgument() throws {
         let argument = "a+b+c+d+e+f+g+h+i+j+k+l"
         let base = try #require(render(argument), "Control: base failed")
@@ -108,20 +86,15 @@ struct ReportedMathConstructTests {
                 "The brace covers \(Int(coverage * 100))% of a \(Int(braced.size.width))pt argument")
     }
 
-    /// Malformed input keeps the existing source fallback; an empty argument
-    /// is not malformed and still draws its brace and label.
     @Test func unbalancedUnderbraceStillFallsBack() {
         #expect(render(#"\underbrace{x+y"#) == nil)
         #expect(render(#"\underbrace{}_{n}"#) != nil, "An empty \\underbrace argument failed to typeset")
     }
 
-    // MARK: - Helpers
-
     private func render(_ latex: String) -> NSImage? {
         MathRenderer.image(latex: latex, display: true, pointSize: 18, color: Self.style.text)
     }
 
-    /// Fraction of pixel columns with ink in the bottom `rows` of `image` at 1x.
     private func inkedColumnFraction(of image: NSImage, bottomRows rows: Int) throws -> Double {
         let width = Int(image.size.width.rounded(.up)), height = Int(image.size.height.rounded(.up))
         let context = try #require(CGContext(
@@ -133,7 +106,6 @@ struct ReportedMathConstructTests {
         image.draw(in: NSRect(origin: .zero, size: image.size))
         NSGraphicsContext.restoreGraphicsState()
         let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        // Bitmap memory starts at the top row.
         var inked = 0
         for column in 0..<width {
             for row in max(0, height - rows)..<height where pixels[row * context.bytesPerRow + column * 4 + 3] > 0 {

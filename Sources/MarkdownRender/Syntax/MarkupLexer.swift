@@ -1,8 +1,5 @@
 import Foundation
 
-/// HTML and XML.  Markup inverts the usual shape — text is the default and code
-/// is the exception — so it gets its own scanner rather than a `LanguageSpec`
-/// contorted into producing tag structure.
 struct MarkupLexer {
     private let units: [Unit]
     private let count: Int
@@ -61,7 +58,6 @@ struct MarkupLexer {
             builder.emit(.string, start..<i)
             return
         }
-        // `<!DOCTYPE …>` and `<?xml …?>` are declarations, not elements.
         if matches(MarkupLexer.declarationOpen) || matches(MarkupLexer.processingOpen) {
             while i < count, units[i] != .of(">") { i += 1 }
             i = min(count, i + 1)

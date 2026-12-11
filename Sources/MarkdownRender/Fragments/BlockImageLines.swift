@@ -1,8 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// Image-only physical lines use block drawing even when Markdown groups
-/// adjacent lines into one paragraph. Prose images and linked badges stay inline.
 enum BlockImageLines {
     struct Image {
         let range: NSRange
@@ -28,7 +26,6 @@ enum BlockImageLines {
             }
         }
         guard !images.isEmpty else { return [] }
-        // Preserve the existing solitary-image range, including container prefixes.
         if images.count == 1, block.inlines.count == 1 {
             let image = images[0]
             return [Image(range: block.range, syntaxRange: image.syntaxRange, source: image.source, alt: image.alt)]

@@ -5,8 +5,6 @@ import PlantUMLRuntime
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 
-// Private worker protocol: bounded UTF-8 on stdin, SVG on stdout. No shell,
-// document paths, network APIs, or user configuration enter this execution.
 if arguments == ["--downright-render-plantuml"] || arguments == ["--downright-render-plantuml-dark"] {
     do {
         var input = Data()
@@ -85,10 +83,6 @@ func expandedMarkdownPaths(_ paths: [String]) -> [String] {
     return results.sorted()
 }
 
-/// 1-based source line containing the UTF-16 `offset`, with the same
-/// line-ending semantics as MarkdownCore's line index (LF, CRLF, lone CR).
-/// Diagnostics print in the conventional `file:line:` shape, so an offset
-/// must never be shown in the line-number position.
 func lineNumber(at offset: Int, in text: String) -> Int {
     let ns = text as NSString
     let clamped = max(0, min(offset, ns.length))
@@ -145,10 +139,6 @@ func locateApp() -> URL? {
     return String(decoding: data, as: UTF8.self).split(separator: "\n").first.map { URL(fileURLWithPath: String($0)) }
 }
 
-/// Launches Downright for a set of files, returning the `open` exit status.
-///
-/// Shared by `open`, `notify`, and `watch` so the three agree on how the app is
-/// located and what "background" means.
 @discardableResult
 func launch(_ paths: [String], options: MarkdownCLI.OpenOptions) -> Int32 {
     guard !paths.isEmpty, let app = locateApp() else { return 69 }
@@ -177,8 +167,6 @@ func launch(_ app: URL, request: CommandLineOpenRequest, options: MarkdownCLI.Op
     let inherited = ["DOWNRIGHT_SUPPORT_DIRECTORY", "DOWNRIGHT_SHOW_ON_SCREEN"]
     let environment = ProcessInfo.processInfo.environment.filter { inherited.contains($0.key) }
     if !environment.isEmpty { configuration.environment = environment }
-    // Keep the CLI alive for the Launch Services handoff, or until the exact
-    // receiver terminates when --wait was given.
     let handoff: URL
     do { handoff = try request.handoffURL() } catch {
         writeError("Could not prepare the request for Downright: \(error.localizedDescription)", status: 1)
@@ -209,7 +197,6 @@ func launch(_ app: URL, request: CommandLineOpenRequest, options: MarkdownCLI.Op
     dispatchMain()
 }
 
-/// Reveals files in Finder without requiring Downright to be installed.
 @discardableResult
 func reveal(_ paths: [String]) -> Int32 {
     guard !paths.isEmpty else { return 64 }
@@ -224,8 +211,6 @@ func reveal(_ paths: [String]) -> Int32 {
     return 0
 }
 
-/// The command an installed hook should run.
-///
 /// A hook does not inherit an interactive shell's `PATH`, so `down` alone can
 /// resolve in a terminal and then fail silently inside the agent.  Prefer the
 /// stable install locations, and fall back to this process's own absolute path.
@@ -359,9 +344,6 @@ case .open(let options, let paths):
     exit(launch(paths, options: options))
 
 case .notify(let options):
-    // A hook runs inside the agent's turn.  Every failure path here exits 0:
-    // an unreadable payload, a missing app, or a path that is not Markdown are
-    // all "nothing to review", and none of them justify failing somebody's edit.
     let data = isatty(FileHandle.standardInput.fileDescriptor) == 0
         ? FileHandle.standardInput.readDataToEndOfFile()
         : Data()

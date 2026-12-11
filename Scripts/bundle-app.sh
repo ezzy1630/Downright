@@ -1,11 +1,4 @@
 #!/bin/bash
-# Assemble Downright.app from the SwiftPM build products.
-#
-# SwiftPM can build the AppKit executable but not an .app bundle, so we build
-# the bundle by hand.  This keeps the whole project buildable with the Command
-# Line Tools alone — no Xcode project to keep in sync, no .pbxproj merge
-# conflicts.  The Quick Look extensions are the one exception: an .appex has to
-# be produced by Xcode, see Docs/QUICKLOOK.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,8 +11,6 @@ BUNDLE_ID="com.ezzy.downright"
 # shellcheck disable=SC1091
 source "$ROOT/Config/version.env"
 VERSION="$MARKETING_VERSION"
-# PRODUCTION=1 adds the Sparkle feed configuration; dev bundles omit it, which
-# disables the updater (see UpdateCoordinator.isConfigured).
 PRODUCTION="${PRODUCTION:-0}"
 BUILD="$("$ROOT/Scripts/build-number.sh")"
 
@@ -49,7 +40,6 @@ cp "$BIN_DIR/down" "$MACOS/down"
 # is where both resolvers look first for a deep bundle — ThemeStore.resourceBundle
 # and the vendored SwiftMath's MathResourceBundle — and it is the only place a
 # .app may keep them: codesign rejects anything but Contents at the bundle root.
-# verify-bundle.sh asserts the individual files at the end of this script.
 for bundle in "$BIN_DIR"/*.bundle; do
     [ -e "$bundle" ] || continue
     cp -R "$bundle" "$RESOURCES/"
@@ -57,9 +47,6 @@ done
 
 printf 'APPL????' > "$CONTENTS/PkgInfo"
 
-# Document types.  §10 lists the UTIs; .txt is deliberately excluded from the
-# default set so we do not steal plain text from TextEdit — it is opt-in via
-# the Finder's "Open With → Always Open With".
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -164,20 +151,9 @@ PLIST
 
 cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 cp "$ROOT/Resources/AppIcon.png" "$RESOURCES/AppIcon.png"
-# The tour.  AppDelegate looks it up with Bundle.main and hides the start
-# window's guide action when it is absent, so a bundle without this file is
-# degraded but not broken.
 cp "$ROOT/Resources/Welcome.md" "$RESOURCES/Welcome.md"
-# What's New reads its notes from here, so they work offline.  Without it the
-# app just has nothing to announce.
 cp "$ROOT/CHANGELOG.md" "$RESOURCES/CHANGELOG.md"
-# Privacy manifest: required-reason APIs (UserDefaults, file timestamps) must
-# be declared per bundle.  Xcode builds get this via project.yml resources;
-# the SwiftPM bundle copies it here so both pipelines ship the same manifest.
 cp "$ROOT/Resources/PrivacyInfo.xcprivacy" "$RESOURCES/PrivacyInfo.xcprivacy"
-# Localization bundles (`en.lproj`, `zh-Hans.lproj`, ...). Xcode builds get
-# these automatically via XcodeGen's variant groups; copy them here so both
-# pipelines ship the same localized UI and InfoPlist strings.
 for lproj in "$ROOT/Sources/DownrightApp/Resources"/*.lproj; do
     [ -d "$lproj" ] || continue
     cp -R "$lproj" "$RESOURCES/"
@@ -220,10 +196,6 @@ APP="$APP" SPOTLIGHT_SCRATCH="$SCRATCH" \
     "$ROOT/Scripts/bundle-spotlight.sh"
 
 echo "==> Signing (ad-hoc)"
-# Sign Sparkle separately first (its XPC helpers are nested code), then the
-# app without --deep so the framework's signature is preserved.  --deep is a
-# development convenience only; the release pipeline signs every nested item
-# explicitly (spec: no --deep as the production strategy).
 if [ -d "$FRAMEWORKS/Sparkle.framework" ]; then
     codesign --force --deep --sign - "$FRAMEWORKS/Sparkle.framework" 2>/dev/null \
         || echo "    (codesign unavailable, continuing unsigned)"
@@ -236,8 +208,6 @@ echo "==> Registering with Launch Services"
 
 echo
 echo "==> Verifying bundle layout"
-# ${VAR:+x} expands for ANY non-empty value (including "0"), so guard on the
-# exact value: a dev bundle must not run the production feed/key checks.
 if [ "$PRODUCTION" = "1" ]; then
     "$ROOT/Scripts/verify-bundle.sh" "$APP" --production
 else

@@ -339,12 +339,6 @@ struct WindowChromeTests {
         controller.refreshSourceFocusToolbar()
         #expect(mode.selectedSegment == 0)
 
-        // The trailing controls ship as one cluster item rather than five
-        // separate ones: AppKit pads every custom-view item by its own
-        // margin — a tax even a hidden placeholder pays — which scattered the
-        // row with uneven gaps and stretched the button plates to 36pt beside
-        // the ring's 30pt one.  The stack owns the spacing now, so the row
-        // reads as one tight unit against the trailing edge.
         let cluster = try #require(
             toolbar.items.first { $0.itemIdentifier.rawValue == "trailing-cluster" }?.view
                 as? ToolbarTrailingCluster,
@@ -352,10 +346,6 @@ struct WindowChromeTests {
         )
         #expect(cluster.spacing == 8)
         #expect(cluster.alignment == .centerY)
-        // Find is in the cluster, not inside the `···` overflow.  The overflow
-        // used to be the only interactive control on the trailing edge, which
-        // put every panel in the app behind one unlabelled glyph and a menu —
-        // in a window with room for more buttons.
         let find = try #require(
             cluster.arrangedSubviews.first {
                 ($0 as? ToolbarActionButton)?.accessibilityLabel() == "Find"
@@ -391,8 +381,6 @@ struct WindowChromeTests {
         #expect(overflow.popupMenuItems.contains { $0.title == "Document Detail" })
         #expect(overflow.popupMenuItems.contains { $0.title == "Workspace" })
         #expect(overflow.popupMenuItems.contains { $0.title == "Source Focus" || $0.title == "Exit Source Focus" })
-        // The cluster leads with the spinner and ends at the menu: activity,
-        // find, ring, pill, overflow — each hidden view costs nothing.
         #expect(cluster.arrangedSubviews.first is ActivityIndicatorView)
         #expect(cluster.arrangedSubviews.last is ToolbarMenuButton)
     }
@@ -421,12 +409,8 @@ struct WindowChromeTests {
         controller.toggleSplitView()
         let split = try #require(controller.splitViewContainer)
 
-        // The seam between two panes of prose is a rule like any other, and
-        // AppKit's default grey reads as nothing against a themed page.
         #expect(split.dividerColor == controller.activeStyleSheet.rule)
 
-        // It also has to keep up: a theme change that repaints the panes but
-        // leaves the hairline behind is the same bug one repaint later.
         let dark = try #require(ThemeStore.shared.themes.first { $0.name == "Warm Dark" })
         let sheet = StyleSheet(theme: dark, appearance: NSAppearance(named: .darkAqua) ?? .currentDrawing())
         split.styleSheet = sheet
@@ -531,8 +515,6 @@ struct WindowChromeTests {
         let toolbar = try #require(controller.window?.toolbar)
         #expect(!toolbar.items.contains { $0.itemIdentifier.rawValue == "inspector" })
 
-        // History shares the same floating host as Tasks; switching sections
-        // must not resurrect the old width-reserving inspector lane.
         controller.showInInspector(NSView(), section: .history)
         #expect(controller.floatingSurface != nil)
         #expect(controller.inspectorHost?.selectedSection == .history)
@@ -663,9 +645,6 @@ struct WindowChromeTests {
         bar.showsReplace = true
         bar.showsReplace = false
         bar.showsReplace = true
-        // Wait for the fade-in to actually settle instead of sleeping a fixed
-        // interval: animation timers coalesce on loaded machines, so any
-        // constant can expire mid-fade and fail a correct implementation.
         let settled = await waitForAppKitState("Replace row to finish appearing") { abs(bar.replaceRowAlphaForTesting - 1) < 0.001 }
         #expect(settled, "the replace row never reached full alpha")
         bar.layoutSubtreeIfNeeded()
@@ -862,8 +841,6 @@ struct WindowChromeTests {
         controller.dismissFindBar()
         #expect(controller.findBar == nil)
 
-        // Reduce Motion retires the pill synchronously; with motion on, the
-        // fade owns the removal and only the state has to have settled.
         if controller.activeStyleSheet.reduceMotion {
             #expect(bar?.superview == nil)
         }
@@ -931,7 +908,6 @@ struct WindowChromeTests {
         let previous = try findButton("Previous match", in: bar)
         let next = try findButton("Next match", in: bar)
 
-        // An empty field parks the walk — a click there could only land nowhere.
         #expect(!previous.isEnabled)
         #expect(!next.isEnabled)
 
@@ -939,7 +915,6 @@ struct WindowChromeTests {
         #expect(previous.isEnabled)
         #expect(next.isEnabled)
 
-        // A settled "No matches" parks them again; editing re-arms at once.
         bar.statusText = "No matches"
         #expect(!previous.isEnabled)
         #expect(!next.isEnabled)
@@ -1047,7 +1022,6 @@ struct WindowChromeTests {
         #expect(view.searchHits.isEmpty)
         #expect(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "still here "))
         controller.markdownDocument.ensureParsedCurrent()
-        // Let the previous edit-refresh and dismissal deadlines pass.
         let deadline = ContinuousClock.now + .milliseconds(250)
         try #require(await waitForAppKitState("the edit and Find dismissal to settle") {
             ContinuousClock.now >= deadline && view.pendingResizeRequestForTesting == nil
@@ -1112,8 +1086,6 @@ struct WindowChromeTests {
         #expect(controller.markdownDocument.replace(
             NSRange(location: 0, length: 0), with: "😀 ", actionName: "Insert prefix"
         ))
-        // Replace All runs before a debounced query or reparse can repair an
-        // old range. The prefix contains a surrogate pair in source UTF-16.
         #expect(bar.currentQuery.scope?.location == selected.location + 3)
         try findTextField("Replace with", in: bar).stringValue = "replacement"
         try findButton("All", in: bar).performClick(nil)
@@ -1192,9 +1164,6 @@ struct WindowChromeTests {
         #expect(NSApp.sendAction(action, to: option.target, from: option))
     }
 
-    /// DESIGN.md's "Avoid" list names a permanent status bar outright, so the
-    /// bar ships hidden and costs no height until View ▸ Status Bar asks for
-    /// it.  It shipped visible and unconditional, with no toggle anywhere.
     @Test
     func statusBarIsOffByDefaultAndCostsNoHeightWhenHidden() {
         #expect(Preferences.Values().showStatusBar == false)

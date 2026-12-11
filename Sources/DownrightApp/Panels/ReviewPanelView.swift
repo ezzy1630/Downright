@@ -24,8 +24,6 @@ final class ReviewPanelView: NSView, PanelSurface {
     var sourceText: String = "" {
         didSet {
             guard sourceText != oldValue else { return }
-            // The document changed, so every anchor has to be resolved again —
-            // but only once each, not once per row per reload.
             resolutions.removeAll(keepingCapacity: true)
             reload()
         }
@@ -45,11 +43,7 @@ final class ReviewPanelView: NSView, PanelSurface {
     private weak var rejectButton: NSButton?
     private weak var resolveButton: NSButton?
     private var actions: [ButtonAction] = []
-    /// Anchor resolution memoised per document revision.  Resolving every
-    /// anchor over the whole document per row per reload made the panel cost
-    /// O(reviews × document) on the main thread for every keystroke.
     private var resolutions: [ReviewAnchor: ReviewAnchorStatus] = [:]
-    /// What the last action did.  Rows disappearing is not feedback.
     private var actionStatus: String?
     private var isActing = false
 
@@ -87,8 +81,6 @@ final class ReviewPanelView: NSView, PanelSurface {
         let apply = PanelButton.text(L10n.tr("Apply"), action: applyAction)
         let reject = PanelButton.text(L10n.tr("Reject"), action: rejectAction)
         let resolve = PanelButton.text(L10n.tr("Resolve"), action: resolveAction)
-        // With the title, not in the row below: those act on the selected
-        // comment, this on all of them.
         let copyAction = ButtonAction { [weak self] in
             guard let self else { return }
             self.delegate?.reviewPanelDidRequestCopy(self)
@@ -139,8 +131,6 @@ final class ReviewPanelView: NSView, PanelSurface {
         table.setAccessibilityLabel(L10n.tr("Review items"))
         addSubview(scroll)
         emptyState.install(in: self, over: scroll)
-        // Anchored under the buttons rather than 70pt below the title: a magic
-        // constant stops being right the moment a button grows.
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -215,8 +205,6 @@ final class ReviewPanelView: NSView, PanelSurface {
         act(L10n.tr("Rejected “%@”.", review.title)) { self.delegate?.reviewPanel(self, didReject: review) }
     }
 
-    /// Reports the outcome in the status label and keeps it there through the
-    /// reload the action itself causes.
     private func act(_ message: String, _ body: () -> Void) {
         actionStatus = message
         isActing = true
@@ -260,7 +248,6 @@ extension ReviewPanelView: NSTableViewDataSource, NSTableViewDelegate {
         PanelList.selectionRow(in: tableView, owner: self, styleSheet: styleSheet)
     }
 
-    /// One resolution per anchor per document revision.
     private func status(for anchor: ReviewAnchor) -> ReviewAnchorStatus {
         if let cached = resolutions[anchor] { return cached }
         let status = ReviewAnchorResolver.resolve(anchor, in: sourceText).status
@@ -318,7 +305,6 @@ private final class ReviewRowView: NSTableCellView {
             ? L10n.tr("Replace %@ with %@", quoted(review.anchor.selectedText), quoted(review.replacement ?? ""))
             : displayBody
         bodyLabel.textColor = styleSheet.textSecondary
-        // Where a comment still points is only worth saying when it doesn't.
         statusLabel.stringValue = switch (review.state, status) {
         case (.resolved, _): L10n.tr("Resolved")
         case (.rejected, _): L10n.tr("Rejected")

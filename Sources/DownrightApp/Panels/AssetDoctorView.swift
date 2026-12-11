@@ -9,12 +9,6 @@ protocol AssetDoctorViewDelegate: AnyObject {
     func assetDoctorView(_ view: AssetDoctorView, didApply proposal: AssetSourceProposal)
 }
 
-/// A local, source-first report for image references.
-///
-/// The view does not resolve URLs, read files, or contact the network.  The
-/// host supplies the diagnostics and owns every edit.  This keeps the panel
-/// safe to open while a document is dirty and makes every source change pass
-/// through the document's normal undo path.
 @MainActor
 final class AssetDoctorView: NSView, PanelSurface {
     weak var delegate: AssetDoctorViewDelegate?
@@ -62,7 +56,6 @@ final class AssetDoctorView: NSView, PanelSurface {
         statusLabel.font = PanelFont.secondary
         statusLabel.alignment = .right
         statusLabel.lineBreakMode = .byTruncatingTail
-        // The header must give way before it runs off a narrow inspector.
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -104,8 +97,6 @@ final class AssetDoctorView: NSView, PanelSurface {
         updateEmptyState()
     }
 
-    /// "No issues" in a corner over an empty list is not an answer.  Every
-    /// image resolving is a *result*, and the panel should say so (§11.4).
     private func updateEmptyState() {
         guard rows.isEmpty else {
             emptyState.isHidden = true
@@ -200,9 +191,6 @@ final class AssetDoctorView: NSView, PanelSurface {
         delegate?.assetDoctorView(self, didReveal: diagnostics[index])
     }
 
-    /// Used by a host after it validates a replacement.  The panel does not
-    /// mutate source text itself; this method only forwards the proposal so a
-    /// caller can test the same one-edit path as the buttons.
     func apply(_ proposal: AssetSourceProposal) {
         delegate?.assetDoctorView(self, didApply: proposal)
     }
@@ -284,13 +272,6 @@ extension AssetDoctorView: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// One asset finding.
-///
-/// The row's four actions live in a menu rather than four bordered buttons.
-/// Four bezels per row in a list of twenty is the loudest thing in a low-chrome
-/// app, and at 54pt they clipped anyway.  The menu is on the row's context
-/// menu (pointer) and behind one quiet glyph that appears on hover, so every
-/// action still has a pointer path and a keyboard path (§11.3).
 private final class AssetDiagnosticRowView: NSView {
     private var reduceMotion = false
     private let severityLabel = NSTextField(labelWithString: "")
@@ -371,12 +352,10 @@ private final class AssetDiagnosticRowView: NSView {
         case .warning: styleSheet.calloutColor(.warning)
         case .info: styleSheet.textFaint
         }
-        // Which image, not just what's wrong with it.
         let message = NSMutableAttributedString(string: diagnostic.message, attributes: [
             .font: PanelFont.row, .foregroundColor: styleSheet.text,
         ])
         if !diagnostic.reference.source.isEmpty {
-            // The file name is the end of the path, so a long one gives up its middle.
             let oneLine = NSMutableParagraphStyle()
             oneLine.lineBreakMode = .byTruncatingMiddle
             message.append(NSAttributedString(string: "\n\(diagnostic.reference.source)", attributes: [

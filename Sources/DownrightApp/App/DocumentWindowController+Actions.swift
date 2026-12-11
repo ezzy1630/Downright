@@ -2,11 +2,8 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Small actions the context menus and delegates reach for.
 extension DocumentWindowController {
 
-    /// Follows a link in this window or focuses the window already editing the
-    /// destination. Callers apply any follow-up selection to the returned window.
     @discardableResult
     func openInPlace(
         _ url: URL, fragment: String? = nil, recordingHistory: Bool = true
@@ -21,8 +18,6 @@ extension DocumentWindowController {
         }
         let previousPosition = readingHistoryEntry(label: "Reading position")
         guard confirmPendingChangesBeforeClose(markDiscardForWindowClose: false) else { return nil }
-        // The prompt can dispatch another open while it is up. A Discard
-        // decision has already reset the origin if this hop reuses a tab.
         if let existing = focusOpenDocument?(url) {
             if let fragment { existing.revealLinkedHeading(fragment) }
             return existing
@@ -52,17 +47,12 @@ extension DocumentWindowController {
             if reachedTarget { onDocumentOpen?() }
             return self
         } catch {
-            // The hop died mid-flight (the target vanished between the click
-            // and the read).  The document is closed and watcherless now; put
-            // the file the reader was actually looking at back instead of
-            // leaving a dead surface that no longer tracks external writes.
             if let previousURL {
                 do {
                     try open(previousURL, mode: mode)
                     resetWorkspaceState(for: previousURL)
                     return nil
                 } catch {
-                    // The previous file is gone too; fall through to the beep.
                 }
             }
             NSSound.beep()
@@ -97,8 +87,6 @@ extension DocumentWindowController {
         let span = min(1, visibleHeight / documentHeight)
         densityGutterView.visibleRange = top...min(1, top + span)
         densityGutterView.readProgress = max(densityGutterView.readProgress, min(1, top + span))
-        // Only update outline entries / panel indices when the current heading
-        // actually changes, to avoid creating a new array on every scroll frame.
         let previousCurrent = densityGutterView.outlineEntries.firstIndex(where: \.isCurrent)
         if previousCurrent != current {
             densityGutterView.outlineEntries = densityGutterView.outlineEntries.enumerated().map { index, entry in
@@ -109,8 +97,6 @@ extension DocumentWindowController {
         }
     }
 
-    // MARK: - Activity cue (§12)
-
     func beginActivity() {
         activityIndicator.begin()
     }
@@ -118,8 +104,6 @@ extension DocumentWindowController {
     func endActivity() {
         activityIndicator.end()
     }
-
-    // MARK: - Images
 
     func presentLightbox(source: String, caption: String?) {
         guard window != nil else { return }
@@ -137,11 +121,6 @@ extension DocumentWindowController {
         let present = { [weak self] in
             guard let self else { return }
             self.documentPanes.forEach { $0.textView.refreshLocalAssets() }
-            // Decoding — and for a remote image, downloading — must never
-            // block the main thread: a slow or hanging server would freeze
-            // the whole app inside the click handler. Read off-main, then
-            // present on the main actor against the window that is current
-            // when the image actually arrives.
             let reduceMotion = self.activeStyleSheet.reduceMotion
             let reduceTransparency = self.activeStyleSheet.reduceTransparency
             Task.detached(priority: .userInitiated) {
@@ -180,8 +159,6 @@ extension DocumentWindowController {
         }
     }
 
-    // MARK: - Code blocks
-
     func codeBlockContents(for range: NSRange) -> String {
         let source = markdownDocument.text as NSString
         guard source.length > 0 else { return "" }
@@ -216,9 +193,6 @@ extension DocumentWindowController {
         }
     }
 
-    /// Fenced code has no file of its own, so "open in editor" writes it to a
-    /// temp file first — the point is to get it into the user's editor, not to
-    /// pretend it came from somewhere.
     func openCodeBlockInEditor(range: NSRange) {
         let code = codeBlockContents(for: range)
         let directory = FileManager.default.temporaryDirectory
@@ -242,8 +216,6 @@ extension DocumentWindowController {
             Preferences.shared.values.externalEditor.open(url, line: nil)
         }
     }
-
-    // MARK: - Tables (§6.3)
 
     func tableInsertRow(_ tableRange: NSRange, at hitOffset: Int? = nil) {
         let row = rowIndex(in: tableRange, at: hitOffset)
@@ -293,8 +265,6 @@ extension DocumentWindowController {
     }
 }
 
-/// File extension for a fence language, used when handing a snippet to an
-/// external editor so its own syntax highlighting kicks in.
 enum CodeFileExtensions {
     static func `extension`(for language: String) -> String {
         switch language.lowercased() {
@@ -325,19 +295,6 @@ enum CodeFileExtensions {
     }
 }
 
-// MARK: - Toolbar
-//
-// The toolbar has three stable zones: document identity at the leading edge,
-// Document/Source at the optical centre, and a compact trailing cluster —
-// activity, the panels a reader reaches for, task progress, overflow — that
-// never nudges the centre rail.
-//
-// Find is in that cluster rather than inside `···` on purpose.
-// The overflow was the only interactive control on the trailing edge, which
-// put a frequent document action one unlabelled glyph and one menu away in a
-// window with room for another button.  `···` keeps what a reader reaches for
-// occasionally; Find stays visible because it is used constantly.
-//
 // The cluster ships as a single toolbar item, not five: AppKit pads every
 // custom-view item by its own margin — a tax even a hidden 1pt placeholder
 // pays — which scattered the row with uneven 14pt/42pt gaps and stretched
@@ -412,9 +369,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             toolbarFindButton = findButton
             let pill = updateStatusPill ?? UpdateStatusPill()
             updateStatusPill = pill
-            // Held weakly because History and Context fly out of it: a morph
-            // needs the seat of the control the reader actually clicked, and
-            // for everything behind `···` that control is this button.
             let overflowButton = ToolbarMenuButton(menu: makeOverflowMenu())
             toolbarOverflowButton = overflowButton
             let item = NSToolbarItem(itemIdentifier: identifier)
@@ -427,10 +381,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             ])
             item.isBordered = false
             item.label = L10n.tr("Actions")
-            // The ring is a permanent control — it shows an empty track rather
-            // than hiding on a document with no tasks — so the cluster must
-            // not be the first item the toolbar drops, and each view's own
-            // tooltip is richer than a static one here.
             item.visibilityPriority = .high
             progressRing.onActivate = { [weak self] in
                 self?.toolbarShowTasks(nil)
@@ -441,9 +391,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
             activityIndicator.onVisibilityChange = { [weak self] _ in
                 self?.window?.toolbar?.validateVisibleItems()
             }
-            // When the window narrows enough to drop the cluster, the
-            // toolbar's overflow chevron shows this in its place; the submenu
-            // keeps the panels one reach away.
             let menuRep = NSMenuItem(title: L10n.tr("Actions"), action: nil, keyEquivalent: "")
             let repMenu = NSMenu(title: L10n.tr("Actions"))
             repMenu.addItem(menuItem(
@@ -480,22 +427,14 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        // Every toolbar control is always reachable: the mode switch, and the
-        // cluster's panels, ring, pill, and menu.  The pill decides for
-        // itself what a click opens, based on the update coordinator's state.
         true
     }
 
-    /// The presentation the document is actually in: `0` Document, `1` Source.
-    /// Read from the text surface rather than the rail, which a swipe in
-    /// flight has scrubbed somewhere between the two.
     var presentationSegment: Int {
         primaryContainer.textView.sourceFocus != .none
             || (splitContainer.map { $0.textView.sourceFocus != .none } ?? false) ? 1 : 0
     }
 
-    /// Shared by the rail and the swipe. The active pane keeps the editing
-    /// focus, and each pane preserves its own selection and reading position.
     func setPresentationSegment(_ segment: Int) {
         let editor = containerTextView
         for pane in documentPanes {
@@ -583,8 +522,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         addCommands([.tidyDocument, .readerProfiles], to: menu)
 
         menu.addItem(sectionHeader(L10n.tr("Share", context: "menuSection")))
-        // The section header has always said Share; until now everything under
-        // it wrote a file the reader then had to go and find.
         addCommands([.share, .shareAsPDF], to: menu)
         let exportTitle = L10n.tr("Export")
         let export = NSMenu(title: exportTitle)
@@ -637,10 +574,6 @@ extension DocumentWindowController: NSToolbarDelegate, NSMenuDelegate, NSToolbar
         refreshToolbarPanelButtons()
     }
 
-    /// Keeps the promoted panel buttons lit in step with the panels they open,
-    /// the same way the task ring lights when its own panel is showing — a
-    /// control that opens a panel and then says nothing about it is how a
-    /// toolbar stops being trustworthy.
     func refreshToolbarPanelButtons() {
         toolbarFindButton?.styleSheet = activeStyleSheet
         toolbarFindButton?.isOn = findBar != nil

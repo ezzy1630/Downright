@@ -1,6 +1,5 @@
 import AppKit
 
-/// Says once, after an update, that there is something new to read.
 @MainActor
 final class WhatsNewCoordinator {
     private let window: () -> NSWindow?
@@ -34,9 +33,6 @@ final class WhatsNewCoordinator {
         timer = nil
     }
 
-    /// The version to show changes since.  A launch with nothing to announce
-    /// records the running version, so the next update has something to
-    /// compare with; an older app never rewrites a newer one's record.
     func pendingVersion(running: String, whatsNew: WhatsNew) -> String? {
         let recorded = preferences.values.lastSeenVersion
         let previous = WhatsNew.previousVersion(
@@ -47,8 +43,6 @@ final class WhatsNewCoordinator {
         return nil
     }
 
-    /// Recorded as the notice appears, so closing the window or quitting
-    /// without pressing anything still counts as having been told.
     func record(_ version: String) {
         preferences.update { $0.lastSeenVersion = version }
     }

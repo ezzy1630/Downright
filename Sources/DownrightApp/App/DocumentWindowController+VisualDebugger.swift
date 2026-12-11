@@ -2,10 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Host hooks for the read-only Visual Debugger panel.
-///
-/// The extension owns only transient panel lifetime.  It does not add editor
-/// commands or mutate source text; selection remains the sole navigation input.
 @MainActor
 extension DocumentWindowController: VisualDebuggerViewDelegate {
     func toggleVisualDebuggerPanel() {
@@ -33,9 +29,6 @@ extension DocumentWindowController: VisualDebuggerViewDelegate {
         let textView = containerTextView
         let selection = textView.sourceSelectedRange
         let sourceOffset = selection.location
-        // NSTextView exposes the active TextKit selection.  The source range
-        // above comes from MarkdownTextView's public source-coordinate API;
-        // keeping both values here makes the coordinate boundary explicit.
         let textKitRange = textView.selectedRange()
         let textKitOffset = textKitRange.location
         let attributes = styleFacts(atSourceOffset: sourceOffset, in: textView)
@@ -67,8 +60,6 @@ extension DocumentWindowController: VisualDebuggerViewDelegate {
     }
 
     func visualDebugger(_ view: VisualDebuggerView, didCopy summary: String) {
-        // Copy is complete in the panel.  This hook is intentionally empty so
-        // callers can observe the action without changing document state.
     }
 
     private func styleFacts(

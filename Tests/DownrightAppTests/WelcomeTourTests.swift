@@ -23,8 +23,6 @@ struct WelcomeTourTests {
             guard parts.count == 2 else { continue }
             let command = try #require(Command(rawValue: parts[1]))
             if parts[0] == "shortcut" {
-                // A user may intentionally clear this binding; that must not
-                // make the tour fail to materialize.
                 _ = KeybindingDefaults.table[command]
             } else {
                 #expect(parts[0] == "command", "unknown tour token kind: \(token)")

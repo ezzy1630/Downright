@@ -31,8 +31,6 @@ def main():
     parser.add_argument("--output-prefix", required=True)
     args = parser.parse_args()
     time.sleep(args.delay_seconds)
-    # If the gate died, this watcher is orphaned. Do not follow a reused PID
-    # into an unrelated session.
     if os.getppid() != args.parent_pid:
         return
     table = subprocess.check_output(
@@ -42,8 +40,6 @@ def main():
     print("\n==> Long-running test phase: owned process diagnostics", flush=True)
     for pid, (parent, elapsed, cpu, command) in processes.items():
         print(f"pid={pid} parent={parent} elapsed={elapsed} cpu={cpu} command={command}", flush=True)
-    # Include a stuck test executable or its driver; compiler stacks distinguish
-    # a type-checking stall from a runtime wait. Never sample another job/session.
     candidates = [pid for pid, row in processes.items()
                   if os.path.basename(row[3]).endswith("Tests") or "swift" in os.path.basename(row[3])]
     candidates.sort(key=lambda pid: not os.path.basename(processes[pid][3]).endswith("Tests"))

@@ -16,9 +16,6 @@ import Testing
         #expect(ASTDiff.dirtySet(old: a, new: b).isEmpty)
     }
 
-    /// §3.5's whole premise: full reparse is affordable because only the
-    /// changed blocks are re-decorated.  Editing one paragraph of a 200-block
-    /// document must dirty exactly that paragraph.
     @Test func editingOneParagraphDirtiesOneBlock() {
         let original = Corpus.manyBlocks(count: 200)
         let edited = original.replacingOccurrences(
@@ -36,8 +33,6 @@ import Testing
         #expect(new.substring(dirty.ranges[0]) == "Paragraph number 101 with different words in it.")
     }
 
-    /// An insertion near the top must not dirty everything after it, which is
-    /// what a positional walk would produce.
     @Test func insertionNearTheTopStaysLocal() {
         let original = Corpus.manyBlocks(count: 200)
         let edited = original.replacingOccurrences(
@@ -72,9 +67,6 @@ import Testing
         #expect(new.substring(dirty.ranges[0]) == "- [x] Ship the fix")
     }
 
-    /// The trailing `>` of a multi-line quote belongs to the blockquote's own
-    /// bytes, not to any child, so adding or removing it must dirty the quote
-    /// even though every child paragraph is byte-identical.
     @Test func blankQuoteMarkerEditDirtiesTheQuote() {
         let old = MarkdownParser.parse("> a\n> b\n>\n")
         let new = MarkdownParser.parse("> a\n> b\n")
@@ -108,8 +100,6 @@ import Testing
     @Test func subtreeHashIgnoresPositionButNotContent() {
         let a = MarkdownParser.parse("# A\n\nalpha\n\nbeta\n")
         let b = MarkdownParser.parse("# A\n\nbeta\n\nalpha\n")
-        // Same two paragraphs, swapped: their hashes must still match, which is
-        // what lets the LCS pair them up.
         let aHashes = Set(a.root.children.map(\.subtreeHash))
         let bHashes = Set(b.root.children.map(\.subtreeHash))
         #expect(aHashes == bHashes)
@@ -166,9 +156,6 @@ import Testing
         #expect(hunks[0].newRange.length == 0)
     }
 
-    /// §8.1: "Changed words inside a modified paragraph are highlighted in the
-    /// rendered prose."  The ranges must land on the changed words of the *new*
-    /// text and nothing else.
     @Test func modifiedHunksCarryWordRangesInTheNewText() {
         let old = "The quick brown fox jumps over the lazy dog.\n"
         let new = "The quick red fox leaps over the lazy dog.\n"
@@ -203,8 +190,6 @@ import Testing
         #expect(hunks[0].newRange.upperBound <= hunks[1].newRange.location)
     }
 
-    /// §12's keystroke budget: the diff has to be O(ND), not pathological, on
-    /// a 5k-line document.
     @Test func handlesFiveThousandLinesQuickly() {
         let old = (0..<5000).map { "line number \($0) of the document" }.joined(separator: "\n") + "\n"
         let new = old.replacingOccurrences(
@@ -257,8 +242,6 @@ import Testing
         #expect(Myers.diff([1, 2, 3, 4], [5, 6, 7, 8], maxDistance: 2) == nil)
     }
 
-    /// Edge trimming: only the middle of the arrays is worked; the assembled
-    /// script must still be complete and in document order.
     @Test func trimmedEdgesStillProduceACompleteScript() {
         let old: [UInt64] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
         let new: [UInt64] = [0, 1, 2, 99, 100, 7, 8, 9]
@@ -269,8 +252,6 @@ import Testing
         #expect(deletes == 4)
         #expect(inserts == 2)
         #expect(equals == 6)
-        // Replay the script: equal/delete walk old, equal/insert walk new, and
-        // the equals must land on matching elements.
         var oi = 0, ni = 0
         for step in script {
             switch step {
@@ -289,25 +270,15 @@ import Testing
         #expect(ni == new.count)
     }
 
-    /// A large pair with no common lines must bail to nil (whole-document
-    /// hunk) without building the O(D²) trace — the memory spike the
-    /// lower-bound check exists to prevent.
     @Test func largeDisjointInputsBailWithoutBuildingTheTrace() {
         let old = (0..<4000).map { UInt64($0) }
         let new = (0..<4000).map { UInt64($0 + 1_000_000) }
         let start = Date()
         let result = Myers.diff(old, new)
         #expect(result == nil)
-        // The wall clock here is a coarse bail-out probe, not a benchmark:
-        // building the O(D²) trace takes minutes and gigabytes, while the
-        // correct path returns in microseconds.  A generous ceiling stays
-        // robust on loaded CI machines and still catches the regression.
         #expect(Date().timeIntervalSince(start) < 5.0)
     }
 
-    /// Reordering large shared content stays solvable despite the length: the
-    /// overlap bound must not reject a document that is genuinely the same
-    /// lines in a different order.
     @Test func largeReordersRemainDiffable() {
         let base = (0..<2000).map { "chunk \($0)" }
         let old = (base + Array(base.prefix(500).reversed())).map { FNV.hash($0) }
@@ -316,22 +287,13 @@ import Testing
         #expect(result != nil)
     }
 
-    /// A large pair whose total length sits just under the distance cap used to
-    /// slip past the lower-bound gate (which demanded `n + m > maxDistance`)
-    /// and build the full O(D²) trace even though they share almost nothing.
-    /// The gate now covers that band, so a mostly-disjoint near-cap pair must
-    /// bail to nil instantly rather than spike memory.
     @Test func nearCapDisjointInputsBailWithoutBuildingTheTrace() {
-        let count = 2050  // n + m = 4100, within the widen-margin of the 4096 cap
+        let count = 2050
         let old = (0..<count).map { UInt64($0) }
-        // Share a single line so the overlap lower-bound is far below the
-        // distance cap — success is provably impossible, so the answer is nil.
         let new = (1..<count).map { UInt64($0 + 1_000_000) } + [0]
         let start = Date()
         let result = Myers.diff(old, new)
         #expect(result == nil)
-        // Same coarse bail-out probe as above: generous enough for loaded
-        // machines, still orders of magnitude below a built trace.
         #expect(Date().timeIntervalSince(start) < 5.0)
     }
 }

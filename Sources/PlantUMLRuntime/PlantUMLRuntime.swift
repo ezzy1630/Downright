@@ -1,8 +1,6 @@
 import AppKit
 import JavaScriptCore
 
-/// Runs only in the CLI worker. The host gives this process a wall-clock
-/// deadline; untrusted diagram preprocessing never runs in the editor process.
 public enum PlantUMLRuntime {
     public static let maximumSourceBytes = 32_768
     public static let maximumSVGBytes = 1_048_576

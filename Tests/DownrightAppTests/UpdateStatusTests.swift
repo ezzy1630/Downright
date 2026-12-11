@@ -22,7 +22,6 @@ struct UpdateStatusTests {
         #expect(status(.waitingForTermination, pending: "1.0.31").action == .restart)
     }
 
-    /// Between checks Downright can't know a newer version isn't out.
     @Test func upToDateIsOnlyClaimedAfterACheck() {
         #expect(status(.upToDate).message == "Downright is up to date")
         #expect(status(.idle).message == "No update is waiting")

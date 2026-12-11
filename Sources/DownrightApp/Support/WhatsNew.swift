@@ -1,18 +1,13 @@
 import Foundation
 
-/// What changed in the versions someone hasn't seen yet, from the changelog
-/// the app carries with it.
 struct WhatsNew {
     struct Release: Equatable {
         let version: String
         let notes: String
     }
 
-    /// Newest first, as the changelog lists them.
     let releases: [Release]
 
-    /// The last version that didn't record which version it was.  Someone with
-    /// settings but no record came from here or earlier.
     static let lastUnrecordedVersion = "1.0.30"
 
     static var runningVersion: String? {
@@ -27,8 +22,6 @@ struct WhatsNew {
         return WhatsNew(changelog: changelog)
     }
 
-    /// Reads the `## [X.Y.Z]` sections.  Anything under another `##` heading —
-    /// work that hasn't shipped, notes from before versions — is left out.
     init(changelog: String) {
         var sections: [(version: String, lines: [String])] = []
         var reading = false
@@ -50,29 +43,19 @@ struct WhatsNew {
         }.filter { !$0.notes.isEmpty }
     }
 
-    /// Every release after `previous`, up to and including `running`.
     func releases(after previous: String, through running: String) -> [Release] {
         releases.filter { Self.isNewer($0.version, than: previous) && !Self.isNewer($0.version, than: running) }
     }
 
-    /// The running version's release, or the newest one before it for a build
-    /// the changelog doesn't name.
     func latest(through running: String?) -> Release? {
         releases.first { release in running.map { !Self.isNewer(release.version, than: $0) } ?? true }
     }
 
-    /// A single release speaks for itself; several each need their version.
     static func markdown(for releases: [Release]) -> String {
         guard releases.count > 1 else { return releases.first?.notes ?? "" }
         return releases.map { "## \($0.version)\n\n\($0.notes)" }.joined(separator: "\n\n")
     }
 
-    /// The version someone was on before this one, or nil when nothing is new
-    /// to them: the same version, an older one, or a first install.
-    ///
-    /// Versions through 1.0.30 kept no record, but every launch of them wrote
-    /// a settings file.  So settings without a record mean an update from one
-    /// of those, and no settings mean a first install.
     static func previousVersion(recorded: String, running: String, settings: Preferences.Load) -> String? {
         let previous: String
         if !recorded.isEmpty {

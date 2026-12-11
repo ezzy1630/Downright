@@ -89,7 +89,6 @@ struct CommandPaletteTests {
         #expect(palette.tableViewForTesting.action != nil)
         let titles = CommandPaletteModel(entries: entries).quickResults.map(\.title)
         palette.choose(row: 1)
-        // A click below the last row has no row of its own.
         palette.choose(row: -1)
         palette.choose(row: 3)
         #expect(recorder.chosen == [titles[1]])

@@ -1,9 +1,5 @@
 name: Release
 
-# Explicit dispatch on `main` validates that exact commit, then publishes the
-# signed, notarized, stapled universal app and signed Sparkle appcast. Merging
-# code does not publish it. All secrets live in the `release` environment.
-
 on:
   workflow_dispatch:
 
@@ -29,8 +25,6 @@ jobs:
           set -euo pipefail
           # shellcheck disable=SC1091
           source Config/version.env
-          # The same section becomes the GitHub Release text and the in-app
-          # update notes; fail here, before any build, when it is missing.
           python3 Scripts/release-notes.py "$MARKETING_VERSION" "$CURRENT_PROJECT_VERSION" \
             "${{ github.repository }}" > /dev/null
 
@@ -59,10 +53,7 @@ jobs:
     secrets: inherit
 
   release:
-    # All three lanes validate the caller SHA before any archive can ship.
     needs: validation
-    # The app directly references macOS 26 AppKit Liquid Glass APIs, so both
-    # CI and the shipping archive must compile against the macOS 26 SDK.
     runs-on: macos-26
     environment: release
     outputs:
@@ -72,17 +63,12 @@ jobs:
       release_tag: ${{ steps.release_identity.outputs.release_tag }}
     timeout-minutes: 90
     permissions:
-      contents: write        # publish the GitHub Release + assets
-      # No id-token/pages here: this job only *uploads* the Pages artifact.
-      # The OIDC-signed deployment happens in `deploy`, which holds exactly
-      # the grants it needs — this job must not, being the one that handles
-      # every signing secret.
+      contents: write
 
     env:
       MARKETING_VERSION_FILE: Config/version.env
 
     steps:
-      # ---------------------------------------------------------------- gates
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,16 +85,12 @@ jobs:
             echo "::error::MARKETING_VERSION '$MARKETING_VERSION' is not SemVer X.Y.Z"
             exit 1
           fi
-          # build-number.sh is deterministic on this clean full checkout. The
-          # commit count is the numeric CFBundleVersion Sparkle compares.
           BUILD="$(Scripts/build-number.sh)"
           if ! echo "$BUILD" | grep -Eq '^[0-9]+$'; then
             echo "::error::release build number '$BUILD' is not numeric"
             exit 1
           fi
           SHORT_SHA="${GITHUB_SHA:0:12}"
-          # TAG is used in immutable asset filenames. RELEASE_TAG identifies
-          # this rolling main-channel build without moving an existing tag.
           TAG="${MARKETING_VERSION}-${BUILD}-${SHORT_SHA}"
           RELEASE_TAG="auto-${GITHUB_SHA}"
           echo "MARKETING_VERSION=$MARKETING_VERSION" >> "$GITHUB_ENV"
@@ -121,29 +103,21 @@ jobs:
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "TAG=$TAG"
           echo "RELEASE_TAG=$RELEASE_TAG"
-          # The selected commit must still be reachable from protected main.
-          # Keep the full checkout history intact: build-number.sh derives
-          # CURRENT_PROJECT_VERSION from the reachable commit count.
           git fetch origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::selected commit is not reachable from origin/main"; exit 1
           fi
-          # Working tree must be clean (no generated-file drift).
           if [ -n "$(git status --porcelain)" ]; then
             echo "::error::dirty working tree:"; git status --porcelain; exit 1
           fi
           Scripts/sync-versions.sh
 
-      # Same reason as CI: pick a toolchain that satisfies the manifest and
-      # fail loudly here if the image no longer ships one.  Every later step
-      # (swift, xcodebuild, xcrun) inherits the exported DEVELOPER_DIR.
       - name: Select and verify the Swift toolchain
         run: ./Scripts/select-toolchain.sh
 
       - name: Install pinned XcodeGen with its presets
         run: Scripts/install-xcodegen.sh
 
-      # ----------------------------------------------------------- build (Xcode)
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
 
@@ -156,10 +130,6 @@ jobs:
         run: |
           set -euo pipefail
           BUILD="${BUILD:?release build number was not derived in the validation step}"
-          # Explicit parity with the local bundling path, which pins
-          # DEBUG_INFORMATION_FORMAT too: without it the archive depends on
-          # the runner preset, and a preset change would surface as a
-          # missing-dSYMs failure.
           xcodebuild \
             -project Downright.xcodeproj \
             -scheme Downright \
@@ -181,10 +151,6 @@ jobs:
           set -euo pipefail
           APP=".build-release/Downright.xcarchive/Products/Applications/Downright.app"
           echo "APP=$APP" >> "$GITHUB_ENV"
-          # The archive is universal, so the CLI embedded in it must be too.
-          # One slice per architecture, merged with lipo — SwiftPM's own
-          # multi-arch build is not usable here; see the note in
-          # Scripts/build-universal-product.sh.
           Scripts/build-universal-product.sh \
             down down release .build-release-spm "$APP/Contents/MacOS/down" arm64 x86_64
           chmod +x "$APP/Contents/MacOS/down"
@@ -223,23 +189,16 @@ jobs:
             ditto "$deep" "$bundle"
             rm -rf "$bundle/Contents"
           done < <(find "$APP" -type d -name "*.bundle")
-          # The manual embed above put Sparkle in place; prove it.
           test -d "$APP/Contents/Frameworks/Sparkle.framework"
-          # A classic MDImporter is nested code too. Build it from the same
-          # source as local bundles before the signing step seals the archive.
           APP="$APP" SPOTLIGHT_SCRATCH=.build-release-spm \
             SPOTLIGHT_CONFIGURATION=release \
             Scripts/bundle-spotlight.sh
 
-      # ---------------------------------------------------------------- signing
       - name: Import Developer ID into ephemeral keychain
         shell: bash
         run: |
           set -euo pipefail
           KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
-          # Publish the cleanup target before any setup command can fail. The
-          # always-run cleanup step needs this even when import or discovery
-          # aborts before the identity is available.
           echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           PASSWORD="$(openssl rand -hex 24)"
           # Secrets land under the runner's private temp dir, never the shared
@@ -291,20 +250,14 @@ jobs:
           sign "$SPARKLE_VERSION/Autoupdate"
           sign "$SPARKLE_VERSION/Updater.app"
           sign "$SPARKLE"
-          # Spotlight importer: sign the Mach-O bundle first, then its
-          # containing .mdimporter bundle, before the host resource envelope.
           SPOTLIGHT="$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter"
           sign "$SPOTLIGHT/Contents/MacOS/DownrightSpotlight"
           sign "$SPOTLIGHT"
-          # Quick Look extensions.
           for appex in "$APP"/Contents/PlugIns/*.appex; do
             sign_quicklook "$appex"
           done
-          # The CLI lives in MacOS/ and is signed as part of the app bundle.
           sign "$APP/Contents/MacOS/down"
-          # The host last.
           sign "$APP"
-          # Verify each individually.
           for item in "$APP" "$APP/Contents/Frameworks/Sparkle.framework" \
               "$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter" \
               "$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter/Contents/MacOS/DownrightSpotlight" \
@@ -324,9 +277,6 @@ jobs:
         run: |
           set -euo pipefail
           APP="${{ env.APP }}"
-          # Submit a transport archive of the signed app. Apple creates the
-          # ticket only after this succeeds; stapling before submission can
-          # never work for a fresh build.
           NOTARY_ZIP="$RUNNER_TEMP/Downright-$TAG-notarization.zip"
           ditto -c -k --keepParent --sequesterRsrc "$APP" "$NOTARY_ZIP"
           echo "$APPLE_API_PRIVATE_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
@@ -341,7 +291,6 @@ jobs:
           # Rebuild the user-facing archive from the stapled app so offline
           # Gatekeeper verification does not depend on reaching Apple's CDN.
           ditto -c -k --keepParent --sequesterRsrc "$APP" "Downright-$TAG.zip"
-          # Final verification battery.
           codesign --verify --deep --strict --verbose=2 "$APP"
           spctl --assess --type execute --verbose=4 "$APP"
           xcrun stapler validate "$APP"
@@ -354,9 +303,6 @@ jobs:
           APPLE_API_PRIVATE_KEY_P8: ${{ secrets.APPLE_API_PRIVATE_KEY_P8 }}
 
       - name: Package, sign, and notarise the DMG
-        # The DMG is a convenience for humans; Sparkle's update archive stays
-        # the zip. Build it from the already-stapled app, then sign, notarise,
-        # and staple the image itself.
         shell: bash
         run: |
           set -euo pipefail
@@ -367,9 +313,6 @@ jobs:
           : "${TEAM_ID:?missing Developer ID team on signed app}"
           DMG_IDENTIFIER=com.ezzy.downright.dmg
           Scripts/make-dmg.sh "$APP"
-          # make-dmg.sh names the image from the human-facing app version.
-          # Rename it to the per-commit release asset name before signing so
-          # the versioned archive, stable alias, and checksum are identical.
           SOURCE_DMG="dist/Downright-$MARKETING_VERSION.dmg"
           VERSIONED_DMG="Downright-$TAG.dmg"
           test -f "$SOURCE_DMG"
@@ -395,8 +338,6 @@ jobs:
           APPLE_API_PRIVATE_KEY_P8: ${{ secrets.APPLE_API_PRIVATE_KEY_P8 }}
 
       - name: Remove ephemeral signing keychain
-        # The keychain holds the imported Developer ID identity; drop it as
-        # soon as nothing needs it, on every path through the job.
         if: always()
         shell: bash
         run: |
@@ -406,7 +347,6 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/AuthKey.p8"
 
-      # ------------------------------------------------------------ artifacts
       - name: Collect checksums, dSYMs, and release notes
         run: |
           set -euo pipefail
@@ -416,21 +356,14 @@ jobs:
           shasum -a 256 "Downright-$TAG.dmg" > artifacts/Downright-$TAG.dmg.sha256
           shasum -a 256 Downright.dmg > artifacts/Downright.dmg.sha256
           echo "SHA256: $(cat artifacts/Downright-$TAG.zip.sha256)"
-          # A GitHub Release asset must be a file, not a directory. Preserve
-          # the complete symbol bundle in one deterministic archive and fail
-          # instead of silently publishing a crash build with no symbols.
           DSYMS=".build-release/Downright.xcarchive/dSYMs"
           test -d "$DSYMS"
           ditto -c -k --keepParent --sequesterRsrc \
             "$DSYMS" "artifacts/Downright-$TAG-dSYMs.zip"
           shasum -a 256 "artifacts/Downright-$TAG-dSYMs.zip" \
             > "artifacts/Downright-$TAG-dSYMs.zip.sha256"
-          # The version's curated customer notes; the request job already
-          # proved the section exists before any build started.
           python3 Scripts/release-notes.py "$MARKETING_VERSION" "$BUILD" \
             "${{ github.repository }}" > artifacts/RELEASE-NOTES.md
-          # The app shows someone who skipped releases every version they
-          # missed, so the feed carries the earlier ones too.
           python3 Scripts/release-notes.py "$MARKETING_VERSION" "$BUILD" \
             "${{ github.repository }}" --history 10 > "$RUNNER_TEMP/UPDATE-NOTES.md"
           echo "APP_BASENAME=Downright-$TAG.zip" >> "$GITHUB_ENV"
@@ -442,8 +375,6 @@ jobs:
           curl -fsSL -o /tmp/sparkle.tar.xz \
             https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
           echo "$SPARKLE_SHA256  /tmp/sparkle.tar.xz" | shasum -a 256 -c -
-          # Sparkle's archive has ./bin at its root; isolate extraction so the
-          # tool paths remain stable and cannot collide with runner temp files.
           mkdir -p /tmp/sparkle
           tar xf /tmp/sparkle.tar.xz -C /tmp/sparkle
           ls /tmp/sparkle/bin/
@@ -453,10 +384,6 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/appcast-input
           cp "Downright-$TAG.zip" /tmp/appcast-input/
-          # Latest three previous *full archive* assets become delta sources.
-          # Delta assets are named like "Downright<build>-<fromBuild>.delta"
-          # (Sparkle's own convention) and never match the full-archive regex,
-          # so they cannot be mistaken for update archives.
           curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
              --connect-timeout 15 --max-time 60 \
             "https://api.github.com/repos/${{ github.repository }}/releases?per_page=10" \
@@ -479,10 +406,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Release notes sit next to the archive so they are embedded.
           cp "$RUNNER_TEMP/UPDATE-NOTES.md" "/tmp/appcast-input/Downright-$TAG.md"
-          # The private key is fed through standard input; it is never written
-          # to disk and never echoed (masked secret).
           # Trailing slash on the URL prefix is REQUIRED: it is used as a base
           # URL (URL(string:relativeTo:)), and without it the last path
           # component (the tag) is treated as a filename and dropped.
@@ -526,10 +450,6 @@ jobs:
           SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}
 
       - name: Prepare download counter
-        # A README badge must never be able to fail a signed release. The
-        # counter needs a live API call, so it is allowed to fail: the publish
-        # step below skips an asset that is not there, and the daily counter
-        # workflow uploads it to this release the next time it runs.
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -542,7 +462,6 @@ jobs:
             > artifacts/downloads.json
           bash Scripts/download-count-badge.sh "$TOTAL" > artifacts/downloads.svg
 
-      # --------------------------------------------------------------- publish
       - name: Record exact publication input checksums
         run: |
           set -euo pipefail
@@ -606,8 +525,6 @@ jobs:
           PUBLISHED_DMG_SHA="$(curl -fsSL --connect-timeout 15 --max-time 900 "$DMG_URL" | shasum -a 256 | awk '{print $1}')"
           LOCAL_DMG_SHA="$(cat artifacts/Downright-$TAG.dmg.sha256 | awk '{print $1}')"
           [ "$PUBLISHED_DMG_SHA" = "$LOCAL_DMG_SHA" ] || { echo "dmg checksum mismatch after publish"; exit 1; }
-          # Delta assets referenced by the appcast must also be reachable at
-          # their published URLs (e.g. Downright42-41.delta).
           for delta in artifacts/*.delta; do
             [ -f "$delta" ] || continue
             BASE=$(basename "$delta")
@@ -643,12 +560,9 @@ jobs:
           path: artifacts/pages
           name: github-pages
 
-      # ------------------------------------------------ deployment (final step)
   deploy:
     needs: release
     runs-on: ubuntu-latest
-    # A Pages deployment is seconds of work; an unbounded default (360
-    # minutes) would hold the pipeline open for hours if the runner hung.
     timeout-minutes: 10
     environment:
       name: github-pages
@@ -674,10 +588,6 @@ jobs:
         with:
           fetch-depth: 1
 
-      # `xmllint` left the ubuntu-latest image, and the verifier hard-requires
-      # it to prove the feed is well-formed.  Without this the gate aborts in
-      # ten seconds and every release goes red with the channel actually fine —
-      # which is worse than no gate, because a real failure looks identical.
       - name: Install xmllint
         run: |
           sudo apt-get update

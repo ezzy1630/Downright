@@ -1,6 +1,5 @@
 import AppKit
 
-/// How open documents are listed beside the page. Off by default.
 struct VerticalTabsSettings: Codable, Equatable {
     enum Side: String, Codable, CaseIterable {
         case left, right
@@ -18,7 +17,6 @@ struct VerticalTabsSettings: Codable, Equatable {
     var isOn = false
     var side = Side.left
     var isCollapsed = false
-    /// How wide the list is while it shows names. Set by dragging its edge.
     var width: CGFloat = 232
 
     init() {}
@@ -36,27 +34,21 @@ struct VerticalTabsSettings: Codable, Equatable {
     }
 }
 
-/// One row of the vertical tab list: an open document's window, described.
 struct DocumentTab: Equatable, Identifiable {
     let id: ObjectIdentifier
     var name: String
-    /// Set only when another listed document has the same name.
     var folder: String?
     var path: String?
     var isEdited: Bool
 
-    /// Drawn on the row's icon.
     var sketch = DocumentSketch()
 
-    /// Nearly every document here ends in `.md`, so it says nothing in a list.
     var displayName: String {
         let file = name as NSString
         return file.pathExtension.lowercased() == "md" ? file.deletingPathExtension : name
     }
 }
 
-/// The tab list's view of AppKit's tab groups. AppKit still owns the tabs;
-/// this only reads their order and asks for changes.
 @MainActor
 enum DocumentTabs {
     static func windows(inGroupOf window: NSWindow) -> [NSWindow] {
@@ -78,8 +70,6 @@ enum DocumentTabs {
         }
     }
 
-    /// For each document that shares its name, the shortest trailing part of
-    /// its folder path that the others with that name don't also have.
     nonisolated static func folderLabels(_ documents: [(name: String, url: URL?)]) -> [String?] {
         documents.enumerated().map { index, document in
             guard let url = document.url else { return nil }
@@ -116,7 +106,6 @@ enum DocumentTabs {
             : (to..<from).reversed().map { ($0, $0 + 1) }
     }
 
-    /// Puts `window` at `index` of `group`, from this group or another one.
     static func move(_ window: NSWindow, to index: Int, in group: NSWindowTabGroup) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
@@ -137,8 +126,6 @@ enum DocumentTabs {
     }
 }
 
-/// Says when the tab list for one window may be out of date. It exists only
-/// while vertical tabs are on.
 @MainActor
 final class DocumentTabObserver {
     private static let tabsDidChange = Notification.Name("com.ezzy.downright.documentTabsDidChange")
@@ -154,14 +141,11 @@ final class DocumentTabObserver {
     init(window: NSWindow, onChange: @escaping () -> Void) {
         self.window = window
         self.onChange = onChange
-        // Each window reports its own facts; every open list hears them.
         windowObservations = [
             window.observe(\.title) { _, _ in Self.announce() },
             window.observe(\.representedURL) { _, _ in Self.announce() },
             window.observe(\.isDocumentEdited) { _, _ in Self.announce() },
         ]
-        // A window can change groups without its group saying so (dragged out,
-        // merged), but it always becomes main or closes.
         for name in [Self.tabsDidChange, NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification] {
             tokens.append(NotificationCenter.default.addObserver(
                 forName: name, object: nil, queue: .main

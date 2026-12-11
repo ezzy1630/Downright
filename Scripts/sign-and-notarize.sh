@@ -1,35 +1,4 @@
 #!/bin/bash
-# Sign, notarize, and staple a production Downright.app by hand.
-#
-# This is the manual equivalent of the release workflow's signing steps
-# (.github/workflows/release.yml), kept in one place so an offline release is
-# not a copy-paste archaeology session.  It never uses `codesign --deep` — every
-# nested executable (Sparkle framework, its XPC helpers, the Quick Look
-# extensions, the down CLI) is signed individually, then the host last, then
-# each is verified.
-#
-# Usage:
-#   Scripts/sign-and-notarize.sh [path/to/Downright.app]
-#
-# With no argument the app is located the same way as Scripts/make-dmg.sh
-# (.build-xcode Release first, then .build-main/bundle).
-#
-# Required env:
-#   IDENTITY     "Developer ID Application: Your Name (TEAMID)"
-#                from `security find-identity -v -p codesigning`
-#   Notarytool credentials — one of:
-#     KEYCHAIN_PROFILE=AC_PASSWORD        # xcrun notarytool store-credentials
-#     or the three APPLE_API_* vars below (App Store Connect API key)
-#
-# Optional env:
-#   MAKE_DMG=1      also build, sign, notarize, and staple Downright-<version>.dmg
-#   NO_NOTARIZE=1   sign and verify the app only (real identity, no notary step)
-#
-# Example:
-#   IDENTITY="Developer ID Application: Jane Doe (TEAMID12345)" \
-#   KEYCHAIN_PROFILE=AC_PASSWORD \
-#   MAKE_DMG=1 \
-#   Scripts/sign-and-notarize.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -110,16 +79,11 @@ NOTARY_ZIP="$ROOT/dist/.Downright-$MARKETING_VERSION-notarization.zip"
 mkdir -p "$ROOT/dist"
 ditto -c -k --keepParent --sequesterRsrc "$APP" "$NOTARY_ZIP"
 
-# The ephemeral API key must outlive EVERY submit that references it (the zip
-# and, with MAKE_DMG=1, the DMG), so it is removed by the EXIT trap, not inline.
 CLEANUP=("$NOTARY_ZIP")
 trap 'rm -f "${CLEANUP[@]}"' EXIT
 if [ -n "${KEYCHAIN_PROFILE:-}" ]; then
     NOTARY=(--keychain-profile "$KEYCHAIN_PROFILE")
 else
-    # The API key is the release credential: never at a fixed /tmp path where
-    # another local user can pre-create or symlink it. mktemp gives a fresh
-    # 0600 file; the EXIT trap removes it after the last submit that uses it.
     AUTH_KEY="$(mktemp "${TMPDIR:-/tmp}/downright-AuthKey.XXXXXX")"
     printf '%s' "${APPLE_API_PRIVATE_KEY_P8:-}" > "$AUTH_KEY"
     CLEANUP+=("$AUTH_KEY")

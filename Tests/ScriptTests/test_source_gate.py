@@ -95,7 +95,6 @@ sys.exit(int(os.environ.get(command.upper() + "_STATUS", "0")))
         debug_calls = [call for call in calls if call[0] in ("build", "test")]
         self.assertGreaterEqual(len(debug_calls), 2)
         self.assertTrue(all(call[call.index("--scratch-path") + 1] == ".build-gate" for call in debug_calls))
-        # One pass builds products and tests; `swift test` builds the CLI itself.
         self.assertIn("--build-tests", debug_calls[0])
         self.assertFalse(any("--product" in call for call in debug_calls))
         benchmarks = [call for call in calls if call[0] == "run"]
@@ -226,7 +225,7 @@ class ToolchainSelectionTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             calls = (root / "calls").read_text().splitlines()
-            self.assertEqual(len(calls), 2)  # Selected compiler version, then the manifest proof.
+            self.assertEqual(len(calls), 2)
             self.assertTrue(all("Selected.app" in line for line in calls))
             self.assertIn("package dump-package", calls[-1])
             self.assertIn("Selected.app/Contents/Developer", (root / "github-env").read_text())

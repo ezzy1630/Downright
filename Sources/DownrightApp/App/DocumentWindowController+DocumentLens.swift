@@ -31,15 +31,10 @@ extension DocumentWindowController: DocumentLensViewDelegate {
         )
         let references = AssetDoctor.references(in: parsed, context: context)
         let assets = AssetDoctor.diagnose(parsed, context: context, probe: localAssetProbe())
-        // GitHub is the most common interchange target.  The panel remains
-        // useful for local files because the target is injected and can later
-        // be replaced by a user profile without changing the view.
         let report = MarkdownCompatibility.diagnose(parsed, for: panel.renderTargetProfile)
         let changes = markdownDocument.changes.visibleMarks.enumerated().map { index, mark in
             DocumentLensChange(id: "\(index):\(mark.range.location)", kind: mark.kind, range: mark.range, wordRanges: mark.wordRanges)
         }
-        // The rows caption themselves by line number, which needs the source
-        // before the model lands or they fall back to raw byte offsets.
         panel.sourceText = markdownDocument.text
         panel.model = DocumentLensModel(input: DocumentLensInput(
             document: parsed, health: health, assetReferences: references, assets: assets,

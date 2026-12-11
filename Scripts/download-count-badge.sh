@@ -1,5 +1,4 @@
 #!/bin/bash
-# Render the DMG request count as an SVG served directly from GitHub Releases.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -11,7 +10,6 @@ case "$TOTAL" in
     ''|*[!0-9]*) echo "count must be a non-negative integer" >&2; exit 2 ;;
 esac
 
-# Fixed-width digits keep the badge legible without font-measurement tooling.
 VALUE_WIDTH=$((${#TOTAL} * 7 + 20))
 WIDTH=$((97 + VALUE_WIDTH))
 VALUE_X=$((97 + VALUE_WIDTH / 2))

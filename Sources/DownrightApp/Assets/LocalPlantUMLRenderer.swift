@@ -2,8 +2,6 @@ import AppKit
 import Darwin
 import MarkdownRender
 
-/// A bounded, disposable CLI process keeps diagram preprocessing and JSCore
-/// allocations outside the editor. Only the bundled executable can run.
 @MainActor
 final class LocalPlantUMLRenderer: PlantUMLRendering {
     private let images = NSCache<NSString, NSImage>()
@@ -54,8 +52,6 @@ final class LocalPlantUMLRenderer: PlantUMLRendering {
         }
         let executable = executable
         guard waiting.count < 16 else {
-            // Capacity is temporary, unlike malformed source. Wake the
-            // fragment after the queued workers have made room for its retry.
             queue.async { DispatchQueue.main.async { completion() } }
             return
         }
@@ -69,9 +65,6 @@ final class LocalPlantUMLRenderer: PlantUMLRendering {
                     let cost = Int(image.size.width * image.size.height * 16)
                     self.images.setObject(image, forKey: key as NSString, cost: cost)
                 } else {
-                    // Worker exit, timeout and memory pressure can be transient.
-                    // Retry on a later display after a cooldown, without a timer
-                    // that repeatedly repaints or respawns a failing diagram.
                     self.failures.setObject(Date(timeIntervalSinceNow: self.retryDelay) as NSDate, forKey: key as NSString)
                 }
                 let callbacks = self.waiting.removeValue(forKey: key) ?? []

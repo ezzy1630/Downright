@@ -5,14 +5,6 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// Share and Continuity Camera: the two places where the document leaves the
-/// app and where something from outside it comes back in.
-///
-/// Both have the same failure mode — they look like they worked.  A share that
-/// sends the file instead of the buffer arrives as a stale document nobody
-/// notices until the receiver reads it, and a capture that writes an
-/// unresolvable path renders as a broken image only after the window is closed.
-/// So these tests are mostly about *which bytes* and *which path*.
 @Suite(.serialized)
 struct ShareAndCaptureTests {
 
@@ -23,8 +15,6 @@ struct ShareAndCaptureTests {
         return directory
     }
 
-    // MARK: - What Share actually sends
-
     @Test func savedAndUnmodifiedDocumentSharesItsOwnFile() {
         let url = URL(fileURLWithPath: "/tmp/notes/design.md")
         let source = DocumentShareSource.choose(
@@ -33,8 +23,6 @@ struct ShareAndCaptureTests {
         #expect(source == .documentFile(url))
     }
 
-    /// The case that would otherwise be a silent lie: AirDropping "the
-    /// document" while the reader is looking at ten minutes of unsaved typing.
     @Test func modifiedDocumentSharesTheBufferNotTheStaleFile() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -50,10 +38,8 @@ struct ShareAndCaptureTests {
             for: source, text: "in the buffer\n", fidelity: .default, root: directory
         )
         #expect(staged != url)
-        // The receiver sees the document's own filename, not a staging name.
         #expect(staged.lastPathComponent == "design.md")
         #expect(try String(contentsOf: staged, encoding: .utf8) == "in the buffer\n")
-        // Share is not a save: the original must be exactly as it was.
         #expect(try String(contentsOf: url, encoding: .utf8) == "on disk\n")
     }
 
@@ -69,14 +55,10 @@ struct ShareAndCaptureTests {
         let staged = try DocumentShareStaging.fileURL(
             for: source, text: "# Draft\n", fidelity: .default, root: directory
         )
-        // The whole point of staging a file rather than sharing a string: what
-        // lands in AirDrop is a `.md` the receiver can open.
         #expect(staged.pathExtension == "md")
         #expect(FileManager.default.fileExists(atPath: staged.path))
     }
 
-    /// A shared copy is a copy (§3.1).  A CRLF document that arrives normalised
-    /// to LF is not the document that was shared.
     @Test func snapshotKeepsTheDocumentsByteFidelity() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -91,7 +73,6 @@ struct ShareAndCaptureTests {
         #expect(String(decoding: data, as: UTF8.self) == "one\r\ntwo\r\n")
     }
 
-    /// A display name is arbitrary text.  `/` in it would redirect the write.
     @Test func stagedNamesCannotEscapeTheStagingDirectory() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -109,7 +90,6 @@ struct ShareAndCaptureTests {
         #expect(pdf.lastPathComponent == "notes-..-secret.pdf")
     }
 
-    /// Two shares in the same second must not collide on one path.
     @Test func everyShareGetsItsOwnStagingDirectory() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -124,14 +104,11 @@ struct ShareAndCaptureTests {
         #expect(try String(contentsOf: second, encoding: .utf8) == "two\n")
     }
 
-    // MARK: - Share in the command table
-
     @Test @MainActor func shareIsAFileMenuCommandWithItsOwnChord() {
         _ = NSApplication.shared
         #expect(Command.share.menu == .file)
         #expect(Command.shareAsPDF.menu == .file)
         #expect(KeybindingDefaults.table[.share] == [KeyBinding("s", [.command, .control])])
-        // Save and Save As keep theirs.
         #expect(KeybindingDefaults.table[.save] == [KeyBinding("s", .command)])
         #expect(KeybindingDefaults.table[.saveAs] == [KeyBinding("s", [.command, .shift])])
 
@@ -145,14 +122,10 @@ struct ShareAndCaptureTests {
         walk(MainMenu.build())
         let item = found
         #expect(item?.title == "Share…")
-        // The chord shown is read back out of the binding store, so a remap
-        // cannot leave the menu advertising a shortcut that does nothing.
         #expect(item?.keyEquivalent == "s")
         #expect(item?.keyEquivalentModifierMask == [.command, .control])
     }
 
-    /// An Untitled window is exactly where a reader most wants Share, so the
-    /// precondition is `.document`, not `.documentWithFile`.
     @Test func shareIsAvailableBeforeTheDocumentHasEverBeenSaved() {
         #expect(Command.share.isEnabled(in: CommandContext(hasDocument: true)))
         #expect(Command.shareAsPDF.isEnabled(in: CommandContext(hasDocument: true)))
@@ -160,11 +133,6 @@ struct ShareAndCaptureTests {
         #expect(!Command.shareAsPDF.isEnabled(in: .applicationOnly(canCheckForUpdates: false)))
     }
 
-    // MARK: - The Continuity Camera menu host
-
-    /// AppKit substitutes Take Photo / Scan Documents for the placeholder, and
-    /// the identifier is the only thing that marks it.  Lose that and the
-    /// feature disappears with no other symptom.
     @Test @MainActor func editMenuCarriesTheImportFromDevicePlaceholder() {
         _ = NSApplication.shared
         let edit = MainMenu.build().items.compactMap(\.submenu).first { $0.title == "Edit" }
@@ -172,12 +140,8 @@ struct ShareAndCaptureTests {
         #expect(insert?.submenu != nil)
         let placeholder = insert?.submenu?.items.first
         #expect(placeholder?.identifier == NSMenuItem.importFromDeviceIdentifier)
-        // No action of our own: the substituted items carry theirs, and a
-        // hand-written selector would be a second, wrong answer.
         #expect(placeholder?.action == nil)
     }
-
-    // MARK: - Decoding a capture
 
     private func bitmap(width: Int = 8, height: Int = 8) -> NSBitmapImageRep {
         let rep = NSBitmapImageRep(
@@ -211,8 +175,6 @@ struct ShareAndCaptureTests {
         #expect(payload.data == png)
     }
 
-    /// TIFF is not in `AssetResolutionContext.supportedExtensions`, so passing
-    /// it through would hand the Asset Doctor a diagnostic on arrival.
     @Test func unsupportedCaptureFormatsAreReencodedAsPNG() throws {
         let tiff = try #require(bitmap().representation(using: .tiff, properties: [:]))
         let pasteboard = makePasteboard(tiff, type: .tiff)
@@ -233,11 +195,6 @@ struct ShareAndCaptureTests {
         #expect(!CapturedImage.acceptsReturnType(.string))
     }
 
-    // MARK: - Naming the written asset
-
-    /// The written name and the parsed destination have to be the same string.
-    /// `AssetReferenceParser` ends a destination at a space, `#`, or `?`, and
-    /// percent-decodes the rest.
     @Test func assetNamesSurviveTheDestinationParser() {
         #expect(CapturedImage.slug("meeting notes") == "meeting-notes")
         #expect(CapturedImage.slug("q3 #plan (final) 50%") == "q3-plan-final-50")
@@ -264,34 +221,27 @@ struct ShareAndCaptureTests {
         #expect(third == "notes-photo.jpg")
     }
 
-    // MARK: - The inserted Markdown
-
     @Test func insertionPadsItselfIntoItsOwnParagraph() {
-        // Mid-paragraph: needs a blank line on both sides.
         let middle = CapturedImage.insertion(
             destination: "a.png", altText: "a", in: "one two\n", at: 3
         )
         #expect(middle.replacement == "\n\n![a](a.png)\n\n")
         #expect(middle.caret == 3 + "\n\n![a](a.png)".utf16.count)
 
-        // Already on a blank line between two paragraphs: pad nothing.
         let blank = CapturedImage.insertion(
             destination: "a.png", altText: "a", in: "one\n\n\n\ntwo\n", at: 5
         )
         #expect(blank.replacement == "![a](a.png)")
 
-        // One newline short on the trailing side: pad exactly that one.
         let nearlyBlank = CapturedImage.insertion(
             destination: "a.png", altText: "a", in: "one\n\n\n\ntwo\n", at: 6
         )
         #expect(nearlyBlank.replacement == "![a](a.png)\n")
 
-        // Start of an empty document.
         #expect(CapturedImage.insertion(
             destination: "a.png", altText: "a", in: "", at: 0
         ).replacement == "![a](a.png)")
 
-        // End of a document that ends in a single newline.
         let end = CapturedImage.insertion(
             destination: "a.png", altText: "a", in: "body\n", at: 5
         )
@@ -306,9 +256,6 @@ struct ShareAndCaptureTests {
         #expect(insertion.replacement.hasSuffix("![a](a.png)"))
     }
 
-    /// The reference has to come back out of the parser pointing at the exact
-    /// file that was written, as a *safe relative* asset — anything else needs
-    /// a trust prompt before it will draw.
     @Test func theInsertedReferenceResolvesBackToTheWrittenFile() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -338,8 +285,6 @@ struct ShareAndCaptureTests {
         )
         #expect(request.isSafeRelative)
 
-        // And it arrives with no diagnostics of its own — alt text present,
-        // relative, supported format, inside the workspace.
         let probe = AssetProbe { url in
             let exists = FileManager.default.fileExists(atPath: url.path)
             return AssetMetadata(
@@ -354,8 +299,6 @@ struct ShareAndCaptureTests {
         #expect(diagnostics.isEmpty, "a fresh capture must not arrive pre-diagnosed")
     }
 
-    // MARK: - The responder chain and the real insertion
-
     @MainActor
     private func makeController(text: String, at url: URL) throws -> DocumentWindowController {
         try text.write(to: url, atomically: true, encoding: .utf8)
@@ -364,9 +307,6 @@ struct ShareAndCaptureTests {
         return controller
     }
 
-    /// The text view holds Markdown source, not attachments, so it declines
-    /// image return types and the question reaches the controller.  If it ever
-    /// stops reaching it, Continuity Camera silently vanishes from the menu.
     @Test @MainActor func imageRequestsReachTheWindowControllerThroughTheTextView() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -379,7 +319,6 @@ struct ShareAndCaptureTests {
         #expect(textView.importsGraphics == false)
         let requestor = textView.validRequestor(forSendType: nil, returnType: .png)
         #expect(requestor as? DocumentWindowController === controller)
-        // A service that also wants to read a selection out of us gets nothing.
         #expect(controller.validRequestor(forSendType: .png, returnType: .png) == nil)
     }
 
@@ -406,13 +345,10 @@ struct ShareAndCaptureTests {
         #expect(controller.markdownDocument.text
             == source + "\n![meeting-notes-photo](meeting-notes-photo.png)")
 
-        // One explicit boundary, so one Undo puts the document back exactly.
         controller.markdownDocument.undoManager.undo()
         #expect(controller.markdownDocument.text == source)
     }
 
-    /// The capture is triggered on a phone; whatever was selected here is out
-    /// of sight by the time it lands, so it must survive.
     @Test @MainActor func captureNeverConsumesTheSelection() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -420,7 +356,7 @@ struct ShareAndCaptureTests {
         let source = "# Title\n\nBody text.\n"
         let controller = try makeController(text: source, at: url)
         defer { controller.close() }
-        let selection = NSRange(location: 9, length: 4)   // "Body"
+        let selection = NSRange(location: 9, length: 4)
         controller.containerTextView.setSourceSelectedRanges([selection])
 
         let png = try #require(bitmap().representation(using: .png, properties: [:]))
@@ -433,8 +369,6 @@ struct ShareAndCaptureTests {
         #expect(controller.markdownDocument.text.contains("Body text."))
     }
 
-    /// The never-saved window: nothing is advertised, so AppKit never offers a
-    /// capture there, and the write path refuses it a second time.
     @Test @MainActor func anUntitledWindowNeitherAdvertisesNorAcceptsACapture() throws {
         let controller = DocumentWindowController()
         defer { controller.close() }

@@ -1,15 +1,7 @@
 import Foundation
 import NaturalLanguage
 
-// MARK: - Plain text extraction
-//
-// "Words" in §9.6 means words a human reads.  Markers, code, math, raw HTML and
-// front matter are all excluded — a 200-line YAML block should not read as
-// twenty minutes.  Working from the inline spans rather than from a regex over
-// the source is what makes that exact: every marker range is already known.
-
 enum PlainText {
-    /// Readable text of one block, markers removed.
     static func of(_ block: MDBlock, in text: NSString) -> String {
         var out = ""
         append(block: block, in: text, to: &out)
@@ -70,7 +62,6 @@ enum PlainText {
         }
     }
 
-    /// Prose within `range`, used for read time and word counts.
     static func prose(in root: MDBlock, range: NSRange, text: NSString) -> String {
         var pieces: [String] = []
         root.walkPruning { block in
@@ -88,11 +79,6 @@ enum PlainText {
         return pieces.joined(separator: "\n")
     }
 
-    /// Prose per section span, computed in a single tree walk.  `spans` must be
-    /// ordered by location and non-overlapping (each heading's own prose, i.e.
-    /// subsections excluded).  A block belongs to the section whose span it
-    /// overlaps; blocks that overlap none (preamble, the headings themselves)
-    /// contribute nothing, matching `prose(in:range:)` exactly.
     static func prosePerSection(in root: MDBlock, spans: [NSRange], text: NSString) -> [String] {
         guard !spans.isEmpty else { return [] }
         var buffers = [String](repeating: "", count: spans.count)
@@ -104,8 +90,6 @@ enum PlainText {
             default:
                 let location = block.range.location
                 let upper = block.range.upperBound
-                // Largest span whose start precedes the block; the only span that
-                // can overlap it, since spans never start mid-block.
                 var lo = 0, hi = spans.count - 1, best = -1
                 while lo <= hi {
                     let mid = (lo + hi) / 2
@@ -133,8 +117,6 @@ enum PlainText {
         return buffers
     }
 }
-
-// MARK: - Reading metadata (§9.6)
 
 public enum Metrics {
     /// The median silent-reading rate for prose.  One number, stated once.
@@ -166,9 +148,6 @@ public enum Metrics {
             let start = heading.range.upperBound
             spans.append(NSRange(location: start, length: max(0, end - start)))
         }
-        // Sentence tokenizers are reusable. Keep one per traversal and drain
-        // bridged strings per section rather than retaining thousands of
-        // tokenizer/string temporaries through the first display transaction.
         let tokenizer = makeSentenceTokenizer()
         return PlainText.prosePerSection(in: doc.root, spans: spans, text: text).map { prose in
             autoreleasepool {
@@ -203,10 +182,6 @@ public enum Metrics {
         )
     }
 
-    /// The same lookup with the two per-call costs hoisted out.  Structural zoom
-    /// asks this question once per heading, and both bridging `doc.text` and
-    /// building an `NLTokenizer` are expensive enough that paying them per call
-    /// made a level-4 plan quadratic in document size (§5.2).
     static func firstSentenceRange(
         in doc: ParsedDocument,
         within range: NSRange,
@@ -214,8 +189,6 @@ public enum Metrics {
         tokenizer: NLTokenizer
     ) -> NSRange? {
         guard range.length > 0, range.upperBound <= doc.length else { return nil }
-        // Only a leaf text block can contribute a sentence; a code block in the
-        // way must not be mistaken for one.
         guard let paragraph = firstProseBlock(in: doc.root, range: range) else { return nil }
         let bounds = NSRange(
             location: max(range.location, paragraph.contentRange.location),

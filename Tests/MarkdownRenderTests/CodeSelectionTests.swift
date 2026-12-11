@@ -36,7 +36,6 @@ struct CodeSelectionTests {
         let fragment = try #require(manager.textLayoutFragment(for: location) as? CodeBlockFragment)
         let size = CGSize(width: 800, height: 100)
         let image = NSImage(size: size, flipped: true) { _ in
-            // AppKit paints selection beneath the fragment's rendering surface.
             view.styleSheet.selection.setFill()
             NSRect(origin: .zero, size: size).fill()
             fragment.draw(at: CGPoint(x: 30, y: 10), in: NSGraphicsContext.current!.cgContext)
@@ -45,7 +44,6 @@ struct CodeSelectionTests {
         let bitmap = try #require(NSBitmapImageRep(data: image.tiffRepresentation!))
         let expected = try #require(bitmap.colorAt(x: 700, y: 20))
         var visibleSelectionPixels = 0
-        // Sample the selected code's line, away from the rule and outer band.
         for y in 12..<30 {
             for x in 32..<105 {
                 guard let color = bitmap.colorAt(x: x, y: y) else { continue }

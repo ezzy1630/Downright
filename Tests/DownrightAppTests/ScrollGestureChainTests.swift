@@ -34,8 +34,6 @@ struct ScrollGestureChainTests {
         #expect(chain.handle(try event()))
         #expect(first.seen == 1)
         #expect(second.seen == 1)
-        // Two gestures acting on one event is a page that scrolls and zooms at
-        // the same time; the one behind the winner never hears about it.
         #expect(third.seen == 0)
     }
 
@@ -45,9 +43,6 @@ struct ScrollGestureChainTests {
         let second = Stub()
         let chain = ScrollGestureChain([first, second])
 
-        // Both swipes spend the first few events deciding, and they can only
-        // decide by accumulating travel — so declining must not cost them the
-        // events they are declining.
         #expect(!chain.handle(try event()))
         #expect(!chain.handle(try event()))
         #expect(first.seen == 2)
@@ -62,9 +57,6 @@ struct ScrollGestureChainTests {
         second.owns = true
         let chain = ScrollGestureChain([first, second])
 
-        // The swipe on screen owns the fingers.  Polling from the top here is
-        // how a modifier pressed halfway through a swipe would hand the events
-        // to a zoom and leave a translated pane nobody owns.
         #expect(!chain.handle(try event()))
         #expect(first.seen == 0)
         #expect(second.seen == 1)

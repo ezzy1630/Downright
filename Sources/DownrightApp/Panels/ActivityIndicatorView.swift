@@ -1,17 +1,9 @@
 import AppKit
 
-/// Indeterminate activity cue for operations that take more than a moment.
-///
-/// Appearing is deferred a second so a fast operation never flashes chrome;
-/// hiding is immediate so the reader is never left staring at a ghost.  The
-/// system spinner stays in tune with the theme and the Reduce Motion
-/// accessibility setting (§12).
 final class ActivityIndicatorView: NSView {
     private let spinner = NSProgressIndicator()
     private var revealWorkItem: DispatchWorkItem?
 
-    /// Lets the toolbar collapse the item while idle so the centered rail
-    /// never shifts when work starts.
     var onVisibilityChange: ((Bool) -> Void)?
 
     override var intrinsicContentSize: NSSize {
@@ -42,7 +34,6 @@ final class ActivityIndicatorView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Show the cue only if the operation is still running a second from now.
     func begin() {
         revealWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in

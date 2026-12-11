@@ -2,9 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Window hooks for the two source-first diagnostics surfaces.  The panels
-/// never mutate the document.  This extension owns validation, one-step undo,
-/// and source selection.
 @MainActor
 extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsViewDelegate {
     func toggleDocumentHealthPanel() {
@@ -77,7 +74,6 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         openSourceMode()
     }
 
-    /// Call after a parse when a diagnostics panel is visible.
     func refreshDiagnosticsPanels() {
         if let healthPanel { configureDocumentHealth(healthPanel) }
         if let renderTargetsPanel { configureRenderTargets(renderTargetsPanel) }
@@ -95,15 +91,8 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         window?.makeFirstResponder(containerTextView)
     }
 
-    /// Returns how many edits were handed to the validating apply.  The
-    /// filter below applies the same bounds, expected-text, and overlap rules
-    /// `MarkdownDocument.apply` re-checks against the same text in this
-    /// synchronous pass, so the count returned is the count that landed.
     private func applyDiagnosticEdits(_ edits: [TextEdit], from source: String, actionName: String) -> Int {
         let text = markdownDocument.text
-        // Changes outside an edit's range can invalidate the finding. Compare
-        // the report's entire source because storage can change before the
-        // revision advances in the text storage delegate.
         guard source.utf16.elementsEqual(text.utf16) else {
             markdownDocument.ensureParsedCurrent()
             return 0

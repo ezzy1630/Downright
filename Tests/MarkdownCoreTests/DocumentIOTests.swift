@@ -2,10 +2,6 @@ import Foundation
 import Testing
 @testable import MarkdownCore
 
-// §3.1 is the app's central guarantee, so it is tested against real files on
-// disk rather than against an in-memory shortcut: read → parse → write must
-// return the identical bytes.
-
 @Suite struct DocumentIOTests {
 
     private func temporaryDirectory() throws -> URL {
@@ -15,7 +11,6 @@ import Testing
         return url
     }
 
-    /// The complete pipeline: bytes → read → parse → write → bytes.
     private func assertRoundTrip(_ data: Data, _ label: String) throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -41,8 +36,6 @@ import Testing
     @Test func roundTripsCRLFAndCRFiles() throws {
         try assertRoundTrip(Data("# A\r\n\r\nB\r\n".utf8), "crlf")
         try assertRoundTrip(Data("# A\rB\r".utf8), "cr")
-        // Mixed endings are left alone on purpose — there is no `.mixed` case,
-        // so the parser must not normalise what it cannot faithfully restore.
         try assertRoundTrip(Data("a\nb\r\nc\rd\n".utf8), "mixed")
     }
 
@@ -94,7 +87,6 @@ import Testing
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("doc.md")
-        // 0xE9 is `é` in Latin-1 and an invalid lone byte in UTF-8.
         let data = Data([0x63, 0x61, 0x66, 0xE9, 0x0A])
         try data.write(to: url)
 
@@ -110,8 +102,6 @@ import Testing
         #expect(a != DocumentIO.contentHash("hello "))
         #expect(a.count == 64)
         #expect(a.allSatisfy { $0.isHexDigit })
-        // Known SHA-256 of "hello", so a change of algorithm is caught rather
-        // than merely a change of output.
         #expect(a == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
     }
 
@@ -119,9 +109,7 @@ import Testing
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("big.md")
-        // 4MB, far beyond the thumbnail's 64KB head — a whole-file read here
-        // would be the exact memory spike the bounded read exists to prevent.
-        let body = Data(repeating: 0x61 /* "a" */, count: 4 * 1024 * 1024)
+        let body = Data(repeating: 0x61 , count: 4 * 1024 * 1024)
         try body.write(to: url)
 
         let head = DocumentIO.readHead(contentsOf: url, limit: 64 * 1024)
@@ -134,21 +122,15 @@ import Testing
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("split.md")
-        // "🌊" is four UTF-8 bytes; a limit that splits it mid-scalar must not
-        // return an undecodable head.
         let text = String(repeating: "🌊", count: 20) + "tail"
         try Data(text.utf8).write(to: url)
 
         let head = DocumentIO.readHead(contentsOf: url, limit: 30)
-        let expected = String(repeating: "🌊", count: 7)  // 28 bytes
+        let expected = String(repeating: "🌊", count: 7)
         #expect(head == expected)
         #expect(head?.utf8.count == 28)
     }
 
-    /// The bounded head must agree with a full decode about the encoding.
-    /// It used to sniff only UTF-8, so a UTF-16 file's head came back as
-    /// NUL-riddled mojibake in thumbnails and Spotlight while the app itself
-    /// opened the same file correctly.
     @Test func readHeadMatchesFullDecodeForWideEncodings() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -201,14 +183,11 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("doc.md")
 
-        // UTF-16 LE body with one torn trailing byte: must decode up to the
-        // last whole code unit instead of throwing.
         let le = Data([0xFF, 0xFE]) + "# Abc\n".data(using: .utf16LittleEndian)! + Data([0x41])
         try le.write(to: url)
         let (text, _) = try DocumentIO.read(contentsOf: url)
         #expect(text == "# Abc\n")
 
-        // UTF-32 LE body with three stray trailing bytes.
         var ut32 = Data([0xFF, 0xFE, 0x00, 0x00])
         ut32 += "Hi\n".data(using: .utf32LittleEndian)!
         ut32 += Data([0x01, 0x02])
@@ -312,8 +291,6 @@ import Testing
             #expect(try Data(contentsOf: recoveryURL) == external)
         }
 
-        // The public path contains Downright's candidate, while the external
-        // generation remains available at the recovery URL from the error.
         #expect(try Data(contentsOf: url) == mine)
     }
 }

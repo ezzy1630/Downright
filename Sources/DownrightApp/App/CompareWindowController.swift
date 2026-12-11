@@ -2,10 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Compare any two files, or two versions of one file, as a **rendered** diff
-/// (§9.3) — not two columns of `+`/`-` source lines.  Changed blocks get a
-/// margin bar and changed words are highlighted inside the prose on the side
-/// they belong to, which is the same treatment §8.1 gives an external write.
 @MainActor
 final class CompareWindowController: NSWindowController {
     private let leftStorage = NSTextStorage()
@@ -26,9 +22,6 @@ final class CompareWindowController: NSWindowController {
             do {
                 return (try DocumentIO.read(contentsOf: url).text, nil)
             } catch {
-                // An unreadable side is shown as the error itself, in
-                // place of the document — never as a fake empty file that
-                // reads as "everything on the other side was added".
                 let message = L10n.tr(
                     "Could not read %@. %@", url.lastPathComponent,
                     error.localizedDescription
@@ -72,8 +65,6 @@ final class CompareWindowController: NSWindowController {
         leftStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: leftText)
         rightStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: rightText)
 
-        // A side that could not be read shows its error in place of the
-        // document; there is nothing honest to diff against it.
         let leftContent: NSView
         if let leftError {
             leftContent = errorPane(message: leftError)
@@ -99,8 +90,6 @@ final class CompareWindowController: NSWindowController {
         }
 
         if leftError == nil, rightError == nil, let leftContainer, let rightContainer {
-            // Diff each direction so deletions mark up on the left and insertions
-            // on the right, rather than both sides showing the same hunk list.
             let forward = TextDiff.hunks(old: leftText, new: rightText)
             rightContainer.textView.changeMarks = forward.map {
                 MarkdownTextView.ChangeMark(
@@ -169,14 +158,10 @@ final class CompareWindowController: NSWindowController {
         return pane
     }
 
-    /// A pane standing in for a document that could not be read.
     private func errorPane(message: String) -> NSView {
         ErrorPaneView(message: message)
     }
 
-    /// Scroll-locked by default: comparing two documents means reading the same
-    /// place in both.  Locking on *fraction* rather than on point offset keeps
-    /// the panes together even when one side is substantially longer.
     private func observeScroll(_ source: MarkdownContainerView, mirror: MarkdownContainerView) {
         source.scrollView.contentView.postsBoundsChangedNotifications = true
         let token = NotificationCenter.default.addObserver(
@@ -212,11 +197,6 @@ final class CompareWindowController: NSWindowController {
     }
 }
 
-/// A pane standing in for a document that could not be read.  The wrapping
-/// label measures against an explicit width taken from the laid-out pane —
-/// without a `preferredMaxLayoutWidth` it reports a single long line, so a
-/// wrapped error message clips to one line instead of breaking at the pane
-/// edge.  Same pattern as the constrained labels in `TrustPromptView`.
 private final class ErrorPaneView: NSView {
     private let label: NSTextField
 
@@ -237,9 +217,6 @@ private final class ErrorPaneView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     override func layout() {
-        // The pane's laid-out width minus its 12pt margins on both sides.
-        // Set before `super.layout()` so the label wraps (and sizes its
-        // height) at the width it will actually be given.
         let width = max(0, bounds.width - 24)
         if label.preferredMaxLayoutWidth != width {
             label.preferredMaxLayoutWidth = width

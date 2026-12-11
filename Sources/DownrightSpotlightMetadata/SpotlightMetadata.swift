@@ -2,9 +2,6 @@ import CoreServices
 import Foundation
 import MarkdownCore
 
-/// Stable keys shared by Core Spotlight, the filesystem importer, and tests.
-/// The importer emits only local facts derived from the file; it never
-/// evaluates code fences or follows links.
 @available(macOS 14.0, *)
 public enum SpotlightMetadataKey {
     public static let title = "kMDItemTitle"
@@ -39,9 +36,6 @@ public struct SpotlightMetadata: Equatable, Sendable {
     }
 }
 
-/// Parser-backed metadata extraction used by both the running app and the
-/// background Spotlight importer. File IO stays at this boundary so the
-/// parser remains the source of truth and tests can inject text directly.
 @available(macOS 14.0, *)
 public enum SpotlightMetadataImporter {
     public static let markdownExtensions: Set<String> = Set(DocumentIO.markdownExtensions)
@@ -50,8 +44,6 @@ public enum SpotlightMetadataImporter {
         metadata(for: MarkdownParser.parse(text, options: .structureOnly), url: url)
     }
 
-    /// The app already owns a current parsed snapshot. Reusing its semantic
-    /// metadata avoids a second full AST during the first visible frame.
     public static func metadata(for document: ParsedDocument, url: URL) -> SpotlightMetadata {
         let title = document.headings.first?.title
             ?? document.frontMatter?.fields.first(where: { $0.key.lowercased() == "title" })?.value
@@ -96,9 +88,6 @@ public enum SpotlightMetadataImporter {
     }
 }
 
-/// C-callable bridge used by the CFPlugIn shim. The importer process has no
-/// AppKit or window-server dependency; it fills the dictionary handed to it
-/// by Spotlight with values produced by the shared parser.
 @available(macOS 14.0, *)
 @_cdecl("DownrightSpotlightPopulateMetadata")
 public func downrightSpotlightPopulateMetadata(

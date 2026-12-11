@@ -1,36 +1,8 @@
 import Foundation
 import MarkdownCore
 
-// Which syntax markers are omitted from the display string, given a policy and
-// a caret (§6.1a, §6.1b, §14).
-//
-// Pure functions over the parsed document — no view state, no storage — so the
-// rules can be unit tested exactly as specified and the Quick Look extension
-// gets identical behaviour without importing a view.
-
 public enum MarkerPolicy {
 
-    /// Ranges to omit, ascending and non-overlapping.
-    ///
-    /// Three rules, in order:
-    ///
-    ///  * **Block markers** (§6.1a).  `#`, `>`, `-`, `1.`, `- [ ]` are hidden
-    ///    in Read and Live and rendered in the gutter instead.  They are never
-    ///    revealed inline, not even under the caret — that is the whole point:
-    ///    the block's style is identical whether or not it is active, so line
-    ///    height and horizontal origin cannot move, which removes every source
-    ///    of vertical jump.
-    ///
-    ///  * **Inline markers** (§6.1b).  Hidden per span.  When the caret
-    ///    touches a span, only *that span's* markers come back — its siblings
-    ///    on the same line stay collapsed.  Ancestors of the touched span are
-    ///    revealed too, because the caret is inside them as well and showing
-    ///    `**` while its enclosing `_` stays hidden reads as corruption.
-    ///
-    ///  * **Multiple carets** (§14).  Reveal at the primary caret only.  The
-    ///    recommendation in §14 is followed literally; secondary carets get
-    ///    thin markers drawn on hidden syntax by the view rather than a reveal,
-    ///    so N carets never cause N reflows.
     public static func hiddenRanges(
         document: ParsedDocument,
         policy: DecorationPolicy,
@@ -43,12 +15,6 @@ public enum MarkerPolicy {
         out.reserveCapacity(256)
 
         if policy.hidesBlockMarkers {
-            // Reference and footnote definitions are document metadata, not
-            // body prose. Their resolved uses remain visible at the point of
-            // reading; the raw definitions belong only in Source Focus.
-            // Display substitutions cannot cross a physical paragraph
-            // boundary, so split multi-line footnotes before publishing the
-            // policy instead of asking DisplayMap to reject them.
             let definitions = document.linkReferences.values.map(\.range)
                 + document.footnotes.values.map(\.range)
             out.append(contentsOf: definitions.flatMap {
@@ -56,11 +22,6 @@ public enum MarkerPolicy {
             })
         }
 
-        // Selection is observation, not edit intent.  Dragging, double-click,
-        // Shift-arrow, Look Up, speech, and copy all create non-empty
-        // selections, so revealing syntax here would make the document move
-        // under an ordinary selection gesture.  Only a real insertion caret
-        // reveals inline markers.
         let revealAnchors = anchors(policy: policy, caret: caret, selections: selections)
 
         document.root.walk { block in
@@ -69,9 +30,6 @@ public enum MarkerPolicy {
                html.isSafe,
                !revealAnchors.contains(where: { touches($0, block.range) }) {
                 for annotation in html.annotations {
-                    // Image tags become native image fragments over their
-                    // source range, so hiding the range as a marker would also
-                    // hide the fragment's display substitution.
                     switch annotation.kind {
                     case .image, .remoteImage, .inert: continue
                     default: break
@@ -102,21 +60,9 @@ public enum MarkerPolicy {
                 collectInlineMarkers(span, anchors: revealAnchors, into: &out)
             }
         }
-        // `disjoint`, not `normalized`: a marker has to keep its own range so a
-        // caret reveal can name it.  See `RangeSet.disjoint`.
         return RangeSet.disjoint(out)
     }
 
-    /// The container indentation in front of a nested item's marker.
-    ///
-    /// A nested item is indented twice over: once by the source spaces that put
-    /// it under its parent, and again by the head indent `BlockStyleFactory`
-    /// derives from its depth.  The spaces are the ones to drop — the ornament
-    /// draws the hanging column, and depth, not byte count, is what should set
-    /// the edge (a two-space and a four-space nesting must line up).
-    ///
-    /// Only whitespace is ever taken, and only on the marker's own line, so a
-    /// marker that follows real glyphs is left alone.
     private static func containerIndentRange(
         before marker: NSRange, in block: MDBlock, document: ParsedDocument
     ) -> [NSRange] {
@@ -129,8 +75,6 @@ public enum MarkerPolicy {
             start -= 1
         }
         guard start < marker.location else { return [] }
-        // Refuse unless the run reaches the line start: anything else means the
-        // marker is not what opens this line.
         guard start == 0 || isLineTerminator(text.character(at: start - 1)) else { return [] }
         return [NSRange(location: start, length: marker.location - start)]
     }
@@ -202,18 +146,11 @@ public enum MarkerPolicy {
         return result
     }
 
-    /// Front matter and fenced code keep their delimiters in the source text:
-    /// their fragments absorb those lines as chrome (the language chip, the
-    /// metadata card's frame) rather than hiding characters, so the display
-    /// string stays closer to the storage and selection still yields the fence.
     private static func blockMarkersAreHidden(_ block: MDBlock) -> Bool {
         switch block.content {
         case .codeBlock, .mermaid, .frontMatter, .mathBlock, .table, .thematicBreak:
             return false
         case .callout:
-            // Callout syntax is block chrome too.  The parser keeps the exact
-            // `> [!KIND]` range on the callout node, so hiding it here cannot
-            // change any source coordinate or the child ranges below it.
             return true
         default:
             return true
@@ -229,9 +166,6 @@ public enum MarkerPolicy {
         if span.kind.revealsMarkers, !revealed {
             for m in span.markerRanges where m.length > 0 { out.append(m) }
         }
-        // Descend regardless: a collapsed outer span can contain a revealed
-        // inner one only when the caret is inside, and then the outer is
-        // revealed too, so this stays consistent either way.
         for child in span.children {
             collectInlineMarkers(child, anchors: anchors, into: &out)
         }
@@ -242,13 +176,6 @@ public enum MarkerPolicy {
         return anchor.location <= span.upperBound && span.location <= anchor.upperBound
     }
 
-    /// Exactly the ranges `hiddenRanges` leaves out because of the caret — the
-    /// complement of a caret-aware run against the fully collapsed one.
-    ///
-    /// The view keeps the fully collapsed set for the document and subtracts
-    /// this on every caret move, because recomputing the whole hidden set per
-    /// keystroke is O(document) and the budget is 8ms (§12).  Written as the
-    /// mirror of `collectInlineMarkers` so the two cannot drift.
     public static func revealedMarkerRanges(
         document: ParsedDocument,
         policy: DecorationPolicy,
@@ -259,10 +186,6 @@ public enum MarkerPolicy {
         let anchors = anchors(policy: policy, caret: caret, selections: selections)
         guard !anchors.isEmpty else { return [] }
 
-        // A lone insertion caret can identify its deepest block directly.
-        // The general walk below remains for block-boundary carets, where two
-        // adjacent blocks may both touch the anchor and retain inclusive
-        // boundary behaviour.
         if anchors.count == 1,
            let anchor = anchors.first,
            let block = document.root.block(at: anchor.location),

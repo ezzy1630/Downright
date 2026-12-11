@@ -176,9 +176,6 @@ struct NativeUIDriverTests {
     }
 
     @Test func taskPanelEditsLeaveExistingUnsavedEditsInMemory() async throws {
-        // Same policy as the checkbox: after "Discard" during a cancelled
-        // Quit, the refused text is still on screen and must not reach disk
-        // through the Task panel.
         let original = "- [ ] First task\n\nOriginal prose.\n"
         try await UIDriver.withDocument(original) { ui in
             defer { ui.controller.markdownDocument.discardUnsavedChanges() }

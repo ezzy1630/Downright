@@ -54,11 +54,6 @@ public struct WorkspaceLinkGraph: Sendable, Equatable {
 
 enum WorkspaceLinkGraphBuilder {
     static func build(snapshot: WorkspaceIndexSnapshot, includeUnlinkedMentions: Bool = false) -> WorkspaceLinkGraph {
-        // `normalize` folds distinct files together (`a\b.md` vs `a/b.md`, and
-        // a hidden `.x.md` vs `x.md`), so a plain uniqueKeysWithValues would
-        // trap on the first duplicate.  Prefer the entry whose relative path is
-        // already normalized (no backslash folding or `./` trimming); among
-        // ties the sorted scan order decides, so the winner is deterministic.
         var byPath: [String: WorkspaceIndexEntry] = [:]
         for entry in snapshot.entries {
             let key = normalize(entry.relativePath)

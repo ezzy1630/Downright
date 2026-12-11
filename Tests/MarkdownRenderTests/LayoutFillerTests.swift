@@ -3,12 +3,6 @@ import MarkdownCore
 @testable import MarkdownRender
 import Testing
 
-// The layout map stands a run of word joiners in for every hidden Markdown
-// marker so TextKit elements keep source-length ranges (§6.1).  Those joiners
-// have to carry the storage's own attributes at the marker, or the line they
-// sit on picks up the wrong metrics. Offscreen markers retain only descriptors;
-// these tests resolve them against storage as a requested paragraph would.
-
 private let markerRichText = """
 # Heading one
 
@@ -78,11 +72,6 @@ private func decoratedView() -> (MarkdownTextView, NSTextStorage) {
     return (view, storage)
 }
 
-/// The attributes that decide how a run is laid out and drawn.
-///
-/// Downright's own bookkeeping keys are excluded deliberately: `drHidden` is
-/// mirrored onto the storage *after* the map is built, so a filler has never
-/// carried it, and none of the private keys reach the typesetter.
 @MainActor
 private func renderingAttributes(
     of attributed: NSAttributedString, at index: Int
@@ -168,8 +157,6 @@ func caretMoveLeavesOtherParagraphFillersIntact() {
     let (view, storage) = decoratedView()
     let before = view.currentDisplayMap.substitutions.filter { $0.isHidden }
 
-    // Put the caret inside the last heading, which reveals that paragraph's
-    // markers and must leave every other paragraph exactly as it was.
     let caret = (markerRichText as NSString).range(of: "### Heading three").location + 5
     view.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
 
@@ -183,6 +170,5 @@ func caretMoveLeavesOtherParagraphFillersIntact() {
             "filler at \(substitution.sourceRange) drifted after a caret move"
         )
     }
-    // The reveal drops entries, never adds them.
     #expect(after.count <= before.count)
 }

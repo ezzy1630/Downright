@@ -6,8 +6,6 @@ protocol VisualDebuggerViewDelegate: AnyObject {
     func visualDebugger(_ view: VisualDebuggerView, didCopy summary: String)
 }
 
-/// Read-only source, AST, render, and layout facts for the current caret.
-/// The view owns no document state and never edits source text.
 @MainActor
 final class VisualDebuggerView: NSView, PanelSurface {
     weak var delegate: VisualDebuggerViewDelegate?
@@ -115,8 +113,6 @@ final class VisualDebuggerView: NSView, PanelSurface {
         copySummary(copyButton)
     }
 
-    /// Where copies land.  Tests inject a named pasteboard so exercising the
-    /// copy path never clobbers the user's real clipboard.
     var pasteboardForTesting: NSPasteboard = .general
 
     func summaryTextForTesting() -> String { summaryView.string }

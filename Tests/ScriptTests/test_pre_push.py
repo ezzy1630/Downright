@@ -103,8 +103,6 @@ class PrePushTests(unittest.TestCase):
         return self.push_input(f"refs/heads/fix {revision} refs/heads/fix {'0' * 40}\n")
 
     def test_code_that_does_not_compile_is_not_pushed(self):
-        # Runs 47786367487 and eight more on 7 December: each push was a
-        # compile error nobody had built, found ten minutes later by CI.
         self.fake_swift()
         self.commit("base")
         broken = self.commit_files(Package_swift="//", Sources__Broken_swift="//")
@@ -124,7 +122,6 @@ class PrePushTests(unittest.TestCase):
     def test_app_changes_need_release_notes(self):
         base = self.commit("base")
         self.git("update-ref", "refs/remotes/origin/main", base)
-        # 86d993c, d27da25 and 1ed7748: fixes whose notes arrived later, in their own commit.
         revision = self.commit_files(Sources__App_swift="// feature")
         result = self.push(revision)
         self.assertEqual(result.returncode, 1)

@@ -47,12 +47,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Before the first release there is nothing to attach the badge to,
-          # and that is a no-op rather than a failed workflow. Distinguish it
-          # from a real API failure: `gh release list` exits 0 with no output
-          # when a repository simply has no releases, and non-zero on an
-          # expired token, rate limit, or transient error — which must surface
-          # rather than let the badge silently go stale behind a green run.
           # Assign first: inside `[ -z "$(...)" ]` the command's failure
           # status is discarded and `set -e` never sees it.
           LATEST="$(gh release list --limit 1)"
@@ -61,7 +55,6 @@ jobs:
             exit 0
           fi
           TAG="$(gh release view --json tagName --jq .tagName)"
-          # Metrics are mutable; signed application archives and feeds are not.
           gh release upload "$TAG" \
             "$RUNNER_TEMP/download-counter/downloads.json" \
             "$RUNNER_TEMP/download-counter/downloads.svg" --clobber

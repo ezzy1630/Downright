@@ -1,21 +1,10 @@
 import AppKit
 import MarkdownCore
 
-/// Mermaid diagrams (§11.3), rendered natively by `beautiful-mermaid-swift`
-/// and themed from the active palette so diagrams and code blocks share one
-/// look (§11.2).
-///
-/// Rendered lazily — the first time the fragment is actually asked to draw,
-/// which is the first time it enters the viewport — and held in a shared,
-/// cost-bounded cache.  §10's memory discipline depends on this laziness and
-/// bounded retention holding in the Quick Look extension too.
 final class MermaidFragment: DownrightFragment {
 
     override var suppressesText: Bool { true }
 
-    /// A diagram that will not render is agent output, not a crash — but it is
-    /// also not two clipped lines of grey source, which is what a fixed
-    /// two-line box gave it.  Same trust instrument as a missing image (§8.4).
     private var failure: FailedObject {
         FailedObject(label: "Diagram could not be rendered", source: payload.detail)
     }
@@ -29,9 +18,6 @@ final class MermaidFragment: DownrightFragment {
             return RenderMetrics.snap(
                 failedObjectHeight(failure, style: style) + style.lineHeight * 0.5, grid: grid)
         }
-        // The bridge returns the diagram cropped to its own ink, so all the air
-        // around it is decided here: one line height, split above and below by
-        // the centring in `drawObject`.
         return RenderMetrics.snap(size.height + style.lineHeight, grid: grid)
     }
 
@@ -53,9 +39,6 @@ final class MermaidFragment: DownrightFragment {
         draw(image: image, in: CGRect(origin: origin, size: size), in: cg)
     }
 
-    /// Point size, not pixel size: the renderer draws at backing scale, so the
-    /// image's own `size` is already in points but a wide diagram still has to
-    /// be brought inside the measure.
     private func renderedSize() -> CGSize {
         guard let image = renderedImage() else { return .zero }
         let natural = image.size

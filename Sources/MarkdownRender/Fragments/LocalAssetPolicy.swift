@@ -1,8 +1,5 @@
 import Foundation
 
-/// The result of resolving a Markdown image destination without touching the
-/// filesystem beyond canonical path resolution.  A caller may inject a trust
-/// decision for destinations that are not safe relative assets.
 public struct LocalAssetRequest: Sendable, Equatable {
     public let url: URL
     public let isSafeRelative: Bool
@@ -13,12 +10,7 @@ public struct LocalAssetRequest: Sendable, Equatable {
     }
 }
 
-/// Local image policy shared by the app renderer and Quick Look.  Rendering is
-/// deliberately a pure decision point: an unsafe destination is blocked, not
-/// prompted for, while an app host may inject an already-granted trust check.
 public enum LocalAssetPolicy {
-    /// Resolves a Markdown destination and canonicalizes symlinks before any
-    /// image loader sees it. Non-file URLs are never local image requests.
     public static func request(raw: String, documentURL: URL?) -> LocalAssetRequest? {
         guard !raw.isEmpty, let documentURL,
               let document = canonicalFileURL(documentURL) else { return nil }
@@ -52,9 +44,6 @@ public enum LocalAssetPolicy {
         request.isSafeRelative || authorizer?(request.url) == true
     }
 
-    /// Public for app-side trust wiring and policy tests. Returns a canonical
-    /// file URL even when the final asset is missing, while resolving any
-    /// existing symlink in its path.
     public static func canonicalFileURL(_ url: URL) -> URL? {
         guard url.isFileURL else { return nil }
         return url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL

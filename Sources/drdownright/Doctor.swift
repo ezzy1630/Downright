@@ -3,9 +3,6 @@ import Foundation
 import MarkdownCore
 import UniformTypeIdentifiers
 
-/// A diagnostic result that is safe to print in a terminal or serialize for a
-/// support report. The doctor never repairs the machine; it only reports what
-/// is installed and which integration contract is missing.
 public enum DoctorStatus: String, Codable, Sendable {
     case pass
     case warning
@@ -60,7 +57,6 @@ public enum DownDoctor {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path,
     ]
 
-    /// Runs every diagnostic without making a repair or asking for a password.
     public static func run(appPath: String? = nil) -> DoctorReport {
         let app = resolveApp(explicitPath: appPath)
         guard let app else {
@@ -119,8 +115,6 @@ public enum DownDoctor {
         return lines.joined(separator: "\n")
     }
 
-    /// Kept public so the parser semantics can be pinned without invoking
-    /// LaunchServices or pluginkit in a test process.
     public static func pluginIsEnabled(listing: String, identifier: String) -> Bool {
         guard let line = listing.split(separator: "\n").first(where: { $0.contains(identifier) }) else {
             return false

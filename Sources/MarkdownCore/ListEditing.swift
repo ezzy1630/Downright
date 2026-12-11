@@ -1,14 +1,5 @@
 import Foundation
 
-// MARK: - List editing (§6.4)
-//
-// "List continuation on ⏎; outdent-and-exit on an empty item.  ⇥/⇧⇥ indent and
-// outdent list items, renumbering ordered lists automatically."
-//
-// Continuation is expressed as a replacement rather than an insertion so that
-// the empty-item case — where pressing ⏎ *removes* the marker instead of adding
-// one — goes through the same path and the same undo grouping.
-
 public struct ListContinuation: Sendable {
     public var replaceRange: NSRange
     public var insertion: String
@@ -37,9 +28,6 @@ public enum ListEditing {
         } else if offset > lineRange.upperBound {
             return nil
         }
-        // Before the innermost marker, an outer list marker occupies the
-        // columns the new sibling must indent through. Quote markers survive
-        // on the new line because spaces alone would leave the quote.
         let prefixRange = NSRange(location: lineRange.location, length: marker.location - lineRange.location)
         let prefix = String(doc.substring(prefixRange).map { character in
             character == ">" || character == "\t" ? character : " "
@@ -57,10 +45,6 @@ public enum ListEditing {
         )).trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedMarker = markerText.prefix { !$0.isWhitespace }
 
-        // An empty item ends the list.  Outdent one level if it is nested,
-        // otherwise clear the marker and leave a blank line behind.  The whole
-        // line is replaced because an empty item is nothing but its marker, so
-        // there is no content to preserve.
         if body.isEmpty || body == "[ ]" || body == "[x]" || body == "[X]" {
             let replace = NSRange(location: prefixRange.location + quotePrefix.utf16.count,
                                   length: lineRange.length - quotePrefix.utf16.count)
@@ -77,18 +61,11 @@ public enum ListEditing {
             let punctuation = markerText.contains(")") ? ")" : "."
             next += "\(ordinal + 1)\(punctuation) "
         } else {
-            // `markerRange` is parser-owned and excludes the container
-            // indentation, so the bullet character is just the marker's first
-            // non-whitespace character. (Stripping `indent` off the front of
-            // the marker text used to eat into `*`/`+` markers and fall back
-            // to `-`.)
             let bullet = markerText.trimmingCharacters(in: .whitespaces).first.map(String.init) ?? "-"
             next += bullet + " "
         }
         if checkbox != nil { next += "[ ] " }
         let caretLine = doc.range(ofLine: doc.line(at: offset))
-        // Match the caret line's own terminator, or the previous line's on an
-        // unterminated last line, so continuing a list never mixes endings.
         let lineEnd = caretLine.upperBound
         let terminator = lineEnd < text.length ? lineEnd : caretLine.location - 1
         let newline: String
@@ -148,8 +125,6 @@ public enum ListEditing {
         return edits
     }
 
-    /// One indent step is the width of the line's own marker, so a nested item
-    /// lines up under its parent's text rather than at an arbitrary tab stop.
     private static func indentWidth(of line: String) -> Int {
         let digits = line.prefix { $0.isNumber }
         if !digits.isEmpty, line.dropFirst(digits.count).first.map({ $0 == "." || $0 == ")" }) == true {

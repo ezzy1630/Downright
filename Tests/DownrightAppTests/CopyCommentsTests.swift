@@ -151,7 +151,6 @@ struct CopyCommentsTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("guide.md")
         try Data(source.utf8).write(to: file)
-        // Reading it would wait forever for something to write to it.
         try #require(mkfifo(LocalReviewSidecarStore.sidecarURL(for: file).path, 0o600) == 0)
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }

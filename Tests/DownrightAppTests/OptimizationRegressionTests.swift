@@ -24,7 +24,7 @@ struct OptimizationRegressionTests {
         ```
         """)
         let count = Metrics.documentWordCount(doc)
-        #expect(count == 4) // Title + Two words here
+        #expect(count == 4)
     }
 
     @Test
@@ -36,8 +36,6 @@ struct OptimizationRegressionTests {
 
     @Test
     func fuzzyMatcherScoresTheBestAlignment() {
-        // Enumerate alignments instead of using the matcher's dynamic program.
-        // These repeated letters admit both consecutive and separated matches.
         for haystack in ["a_aAa", "ab_aB_ab", "a---bAb", "ba_a_ba", "xxabc_ab_c"] {
             let characters = Array(haystack)
             for needle in ["aa", "ab", "aB", "ba", "abc", "zz"] {
