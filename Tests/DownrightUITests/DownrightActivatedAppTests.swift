@@ -309,7 +309,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         retainVerticalTabScreenshot(window, "Expanded vertical tabs")
 
         app.menuBars.menuBarItems["Window"].click()
-        let showTabBar = app.menuItems.matching(NSPredicate(format: "label IN %@", ["Show Tab Bar", "Hide Tab Bar"])).firstMatch
+        let showTabBar = app.menuItems.matching(NSPredicate(format: "title IN %@", ["Show Tab Bar", "Hide Tab Bar"])).firstMatch
         XCTAssertTrue(showTabBar.waitForExistence(timeout: 5))
         XCTAssertFalse(showTabBar.isEnabled, "The Window menu can bring back AppKit's tab bar")
         app.typeKey(.escape, modifierFlags: [])
