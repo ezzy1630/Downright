@@ -547,15 +547,8 @@ final class TableEditorView: NSView, PanelSurface, NSTableViewDataSource, NSTabl
         updateOperationAvailability()
     }
 
-    /// A header click selects a column.
-    func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn?, row: Int) {
-        guard let tableColumn else { return }
-        select(column: tableView.tableColumns.firstIndex(of: tableColumn) ?? -1)
-    }
-
-    /// So does clicking a cell.  Requiring a header click was the whole reason
-    /// the column operations looked broken: selecting a cell left the column at
-    /// -1 and every column button silently refused.
+    /// The editor has no header row, so clicking a cell is what picks the
+    /// column the column buttons act on.
     @objc private func cellClicked(_ sender: Any?) {
         guard tableView.clickedColumn >= 0 else { return }
         select(column: tableView.clickedColumn)
