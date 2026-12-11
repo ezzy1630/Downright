@@ -22,11 +22,24 @@ enum HardWrapReflow {
         text: NSString,
         hiddenRanges: [NSRange],
         excludedRanges: [NSRange] = [],
+        paragraphs: ParagraphIndex? = nil,
         enabled: Bool,
         softBreak: SoftBreakDisplay = .space,
         joinsHTMLParagraphs: Bool = false
     ) -> Plan {
         guard enabled || joinsHTMLParagraphs, text.length > 0 else { return Plan(ranges: [], substitutions: []) }
+
+        let paragraphs = paragraphs ?? ParagraphIndex(text: text)
+        /// The hidden ranges on the physical lines `range` touches.
+        func hiddenNear(_ range: NSRange) -> [NSRange] {
+            let start = paragraphs.start(containing: range.location)
+            var lo = 0, hi = hiddenRanges.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if hiddenRanges[mid].upperBound <= start { lo = mid + 1 } else { hi = mid }
+            }
+            return Array(hiddenRanges[lo...].prefix { $0.location < range.upperBound })
+        }
 
         var ranges: [NSRange] = []
         var substitutions: [DisplaySubstitution] = []
@@ -34,19 +47,26 @@ enum HardWrapReflow {
             if joinsHTMLParagraphs, let html = block.safeHTML {
                 guard !excludedRanges.contains(where: { NSIntersectionRange($0, block.range).length > 0 }),
                       isParagraphLike(block, html: html, text: text),
-                      let joined = htmlJoin(block, text: text, hiddenRanges: hiddenRanges)
+                      let joined = htmlJoin(
+                        block, text: text,
+                        hiddenRanges: hiddenNear(rangeIncludingTrailingSeparator(for: block, text: text)))
                 else { return }
                 ranges.append(joined.range)
                 substitutions.append(contentsOf: joined.substitutions)
                 return
             }
             guard enabled, case .paragraph = block.content else { return }
+            let wholeLines = rangeIncludingTrailingSeparator(for: block, text: text)
+            // Most paragraphs are typed on one line and have nothing to join.
+            guard paragraphs.index(containing: wholeLines.location)
+                    != paragraphs.index(containing: wholeLines.upperBound - 1) else { return }
             guard BlockImageLines.images(in: block, text: text).isEmpty else { return }
             guard !excludedRanges.contains(where: {
                 NSIntersectionRange($0, block.range).length > 0
             }) else { return }
+            let hiddenRanges = hiddenNear(wholeLines)
             let elementRange = extendedOverHiddenPrefix(
-                rangeIncludingTrailingSeparator(for: block, text: text),
+                wholeLines,
                 text: text,
                 hiddenRanges: hiddenRanges
             )

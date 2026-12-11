@@ -104,7 +104,7 @@ public final class DecorationEngine {
     /// changed.
     private struct AttributeOp {
         var range: NSRange
-        var attributes: [NSAttributedString.Key: Any]
+        var attributes: AttributeSet
     }
 
     /// Cache-eligible leaves have one base paragraph style. Hard-wrap and
@@ -163,18 +163,23 @@ public final class DecorationEngine {
     }
 
     /// Applies attributes for the given source ranges.  `dirty.isWholesale`
-    /// means redecorate everything.
+    /// means redecorate everything.  `hidden` is marked `drHidden` along the
+    /// way, for a caller that already knows what it will hide.
     @discardableResult
-    public func decorate(_ storage: NSTextStorage, document: ParsedDocument, dirty: DirtySet) -> DecorationResult {
+    public func decorate(
+        _ storage: NSTextStorage, document: ParsedDocument, dirty: DirtySet, hidden: [NSRange] = []
+    ) -> DecorationResult {
         let started = CFAbsoluteTimeGetCurrent()
         var result = autoreleasepool {
-            decorateStorage(storage, document: document, dirty: dirty)
+            decorateStorage(storage, document: document, dirty: dirty, hidden: hidden)
         }
         result.elapsed = CFAbsoluteTimeGetCurrent() - started
         return result
     }
 
-    private func decorateStorage(_ storage: NSTextStorage, document: ParsedDocument, dirty: DirtySet) -> DecorationResult {
+    private func decorateStorage(
+        _ storage: NSTextStorage, document: ParsedDocument, dirty: DirtySet, hidden: [NSRange]
+    ) -> DecorationResult {
         let full = NSRange(location: 0, length: storage.length)
         guard full.length > 0 else { return DecorationResult() }
 
@@ -186,7 +191,7 @@ public final class DecorationEngine {
 
         let targets: [NSRange]
         if dirty.isWholesale {
-            targets = [full]
+            targets = Self.sections(of: document, length: full.length)
             // Only repetition within a presentation justifies recording a
             // program. Seeing every unique paragraph on a second wholesale
             // pass otherwise adds a scratch decoration for each of them.
@@ -203,25 +208,36 @@ public final class DecorationEngine {
         discardsTypography = policyIsSourceShaped
         defer { discardsTypography = false }
 
-        var state = DecorateState(document: document, storage: storage)
-        state.documentBase = documentBaseAttributes()
+        var baseAttributes = documentBaseAttributes()
         if policyIsSourceShaped {
-            state.documentBase.merge(SourceTypography.attributes(for: styleSheet)) { _, source in source }
+            baseAttributes.merge(SourceTypography.attributes(for: styleSheet)) { _, source in source }
         }
+        let documentBase = AttributeSet(baseAttributes, isShared: true)
+        let hiddenSyntax = AttributeSet([.drHidden: true], isShared: true)
+        var state = DecorateState(document: document, text: storage.mutableString)
 
         storage.beginEditing()
+        // One run over everything a wholesale pass replaces, so each section's
+        // runs are appended to storage instead of inserted among old ones.
+        if dirty.isWholesale { storage.setAttributes(baseAttributes, range: full) }
         for target in targets {
-            // Wipe first so no attribute from a previous parse survives; the
-            // walk below re-establishes everything inside `target`.  Text that
-            // belongs to no block at all (the blank lines between them) keeps
-            // the document base and therefore the body metrics.
-            storage.setAttributes(state.documentBase, range: target)
-            state.attributeRanges += 1
-            state.target = target
-            for childIndex in Self.intersectingChildIndices(document.root.children, target: state.target) {
-                walk(document.root.children[childIndex], context: .root, state: &state)
+            autoreleasepool {
+                // Start clean so no attribute from a previous parse survives;
+                // the walk below re-establishes everything inside `target`.
+                // Text that belongs to no block at all (the blank lines between
+                // them) keeps the document base and therefore the body metrics.
+                state.canvas.reset(length: target.length, base: documentBase)
+                state.attributeRanges += 1
+                state.target = target
+                for childIndex in Self.intersectingChildIndices(document.root.children, target: target) {
+                    walk(document.root.children[childIndex], context: .root, state: &state)
+                }
+                collapseSeparators(state: &state)
+                for range in RangeSet.intersecting(hidden, target) {
+                    state.add(hiddenSyntax, to: range)
+                }
+                state.canvas.write(to: storage, at: target.location)
             }
-            collapseSeparators(state: &state)
         }
         storage.endEditing()
 
@@ -235,6 +251,39 @@ public final class DecorationEngine {
             fragmentCount: state.fragmentCount
         )
     }
+
+    /// Splits the document at line starts between blocks into stretches of a
+    /// few thousand characters.
+    ///
+    /// An attributed string keeps its runs in one array, so splitting a run
+    /// shifts every run after it.  Attributes go on in several passes, and over
+    /// a whole document at once that shifting grew with the square of its
+    /// length: a 1 MB file spent a second on it.
+    private static func sections(of document: ParsedDocument, length: Int) -> [NSRange] {
+        var sections: [NSRange] = []
+        var start = 0
+        var previousEnd = 0
+        func consider(_ block: MDBlock) {
+            let location = block.range.location
+            defer { previousEnd = max(previousEnd, block.range.upperBound) }
+            guard location - start >= sectionLength, location < length else { return }
+            let lineStart = document.lineStarts[document.line(at: location) - 1]
+            guard lineStart > start, lineStart >= previousEnd else { return }
+            sections.append(NSRange(location: start, length: lineStart - start))
+            start = lineStart
+        }
+        for block in document.root.children {
+            if case .list = block.content {
+                block.children.forEach(consider)
+            } else {
+                consider(block)
+            }
+        }
+        sections.append(NSRange(location: start, length: length - start))
+        return sections
+    }
+
+    private static let sectionLength = 8192
 
     // MARK: - Block separators
 
@@ -258,7 +307,7 @@ public final class DecorationEngine {
     /// markdown exactly as it is written (§3.2).
     private func collapseSeparators(state: inout DecorateState) {
         guard policy.hidesBlockMarkers else { return }
-        let separator = separatorParagraphStyle()
+        let separator = styles.paragraph(separatorParagraphStyle())
         let document = state.document
         let text = document.text as NSString
         let length = text.length
@@ -294,8 +343,7 @@ public final class DecorationEngine {
 
             let lineRange = NSRange(location: lineStart, length: nextStart - lineStart)
             guard let clipped = clip(lineRange, to: state.target), clipped.length > 0 else { continue }
-            state.storage.addAttribute(.paragraphStyle, value: separator, range: clipped)
-            state.attributeRanges += 1
+            state.add(separator, to: clipped)
         }
     }
 
@@ -376,15 +424,28 @@ public final class DecorationEngine {
 
     private struct DecorateState {
         let document: ParsedDocument
-        let storage: NSTextStorage
+        /// The whole source.  Like every range here, in source offsets.
+        let text: NSString
         var target = NSRange(location: 0, length: 0)
+        /// Where `target`'s attributes are assembled before they reach storage.
+        var canvas = AttributeCanvas(length: 0, base: AttributeSet([:]))
         var attributeRanges = 0
         var fragmentCount = 0
-        var documentBase: [NSAttributedString.Key: Any] = [:]
 
-        init(document: ParsedDocument, storage: NSTextStorage) {
+        init(document: ParsedDocument, text: NSString) {
             self.document = document
-            self.storage = storage
+            self.text = text
+        }
+
+        /// `range` must lie inside `target`.
+        mutating func add(_ attributes: AttributeSet, to range: NSRange) {
+            canvas.add(attributes, to: NSRange(location: range.location - target.location, length: range.length))
+            attributeRanges += 1
+        }
+
+        func paragraphStyle(at offset: Int) -> NSParagraphStyle? {
+            guard target.contains(offset: offset) else { return nil }
+            return canvas.attributes(at: offset - target.location)[.paragraphStyle] as? NSParagraphStyle
         }
     }
 
@@ -591,9 +652,9 @@ public final class DecorationEngine {
                 applySafeHTML(html, block: block, state: &state)
             } else if let program = cachedProgram(for: block, context: context) {
                 applyProgram(program, at: block.range.location, state: &state)
-                let attributes = styles.baseAttributes(for: block, context: context)
-                applyFirstHeadingSpacing(block, attributes: attributes, state: &state)
-                applyHardWrapContinuationSpacing(block, attributes: attributes, state: &state)
+                let style = styles.paragraphStyle(for: block, context: context)
+                applyFirstHeadingSpacing(block, style: style, state: &state)
+                applyHardWrapContinuationSpacing(block, style: style, state: &state)
             } else {
                 applyBase(block, context: context, state: &state)
                 applyBlockMarker(block, context: context, state: &state)
@@ -612,15 +673,13 @@ public final class DecorationEngine {
     private func applyTrailingListSpacing(_ list: MDBlock, state: inout DecorateState) {
         guard !discardsTypography else { return }
         guard let last = list.children.last, last.range.length > 0 else { return }
-        let source = state.storage.string as NSString
+        let source = state.text
         let offset = min(source.length - 1, max(last.range.location, last.range.upperBound - 1))
         guard offset >= 0 else { return }
         let paragraph = source.paragraphRange(for: NSRange(location: offset, length: 0))
         guard paragraph.location < state.target.upperBound,
               state.target.location < paragraph.upperBound,
-              let existing = state.storage.attribute(
-                .paragraphStyle, at: offset, effectiveRange: nil
-              ) as? NSParagraphStyle,
+              let existing = state.paragraphStyle(at: offset),
               let spaced = existing.mutableCopy() as? NSMutableParagraphStyle
         else { return }
         spaced.paragraphSpacing = RenderMetrics.snap(
@@ -635,39 +694,33 @@ public final class DecorationEngine {
         to range: NSRange,
         state: inout DecorateState
     ) {
+        apply(AttributeSet(attributes), to: range, state: &state)
+    }
+
+    private func apply(_ attributes: AttributeSet, to range: NSRange, state: inout DecorateState) {
         guard let clipped = clip(range, to: state.target), clipped.length > 0 else { return }
-        guard clipped.upperBound <= state.storage.length else { return }
-        guard !discardsTypography else {
-            // The one place the Source shortcut is enforced, so a call site
-            // that forgets it still cannot write typography that the source
-            // presentation is about to overwrite.  An operation that carried
-            // nothing but a font or a paragraph style disappears entirely
-            // rather than splitting an attribute run for nothing.
-            var surviving = attributes
-            surviving.removeValue(forKey: .font)
-            surviving.removeValue(forKey: .paragraphStyle)
-            surviving.removeValue(forKey: .ligature)
-            guard !surviving.isEmpty else { return }
-            state.storage.addAttributes(surviving, range: clipped)
-            state.attributeRanges += 1
-            return
-        }
-        state.storage.addAttributes(attributes, range: clipped)
-        state.attributeRanges += 1
+        // The one place the Source shortcut is enforced, so a call site that
+        // forgets it still cannot write typography that the source
+        // presentation is about to overwrite.  An operation that carried
+        // nothing but a font or a paragraph style disappears entirely rather
+        // than splitting an attribute run for nothing.
+        let surviving = discardsTypography ? attributes.withoutTypography : attributes
+        guard !surviving.values.isEmpty else { return }
+        state.add(surviving, to: clipped)
     }
 
     private func applyBase(_ block: MDBlock, context: BlockContext, state: inout DecorateState) {
-        var attributes = styles.baseAttributes(for: block, context: context)
+        let base = styles.base(for: block, context: context)
+        var paragraphStyle = base.paragraph
         if !discardsTypography,
            styleSheet.theme.typography.opticalMargins,
            context.listDepth == 0,
            case .paragraph = block.content,
            let first = state.document.substring(block.contentRange).first,
            "\"'“‘".contains(first),
-           let original = attributes[.paragraphStyle] as? NSParagraphStyle,
-           let paragraph = original.mutableCopy() as? NSMutableParagraphStyle {
+           let paragraph = paragraphStyle.mutableCopy() as? NSMutableParagraphStyle {
             paragraph.firstLineHeadIndent -= styles.font(for: block.content).pointSize * 0.34
-            attributes[.paragraphStyle] = paragraph.copy() as? NSParagraphStyle ?? original
+            paragraphStyle = paragraph.copy() as? NSParagraphStyle ?? paragraphStyle
         }
 
         // A paragraph style must reach only paragraphs that *begin* inside this
@@ -676,17 +729,10 @@ public final class DecorationEngine {
         // then flattens a child item's deeper indent back to the parent's —
         // the nested-task indentation bug.  The split also keeps the base
         // font/colour over the whole block, which the fixup does not touch.
-        if let paragraphStyle = attributes[.paragraphStyle] as? NSParagraphStyle {
-            var withoutParagraph = attributes
-            withoutParagraph.removeValue(forKey: .paragraphStyle)
-            apply(withoutParagraph, to: block.range, state: &state)
-            applyOwnParagraphStyle(paragraphStyle, over: block, state: &state)
-        } else {
-            apply(attributes, to: block.range, state: &state)
-        }
-
-        applyFirstHeadingSpacing(block, attributes: attributes, state: &state)
-        applyHardWrapContinuationSpacing(block, attributes: attributes, state: &state)
+        apply(base.text, to: block.range, state: &state)
+        applyOwnParagraphStyle(paragraphStyle, over: block, state: &state)
+        applyFirstHeadingSpacing(block, style: paragraphStyle, state: &state)
+        applyHardWrapContinuationSpacing(block, style: paragraphStyle, state: &state)
     }
 
     /// Applies `style` paragraph by paragraph across the block, skipping any
@@ -702,8 +748,9 @@ public final class DecorationEngine {
         state: inout DecorateState
     ) {
         guard !discardsTypography else { return }
-        let text = state.storage.string as NSString
+        let text = state.text
         let children = block.children
+        let attributes = styles.paragraph(style)
         var cursor = block.range.location
         let end = block.range.upperBound
         while cursor < end && cursor < text.length {
@@ -713,7 +760,7 @@ public final class DecorationEngine {
                 child.range.length > 0 && child.range.contains(offset: paragraph.location)
             }
             if !ownedByChild, let clipped = clip(paragraph, to: state.target), clipped.length > 0 {
-                apply([.paragraphStyle: style], to: paragraph, state: &state)
+                apply(attributes, to: paragraph, state: &state)
             }
             guard paragraph.upperBound > cursor else { break }
             cursor = paragraph.upperBound
@@ -722,12 +769,11 @@ public final class DecorationEngine {
 
     private func applyFirstHeadingSpacing(
         _ block: MDBlock,
-        attributes: [NSAttributedString.Key: Any],
+        style original: NSParagraphStyle,
         state: inout DecorateState
     ) {
         guard !discardsTypography else { return }
-        guard case .heading = block.content,
-              let original = attributes[.paragraphStyle] as? NSParagraphStyle else { return }
+        guard case .heading = block.content else { return }
         let isFirst = state.document.headings.first?.range.location == block.range.location
         // Space before a heading exists to separate it from the prose it follows.
         // A heading that follows another heading has no prose to be separated
@@ -772,22 +818,18 @@ public final class DecorationEngine {
     /// a single block of text.
     private func applyHardWrapContinuationSpacing(
         _ block: MDBlock,
-        attributes: [NSAttributedString.Key: Any],
+        style original: NSParagraphStyle,
         state: inout DecorateState
     ) {
         guard !discardsTypography else { return }
         guard case .paragraph = block.content,
-              state.document.substring(block.contentRange).contains("\n"),
-              let original = attributes[.paragraphStyle] as? NSParagraphStyle
+              state.document.substring(block.contentRange).contains("\n")
         else { return }
         let lines = physicalParagraphs(of: block, in: state)
         guard lines.count > 1 else { return }
         for (index, line) in lines.enumerated() {
-            guard let paragraph = original.mutableCopy() as? NSMutableParagraphStyle else { continue }
-            if index > 0 { paragraph.paragraphSpacingBefore = 0 }
-            if index < lines.count - 1 { paragraph.paragraphSpacing = 0 }
-            apply([.paragraphStyle: paragraph.copy() as? NSParagraphStyle ?? original],
-                  to: line, state: &state)
+            let style = styles.wrappedRow(of: original, opens: index == 0, closes: index == lines.count - 1)
+            apply(styles.paragraph(style), to: line, state: &state)
         }
     }
 
@@ -803,11 +845,11 @@ public final class DecorationEngine {
     ) {
         guard !discardsTypography else { return }
         let base = styles.paragraphStyle(for: block, context: context)
-        let text = state.storage.string as NSString
+        let text = state.text
         for line in physicalParagraphs(of: block, in: state) {
             let columns = BlockStyleFactory.indentColumns(of: text.substring(with: line) as NSString)
             guard columns > 0 else { continue }
-            apply([.paragraphStyle: styles.codeRowStyle(base: base, indentColumns: columns)],
+            apply(styles.paragraph(styles.codeRowStyle(base: base, indentColumns: columns)),
                   to: line, state: &state)
         }
     }
@@ -816,7 +858,7 @@ public final class DecorationEngine {
     /// the last one's terminator is the paragraph's own, and it is what carries
     /// the trailing air.
     private func physicalParagraphs(of block: MDBlock, in state: DecorateState) -> [NSRange] {
-        let text = state.storage.string as NSString
+        let text = state.text
         guard block.range.length > 0, block.range.upperBound <= text.length else { return [] }
         var lines: [NSRange] = []
         var cursor = block.range.location
@@ -833,11 +875,10 @@ public final class DecorationEngine {
     /// gutter rail draws their text and `drGutterMarker` is what it reads.
     private func applyBlockMarker(_ block: MDBlock, context: BlockContext, state: inout DecorateState) {
         guard let marker = block.markerRange, marker.length > 0 else { return }
-        var attrs = styles.markerAttributes(dimmed: !policy.highlightsMarkers)
-        if let text = Self.gutterText(for: block, context: context) { attrs[.drGutterMarker] = text }
-        apply(attrs, to: marker, state: &state)
+        let gutter = Self.gutterText(for: block, context: context)
+        apply(styles.marker(dimmed: !policy.highlightsMarkers, gutter: gutter), to: marker, state: &state)
         if let trailing = block.trailingMarkerRange, trailing.length > 0 {
-            apply(styles.markerAttributes(dimmed: !policy.highlightsMarkers), to: trailing, state: &state)
+            apply(styles.marker(dimmed: !policy.highlightsMarkers), to: trailing, state: &state)
         }
     }
 
@@ -867,12 +908,12 @@ public final class DecorationEngine {
                 // italic**` span resolves its emphasis from both flags.
                 bold = true
                 if !discardsTypography {
-                    apply([.font: emphasized(blockFont, bold: true, italic: italic)], to: span.contentRange, state: &state)
+                    apply(styles.font(emphasized(blockFont, bold: true, italic: italic)), to: span.contentRange, state: &state)
                 }
             case .emphasis:
                 italic = true
                 if !discardsTypography {
-                    apply([.font: emphasized(blockFont, bold: bold, italic: true)], to: span.contentRange, state: &state)
+                    apply(styles.font(emphasized(blockFont, bold: bold, italic: true)), to: span.contentRange, state: &state)
                 }
             case .strikethrough:
                 apply([
@@ -881,17 +922,7 @@ public final class DecorationEngine {
                     .foregroundColor: styleSheet.textFaint,
                 ], to: span.contentRange, state: &state)
             case .inlineCode:
-                var attributes: [NSAttributedString.Key: Any] = [
-                    .foregroundColor: styleSheet.text,
-                    .drInlineCode: true,
-                ]
-                // Resolving a resized mono face goes through the font
-                // descriptor, so it is worth not asking for one that is about
-                // to be replaced by the source presentation's own mono.
-                if !discardsTypography {
-                    attributes[.font] = styleSheet.monoFont(size: blockFont.pointSize * 0.94)
-                }
-                apply(attributes, to: span.contentRange, state: &state)
+                apply(styles.inlineCode(beside: blockFont), to: span.contentRange, state: &state)
             case .link(let destination, _):
                 applyLink(destination, span: span, state: &state)
             case .autolink(let destination):
@@ -944,7 +975,7 @@ public final class DecorationEngine {
             }
 
             for marker in span.markerRanges where marker.length > 0 {
-                apply(styles.markerAttributes(dimmed: !policy.highlightsMarkers), to: marker, state: &state)
+                apply(styles.marker(dimmed: !policy.highlightsMarkers), to: marker, state: &state)
             }
             if !span.children.isEmpty {
                 applyInlines(span.children, context: context, blockFont: blockFont,
@@ -980,17 +1011,13 @@ public final class DecorationEngine {
         let bodyFont = styleSheet.bodyFont()
         for annotation in html.annotations {
             for tagRange in annotation.tagRanges {
-                apply(styles.markerAttributes(dimmed: true), to: tagRange, state: &state)
+                apply(styles.marker(dimmed: true), to: tagRange, state: &state)
             }
             switch annotation.kind {
             case .paragraph(let alignment):
                 guard !discardsTypography,
                       let alignment, annotation.contentRange.length > 0 else { continue }
-                let current = state.storage.attribute(
-                        .paragraphStyle,
-                        at: annotation.contentRange.location,
-                        effectiveRange: nil
-                      ) as? NSParagraphStyle
+                let current = state.paragraphStyle(at: annotation.contentRange.location)
                 let paragraph = current?.mutableCopy() as? NSMutableParagraphStyle
                     ?? NSMutableParagraphStyle()
                 switch alignment {
@@ -999,8 +1026,7 @@ public final class DecorationEngine {
                 case .right: paragraph.alignment = .right
                 case .justify: paragraph.alignment = .justified
                 }
-                let physicalParagraph = (state.storage.string as NSString)
-                    .paragraphRange(for: annotation.range)
+                let physicalParagraph = state.text.paragraphRange(for: annotation.range)
                 apply([.paragraphStyle: paragraph.copy() as Any], to: physicalParagraph, state: &state)
 
             case .heading(let level):
@@ -1054,11 +1080,7 @@ public final class DecorationEngine {
                           to: annotation.contentRange, state: &state)
                 }
                 if !discardsTypography, let alignment, annotation.contentRange.length > 0 {
-                    let current = state.storage.attribute(
-                        .paragraphStyle,
-                        at: annotation.contentRange.location,
-                        effectiveRange: nil
-                    ) as? NSParagraphStyle
+                    let current = state.paragraphStyle(at: annotation.contentRange.location)
                     let paragraph = current?.mutableCopy() as? NSMutableParagraphStyle
                         ?? NSMutableParagraphStyle()
                     switch alignment {
@@ -1146,13 +1168,13 @@ public final class DecorationEngine {
         // the fragment absorbs them as the band's chrome, so they are styled
         // as markers rather than as code.
         if let marker = block.markerRange {
-            apply(styles.markerAttributes(dimmed: true), to: marker, state: &state)
+            apply(styles.marker(dimmed: true), to: marker, state: &state)
         }
         if let trailing = block.trailingMarkerRange {
-            apply(styles.markerAttributes(dimmed: true), to: trailing, state: &state)
+            apply(styles.marker(dimmed: true), to: trailing, state: &state)
         }
         applyCodeRowIndents(block, context: context, state: &state)
-        guard contentRange.length > 0, contentRange.upperBound <= state.storage.length else { return }
+        guard contentRange.length > 0, contentRange.upperBound <= state.text.length else { return }
 
         let code = state.document.substring(contentRange)
         let runs = syntaxCache.runs(for: code, language: language, highlighter: highlighter)
@@ -1176,10 +1198,9 @@ public final class DecorationEngine {
         }
         for run in runs {
             let absolute = NSRange(location: contentRange.location + run.range.location, length: run.range.length)
-            let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: styleSheet.codeColor(run.token)]
             // §11.3: ```diff fences get real diff colouring, which means a
             // tinted line, not just a coloured `+`.
-            apply(attrs, to: absolute, state: &state)
+            apply(styles.code(run.token), to: absolute, state: &state)
         }
     }
 
@@ -1258,7 +1279,6 @@ public final class DecorationEngine {
     /// capturing the operations instead of applying them.  One implementation,
     /// so a cached block and a freshly decorated one cannot diverge.
     private func recordProgram(for block: MDBlock, context: BlockContext) -> AttributeProgram {
-        let recorder = NSTextStorage(string: String(repeating: " ", count: block.range.length))
         let shifted = MDBlock(
             content: block.content,
             range: NSRange(location: 0, length: block.range.length),
@@ -1270,20 +1290,21 @@ public final class DecorationEngine {
             depth: block.depth, quoteDepth: block.quoteDepth,
             subtreeHash: block.subtreeHash, identity: block.identity)
 
-        var scratch = DecorateState(document: .empty, storage: recorder)
+        var scratch = DecorateState(document: .empty, text: String(repeating: " ", count: block.range.length) as NSString)
         scratch.target = NSRange(location: 0, length: block.range.length)
-        recorder.beginEditing()
+        scratch.canvas.reset(length: block.range.length, base: AttributeSet([:], isShared: true))
         applyBase(shifted, context: context, state: &scratch)
         applyBlockMarker(shifted, context: context, state: &scratch)
         applyInlinesIfLeaf(shifted, context: context, state: &scratch)
-        recorder.endEditing()
 
-        let paragraphStyle = recorder.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        let paragraphStyle = scratch.canvas.attributes(at: 0)[.paragraphStyle] as? NSParagraphStyle
         var ops: [AttributeOp] = []
-        recorder.enumerateAttributes(in: NSRange(location: 0, length: recorder.length)) { attrs, range, _ in
-            var attributes = attrs
+        scratch.canvas.forEachRun { range, set in
+            var attributes = set.values
             attributes.removeValue(forKey: .paragraphStyle)
-            if !attributes.isEmpty { ops.append(AttributeOp(range: range, attributes: attributes)) }
+            if !attributes.isEmpty {
+                ops.append(AttributeOp(range: range, attributes: AttributeSet(attributes, isShared: true)))
+            }
         }
         return AttributeProgram(length: block.range.length, paragraphStyle: paragraphStyle, operations: ops)
     }
@@ -1298,13 +1319,13 @@ public final class DecorationEngine {
 
     private func applyProgram(_ program: AttributeProgram, at origin: Int, state: inout DecorateState) {
         if let style = program.paragraphStyle {
-            let text = state.storage.string as NSString
+            let text = state.text
             let range = NSRange(location: origin, length: program.length)
             if range.upperBound <= text.length {
                 // The live path styles the whole physical paragraph, including
                 // a list prefix before the leaf. Apply this once, rather than
                 // repeating the same paragraph mutation for each inline run.
-                apply([.paragraphStyle: style], to: text.paragraphRange(for: range), state: &state)
+                apply(styles.paragraph(style), to: text.paragraphRange(for: range), state: &state)
             }
         }
         for op in program.operations {

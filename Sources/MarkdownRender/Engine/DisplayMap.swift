@@ -175,13 +175,40 @@ public enum RangeSet {
     /// Sub-ranges of `ranges` that intersect `window`, clipped to it.
     /// `ranges` must be normalised.
     public static func intersecting(_ ranges: [NSRange], _ window: NSRange) -> [NSRange] {
+        var lo = 0, hi = ranges.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if ranges[mid].upperBound <= window.location { lo = mid + 1 } else { hi = mid }
+        }
         var out: [NSRange] = []
-        for r in ranges {
-            if r.upperBound <= window.location { continue }
+        for r in ranges[lo...] {
             if r.location >= window.upperBound { break }
             let lo = Swift.max(r.location, window.location)
             let hi = Swift.min(r.upperBound, window.upperBound)
             if hi > lo { out.append(NSRange(location: lo, length: hi - lo)) }
+        }
+        return out
+    }
+
+    /// `ranges` minus `removed`.  Both normalised.
+    public static func subtracting(_ removed: [NSRange], from ranges: [NSRange]) -> [NSRange] {
+        guard !removed.isEmpty else { return ranges }
+        var out: [NSRange] = []
+        var next = 0
+        for range in ranges {
+            var start = range.location
+            while next < removed.count, removed[next].upperBound <= start { next += 1 }
+            var index = next
+            while index < removed.count, removed[index].location < range.upperBound {
+                if removed[index].location > start {
+                    out.append(NSRange(location: start, length: removed[index].location - start))
+                }
+                start = Swift.max(start, removed[index].upperBound)
+                index += 1
+            }
+            if start < range.upperBound {
+                out.append(NSRange(location: start, length: range.upperBound - start))
+            }
         }
         return out
     }
