@@ -184,6 +184,13 @@ with no U+23DF draws the argument and its label without a brace; no path
 drops the argument. `\overbrace` is not added. iosMath 2.1's `MTMathStack` (MIT) was the design reference; no
 code is copied from it.
 
+**8. Only Latin Modern ships** (`MathFont` in `MathFont.swift`; the named
+font functions in `MTFontManager.swift`; every other font and table in
+`mathFonts.bundle`). Downright typesets in Latin Modern alone, and the other
+twelve fonts added 6 MB to the app. `MathFont` has one case so nothing can ask
+for a font that is not there, and `Tests/` and the converter script that
+build on the removed fonts are not run here.
+
 `Tests/MarkdownRenderTests/MathDialectTests.swift` covers patches 3–6 and
 the dialect; `Tests/MarkdownRenderTests/ReportedMathConstructTests.swift`
 covers patch 7. After an upstream update, a rendering patch that upstream now
@@ -203,7 +210,7 @@ document needs the end-of-proof box. Keep that override after an update.
    `MathResourceBundle.resources`. If a hit resolves a resource *other than*
    `mathFonts.bundle`, stop and think: the resolver answers one question only.
 4. Re-apply the **Rendering patches** whose behaviour upstream still lacks
-   (the `MathDialectTests` suite tells you which).
+   (the `MathDialectTests` suite tells you which), and patch 8.
 5. Update the version, commit, and diff in this file.
 6. `swift build && LC_ALL=en_US.UTF-8 Scripts/check.sh`, then
    `Scripts/bundle-app.sh && Scripts/bundle-quicklook.sh` — `verify-bundle.sh`

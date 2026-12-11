@@ -8,8 +8,7 @@
 #   * Sparkle.framework and its nested XPC helpers are present and bundle-relative
 #   * runtime dylib paths are bundle-relative (no absolute build-machine paths)
 #   * the Quick Look extensions and the `down` CLI are embedded
-#   * the host app and each .appex carry their own copy of every SwiftPM
-#     resource bundle their code reaches for, at a path the resolvers look in
+#   * every SwiftPM resource bundle is at a path the resolvers look in
 #   * host and extensions share the marketing/build versions
 #   * --production: the stable bundle identity, signed feed, updater safety
 #     flags, and Ed25519 public key all carry the release contract
@@ -87,7 +86,7 @@ PLANTUML="$CONTENTS/Resources/PlantUML"
 if [ ! -d "$PLANTUML" ]; then
     PLANTUML="$CONTENTS/Resources/Downright_PlantUMLRuntime.bundle/PlantUML"
 fi
-check "$([ -s "$PLANTUML/runtime.js" ] && [ -s "$PLANTUML/PlantUML-LICENSE" ] && [ -s "$PLANTUML/xmldom-LICENSE" ] && echo 1 || echo 0)" \
+check "$([ -s "$PLANTUML/runtime.js.lzfse" ] && [ -s "$PLANTUML/PlantUML-LICENSE" ] && [ -s "$PLANTUML/xmldom-LICENSE" ] && echo 1 || echo 0)" \
       "local PlantUML worker runtime and licenses embedded"
 
 # --- Privacy manifest --------------------------------------------------------
@@ -104,13 +103,21 @@ fi
 # --- Resource bundles --------------------------------------------------------
 # Both resolvers — ThemeStore.resourceBundle and the vendored SwiftMath's
 # MathResourceBundle (Vendor/SwiftMath/PATCHES.md) — look in Contents/Resources
-# first for a deep bundle, so that is where these have to be.  Assert the exact
-# files they open rather than the bundles around them: a truncated copy is the
-# failure that shows up as "no math" months later.
-check "$([ -f "$CONTENTS/Resources/Downright_MarkdownRender.bundle/Themes/paper-light.json" ] && echo 1 || echo 0)" \
-      "host carries the MarkdownRender themes"
-check "$([ -f "$CONTENTS/Resources/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math.otf" ] && echo 1 || echo 0)" \
-      "host carries the SwiftMath math fonts"
+# and then beside their own code.  An Xcode bundle keeps that code, and so the
+# one copy of both bundles, in DownrightEngine.framework; a SwiftPM bundle links
+# it into the host.  Assert the exact files they open rather than the bundles
+# around them: a truncated copy is the failure that shows up as "no math"
+# months later.
+ENGINE="$CONTENTS/Frameworks/DownrightEngine.framework"
+ENGINE_RESOURCES="$CONTENTS/Resources"
+if otool -L "$BIN" 2>/dev/null | grep -q '@rpath/DownrightEngine.framework'; then
+    check "$([ -x "$ENGINE/Versions/Current/DownrightEngine" ] && echo 1 || echo 0)" "DownrightEngine.framework embedded"
+    ENGINE_RESOURCES="$ENGINE/Versions/Current/Resources"
+fi
+check "$([ -f "$ENGINE_RESOURCES/Downright_MarkdownRender.bundle/Themes/paper-light.json" ] && echo 1 || echo 0)" \
+      "bundle carries the MarkdownRender themes"
+check "$([ -f "$ENGINE_RESOURCES/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math.otf" ] && echo 1 || echo 0)" \
+      "bundle carries the SwiftMath math fonts"
 check "$([ -s "$CONTENTS/Resources/CHANGELOG.md" ] && echo 1 || echo 0)" \
       "host carries the changelog for What's New"
 check "$([ -f "$CONTENTS/Resources/en.lproj/InfoPlist.strings" ] && [ ! -f "$CONTENTS/Resources/en.lproj/Localizable.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/InfoPlist.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/Localizable.strings" ] && echo 1 || echo 0)" \
@@ -175,22 +182,30 @@ if [ -d "$CONTENTS/PlugIns" ]; then
     check "$([ -d "$CONTENTS/PlugIns/DownrightQL.appex" ] && echo 1 || echo 0)" "DownrightQL.appex embedded"
     check "$([ -d "$CONTENTS/PlugIns/DownrightThumb.appex" ] && echo 1 || echo 0)" "DownrightThumb.appex embedded"
 
-    # An extension resolves resources through its own Bundle.main, so nothing in
-    # the host app's Contents/Resources is reachable from inside it: each .appex
-    # needs its own copy of every resource bundle its linked code can ask for.
     for appex in "$CONTENTS"/PlugIns/*.appex; do
         [ -e "$appex" ] || continue
         NAME="$(basename "$appex")"
-        check "$([ -n "$(appex_resource "$appex" Downright_MarkdownRender.bundle/Themes/paper-light.json)" ] && echo 1 || echo 0)" \
-              "$NAME carries the MarkdownRender themes"
-        # SwiftMath does not fail when its fonts are missing, it calls
-        # fatalError — which is how one formula used to take the whole preview
-        # down.  MathFontBundle degrades instead of trapping now, so a miss
-        # here is no longer fatal, only silently worse; assert the exact file
-        # SwiftMath opens first so it cannot regress unnoticed.
-        check "$([ -n "$(appex_resource "$appex" SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math.otf)" ] && echo 1 || echo 0)" \
-              "$NAME carries the SwiftMath math fonts"
         if [ "$NAME" = "DownrightQL.appex" ]; then
+            # The preview either loads the engine the host embeds, or links it
+            # statically.  A static copy resolves resources through its own
+            # Bundle.main, so nothing in the host's Contents/Resources is
+            # reachable and it needs both bundles itself.
+            EXT_BIN="$appex/Contents/MacOS/DownrightQL"
+            if [ -x "$EXT_BIN" ] && otool -L "$EXT_BIN" | grep -q '@rpath/DownrightEngine.framework'; then
+                check "$(otool -l "$EXT_BIN" | grep -q '@executable_path/../../../../Frameworks' && [ -d "$ENGINE" ] && echo 1 || echo 0)" \
+                      "$NAME finds the embedded DownrightEngine.framework"
+            else
+                check "$([ -n "$(appex_resource "$appex" Downright_MarkdownRender.bundle/Themes/paper-light.json)" ] && echo 1 || echo 0)" \
+                      "$NAME carries the MarkdownRender themes"
+                # SwiftMath does not fail when its fonts are missing, it calls
+                # fatalError — which is how one formula used to take the whole
+                # preview down.  MathFontBundle degrades instead of trapping
+                # now, so a miss here is no longer fatal, only silently worse;
+                # assert the exact file SwiftMath opens first so it cannot
+                # regress unnoticed.
+                check "$([ -n "$(appex_resource "$appex" SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math.otf)" ] && echo 1 || echo 0)" \
+                      "$NAME carries the SwiftMath math fonts"
+            fi
             check "$([ -n "$(appex_resource "$appex" zh-Hans.lproj/Localizable.strings)" ] && [ -z "$(appex_resource "$appex" en.lproj/Localizable.strings)" ] && echo 1 || echo 0)" \
                   "$NAME carries Simplified Chinese localization without duplicate en table"
         fi
