@@ -211,6 +211,9 @@ jobs:
             rm -rf "$APP/Contents/Frameworks/Sparkle.framework"
             cp -R "$FW" "$APP/Contents/Frameworks/"
           fi
+          Scripts/embed-engine.sh "$APP" \
+            .build-release/Build/Intermediates.noindex/ArchiveIntermediates/Downright/BuildProductsPath/Release \
+            .build-release/Build/Products/Release
           # Xcode emits SwiftPM resource bundles as deep bundles
           # (Contents/Resources/…), while the runtime resource resolvers and
           # the bundle contract use the flat layout. Flatten every bundle,
@@ -291,6 +294,7 @@ jobs:
           sign "$SPARKLE_VERSION/Autoupdate"
           sign "$SPARKLE_VERSION/Updater.app"
           sign "$SPARKLE"
+          sign "$APP/Contents/Frameworks/DownrightEngine.framework"
           # Spotlight importer: sign the Mach-O bundle first, then its
           # containing .mdimporter bundle, before the host resource envelope.
           SPOTLIGHT="$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter"
@@ -306,6 +310,7 @@ jobs:
           sign "$APP"
           # Verify each individually.
           for item in "$APP" "$APP/Contents/Frameworks/Sparkle.framework" \
+              "$APP/Contents/Frameworks/DownrightEngine.framework" \
               "$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter" \
               "$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter/Contents/MacOS/DownrightSpotlight" \
               "$APP"/Contents/Frameworks/Sparkle.framework/Versions/*/XPCServices/*.xpc \
@@ -421,6 +426,11 @@ jobs:
           # instead of silently publishing a crash build with no symbols.
           DSYMS=".build-release/Downright.xcarchive/dSYMs"
           test -d "$DSYMS"
+          # The archive collects symbols for its own targets only, and most of
+          # the app's code is in the package framework.
+          ENGINE_DSYM="$(find .build-release -type d -name DownrightEngine.framework.dSYM -print -quit)"
+          test -n "$ENGINE_DSYM"
+          [ -d "$DSYMS/DownrightEngine.framework.dSYM" ] || ditto "$ENGINE_DSYM" "$DSYMS/DownrightEngine.framework.dSYM"
           ditto -c -k --keepParent --sequesterRsrc \
             "$DSYMS" "artifacts/Downright-$TAG-dSYMs.zip"
           shasum -a 256 "artifacts/Downright-$TAG-dSYMs.zip" \

@@ -15,7 +15,8 @@ npm run build
 
 `package-lock.json` pins and integrity-checks every build input. Node and
 esbuild are build tools only. `Sources/PlantUMLRuntime/Resources/PlantUML`
-contains the generated runtime and both upstream licenses; ship all three.
+contains the generated runtime, LZFSE-compressed, and both upstream licenses;
+ship all three.
 
 The host has no network or filesystem loader. External includes, remote
 images, and optional downloaded sprite libraries are unavailable. Built-in

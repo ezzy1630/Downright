@@ -102,6 +102,9 @@ else
     echo "    WARNING: Sparkle.framework not found in Xcode products; bundle has no updater."
 fi
 
+echo "==> Embedding DownrightEngine.framework"
+"$ROOT/Scripts/embed-engine.sh" "$APP" "$ROOT/$SCRATCH/Build/Products/$CONFIGURATION"
+
 echo "==> Embedding down CLI"
 # Read the architectures first so a failed lookup is an error rather than an
 # empty flag list: `set -e` does not catch a command substitution in a `for`
@@ -150,6 +153,7 @@ if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
     codesign --force --sign - "$SPARKLE_VERSION/Updater.app"
     codesign --force --sign - "$SPARKLE"
 fi
+codesign --force --sign - "$APP/Contents/Frameworks/DownrightEngine.framework"
 for appex in "$APP"/Contents/PlugIns/*.appex; do
     [ -e "$appex" ] || continue
     codesign --force --sign - --entitlements "$ROOT/Config/QuickLook.entitlements" \

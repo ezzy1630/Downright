@@ -32,20 +32,21 @@ public enum PlantUMLRuntime {
         context.setObject(base64, forKeyedSubscript: "nativeBase64" as NSString)
         let executables = [Bundle.main.executableURL, Bundle.main.executableURL?.resolvingSymlinksInPath()].compactMap { $0 }
         let adjacent = executables.map {
-            $0.deletingLastPathComponent().appendingPathComponent("../Resources/PlantUML/runtime.js").standardizedFileURL
+            $0.deletingLastPathComponent().appendingPathComponent("../Resources/PlantUML/runtime.js.lzfse").standardizedFileURL
         }
         let roots = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0 }
             + executables.map { $0.deletingLastPathComponent() }
         let bundled = roots.compactMap { root in
             Bundle(url: root.appendingPathComponent("Downright_PlantUMLRuntime.bundle"))?
-                .url(forResource: "runtime", withExtension: "js", subdirectory: "PlantUML")
+                .url(forResource: "runtime.js", withExtension: "lzfse", subdirectory: "PlantUML")
         }
         // Bundle.module traps when a copied CLI has no resource bundle. A
         // missing runtime is an ordinary worker failure, not a fatal error.
         guard let url = (adjacent + bundled).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
             throw RenderError.unavailable
         }
-        context.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
+        let script = try (Data(contentsOf: url) as NSData).decompressed(using: .lzfse)
+        context.evaluateScript(String(decoding: script as Data, as: UTF8.self), withSourceURL: url)
         guard context.exception == nil else { throw RenderError.renderingFailed }
         context.objectForKeyedSubscript("startRender")?.call(withArguments: [source, dark])
         for _ in 0..<10_000 {

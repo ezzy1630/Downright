@@ -56,7 +56,6 @@ let package = Package(
             name: "DownrightThumb",
             dependencies: [
                 .product(name: "MarkdownCore", package: "Downright"),
-                .product(name: "MarkdownRender", package: "Downright"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

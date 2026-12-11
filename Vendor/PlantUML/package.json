@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "build": "esbuild host.js --bundle --minify --format=iife --platform=browser --outfile=../../Sources/PlantUMLRuntime/Resources/PlantUML/runtime.js"
+    "build": "esbuild host.js --bundle --minify --format=iife --platform=browser --outfile=runtime.js && compression_tool -encode -a lzfse -i runtime.js -o ../../Sources/PlantUMLRuntime/Resources/PlantUML/runtime.js.lzfse && rm runtime.js"
   },
   "dependencies": {
     "@plantuml/core": "1.2026.9",

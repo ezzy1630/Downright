@@ -32,8 +32,6 @@ targets:
       - path: Sources/PlantUMLRuntime/Resources/PlantUML
         type: folder
         buildPhase: resources
-      - path: Resources/AppIcon.png
-        buildPhase: resources
       - path: Resources/Welcome.md
         buildPhase: resources
       - path: CHANGELOG.md
@@ -44,13 +42,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: Downright
-        product: MarkdownCore
-      - package: Downright
-        product: MarkdownRender
-      - package: Downright
-        product: DownrightSpotlightMetadata
-      - package: Downright
-        product: drdownright
+        product: DownrightEngine
       - package: Sparkle
         product: Sparkle
       - target: DownrightQL
@@ -82,9 +74,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: Downright
-        product: MarkdownCore
-      - package: Downright
-        product: MarkdownRender
+        product: DownrightEngine
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DOWNRIGHT_HOST_BUNDLE_IDENTIFIER).quicklook
@@ -97,6 +87,9 @@ targets:
         INFOPLIST_FILE: Config/DownrightQL-Info.plist
         SWIFT_VERSION: 5.0
         MACOSX_DEPLOYMENT_TARGET: 14.0
+        LD_RUNPATH_SEARCH_PATHS:
+          - $(inherited)
+          - '@executable_path/../../../../Frameworks'
   DownrightThumb:
     type: app-extension
     platform: macOS
@@ -107,8 +100,6 @@ targets:
     dependencies:
       - package: Downright
         product: MarkdownCore
-      - package: Downright
-        product: MarkdownRender
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DOWNRIGHT_HOST_BUNDLE_IDENTIFIER).thumbnail
@@ -129,9 +120,7 @@ targets:
     dependencies:
       - target: Downright
       - package: Downright
-        product: MarkdownCore
-      - package: Downright
-        product: MarkdownRender
+        product: DownrightEngine
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ezzy.downright.uitests

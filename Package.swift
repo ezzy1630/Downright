@@ -60,6 +60,13 @@ let package = Package(
         .library(name: "MarkdownCore", targets: ["MarkdownCore"]),
         .library(name: "MarkdownRender", targets: ["MarkdownRender"]),
         .library(name: "drdownright", targets: ["drdownright"]),
+        // The shipped app and its Quick Look preview load this one framework
+        // instead of each carrying its own copy of the parser and renderer.
+        .library(
+            name: "DownrightEngine",
+            type: .dynamic,
+            targets: ["MarkdownCore", "MarkdownRender", "DownrightSpotlightMetadata", "drdownright"]
+        ),
         .library(name: "DownrightSpotlightMetadata", targets: ["DownrightSpotlightMetadata"]),
         .library(
             name: "DownrightSpotlightImporter",
@@ -179,7 +186,7 @@ let package = Package(
         ),
         .target(
             name: "DownrightThumb",
-            dependencies: ["MarkdownCore", "MarkdownRender"],
+            dependencies: ["MarkdownCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(

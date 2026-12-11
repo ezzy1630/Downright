@@ -1,6 +1,5 @@
 import AppKit
 import MarkdownCore
-import MarkdownRender
 import QuickLookThumbnailing
 
 /// Real Finder icons for markdown files (§10).

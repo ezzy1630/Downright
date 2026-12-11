@@ -163,7 +163,6 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 PLIST
 
 cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
-cp "$ROOT/Resources/AppIcon.png" "$RESOURCES/AppIcon.png"
 # The tour.  AppDelegate looks it up with Bundle.main and hides the start
 # window's guide action when it is absent, so a bundle without this file is
 # degraded but not broken.

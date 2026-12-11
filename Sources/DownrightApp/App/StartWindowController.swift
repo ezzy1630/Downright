@@ -1851,7 +1851,7 @@ private final class BrandMarkView: NSView {
 
     private static let icon: NSImage? = {
         let url = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Resources/AppIcon.png")
+            .appendingPathComponent("Contents/Resources/AppIcon.icns")
         return NSImage(contentsOf: url)
     }()
 }
