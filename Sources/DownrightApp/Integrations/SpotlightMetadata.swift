@@ -1,6 +1,7 @@
 import CoreSpotlight
 import DownrightSpotlightMetadata
 import Foundation
+import MarkdownCore
 import UniformTypeIdentifiers
 
 // Keep the app-facing names stable for integrations and tests while the
@@ -15,10 +16,11 @@ public typealias SpotlightMetadataImporter = DownrightSpotlightMetadata.Spotligh
 /// document immediate results before the system index catches up.
 @available(macOS 14.0, *)
 public enum SpotlightIndexer {
-    public static func indexOpenedDocument(at url: URL, metadata: SpotlightMetadata? = nil) {
+    public static func indexOpenedDocument(at url: URL, document: ParsedDocument? = nil) {
         guard SpotlightMetadataImporter.accepts(url) else { return }
         DispatchQueue.global(qos: .utility).async {
-            guard let metadata = metadata ?? (try? SpotlightMetadataImporter.metadata(at: url)),
+            let parsed = document.map { SpotlightMetadataImporter.metadata(for: $0, url: url) }
+            guard let metadata = parsed ?? (try? SpotlightMetadataImporter.metadata(at: url)),
                   let contentType = UTType(metadata.contentType)
             else { return }
 

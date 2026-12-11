@@ -6,7 +6,7 @@ final class WhatsNewCoordinator {
     private let window: () -> NSWindow?
     private let showChanges: (_ since: String) -> Void
     private let preferences: Preferences
-    private var timer: Timer?
+    private var timer: ForegroundTimer?
 
     init(
         preferences: Preferences,
@@ -21,12 +21,9 @@ final class WhatsNewCoordinator {
     func start() {
         guard timer == nil, let running = WhatsNew.runningVersion, let whatsNew = WhatsNew.bundled,
               let previous = pendingVersion(running: running, whatsNew: whatsNew) else { return }
-        // Default run-loop mode defers the notice during menus, mouse
-        // tracking, live resize, and modal interactions.
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.present(running: running, previous: previous) }
+        timer = ForegroundTimer(interval: 2) { [weak self] in
+            self?.present(running: running, previous: previous)
         }
-        timer?.tolerance = 1
     }
 
     func stop() {

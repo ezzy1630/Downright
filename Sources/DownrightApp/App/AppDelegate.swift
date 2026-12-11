@@ -435,11 +435,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .window:
             nil
         }
+        let load = linkFile == nil ? DocumentLoad(url) : nil
         let controller = DocumentWindowController()
         do {
             try controller.open(
                 url, mode: mode ?? launchMode ?? Preferences.shared.values.defaultMode,
-                linkData: linkFile?.readData()
+                linkData: linkFile?.readData(), load: load
             )
         } catch {
             if linkFile != nil {
@@ -460,8 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let byteCount = try? openedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
         let canReuse = SpotlightMetadataImporter.accepts(url)
             && byteCount.map { $0 <= 2 * 1024 * 1024 } == true
-        let metadata = canReuse ? SpotlightMetadataImporter.metadata(for: parsed, url: url) : nil
-        SpotlightIndexer.indexOpenedDocument(at: url, metadata: metadata)
+        SpotlightIndexer.indexOpenedDocument(at: url, document: canReuse ? parsed : nil)
         dismissStartWindow()
         controller.showWindow(nil)
         if let tabHost, let window = controller.window, tabHost !== window {
