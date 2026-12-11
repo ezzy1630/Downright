@@ -159,20 +159,30 @@ final class SnapshotStore: @unchecked Sendable {
         let record = VersionRecord(hash: hash, date: Date(), byteCount: data.count, kind: kind)
 
         queue.async { [self] in
-            writeObjectIfNeeded(hash: hash, data: data)
-            // The object above is safe regardless of index health: while any
-            // present-but-undecodable index exists, pruning fails closed and
-            // will not treat it as unreferenced. The index itself is only
-            // rewritten when it is readable or genuinely absent.
-            switch loadIndexState(for: url) {
-            case .loaded(var idx):
-                guard idx.versions.last?.hash != hash else { return }
-                idx.versions.append(record)
-                saveIndex(idx, for: url)
-            case .missing:
-                saveIndex(Index(path: url.path, versions: [record]), for: url)
-            case .unreadable:
-                break
+            do {
+                try writeObjectIfNeeded(hash: hash, data: data)
+                // The object above is safe regardless of index health: while any
+                // present-but-undecodable index exists, pruning fails closed and
+                // will not treat it as unreferenced. The index itself is only
+                // rewritten when it is readable or genuinely absent.
+                switch loadIndexState(for: url) {
+                case .loaded(var idx):
+                    guard idx.versions.last?.hash != hash else { return }
+                    idx.versions.append(record)
+                    try saveIndex(idx, for: url)
+                case .missing:
+                    try saveIndex(Index(path: url.path, versions: [record]), for: url)
+                case .unreadable:
+                    break
+                }
+            } catch {
+                // Nothing was recorded, so the same text has to be accepted
+                // the next time it is offered.
+                pendingLock.withLock {
+                    if stateByDocument[documentKey]?.newestHash == hash {
+                        stateByDocument[documentKey] = nil
+                    }
+                }
             }
             pruneIfDue()
         }
@@ -291,12 +301,12 @@ final class SnapshotStore: @unchecked Sendable {
             .appendingPathComponent(hash)
     }
 
-    private func writeObjectIfNeeded(hash: String, data: Data) {
+    private func writeObjectIfNeeded(hash: String, data: Data) throws {
         let url = objectURL(for: hash)
         guard !fm.fileExists(atPath: url.path) else { return }
         AppPaths.ensure(url.deletingLastPathComponent())
         let payload = (try? (data as NSData).compressed(using: .zlib) as Data) ?? data
-        try? payload.write(to: url, options: .atomic)
+        try payload.write(to: url, options: .atomic)
     }
 
     // MARK: - Index
@@ -317,9 +327,9 @@ final class SnapshotStore: @unchecked Sendable {
         SavedFile.read(file) { try JSONDecoder.snapshotDecoder.decode(Index.self, from: $0) }
     }
 
-    private func saveIndex(_ index: Index, for url: URL) {
-        guard let data = try? JSONEncoder.snapshotEncoder.encode(index) else { return }
-        try? data.write(to: indexURL(for: url), options: .atomic)
+    private func saveIndex(_ index: Index, for url: URL) throws {
+        let data = try JSONEncoder.snapshotEncoder.encode(index)
+        try data.write(to: indexURL(for: url), options: .atomic)
     }
 
     // MARK: - Pruning
