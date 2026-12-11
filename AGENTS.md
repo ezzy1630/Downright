@@ -39,7 +39,7 @@ This file contains Downright-specific context, invariants, and evidence gates. F
 
 - CI must retain source-test progress and collect diagnostics only from the gate’s descendant processes. Diagnostic collection must preserve test exit status and existing budgets.
 - PRs have no required review or CI checks. Keep unfinished work in draft; Cubic reviews non-draft PRs once. Assess reachable failures against invariants, batch confirmed fixes, and request another review only for a specific unresolved concern or material new risk. See `cubic.yaml` and `Docs/CI.md`.
-- For code changes, use focused tests while iterating, then run `Scripts/check.sh` as the authoritative source gate. For documentation-only changes, inspect content, links, and referenced commands without rebuilding the app. Do not substitute bare `swift test`; zero executed tests or a masked pipeline failure is a failed gate.
+- For code changes, use focused tests while iterating, then run `Scripts/check.sh` as the authoritative source gate, on hosted CI rather than Ezzy's Mac. For documentation-only changes, inspect content, links, and referenced commands without rebuilding the app. Do not substitute bare `swift test`; zero executed tests or a masked pipeline failure is a failed gate.
 - Run integration validation after review fixes settle. Before reporting a PR ready, run `python3 Scripts/check-pr-ci.py --pr NUMBER`; reviewer approval is not source/native validation. Pushes and merges do not publish; release dispatch validates its selected commit. Cadence, commands, and coverage boundaries belong in `Docs/CI.md`.
 - Give concurrent checks unique scratch/build locations using the supported variables in `Docs/CI.md`. If source, `HEAD`, or relevant outputs change during validation, discard the affected evidence and rerun on the intended snapshot. Caches accelerate builds; they never replace required checks.
 - After verification, stop owned processes and verify owned paths are idle before removing task-created builds, scratch, fixtures/profiles, logs/screenshots, and downloaded test assets, including outside this checkout. Preserve source, credentials, installed apps, shared caches, other owners' work, deliverables, and minimal evidence. Report cleanup deferred while artifacts remain in use.
@@ -65,7 +65,7 @@ When Ezzy corrects you, fix the mistake and add its rule here. If the rule is al
 | A file that can't be read is never treated as missing, then overwritten | `SavedFile.read`; `Scripts/lint-sources.py` |
 | A push compiles | `Scripts/pre-push.py` |
 | A change to the app brings its release notes | `Scripts/pre-push.py`, unless a commit message says `changelog: none` |
-| A test waits for a real event and exercises the real code | `Scripts/lint-tests.py`; an exception needs a reason and an expiry date |
+| A test waits for a real event and exercises the real code | `Scripts/lint-tests.py`; an exception needs a reason, an expiry date, and Ezzy's approval |
 | Text on screen goes through `L10n` | `Scripts/lint-localization.py`, except `MarkdownRender`, which has no localization yet |
 | Every copy of the Sparkle version matches | `packageAndXcodeProjectDeclareSparkleExactly` in `UpdateCoordinatorTests` |
 | A new test fails on the bug it covers | Nothing. Run it against the old code and say so in the commit. |

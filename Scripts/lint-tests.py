@@ -216,16 +216,19 @@ def read_allowlist(path):
             if rule not in MESSAGES:
                 raise ValueError(f"{file}: {rule!r} must name a known rule")
             # A bare count cannot say why the exception exists or when it
-            # ends, so every allowance carries both. Without an expiry a
+            # ends, so every allowance carries both, and who approved it. Without an expiry a
             # temporary exception quietly becomes permanent.
-            if not isinstance(entry, dict) or set(entry) != {"count", "reason", "expires"}:
+            if not isinstance(entry, dict) or set(entry) != {"count", "reason", "expires", "approved"}:
                 raise ValueError(
-                    f"{file}: [{rule}] allowance must carry count, reason, and expires (YYYY-MM-DD)")
+                    f"{file}: [{rule}] allowance must carry count, reason, expires (YYYY-MM-DD), "
+                    "and approved (who allowed it, and when; ask Ezzy)")
             count, reason, expires = entry["count"], entry["reason"], entry["expires"]
             if type(count) is not int or count <= 0:
                 raise ValueError(f"{file}: [{rule}] count must be a positive integer")
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError(f"{file}: [{rule}] allowance needs a reason")
+            if not isinstance(entry["approved"], str) or not entry["approved"].strip():
+                raise ValueError(f"{file}: [{rule}] allowance needs an approval")
             try:
                 expiry = date.fromisoformat(expires)
             except (TypeError, ValueError):

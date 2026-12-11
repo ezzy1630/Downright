@@ -135,7 +135,7 @@ class TestHonestyLintTests(unittest.TestCase):
             test_path = root / "Tests/Example.swift"
             allowance = root / "Scripts/test-lint-allowlist.json"
             allowance.write_text(json.dumps({"Tests/Example.swift": {
-                "fixed-wait": {"count": 1, "reason": "Fixture wait.", "expires": "2999-01-01"}}}))
+                "fixed-wait": {"count": 1, "reason": "Fixture wait.", "expires": "2999-01-01", "approved": "Fixture."}}}))
 
             def lint():
                 return subprocess.run(
@@ -167,7 +167,7 @@ class TestHonestyLintTests(unittest.TestCase):
                 return read_allowlist(path)
 
             def entry(**changes):
-                value = {"count": 1, "reason": "Fixture wait.", "expires": "2999-01-01"}
+                value = {"count": 1, "reason": "Fixture wait.", "expires": "2999-01-01", "approved": "Fixture."}
                 value.update(changes)
                 return {"Tests/Example.swift": {"fixed-wait": value}}
 
@@ -179,6 +179,8 @@ class TestHonestyLintTests(unittest.TestCase):
                 load(entry(reason="  "))
             with self.assertRaises(ValueError):
                 load(entry(expires="soon"))
+            with self.assertRaises(ValueError):
+                load(entry(approved=" "))
             with self.assertRaises(ValueError):
                 load(entry(count=0))
 
