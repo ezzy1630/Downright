@@ -94,7 +94,9 @@ enum QuickLookLoader {
         if encoding == .utf8 {
             // The BOM settles the encoding, so a scalar torn at the end of the
             // file (not only at the cap) is trimmed rather than failing.
-            return decodeUTF8(body, nextByte: nextByte, encodingIsKnown: true).map(normalizeLineEndings)
+            // The decoder consumes the BOM itself; given `body` it would take
+            // a second U+FEFF, which is text.
+            return decodeUTF8(data, nextByte: nextByte, encodingIsKnown: true).map(normalizeLineEndings)
         }
         if let decoded = String(data: body, encoding: encoding) {
             return normalizeLineEndings(decoded)

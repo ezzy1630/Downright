@@ -104,6 +104,16 @@ struct QuickLookPolicyTests {
         #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count) == .full("# Café\n"))
     }
 
+    @Test("A U+FEFF after the byte-order mark stays in the text, as it does in the app")
+    func secondByteOrderMarkIsText() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("bom.md")
+        let data = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]) + Data("text\n".utf8)
+        try data.write(to: url)
+        #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count) == .full("\u{FEFF}text\n"))
+    }
+
     @Test("Bounded loader normalizes a pure CRLF document")
     func boundedLoaderNormalizesCRLF() throws {
         let directory = try temporaryDirectory()
