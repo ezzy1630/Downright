@@ -87,6 +87,8 @@ xcodegen generate --spec project.yml
 if [ "$APP_ACCEPTANCE_PRODUCTION" = "1" ]; then
     echo "==> Preparing production updater configuration"
     "$ROOT/Scripts/prepare-release-info-plist.sh"
+elif [ ! -f "$ROOT/Config/Release-Info.plist" ]; then
+    cp "$ROOT/Config/Downright-Info.plist" "$ROOT/Config/Release-Info.plist"
 fi
 
 echo "==> Building the activated-app host and UI test bundle"
@@ -141,15 +143,7 @@ CLI_HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || tru
     "$APP/Contents/MacOS/down" $CLI_HOST_ARCHS
 chmod +x "$APP/Contents/MacOS/down"
 
-# Xcode places SwiftPM resources at bundle/Contents/Resources, while the
-# runtime resolvers and the shared bundle verifier use the flat layout. Lift
-# every nested resource bundle before re-signing the modified app.
-while IFS= read -r bundle; do
-    deep="$bundle/Contents/Resources"
-    [ -d "$deep" ] || continue
-    ditto "$deep" "$bundle"
-    rm -rf "$bundle/Contents"
-done < <(find "$APP" -type d -name "*.bundle")
+"$ROOT/Scripts/flatten-resource-bundles.sh" "$APP"
 
 echo "==> Embedding the filesystem Spotlight importer"
 APP="$APP" \
