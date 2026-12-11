@@ -407,7 +407,7 @@ Bundle verification:
 
 ```bash
 Scripts/verify-bundle.sh .build-main/bundle/Downright.app
-Scripts/check-app.sh
+Scripts/check-app.sh --build-only
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

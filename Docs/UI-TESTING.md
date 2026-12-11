@@ -1,6 +1,6 @@
 # Native UI testing
 
-Use the in-process driver for document interaction you can express as AppKit input and verify against the window or document. It opens real controllers and uses the same TextKit layout, source mapping, responder chain, and model as Downright. It runs in the source gate on macOS with a WindowServer session. The fixture stays transparent, ignores desktop pointer input, and stays out of macOS focus. It doesn’t need Automation Mode or Accessibility permission.
+Use the in-process driver for document interaction you can express as AppKit input and verify against the window or document. It opens real controllers and uses the same TextKit layout, source mapping, responder chain, and model as Downright. It runs in the source gate on macOS with a WindowServer session. Nothing a test opens reaches the screen: the test bundle makes every window transparent, deaf to the desktop pointer, and unable to activate, however the test shows it. `DOWNRIGHT_SHOW_ON_SCREEN=1` turns that off for a run the owner asked to watch. It doesn’t need Automation Mode or Accessibility permission.
 
 Use the activated XCUITest suite on hosted CI for behavior that depends on a packaged, foreground app, system dialogs, or another process. Use manual QA for judgments like material legibility or animation quality, and for hardware and OS combinations the automated lanes can’t exercise. See [CI and test evidence](CI.md) for the supported gates.
 
