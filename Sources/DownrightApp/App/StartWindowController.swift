@@ -1820,8 +1820,8 @@ private final class BrandMarkView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let icon = Self.icon else { return }
         let iconRect = bounds.insetBy(dx: 1, dy: 1)
-        let radius = iconRect.width * 0.24
 
+        // The artwork carries its own rounded shape, so the shadow follows it.
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         context.setShadow(
@@ -1829,15 +1829,6 @@ private final class BrandMarkView: NSView {
             blur: 4.0,
             color: NSColor.black.withAlphaComponent(0.24).cgColor
         )
-        NSColor.white.withAlphaComponent(0.96).setFill()
-        let path = PanelMetrics.continuousRoundedPath(rect: iconRect, radius: radius)
-        context.addPath(path)
-        context.fillPath()
-        context.restoreGState()
-
-        NSGraphicsContext.saveGraphicsState()
-        context.addPath(path)
-        context.clip()
         icon.draw(
             in: iconRect,
             from: .zero,
@@ -1846,7 +1837,7 @@ private final class BrandMarkView: NSView {
             respectFlipped: true,
             hints: [.interpolation: NSImageInterpolation.high]
         )
-        NSGraphicsContext.restoreGraphicsState()
+        context.restoreGState()
     }
 
     private static let icon: NSImage? = {

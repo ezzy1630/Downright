@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Changed
+
+- **A new app icon.** The Downright D is now Liquid Glass on warm paper, with the document’s lines inside it. It has its own dark version, and follows the clear and tinted icon styles on macOS 26 and later.
+
 ## [1.0.31] - 2026-12-10
 
 ### Added
