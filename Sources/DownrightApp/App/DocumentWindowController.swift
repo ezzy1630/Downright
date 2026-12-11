@@ -290,6 +290,7 @@ final class DocumentWindowController: NSWindowController {
                 case .forward: return self.jumpHistory.canGoForward
                 }
             },
+            takePage: { [weak self] in self?.presentationSwipe.cancelInFlight() },
             move: { [weak self] direction in
                 switch direction {
                 case .back: self?.goBack()

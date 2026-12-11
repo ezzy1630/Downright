@@ -36,6 +36,11 @@ struct CopyCommentsTests {
         )
     }
 
+    @Test func aCommentKeepsItsWordsEvenWhenTheyMatchAnEmptySuggestion() throws {
+        let text = try #require(export([try review(.comment, on: "Goodbye", "Suggested replacement")], in: source))
+        #expect(text.hasSuffix("> Goodbye\n\nSuggested replacement\n"))
+    }
+
     @Test func openItemsReadOnTheirOwnInDocumentOrder() throws {
         let text = export([
             try review(.suggestion, on: "old\ncommand", "It was renamed.", replacement: "new `run`\n```\ncommand"),

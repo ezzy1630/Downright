@@ -25,8 +25,8 @@ enum ReviewExport {
                 .components(separatedBy: .newlines)
                 .map { $0.isEmpty ? ">" : "> \($0)" }.joined(separator: "\n"),
         ]
-        // What an empty reason is saved as, which says nothing.
-        if review.body != "Suggested replacement" {
+        // What a suggestion's empty reason is saved as, which says nothing.
+        if !isSuggestion || review.body != "Suggested replacement" {
             parts.append(review.body.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         if isSuggestion, let replacement = review.replacement {

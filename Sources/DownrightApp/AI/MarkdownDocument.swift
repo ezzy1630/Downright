@@ -1065,6 +1065,12 @@ final class MarkdownDocument: NSObject {
         updatePresentationState(state)
     }
 
+    private func publishFileMissing() {
+        updatePresentationState(PresentationState(
+            phase: .changedOnDisk, provenance: presentationState.provenance, detail: "File missing"
+        ))
+    }
+
     private func updatePresentationState(_ state: PresentationState) {
         savedStateWorkItem?.cancel()
         savedStateWorkItem = nil
@@ -1307,11 +1313,7 @@ final class MarkdownDocument: NSObject {
         switch event {
         case .removed:
             cancelPendingExternalWrite()
-            updatePresentationState(PresentationState(
-                phase: .changedOnDisk,
-                provenance: presentationState.provenance,
-                detail: "File missing"
-            ))
+            publishFileMissing()
             onExternalEvent?(.fileRemoved)
         case .restored:
             onExternalEvent?(.fileRestored)
@@ -1388,7 +1390,7 @@ final class MarkdownDocument: NSObject {
         let fidelity: ByteFidelity
         let incomingHash: String
         let incomingByteHash: String
-        let baselineHunks: [ChangeHunk]
+        var baselineHunks: [ChangeHunk]
         var applicationHunks: [ChangeHunk]
     }
 
@@ -1480,6 +1482,9 @@ final class MarkdownDocument: NSObject {
             let current = storage.string
             Task.detached(priority: .userInitiated) { [weak self] in
                 let hunks = TextDiff.hunks(old: current, new: prepared.incoming)
+                // Skipped earlier if the buffer matched the file back then.
+                var prepared = prepared
+                prepared.baselineHunks = TextDiff.hunks(old: prepared.baseline, new: prepared.incoming)
                 await self?.finishPreparedConflict(generation: generation, prepared: prepared, comparedText: current, hunks: hunks)
             }
             return
@@ -1713,6 +1718,12 @@ final class MarkdownDocument: NSObject {
         refreshDirtyState()
 
         if let conflict = pendingConflict, !conflict.createdByUndo {
+            return
+        }
+        // With no file there is nothing on disk to conflict with.
+        if let url, !FileManager.default.fileExists(atPath: url.path) {
+            if !isDirty { pendingConflict = nil }
+            publishFileMissing()
             return
         }
         guard isDirty else {
