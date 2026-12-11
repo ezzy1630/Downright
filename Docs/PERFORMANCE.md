@@ -11,8 +11,7 @@ pipeline. Do not replace a failed measurement with a claim.
 | Keystroke response, 5,000-line file | <8 ms | Source edit, paragraph map, dirty decoration (`drbench`, release) | p95 below target |
 | Scroll | 120 fps on ProMotion | Long-document scroll trace | No sustained frame drop · *manual release gate* |
 | Structural zoom | <300 ms | Level 1–5 transition trace | Anchor stays fixed; no dropped frames · *manual release gate* |
-| Document↔Source swipe, engage and abandon (give path) | <8 ms | `PresentationSwipeBudgetTests`, 2,000-line file | Below target; nothing rendered inside the gesture |
-| Document↔Source swipe, engage (drag path) | <50 ms | `PresentationSwitchBudget`, documents under its line budget | Below target; measured 6 ms at 240 lines, 26 ms at 950 |
+| Document↔Source swipe, engage and abandon | <8 ms | `PresentationSwipeBudgetTests`, 240-, 2,000-, and 10,000-line files | Below target with zero captures or rebuilds |
 | Document↔Source swipe, per tracking frame | <1 ms | `PresentationSwipeBudgetTests` | Below target |
 | Quick Look preview | <400 ms | Preview extension render | p95 below target · *no automated measurement yet — manual* |
 | Quick Look peak memory | <60 MB | Resident memory polling | Never exceeds target |
@@ -27,21 +26,18 @@ policy rows are asserted by unit tests, the swipe rows by dedicated budget
 suites, and the keystroke/convergence rows by `drbench` with
 `RUN_DRBENCH=1`.
 
-The swipe budgets exist because the obvious implementation misses them by an
-order of magnitude. Dragging the Source presentation in under the fingers
-requires rendering it first, which is a whole-document TextKit rebuild. The
-gesture therefore measures before it promises: `PresentationSwitchBudget` holds
-a per-line cost, seeded from a release sweep and recalibrated from every switch
-the app performs, and the swipe takes the drag only where the estimate fits
-inside the engagement budget. Above it the gesture translates one layer instead
-and switches on release through the same path the toolbar rail uses, for the
-same cost and no more.
+The swipe translates the live viewport and its decorations at every document
+length. Catching the swipe and returning from an abandoned swipe never capture
+the page or build a presentation. On commit, Core Animation can continue moving
+the outgoing viewport while the main thread switches modes. Its backing-scale
+snapshot then slides off beside the incoming live viewport. A slow rebuild
+leaves the outgoing document visible until the destination is ready. The
+toolbar uses the same slide.
 
-Two things make the drag affordable at all. The outgoing page is captured by
-`CALayer.render` at half resolution — 3 ms, against 30 ms for a full-resolution
-`cacheDisplay`, because it composites what is already rasterised rather than
-re-running TextKit — and the incoming side is not captured at all, since it is
-the live text view with the mode change already applied behind the still.
+Measure catch and tracking event cost separately from the committed mode switch,
+subsequent viewport layout, and final animation. The budget suite covers event
+cost. Visual continuity, including the compositor's first presented frame,
+requires native input and a display trace.
 
 The 8 ms keystroke target is the P0 architecture gate. Semantic parsing runs
 outside this synchronous path. Its result is revision checked before the app

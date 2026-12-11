@@ -196,9 +196,11 @@ layout. Each parse commit drains presentation temporaries before the next
 commit can begin.
 Source decoration begins with its final uniform typography rather than rewriting
 all attribute dictionaries a second time. Scoped source lenses retain their
-local edge spacing. Rail and swipe transitions capture existing layers at half
-resolution; their temporary still does not redraw TextKit or own another text
-surface.
+local edge spacing. A swipe moves the live viewport without changing the text
+presentation until release. Committed swipe and rail transitions capture
+existing viewport layers at backing resolution and reveal the new presentation
+in the same TextKit surface. An abandoned swipe returns the live viewport to
+rest without a rebuild or any change in reading position.
 
 ## Text and editing
 

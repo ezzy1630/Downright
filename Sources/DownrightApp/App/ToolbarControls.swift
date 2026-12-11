@@ -782,10 +782,8 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
         }
     }
 
-    /// Track a gesture that owns the mode change itself — the two-finger
-    /// swipe over the document.  Unlike `updateScrub`, this never calls
-    /// `onChange`: the document has already switched behind the transition,
-    /// and switching again on release would undo it.
+    /// The page swipe owns the eventual mode change. Scrub the indicator
+    /// without calling the toolbar's `onChange`.
     ///
     /// `position` runs `0` at Document to `1` at Source.
     func trackSwipe(position: CGFloat) {

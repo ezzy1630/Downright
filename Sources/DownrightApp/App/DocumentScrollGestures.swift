@@ -48,10 +48,13 @@ protocol ScrollGestureHandler: AnyObject {
     /// handing the events to somebody else and leaving a translated pane
     /// nobody owns.
     var isClaimingGesture: Bool { get }
+
+    func newPhysicalGesture()
 }
 
 extension ScrollGestureHandler {
     var isClaimingGesture: Bool { false }
+    func newPhysicalGesture() {}
 }
 
 /// The document surface's gestures, in the order they get to claim an event.
@@ -72,6 +75,9 @@ final class ScrollGestureChain {
 
     @discardableResult
     func handle(_ event: NSEvent) -> Bool {
+        if event.hasPreciseScrollingDeltas, event.phase == .began, event.momentumPhase.isEmpty {
+            for handler in handlers { handler.newPhysicalGesture() }
+        }
         // A gesture that has already caught keeps every remaining event of it,
         // including the ones it will decline.  Polling from the top here would
         // let a late modifier steal a swipe that is already on screen.
