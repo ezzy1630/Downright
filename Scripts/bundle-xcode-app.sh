@@ -33,9 +33,6 @@ command -v xcodegen >/dev/null || {
     exit 1
 }
 
-echo "==> Generating app icon"
-"$ROOT/Scripts/make-icon.sh" "$ROOT/Resources/AppIcon.icns"
-
 echo "==> Generating Downright.xcodeproj"
 xcodegen generate --spec project.yml
 

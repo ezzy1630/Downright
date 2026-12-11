@@ -116,6 +116,12 @@ check "$([ -s "$CONTENTS/Resources/CHANGELOG.md" ] && echo 1 || echo 0)" \
 check "$([ -f "$CONTENTS/Resources/en.lproj/InfoPlist.strings" ] && [ ! -f "$CONTENTS/Resources/en.lproj/Localizable.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/InfoPlist.strings" ] && [ -f "$CONTENTS/Resources/zh-Hans.lproj/Localizable.strings" ] && echo 1 || echo 0)" \
       "host carries English InfoPlist and Simplified Chinese localizations without duplicate en Localizable.strings"
 
+# --- App icon ----------------------------------------------------------------
+# macOS draws the icon from Assets.car under CFBundleIconName.  Without either,
+# the app still launches and silently falls back to the flat .icns.
+check "$([ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$CONTENTS/Info.plist" 2>/dev/null || echo '')" = "AppIcon" ] && [ -s "$CONTENTS/Resources/Assets.car" ] && [ -s "$CONTENTS/Resources/AppIcon.icns" ] && [ -s "$CONTENTS/Resources/AppIcon.png" ] && echo 1 || echo 0)" \
+      "host carries the app icon in every form macOS asks for"
+
 # --- Spotlight importer -----------------------------------------------------
 # macOS discovers classic MDImporter bundles at this exact location. Keep the
 # importer in the same bundle contract as Quick Look: the binary, schema, and

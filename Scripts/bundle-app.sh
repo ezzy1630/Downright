@@ -29,9 +29,6 @@ CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 
-echo "==> Generating app icon"
-"$ROOT/Scripts/make-icon.sh" "$ROOT/Resources/AppIcon.icns"
-
 echo "==> Building ($CONFIGURATION, build $BUILD)"
 swift build -c "$CONFIGURATION" --scratch-path "$SCRATCH" --product Downright
 swift build -c "$CONFIGURATION" --scratch-path "$SCRATCH" --product down
@@ -91,6 +88,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleIconName</key><string>AppIcon</string>
     <key>NSAppleEventsUsageDescription</key><string>Downright uses Terminal to open files in your \$EDITOR.</string>
     <key>NSHumanReadableCopyright</key><string>MIT licensed.</string>
     <key>NSServices</key>
@@ -162,6 +160,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
+cp "$ROOT/Resources/Assets.car" "$RESOURCES/Assets.car"
 cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 cp "$ROOT/Resources/AppIcon.png" "$RESOURCES/AppIcon.png"
 # The tour.  AppDelegate looks it up with Bundle.main and hides the start
