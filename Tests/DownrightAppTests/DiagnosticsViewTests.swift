@@ -18,7 +18,7 @@ struct DiagnosticsViewTests {
         controller.configureDocumentHealth(view)
 
         document.storage.replaceCharacters(in: NSRange(location: 0, length: 7), with: "### Top")
-        #expect(document.parsed.text != document.text)
+        #expect(document.lastParse.text != document.text)
         if configureWhilePending { controller.configureDocumentHealth(view) }
         view.applySafeFixesForTesting()
 
@@ -38,7 +38,7 @@ struct DiagnosticsViewTests {
         controller.configureRenderTargets(view)
 
         document.storage.replaceCharacters(in: NSRange(location: 0, length: document.storage.length), with: edited)
-        #expect(document.parsed.text != document.text)
+        #expect(document.lastParse.text != document.text)
         view.applySafeFixesForTesting()
 
         #expect(document.text == edited)

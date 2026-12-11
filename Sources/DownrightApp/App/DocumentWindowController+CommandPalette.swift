@@ -30,7 +30,7 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
                 commands: Command.allCases.filter { $0.isEnabled(in: commandContext) },
                 recentCommands: UserDefaultsCommandPaletteRecentStore().recentCommands(),
                 providers: [
-                    CurrentDocumentQuickOpenProvider(document: markdownDocument.parsed),
+                    CurrentDocumentQuickOpenProvider(document: markdownDocument.currentParse()),
                     RecentFilesQuickOpenProvider(
                         files: DocumentStateStore.shared.recents(limit: 30).map {
                             URL(fileURLWithPath: $0.path)

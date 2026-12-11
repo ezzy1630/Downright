@@ -127,7 +127,7 @@ struct TableEditorTests {
     private func openTable(in controller: DocumentWindowController) -> TableEditorView {
         let document = controller.markdownDocument
         document.ensureParsedCurrent()
-        let editor = TableEditorView(document: document.parsed, sourceRevision: document.revision)
+        let editor = TableEditorView(document: document.lastParse, sourceRevision: document.revision)
         editor.delegate = controller
         controller.tableEditorWindow = sheetFixture(editor)
         return editor
@@ -168,8 +168,8 @@ struct TidySheetTests {
     private func openTidy(in controller: DocumentWindowController) -> TidySheetView {
         let document = controller.markdownDocument
         document.ensureParsedCurrent()
-        let sheet = TidySheetView(document: document.parsed, revision: document.revision,
-                                  edits: TidyDocument.plan(document.parsed), styleSheet: controller.currentStyleSheet)
+        let sheet = TidySheetView(document: document.lastParse, revision: document.revision,
+                                  edits: TidyDocument.plan(document.lastParse), styleSheet: controller.currentStyleSheet)
         sheet.delegate = controller
         controller.tidySheetWindow = sheetFixture(sheet)
         return sheet
