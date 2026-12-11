@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import MarkdownCore
 @testable import MarkdownRender
 import Testing
 

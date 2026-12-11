@@ -157,20 +157,12 @@ struct DocumentQuickLookTests {
 
     // MARK: - The real window
 
-    @MainActor
-    private func makeController(text: String, at url: URL) throws -> DocumentWindowController {
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        let controller = DocumentWindowController()
-        try controller.open(url, mode: .live)
-        return controller
-    }
-
     @Test @MainActor func theCommandFollowsTheCaretAndReportsWhenThereIsNothingToShow() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("notes.md")
         let source = "See [the design](design.md) here.\n"
-        let controller = try makeController(text: source, at: url)
+        let controller = try openDocumentController(text: source, at: url)
         defer { controller.close() }
 
         let ns = source as NSString

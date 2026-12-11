@@ -14,9 +14,9 @@ struct AssetDoctorViewTests {
         #expect(view.numberOfRows(in: NSTableView()) == 0)
 
         view.diagnostics = [
-            diagnostic(code: .missing, severity: .warning, line: 2),
-            diagnostic(code: .missing, severity: .warning, line: 3),
-            diagnostic(code: .unsafe, severity: .error, line: 8),
+            diagnostic(code: .missing, line: 2),
+            diagnostic(code: .missing, line: 3),
+            diagnostic(code: .unsafe, line: 8),
         ]
         // One group and one row per diagnostic.  Group order is stable by code.
         #expect(view.numberOfRows(in: NSTableView()) == 5)
@@ -28,7 +28,7 @@ struct AssetDoctorViewTests {
     @Test
     func diagnosticRowExposesSeverityAndSourceToAccessibility() {
         let view = AssetDoctorView()
-        view.diagnostics = [diagnostic(code: .missingAlt, severity: .warning, line: 14)]
+        view.diagnostics = [diagnostic(code: .missingAlt, line: 14)]
         let table = NSTableView()
         let row = view.tableView(table, viewFor: nil, row: 1)
         let label = row?.accessibilityLabel() ?? ""
@@ -40,7 +40,7 @@ struct AssetDoctorViewTests {
     @Test
     func proposalPassesThroughDelegateWithoutMutatingSource() throws {
         let view = AssetDoctorView()
-        let reference = diagnostic(code: .missing, severity: .warning, line: 1).reference
+        let reference = diagnostic(code: .missing, line: 1).reference
         let diagnostic = AssetDiagnostic(
             code: .missing,
             message: "Image asset was not found.",
@@ -59,7 +59,6 @@ struct AssetDoctorViewTests {
 
     private func diagnostic(
         code: AssetDiagnosticCode,
-        severity: AssetDiagnosticSeverity,
         line: Int
     ) -> AssetDiagnostic {
         let source = "assets/image.png"

@@ -396,14 +396,6 @@ struct DocumentDropTests {
     // MARK: - The real window
 
     @MainActor
-    private func makeController(text: String, at url: URL) throws -> DocumentWindowController {
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        let controller = DocumentWindowController()
-        try controller.open(url, mode: .live)
-        return controller
-    }
-
-    @MainActor
     private func drop(_ board: NSPasteboard, at offset: Int, on controller: DocumentWindowController) -> Bool {
         let view = controller.containerTextView
         return controller.markdownTextView(
@@ -421,7 +413,7 @@ struct DocumentDropTests {
         }
         let url = directory.appendingPathComponent("notes.md")
         let source = "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n"
-        let controller = try makeController(text: source, at: url)
+        let controller = try openDocumentController(text: source, at: url)
         defer { controller.close() }
         // The caret is somewhere else entirely: the drop must ignore it.
         controller.containerTextView.setSourceSelectedRanges([NSRange(location: 0, length: 0)])
@@ -448,7 +440,7 @@ struct DocumentDropTests {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("meeting notes.md")
-        let controller = try makeController(text: "# Title\n", at: url)
+        let controller = try openDocumentController(text: "# Title\n", at: url)
         defer { controller.close() }
 
         let bytes = try pngData()
@@ -492,7 +484,7 @@ struct DocumentDropTests {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("notes.md")
-        let controller = try makeController(text: "See also.\n", at: url)
+        let controller = try openDocumentController(text: "See also.\n", at: url)
         defer { controller.close() }
         let sibling = directory.appendingPathComponent("design.md")
         try "# Design\n".write(to: sibling, atomically: true, encoding: .utf8)
@@ -520,7 +512,7 @@ struct DocumentDropTests {
             try? FileManager.default.removeItem(at: elsewhere)
         }
         let url = directory.appendingPathComponent("notes.md")
-        let controller = try makeController(text: "# Title\n", at: url)
+        let controller = try openDocumentController(text: "# Title\n", at: url)
         defer { controller.close() }
 
         let good = elsewhere.appendingPathComponent("one.png")

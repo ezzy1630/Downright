@@ -356,14 +356,6 @@ struct ShareAndCaptureTests {
 
     // MARK: - The responder chain and the real insertion
 
-    @MainActor
-    private func makeController(text: String, at url: URL) throws -> DocumentWindowController {
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        let controller = DocumentWindowController()
-        try controller.open(url, mode: .live)
-        return controller
-    }
-
     /// The text view holds Markdown source, not attachments, so it declines
     /// image return types and the question reaches the controller.  If it ever
     /// stops reaching it, Continuity Camera silently vanishes from the menu.
@@ -371,7 +363,7 @@ struct ShareAndCaptureTests {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("notes.md")
-        let controller = try makeController(text: "# Title\n", at: url)
+        let controller = try openDocumentController(text: "# Title\n", at: url)
         defer { controller.close() }
         controller.showWindow(nil)
 
@@ -388,7 +380,7 @@ struct ShareAndCaptureTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("meeting notes.md")
         let source = "# Title\n\nBody text.\n"
-        let controller = try makeController(text: source, at: url)
+        let controller = try openDocumentController(text: source, at: url)
         defer { controller.close() }
         controller.containerTextView.setSourceSelectedRanges([
             NSRange(location: (source as NSString).length, length: 0)
@@ -418,7 +410,7 @@ struct ShareAndCaptureTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("notes.md")
         let source = "# Title\n\nBody text.\n"
-        let controller = try makeController(text: source, at: url)
+        let controller = try openDocumentController(text: source, at: url)
         defer { controller.close() }
         let selection = NSRange(location: 9, length: 4)   // "Body"
         controller.containerTextView.setSourceSelectedRanges([selection])

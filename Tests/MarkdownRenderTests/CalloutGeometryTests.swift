@@ -25,17 +25,6 @@ import Testing
 @MainActor
 struct CalloutGeometryTests {
 
-    private static func makeContainer(_ text: String) -> MarkdownContainerView {
-        let storage = NSTextStorage(string: text)
-        let container = MarkdownContainerView(storage: storage)
-        container.frame = NSRect(x: 0, y: 0, width: 1000, height: 900)
-        container.layoutSubtreeIfNeeded()
-        container.textView.mode = .read
-        container.textView.update(document: MarkdownParser.parse(text), dirty: .wholesale)
-        container.textView.resizeToFitContent()
-        return container
-    }
-
     private static func calloutFragments(in container: MarkdownContainerView) -> [CalloutFragment] {
         guard let layout = container.textView.textLayoutManager else { return [] }
         layout.ensureLayout(for: layout.documentRange)
@@ -54,7 +43,7 @@ struct CalloutGeometryTests {
     @Test("body text is inset from the rule by the icon column")
     func bodyTextClearsTheRule() {
         let text = "> [!NOTE] Heads up\n> Agents emit these constantly, so they get a real treatment.\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.calloutFragments(in: container)
         #expect(!fragments.isEmpty, "no callout fragments were built")
 
@@ -73,7 +62,7 @@ struct CalloutGeometryTests {
     @Test("a plain quote uses the quote inset, not the callout inset")
     func plainQuoteUsesItsOwnInset() {
         let text = "> Just a quote, no kind marker at all.\n"
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.calloutFragments(in: container)
         #expect(!fragments.isEmpty, "no quote fragments were built")
 
@@ -98,7 +87,7 @@ struct CalloutGeometryTests {
         > - second
 
         """
-        let container = Self.makeContainer(text)
+        let container = makeReadModeContainer(text)
         let fragments = Self.calloutFragments(in: container)
         #expect(fragments.count > 1, "expected several slices of one callout")
 

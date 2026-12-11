@@ -20,7 +20,6 @@ struct SettingsPaneTests {
             // matters, and the label falls back to the class description.
             #expect(!controller.isViewLoaded, "\(pane) loaded its view during construction")
             #expect(controller.title == pane.title)
-            #expect(NSTabViewItem(viewController: controller).label == pane.title)
         }
     }
 

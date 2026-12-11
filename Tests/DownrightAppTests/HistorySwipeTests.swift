@@ -24,22 +24,6 @@ struct HistorySwipeTests {
         )
     }
 
-    private func sizedController(reduceMotion: Bool) -> DocumentWindowController {
-        let controller = DocumentWindowController()
-        controller.window?.setFrame(NSRect(x: 0, y: 0, width: 900, height: 700), display: false)
-        controller.window?.layoutIfNeeded()
-        controller.primaryContainer.layoutSubtreeIfNeeded()
-        // Always overridden, in both directions: a runner that inherits the
-        // machine's Reduce Motion setting would otherwise silently run the
-        // wrong state machine.
-        controller.activeStyleSheet = StyleSheet(
-            theme: controller.activeStyleSheet.theme,
-            appearance: controller.window?.effectiveAppearance ?? NSAppearance.currentDrawing(),
-            reduceMotionOverride: reduceMotion
-        )
-        return controller
-    }
-
     /// A coordinator over real panes with the trip recorded rather than taken.
     private final class Recorder {
         var moves: [HistorySwipePolicy.Direction] = []
@@ -148,7 +132,7 @@ struct HistorySwipeTests {
 
     @Test
     func swipingRightGoesBackAndSwipingLeftGoesForward() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -178,7 +162,7 @@ struct HistorySwipeTests {
 
     @Test
     func withoutShiftTheGestureIsNotEvenConsidered() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -195,7 +179,7 @@ struct HistorySwipeTests {
 
     @Test
     func aSwipeIntoAnEmptyStackNeverCatches() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         recorder.canGoBack = false
@@ -223,7 +207,7 @@ struct HistorySwipeTests {
 
     @Test
     func readingWithShiftHeldIsStillJustReading() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -239,7 +223,7 @@ struct HistorySwipeTests {
 
     @Test
     func aWheelIsLeftAlone() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -257,7 +241,7 @@ struct HistorySwipeTests {
 
     @Test
     func aFlickCommitsAndASlowNudgeDoesNot() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -279,7 +263,7 @@ struct HistorySwipeTests {
 
     @Test
     func theCoastAfterAFlickIsSwallowedAndBuysNothing() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -311,7 +295,7 @@ struct HistorySwipeTests {
 
     @Test
     func theCommitPointIsADetentTheHandCanFeelExactlyOncePerCrossing() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -339,7 +323,7 @@ struct HistorySwipeTests {
 
     @Test
     func thePageTravelsUnderTheFingersAndIsHandedBackBeforeTheTrip() throws {
-        let controller = sizedController(reduceMotion: false)
+        let controller = sizedSwipeController(reduceMotion: false)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -369,7 +353,7 @@ struct HistorySwipeTests {
 
     @Test
     func reduceMotionTakesTheTripWithoutMovingThePage() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         let recorder = Recorder()
         let gesture = swipe(over: controller, recording: recorder)
@@ -390,7 +374,7 @@ struct HistorySwipeTests {
 
     @Test
     func aSwipeInSplitViewCarriesBothPanes() throws {
-        let controller = sizedController(reduceMotion: false)
+        let controller = sizedSwipeController(reduceMotion: false)
         defer {
             controller.historySwipe.cancelInFlight()
             controller.close()
@@ -416,7 +400,7 @@ struct HistorySwipeTests {
 
     @Test
     func aResizeMidSwipeGroundsItRatherThanHoldingAStaleTransform() throws {
-        let controller = sizedController(reduceMotion: false)
+        let controller = sizedSwipeController(reduceMotion: false)
         defer { controller.close() }
         controller.recordJump(to: 40, label: "Test")
         #expect(controller.jumpHistory.canGoBack)
@@ -435,7 +419,7 @@ struct HistorySwipeTests {
 
     @Test
     func goingBackWhileAnotherSwipeSettlesTakesThePageFromIt() throws {
-        let controller = sizedController(reduceMotion: false)
+        let controller = sizedSwipeController(reduceMotion: false)
         defer {
             controller.historySwipe.cancelInFlight()
             controller.presentationSwipe.cancelInFlight()
@@ -461,7 +445,7 @@ struct HistorySwipeTests {
 
     @Test
     func shiftSwipingRightMovesBackThroughRealJumpHistory() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         controller.recordJump(to: 40, label: "Heading")
         #expect(controller.jumpHistory.canGoBack)
@@ -482,7 +466,7 @@ struct HistorySwipeTests {
 
     @Test
     func shiftSwipingWithNoHistoryChangesNothingAtAll() throws {
-        let controller = sizedController(reduceMotion: true)
+        let controller = sizedSwipeController(reduceMotion: true)
         defer { controller.close() }
         #expect(!controller.jumpHistory.canGoBack)
 

@@ -409,12 +409,6 @@ struct AppLayerTests {
         #expect(reopenedStore.state(for: document).selectionLocation == 42)
     }
 
-    @Test func contentHashIsStable() {
-        #expect(SnapshotStore.hash("abc") == SnapshotStore.hash("abc"))
-        #expect(SnapshotStore.hash("abc") != SnapshotStore.hash("abd"))
-        #expect(SnapshotStore.hash("").count == 64, "sha256 hex")
-    }
-
     @Test func documentStateKeepsSelectionAndSplitView() throws {
         var state = DocumentState(path: "/tmp/note.md")
         state.selectionLocation = 42

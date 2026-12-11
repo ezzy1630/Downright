@@ -614,15 +614,6 @@ struct NativeUIDriverTests {
         }
     }
 
-    private func layoutFragment(at sourceOffset: Int, in textView: MarkdownTextView) throws -> NSTextLayoutFragment {
-        let layout = try #require(textView.textLayoutManager)
-        let storage = try #require(layout.textContentManager)
-        let offset = textView.currentDisplayMap.textKitOffset(forSource: sourceOffset)
-        let location = try #require(storage.location(storage.documentRange.location, offsetBy: offset))
-        layout.ensureLayout(for: NSTextRange(location: location))
-        return try #require(layout.textLayoutFragment(for: location))
-    }
-
     private func controls<T: NSView>(of type: T.Type, in view: NSView) -> [T] {
         (view as? T).map { [$0] } ?? view.subviews.flatMap { controls(of: type, in: $0) }
     }

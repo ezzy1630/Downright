@@ -38,7 +38,7 @@ struct ListOrnamentTests {
     @Test("Task labels do not retain unique fragment metadata")
     func taskLabelsKeepOrnamentMetadataOnMarkers() {
         let source = "- [ ] repeated label\n- [ ] repeated label\n"
-        let container = Self.makeContainer(source)
+        let container = makeReadModeContainer(source)
         let storage = container.textView.textStorage!
         let tasks = container.textView.parsedDocument.tasks
         #expect(tasks.count == 2)
@@ -55,7 +55,7 @@ struct ListOrnamentTests {
     @Test("A list label inside a callout resolves its own ornament")
     func listInsideCalloutResolvesOwnMetadata() {
         let source = "> [!NOTE]\n>\n> - a label\n>\n>   a continuation\n"
-        let container = Self.makeContainer(source)
+        let container = makeReadModeContainer(source)
         let label = (source as NSString).range(of: "a label")
         let hit = container.textView.fragmentPayload(atSourceOffset: label.location)
         #expect(hit?.payload.kind == .listOrnament)
@@ -66,7 +66,7 @@ struct ListOrnamentTests {
     @Test("Task ornament lookup survives an edit, incremental commit, and undo", arguments: ["a label", "continuation"])
     func taskLabelEditKeepsOrnamentPrefix(needle: String) throws {
         let source = "- [ ] a label\n\n  continuation\n\n- [ ] next\n"
-        let container = Self.makeContainer(source)
+        let container = makeReadModeContainer(source)
         let host = ListUndoHostView()
         host.addSubview(container)
         host.manager.groupsByEvent = false
@@ -96,17 +96,6 @@ struct ListOrnamentTests {
         #expect(Self.drawnOrnaments(in: container).count == 2)
     }
 
-    private static func makeContainer(_ text: String) -> MarkdownContainerView {
-        let storage = NSTextStorage(string: text)
-        let container = MarkdownContainerView(storage: storage)
-        container.frame = NSRect(x: 0, y: 0, width: 1000, height: 900)
-        container.layoutSubtreeIfNeeded()
-        container.textView.mode = .read
-        container.textView.update(document: MarkdownParser.parse(text), dirty: .wholesale)
-        container.textView.resizeToFitContent()
-        return container
-    }
-
     private static func ornaments(in container: MarkdownContainerView) -> [ListOrnamentFragment] {
         guard let layout = container.textView.textLayoutManager else { return [] }
         layout.ensureLayout(for: layout.documentRange)
@@ -129,7 +118,7 @@ struct ListOrnamentTests {
 
     @Test("A bullet is drawn at every nesting depth")
     func nestedBulletsDraw() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         - level one
           - level two
             - level three
@@ -144,7 +133,7 @@ struct ListOrnamentTests {
 
     @Test("A nested checkbox is drawn and carries its own state")
     func nestedCheckboxesDraw() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         - [x] checked parent
           - [ ] nested open
           - [x] nested done
@@ -155,7 +144,7 @@ struct ListOrnamentTests {
 
     @Test("Ordered numbering is drawn when nested")
     func nestedOrderedDraws() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         1. first
            1. nested first
            2. nested second
@@ -166,7 +155,7 @@ struct ListOrnamentTests {
 
     @Test("A plain bullet nested under a task is drawn")
     func bulletUnderTaskDraws() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         - [ ] task parent
           - plain nested bullet
         """)
@@ -176,7 +165,7 @@ struct ListOrnamentTests {
 
     @Test("A list nested inside a blockquote still draws")
     func bulletInsideBlockQuoteDraws() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         > - quoted one
         >   - quoted two
         """)
@@ -187,7 +176,7 @@ struct ListOrnamentTests {
     /// begins no block of its own, so it must *not* acquire a second bullet.
     @Test("A continuation paragraph does not draw a second ornament")
     func continuationParagraphDrawsNothing() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         - item with two paragraphs
 
           the second paragraph
@@ -211,13 +200,13 @@ struct ListOrnamentTests {
 
     @Test("A completed task strikes its own text")
     func completedTaskIsStruck() {
-        let container = Self.makeContainer("- [x] this one is done")
+        let container = makeReadModeContainer("- [x] this one is done")
         #expect(Self.isStruckThrough(container, "this one is done"))
     }
 
     @Test("A completed parent does not strike an open sub-task")
     func completionDoesNotBleedIntoSubtree() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         - [x] checked parent
           - [ ] nested open
           - [x] nested done
@@ -231,7 +220,7 @@ struct ListOrnamentTests {
 
     @Test("An open parent leaves its subtree alone")
     func openParentDoesNotStrikeSubtree() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         - [ ] open parent
           - [ ] nested open
           - [x] nested done
@@ -243,7 +232,7 @@ struct ListOrnamentTests {
 
     @Test("A completed item's own second paragraph is struck with it")
     func completionCoversTheItemsOwnBlocks() {
-        let container = Self.makeContainer("""
+        let container = makeReadModeContainer("""
         - [x] done item
 
           still the same item
