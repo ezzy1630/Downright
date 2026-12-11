@@ -8,12 +8,10 @@ public struct DecorationResult: Sendable {
     /// Number of attribute applications performed.
     public var attributeRanges: Int
     public var fragmentCount: Int
-    public var elapsed: TimeInterval
 
-    public init(attributeRanges: Int = 0, fragmentCount: Int = 0, elapsed: TimeInterval = 0) {
+    public init(attributeRanges: Int = 0, fragmentCount: Int = 0) {
         self.attributeRanges = attributeRanges
         self.fragmentCount = fragmentCount
-        self.elapsed = elapsed
     }
 }
 
@@ -164,12 +162,9 @@ public final class DecorationEngine {
     /// means redecorate everything.
     @discardableResult
     public func decorate(_ storage: NSTextStorage, document: ParsedDocument, dirty: DirtySet) -> DecorationResult {
-        let started = CFAbsoluteTimeGetCurrent()
-        var result = autoreleasepool {
+        autoreleasepool {
             decorateStorage(storage, document: document, dirty: dirty)
         }
-        result.elapsed = CFAbsoluteTimeGetCurrent() - started
-        return result
     }
 
     private func decorateStorage(_ storage: NSTextStorage, document: ParsedDocument, dirty: DirtySet) -> DecorationResult {

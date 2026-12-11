@@ -559,7 +559,6 @@ enum PanelList {
 /// and inset its own contents.
 final class PanelGroupRowView: NSView {
     private let label = NSTextField(labelWithString: "")
-    private var leading: NSLayoutConstraint!
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -570,15 +569,11 @@ final class PanelGroupRowView: NSView {
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
 
-        let leadingConstraint = label.leadingAnchor.constraint(
-            equalTo: leadingAnchor, constant: PanelMetrics.inset
-        )
         NSLayoutConstraint.activate([
-            leadingConstraint,
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PanelMetrics.inset),
             label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -PanelMetrics.inset),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
         ])
-        leading = leadingConstraint
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -1179,12 +1174,12 @@ final class PanelSegmentedControl: NSView {
             let alpha: CGFloat = disabledIndices.contains(index)
                 ? (styleSheet.increaseContrast ? 0.45 : 0.30)
                 : (selected ? 1 : dimmedAlpha(for: index))
-            textLayer.foregroundColor = color(forSegment: index, selected: selected)
+            textLayer.foregroundColor = textColor(selected: selected)
                 .withAlphaComponent(alpha).cgColor
         }
     }
 
-    private func color(forSegment index: Int, selected: Bool) -> NSColor {
+    private func textColor(selected: Bool) -> NSColor {
         selected ? styleSheet.text : styleSheet.textSecondary
     }
 

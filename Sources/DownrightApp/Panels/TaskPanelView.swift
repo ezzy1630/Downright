@@ -1017,7 +1017,7 @@ final class TaskPanelView: NSView, PanelSurface, FloatingContentMeasuring {
         }
         if let cached = heightCache[taskIndex] { return cached }
         let height = autoreleasepool {
-            TaskRowView.fittingHeight(for: tasks[taskIndex], width: width, styleSheet: styleSheet)
+            TaskRowView.fittingHeight(for: tasks[taskIndex], width: width)
         }
         heightCache[taskIndex] = height
         return height
@@ -1322,7 +1322,7 @@ private final class TaskRowView: TaskRowSurfaceView {
 
     /// The height the panel's `heightOfRow` reports, measured from the same
     /// metrics the live row constrains from.
-    static func fittingHeight(for task: TaskItem, width: CGFloat, styleSheet: StyleSheet) -> CGFloat {
+    static func fittingHeight(for task: TaskItem, width: CGFloat) -> CGFloat {
         let indent = min(task.indentLevel, TaskRowMetrics.maximumIndent)
         let textWidth = max(
             TaskRowMetrics.minimumLabelWidth,
@@ -1588,7 +1588,7 @@ private final class TaskSectionRowView: TaskRowSurfaceView {
     private let statusLabel = NSTextField(labelWithString: "")
     private var styleSheet: StyleSheet = .current
 
-    override func hoverDidChange() { updateSurface(animated: true) }
+    override func hoverDidChange() { updateSurface() }
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(identifier: identifier, ownsBackgroundFade: true)
@@ -1648,7 +1648,7 @@ private final class TaskSectionRowView: TaskRowSurfaceView {
             openCount,
             collapsed ? L10n.tr("collapsed") : L10n.tr("expanded")
         ))
-        updateSurface(animated: false)
+        updateSurface()
     }
 
     /// The disclosure turn, told with the two pre-rendered glyphs and a quick
@@ -1676,7 +1676,7 @@ private final class TaskSectionRowView: TaskRowSurfaceView {
         onToggle?()
     }
 
-    private func updateSurface(animated: Bool) {
+    private func updateSurface() {
         let contrast = styleSheet.increaseContrast
         let color = isHovered
             ? styleSheet.text.panelAlpha(contrast ? 0.1 : 0.06, increaseContrast: contrast).cgColor

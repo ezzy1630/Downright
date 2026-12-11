@@ -47,11 +47,7 @@ struct CommandTableTests {
         let counts = placements().reduce(into: [Command: Int]()) { $0[$1.command, default: 0] += 1 }
         for command in Command.allCases {
             let count = counts[command] ?? 0
-            if MainMenu.commandsHiddenFromMenuBar.contains(command) {
-                #expect(count == 0, "\(command.rawValue) is on the hidden list but appears in a menu")
-            } else {
-                #expect(count == 1, "\(command.rawValue) appears in \(count) menus, expected 1")
-            }
+            #expect(count == 1, "\(command.rawValue) appears in \(count) menus, expected 1")
         }
     }
 
