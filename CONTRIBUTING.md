@@ -76,7 +76,8 @@ notification, or completion. When AppKit only exposes state, use the test
 target's bounded condition helper and name the expected state in the failure.
 The fast gate rejects fixed waits, assertion retries, time-limit overrides, and
 untracked known issues. Lower the corresponding allowance when retiring an
-existing violation. [Test honesty allowlist](Scripts/test-lint-allowlist.json)
+existing violation. Each allowance gives its reason and an expiry date, after
+which it fails. [Test honesty allowlist](Scripts/test-lint-allowlist.json)
 
 ## Pull requests
 

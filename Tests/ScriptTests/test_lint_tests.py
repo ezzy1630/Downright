@@ -1,4 +1,5 @@
 """Exercise the honesty rules against representative source and ratchet changes."""
+from datetime import date
 import json
 from pathlib import Path
 import runpy
@@ -133,7 +134,8 @@ class TestHonestyLintTests(unittest.TestCase):
             (root / "Scripts/lint-tests.py").write_bytes(SCRIPT.read_bytes())
             test_path = root / "Tests/Example.swift"
             allowance = root / "Scripts/test-lint-allowlist.json"
-            allowance.write_text(json.dumps({"Tests/Example.swift": {"fixed-wait": 1}}))
+            allowance.write_text(json.dumps({"Tests/Example.swift": {
+                "fixed-wait": {"count": 1, "reason": "Fixture wait.", "expires": "2999-01-01"}}}))
 
             def lint():
                 return subprocess.run(
@@ -152,3 +154,38 @@ class TestHonestyLintTests(unittest.TestCase):
             result = lint()
             self.assertEqual(result.returncode, 1)
             self.assertIn("Lower the allowance to 0", result.stderr)
+
+    def test_allowlist_requires_reason_and_fails_after_expiry(self):
+        read_allowlist = LINT["read_allowlist"]
+        check = LINT["check"]
+        findings = {"Tests/Example.swift": [(1, "fixed-wait")]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "allowlist.json"
+
+            def load(payload):
+                path.write_text(json.dumps(payload))
+                return read_allowlist(path)
+
+            def entry(**changes):
+                value = {"count": 1, "reason": "Fixture wait.", "expires": "2999-01-01"}
+                value.update(changes)
+                return {"Tests/Example.swift": {"fixed-wait": value}}
+
+            # The pre-2026-12 bare-count format said neither why the
+            # exception existed nor when it ended; it must not load.
+            with self.assertRaises(ValueError):
+                load({"Tests/Example.swift": {"fixed-wait": 1}})
+            with self.assertRaises(ValueError):
+                load(entry(reason="  "))
+            with self.assertRaises(ValueError):
+                load(entry(expires="soon"))
+            with self.assertRaises(ValueError):
+                load(entry(count=0))
+
+            current = load(entry())
+            self.assertEqual(list(check(findings, current, today=date(2026, 12, 5))), [])
+            expired = load(entry(expires="2026-12-01"))
+            errors = list(check(findings, expired, today=date(2026, 12, 5)))
+            self.assertEqual(len(errors), 1)
+            self.assertIn("expired 2026-12-01", errors[0])
+            self.assertIn("Fixture wait.", errors[0])
