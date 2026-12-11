@@ -525,6 +525,8 @@ final class VerticalTabCell: NSTableCellView {
             addSubview(view)
             view.setAccessibilityElement(false)
         }
+        // A button speaks through its cell. Closing is an action of the row.
+        closeButton.cell?.setAccessibilityElement(false)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
