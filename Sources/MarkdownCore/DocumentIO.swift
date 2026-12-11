@@ -342,14 +342,7 @@ public enum DocumentIO {
             throw DocumentIOError.undecodable(url)
         }
 
-        let ending = dominantLineEnding(raw)
-        let text: String
-        switch ending {
-        case .lf: text = raw
-        case .crlf: text = raw.replacingOccurrences(of: "\r\n", with: "\n")
-        case .cr: text = raw.replacingOccurrences(of: "\r", with: "\n")
-        }
-
+        let (text, ending) = normalizingLineEndings(raw)
         return (
             text,
             ByteFidelity(
@@ -378,7 +371,7 @@ public enum DocumentIO {
     /// NUL bytes to look like a packed UTF-16/32 code-unit stream is almost
     /// certainly not Latin-1 (which has no reason to be half NULs), and UTF-8
     /// has already failed.
-    private static func sniffBOMlessUTF16or32(_ body: Data) -> TextEncodingKind? {
+    public static func sniffBOMlessUTF16or32(_ body: Data) -> TextEncodingKind? {
         guard body.count >= 4 else { return nil }
         let bytes = [UInt8](body.prefix(min(body.count, 256)))
         var even = 0, odd = 0
@@ -421,12 +414,12 @@ public enum DocumentIO {
 
     // MARK: Byte-level facts
 
-    private struct BOM {
-        var encoding: TextEncodingKind
-        var length: Int
+    public struct BOM {
+        public let encoding: TextEncodingKind
+        public let length: Int
     }
 
-    private static func detectBOM(_ data: Data) -> BOM? {
+    public static func detectBOM(_ data: Data) -> BOM? {
         let bytes = [UInt8](data.prefix(4))
         // 4-byte BOMs first: a UTF-32LE BOM starts `FF FE`, which a 2-byte
         // check would misread as UTF-16LE, and UTF-32BE is `00 00 FE FF`.
@@ -456,6 +449,17 @@ public enum DocumentIO {
         case .utf32LE: return Data([0xFF, 0xFE, 0x00, 0x00])
         case .utf32BE: return Data([0x00, 0x00, 0xFE, 0xFF])
         case .latin1: return nil
+        }
+    }
+
+    /// A file that uses one ending throughout becomes `\n`; a mixed one is
+    /// returned as it is.
+    public static func normalizingLineEndings(_ text: String) -> (text: String, ending: LineEnding) {
+        let ending = dominantLineEnding(text)
+        switch ending {
+        case .lf: return (text, ending)
+        case .crlf: return (text.replacingOccurrences(of: "\r\n", with: "\n"), ending)
+        case .cr: return (text.replacingOccurrences(of: "\r", with: "\n"), ending)
         }
     }
 

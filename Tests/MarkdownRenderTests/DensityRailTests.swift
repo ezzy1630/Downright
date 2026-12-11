@@ -28,41 +28,30 @@ struct DensityRailTests {
         #expect(DensityGutterPreviewWindow.compactOverlayWidth(parentWidth: 300) == 140)
         #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
             anchorX: 72,
-            maximumTrailingX: 412,
-            opensInward: false
+            maximumTrailingX: 412
         ) == 320)
         #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
             anchorX: 72,
-            maximumTrailingX: 360,
-            opensInward: false
+            maximumTrailingX: 360
         ) == 280)
         // A ~1020pt window leaves ~166pt of margin beside the wall-pinned
         // rail: the card shrinks into it rather than vanishing.
         #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
             anchorX: 72,
-            maximumTrailingX: 246,
-            opensInward: false
+            maximumTrailingX: 246
         ) == 166)
         #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
             anchorX: 72,
-            maximumTrailingX: 220,
-            opensInward: false
+            maximumTrailingX: 220
         ) == 140)
         #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
             anchorX: 72,
-            maximumTrailingX: 200,
-            opensInward: false
+            maximumTrailingX: 200
         ) == nil)
-        #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
-            anchorX: 800,
-            maximumTrailingX: nil,
-            opensInward: true
-        ) == 320)
         #expect(DensityGutterPreviewWindow.resolvedMaximumWidth(
             anchorX: -40,
             maximumTrailingX: 300,
-            minimumOriginX: 4,
-            opensInward: false
+            minimumOriginX: 4
         ) == 296)
     }
 

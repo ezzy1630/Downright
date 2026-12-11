@@ -72,7 +72,6 @@ public final class DecorationEngine {
         set { collapseLineCount = min(10_000, max(1, newValue)) }
     }
 
-    private let highlighter: SyntaxHighlighter
     private var collapseLineCount = RenderMetrics.codeCollapseLineCount
     private var styles: BlockStyleFactory
     private let syntaxCache = SyntaxRunCache()
@@ -90,9 +89,8 @@ public final class DecorationEngine {
         !policy.rendersFragments && !policy.hidesBlockMarkers && !policy.hidesInlineMarkers
     }
 
-    public init(styleSheet: StyleSheet, highlighter: SyntaxHighlighter = BuiltinSyntaxHighlighter.shared) {
+    public init(styleSheet: StyleSheet) {
         self.styleSheet = styleSheet
-        self.highlighter = highlighter
         self.styles = BlockStyleFactory(styleSheet: styleSheet)
         self.policy = RenderMode.read.policy
     }
@@ -1155,7 +1153,7 @@ public final class DecorationEngine {
         guard contentRange.length > 0, contentRange.upperBound <= state.storage.length else { return }
 
         let code = state.document.substring(contentRange)
-        let runs = syntaxCache.runs(for: code, language: language, highlighter: highlighter)
+        let runs = syntaxCache.runs(for: code, language: language)
         let isDiff = (language?.lowercased() == "diff")
         if isDiff {
             let ns = code as NSString

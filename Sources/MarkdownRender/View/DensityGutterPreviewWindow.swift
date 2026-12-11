@@ -31,12 +31,10 @@ final class DensityGutterPreviewWindow: NSWindow {
 
     static func resolvedMaximumWidth(
         anchorX: CGFloat,
-        maximumTrailingX: CGFloat?,
-        minimumOriginX: CGFloat? = nil,
-        opensInward: Bool
+        maximumTrailingX: CGFloat,
+        minimumOriginX: CGFloat = -.greatestFiniteMagnitude
     ) -> CGFloat? {
-        guard !opensInward, let maximumTrailingX else { return preferredWidth }
-        let originX = max(anchorX + anchorGap, minimumOriginX ?? -.greatestFiniteMagnitude)
+        let originX = max(anchorX + anchorGap, minimumOriginX)
         let available = min(preferredWidth, maximumTrailingX - originX)
         return available >= minimumUsefulWidth ? available : nil
     }
@@ -104,8 +102,7 @@ final class DensityGutterPreviewWindow: NSWindow {
             resolvedWidth = Self.resolvedMaximumWidth(
                 anchorX: rail.maxX,
                 maximumTrailingX: min(hostBounds.maxX, maximumTrailingX ?? hostBounds.maxX),
-                minimumOriginX: hostBounds.minX,
-                opensInward: false
+                minimumOriginX: hostBounds.minX
             )
         }
         // Larger text or a narrower window can leave no margin to sit in. Lie

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Memoises `SyntaxHighlighter` output.
+/// Memoises `BuiltinSyntaxHighlighter` output.
 ///
 /// Highlighting is the one genuinely expensive step in decoration, and a
 /// keystroke in a paragraph must never re-lex the code blocks around it.  The
@@ -30,7 +30,7 @@ final class SyntaxRunCache {
 
     init(capacity: Int = 256) { self.capacity = capacity }
 
-    func runs(for code: String, language: String?, highlighter: SyntaxHighlighter) -> [SyntaxRun] {
+    func runs(for code: String, language: String?) -> [SyntaxRun] {
         let key = Key(language: language ?? "", length: (code as NSString).length, hash: code.hashValue)
         lock.lock()
         defer { lock.unlock() }
@@ -42,7 +42,7 @@ final class SyntaxRunCache {
             entries[key] = hit
             return hit.runs
         }
-        let runs = highlighter.highlight(code, language: language)
+        let runs = BuiltinSyntaxHighlighter.shared.highlight(code, language: language)
         entries[key] = Entry(code: code, runs: runs, stamp: stamp)
         if entries.count > capacity { evict() }
         return runs

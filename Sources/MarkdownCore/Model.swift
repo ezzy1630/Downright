@@ -285,16 +285,6 @@ extension MDBlock {
         return nil
     }
 
-    /// Deepest block whose range contains `offset`.
-    /// Deepest block touching `offset`, preferring the leftmost sibling where
-    /// two meet — `touches` includes the upper bound, so adjacent blocks both
-    /// answer to the offset between them.
-    ///
-    /// Children are in source order and do not overlap, so this binary searches
-    /// for the leftmost child that could still reach `offset` instead of
-    /// scanning every sibling.  The decoration engine asks this question once
-    /// per line on a wholesale pass, which made the linear scan quadratic in
-    /// block count.
     /// Deepest block touching `offset`, preferring the leftmost sibling where
     /// two meet — `touches` includes the upper bound, so adjacent blocks both
     /// answer to the offset between them.
@@ -480,7 +470,7 @@ public enum TextEncodingKind: String, Sendable {
     /// Approximate width of one code unit in bytes, used to repair a file that
     /// was truncated mid-code-unit (a torn UTF-16 surrogate pair or a UTF-32
     /// word sliced at a non-word boundary).
-    var codeUnitWidth: Int {
+    public var codeUnitWidth: Int {
         switch self {
         case .utf16LE, .utf16BE: return 2
         case .utf32LE, .utf32BE: return 4

@@ -12,11 +12,6 @@ import QuickLookUI
 /// ~120MB ceiling, and an extension that exceeds it is killed outright.
 @available(macOS 14.0, *)
 final class PreviewViewController: NSViewController, QLPreviewingController {
-    private enum LoadResult: Sendable {
-        case full(String)
-        case prefix(String)
-        case failure
-    }
     private let storage = NSTextStorage()
     private var container: MarkdownContainerView?
     private var densityGutter: DensityGutterView?
@@ -93,18 +88,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             // multi-megabyte prefix path. The load runs detached (off the main
             // actor), and cancellation is forwarded to it: a superseded or
             // dismissed preview stops paying for bytes nobody will present.
-            let load = Task.detached(priority: .userInitiated) { () -> LoadResult in
-                if Task.isCancelled { return LoadResult.failure }
+            let load = Task.detached(priority: .userInitiated) { () -> QuickLookLoadedContent? in
+                if Task.isCancelled { return nil }
                 let byteCount =
                     (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                switch QuickLookLoader.load(contentsOf: url, hintedByteCount: byteCount) {
-                case .prefix(let text):
-                    return Task.isCancelled ? LoadResult.failure : LoadResult.prefix(text)
-                case .full(let text):
-                    return Task.isCancelled ? LoadResult.failure : LoadResult.full(text)
-                case nil:
-                    return LoadResult.failure
-                }
+                return QuickLookLoader.load(contentsOf: url, hintedByteCount: byteCount)
             }
             let loadResult = await withTaskCancellationHandler {
                 await load.value
@@ -132,7 +120,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 switch loadResult {
                 case .prefix(let head): self.presentTruncated(head, url: url)
                 case .full(let text): self.present(text, url: url)
-                case .failure:
+                case nil:
                     handler(CocoaError(.fileReadCorruptFile))
                     return
                 }

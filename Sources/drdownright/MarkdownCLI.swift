@@ -128,10 +128,19 @@ public enum MarkdownCLI {
         if first == "-v" || first == "--version" { return .version }
 
         switch first {
-        case "read": return try parseRead(Array(arguments.dropFirst()))
+        case "read":
+            return try parseDocumentCommand(Array(arguments.dropFirst())) { json, _, paths in
+                .read(json: json, paths: paths)
+            }
         case "export": return try parseExport(Array(arguments.dropFirst()))
-        case "check": return try parseCheck(Array(arguments.dropFirst()))
-        case "outline": return try parseOutline(Array(arguments.dropFirst()))
+        case "check":
+            return try parseDocumentCommand(Array(arguments.dropFirst()), acceptsTarget: true) { json, target, paths in
+                .check(json: json, target: target, paths: paths)
+            }
+        case "outline":
+            return try parseDocumentCommand(Array(arguments.dropFirst())) { json, _, paths in
+                .outline(json: json, paths: paths)
+            }
         case "doctor": return try parseDoctor(Array(arguments.dropFirst()))
         case "open": return try parseOpen(Array(arguments.dropFirst()))
         case "link": return try parseLink(Array(arguments.dropFirst()))
@@ -288,26 +297,13 @@ public enum MarkdownCLI {
         return .doctor(json: json, appPath: appPath)
     }
 
-    private static func parseRead(_ arguments: [String]) throws -> Action {
-        var json = false
-        var paths: [String] = []
-        var parsingOptions = true
-        for argument in arguments {
-            if parsingOptions, argument == "--" { parsingOptions = false; continue }
-            if !parsingOptions { paths.append(argument); continue }
-            switch argument {
-            case "--json": json = true
-            case "-h", "--help": return .help
-            case "-v", "--version": return .version
-            default:
-                if argument != "-", argument.hasPrefix("-") { throw ParseError.unknownOption(argument) }
-                paths.append(argument)
-            }
-        }
-        return .read(json: json, paths: paths)
-    }
-
-    private static func parseCheck(_ arguments: [String]) throws -> Action {
+    /// `read`, `check` and `outline` take the same arguments, except that only
+    /// `check` has a target.
+    private static func parseDocumentCommand(
+        _ arguments: [String],
+        acceptsTarget: Bool = false,
+        action: (_ json: Bool, _ target: BuiltInRenderTarget?, _ paths: [String]) -> Action
+    ) throws -> Action {
         var json = false
         var target: BuiltInRenderTarget?
         var paths: [String] = []
@@ -316,7 +312,7 @@ public enum MarkdownCLI {
             let argument = arguments[index]
             switch argument {
             case "--json": json = true
-            case "--target":
+            case "--target" where acceptsTarget:
                 index += 1
                 guard index < arguments.count else { throw ParseError.missingValue(argument) }
                 guard let value = renderTarget(named: arguments[index]) else {
@@ -334,29 +330,7 @@ public enum MarkdownCLI {
             }
             index += 1
         }
-        return .check(json: json, target: target, paths: paths)
-    }
-
-    private static func parseOutline(_ arguments: [String]) throws -> Action {
-        var json = false
-        var paths: [String] = []
-        var index = 0
-        while index < arguments.count {
-            let argument = arguments[index]
-            switch argument {
-            case "--json": json = true
-            case "--":
-                paths.append(contentsOf: arguments[(index + 1)...])
-                index = arguments.count
-            case "-h", "--help": return .help
-            case "-v", "--version": return .version
-            default:
-                if argument != "-", argument.hasPrefix("-") { throw ParseError.unknownOption(argument) }
-                paths.append(argument)
-            }
-            index += 1
-        }
-        return .outline(json: json, paths: paths)
+        return action(json, target, paths)
     }
 
     private static func parseNotify(_ arguments: [String]) throws -> Action {
