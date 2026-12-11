@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MarkdownCore
 import Testing
@@ -161,5 +162,35 @@ struct TearSecondRegressionTests {
         #expect(document.text == "B")
         #expect(controller.conflictBar?.situation == .missing)
         #expect(document.presentationState.detail == "File missing")
+    }
+
+    @Test func theLensPointsAtTheTextAsItIsNow() throws {
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        let document = controller.markdownDocument
+        document.replace(NSRange(location: 0, length: 0), with: "# Heading\n", actionName: "Typing")
+        document.reparseNow()
+        document.replace(NSRange(location: 0, length: 0), with: "Opening words\n\n", actionName: "Typing")
+        let lens = controller.makeDocumentLensPanel()
+        controller.configureDocumentLens(lens)
+        let heading = try #require(lens.model.sections.flatMap(\.items).first { $0.title == "Heading" })
+        #expect((document.text as NSString).substring(with: heading.range).contains("Heading"))
+    }
+
+    @Test func theChangeBarStaysWhileThePointerIsOnIt() throws {
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        controller.showChangeSummary("Updated")
+        let bar = try #require(controller.changeSummaryBar)
+        let event = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        bar.mouseEntered(with: event)
+        #expect(controller.changeSummaryDismissWorkItem?.isCancelled == true)
+        controller.showChangeSummary("Updated again")
+        #expect(controller.changeSummaryDismissWorkItem?.isCancelled == true)
+        bar.mouseExited(with: event)
+        #expect(controller.changeSummaryDismissWorkItem?.isCancelled == false)
     }
 }

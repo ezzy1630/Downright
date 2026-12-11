@@ -133,7 +133,7 @@ final class ChangeSummaryBarView: MessageBarView {
     private weak var reviewedButton: NSButton?
     /// How many changes a click has walked to.  Each click shows the next.
     private var shownChanges = 0
-    private var isHovered = false {
+    private(set) var isHovered = false {
         didSet {
             guard isHovered != oldValue else { return }
             needsDisplay = true

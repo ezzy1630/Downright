@@ -123,16 +123,17 @@ final class LocalReviewSidecarStore {
         return try decoder.decode(ReviewSidecar.self, from: data)
     }
 
-    private var openReviews: (url: URL, modified: Date, isAny: Bool)?
+    private var openReviews: (url: URL, localOnly: Bool, modified: Date, isAny: Bool)?
 
     /// Asked for every menu item, so the file is only read when it changed.
-    func hasOpenReviews(for documentURL: URL) -> Bool {
+    func hasOpenReviews(for documentURL: URL, localOnly: Bool = false) -> Bool {
         let url = Self.sidecarURL(for: documentURL)
         guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         else { return false }
-        if let openReviews, openReviews.url == url, openReviews.modified == modified { return openReviews.isAny }
-        let isAny = (try? load(for: documentURL))?.reviews.contains { $0.state == .open } ?? false
-        openReviews = (url, modified, isAny)
+        if let openReviews, openReviews.url == url, openReviews.localOnly == localOnly,
+           openReviews.modified == modified { return openReviews.isAny }
+        let isAny = (try? load(for: documentURL, localOnly: localOnly))?.reviews.contains { $0.state == .open } ?? false
+        openReviews = (url, localOnly, modified, isAny)
         return isAny
     }
 

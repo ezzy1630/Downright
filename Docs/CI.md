@@ -84,7 +84,8 @@ and waits for hosted CI. Use `--fast` for local lint only.
 - `RUN_DRBENCH=1 Scripts/check.sh`: authoritative complete source gate and
   unchanged release performance budgets.
 - `Scripts/check-app.sh`: build, verify, and drive an exact native bundle. It
-  takes over the screen, so it runs on hosted CI and refuses locally.
+  takes over the screen, so it runs on hosted CI and refuses
+  locally unless `DOWNRIGHT_SHOW_ON_SCREEN=1` is set for a run the owner asked for.
   `--build-only` builds and verifies the bundle without driving it.
   Main native acceptance runs the complete existing suite.
 
