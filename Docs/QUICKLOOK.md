@@ -162,8 +162,10 @@ The extension targets use these plists and principal classes:
 - `Config/DownrightQL-Info.plist` → `DownrightQL.PreviewViewController`
 - `Config/DownrightThumb-Info.plist` → `DownrightThumb.ThumbnailProvider`
 
-Both declare the Markdown UTIs listed above. XcodeGen wires `MarkdownCore` and
-`MarkdownRender` into both extensions and embeds both into the host app.
+Both declare the Markdown UTIs listed above. XcodeGen embeds both into the host
+app. The preview loads the host's `DownrightEngine.framework` rather than
+carrying its own renderer, themes and fonts; the thumbnail extension links only
+`MarkdownCore`.
 
 For reference, each extension plist contains an `NSExtension` dictionary like
 this:

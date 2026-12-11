@@ -12,6 +12,16 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Changed
+
+- Downright is a much smaller download and takes less than half the disk space it did.
+- Long documents open about twice as fast.
+- Downright does less while it waits. An open file on your Mac's own disk is checked only when something changes it, so five open documents use about a sixth of the CPU they did.
+
+### Fixed
+
+- Closing a window now frees the memory its document used. Before, each closed document stayed in memory until you quit Downright.
+
 ## [1.0.31] - 2026-12-10
 
 ### Added
