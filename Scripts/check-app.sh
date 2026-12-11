@@ -114,9 +114,10 @@ CLI_HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || tru
     echo "check-app: cannot read host architectures from $APP/Contents/MacOS/Downright" >&2
     exit 1
 }
+read -r -a CLI_HOST_ARCH_LIST <<< "$CLI_HOST_ARCHS"
 "$ROOT/Scripts/build-universal-product.sh" \
     down down "$SPOTLIGHT_CONFIGURATION" "$SPOTLIGHT_SCRATCH" \
-    "$APP/Contents/MacOS/down" $CLI_HOST_ARCHS
+    "$APP/Contents/MacOS/down" "${CLI_HOST_ARCH_LIST[@]}"
 chmod +x "$APP/Contents/MacOS/down"
 
 # Xcode places SwiftPM resources at bundle/Contents/Resources, while the

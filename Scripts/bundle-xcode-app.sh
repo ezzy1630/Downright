@@ -99,8 +99,9 @@ CLI_HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || tru
     echo "error: cannot read host architectures from $APP/Contents/MacOS/Downright" >&2
     exit 1
 }
+read -r -a CLI_HOST_ARCH_LIST <<< "$CLI_HOST_ARCHS"
 "$ROOT/Scripts/build-universal-product.sh" \
-    down down release "$SWIFTPM_SCRATCH" "$APP/Contents/MacOS/down" $CLI_HOST_ARCHS
+    down down release "$SWIFTPM_SCRATCH" "$APP/Contents/MacOS/down" "${CLI_HOST_ARCH_LIST[@]}"
 chmod +x "$APP/Contents/MacOS/down"
 
 echo "==> Flattening resource bundles"
