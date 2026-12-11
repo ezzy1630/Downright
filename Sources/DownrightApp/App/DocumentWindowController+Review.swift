@@ -119,8 +119,7 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
             presentOperationError("Couldn’t read document reviews", error: error)
             return false
         }
-        markdownDocument.ensureParsedCurrent()
-        guard let text = ReviewExport.markdown(reviews, documentURL: url, document: markdownDocument.parsed)
+        guard let text = ReviewExport.markdown(reviews, documentURL: url, document: markdownDocument.currentParse())
         else { return false }
         pasteboard.clearContents()
         guard pasteboard.setString(text, forType: .string) else { return false }

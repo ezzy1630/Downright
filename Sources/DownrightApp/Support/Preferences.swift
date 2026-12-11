@@ -266,39 +266,10 @@ final class Preferences {
     /// read failure (permissions, a directory in its place, an I/O error)
     /// takes the same recovered path as a decode failure.
     static func read(contentsOf url: URL) -> (Values?, Load) {
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            let cocoa = error as NSError
-            let missing = cocoa.domain == NSCocoaErrorDomain
-                && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(cocoa.code)
-            guard !missing else { return (nil, .absent) }
-            return (nil, .recovered(backup: moveAside(url)))
-        }
-        if let decoded = try? JSONDecoder().decode(Values.self, from: data) {
-            return (decoded, .loaded)
-        }
-        return (nil, .recovered(backup: moveAside(url)))
-    }
-
-    /// Moves an unreadable settings file to `preferences.json.bad` (or the
-    /// next free `bad.N` name, so an earlier backup is never destroyed) so
-    /// the next write does not destroy it.  Returns where it went, or nil
-    /// if even that failed, in which case this instance leaves the file alone.
-    private static func moveAside(_ url: URL) -> URL? {
-        let manager = FileManager.default
-        var backup = url.appendingPathExtension("bad")
-        var counter = 1
-        while manager.fileExists(atPath: backup.path) {
-            backup = url.appendingPathExtension("bad.\(counter)")
-            counter += 1
-        }
-        do {
-            try manager.moveItem(at: url, to: backup)
-            return backup
-        } catch {
-            return nil
+        switch SavedFile.read(url, decode: { try JSONDecoder().decode(Values.self, from: $0) }) {
+        case .missing: return (nil, .absent)
+        case .loaded(let values): return (values, .loaded)
+        case .unreadable: return (nil, .recovered(backup: FileManager.default.moveAside(url)))
         }
     }
 

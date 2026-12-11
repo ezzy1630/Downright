@@ -53,7 +53,6 @@ every release; Sparkle orders updates by it.
 - Find refreshes when you change between composed and decomposed Unicode spellings in a regular expression.
 - Moving, adding or realigning table columns keeps quoted tables intact. Column edits preserve the spaces after closing pipes.
 - Smart Paste makes a working link when the selected text ends in a backslash.
-- If the file holding your reading positions or recent files gets damaged, Downright keeps a copy and starts a new one.
 - The notice about changes made outside Downright no longer hides under the toolbar.
 - The update window's icon no longer sits under the close button.
 - The inspector's empty pages say what belongs there instead of showing a blank list, and panel names no longer appear twice.
@@ -78,8 +77,10 @@ every release; Sparkle orders updates by it.
 - A complicated regular expression in Find can no longer freeze the app. A search that takes too long stops and says so, in Find, in sibling files, and in the workspace. Replace All won't act on a partial search.
 - Find searches in the background while you type.
 - If Downright can't read your settings or reader profiles, it keeps the original under a `.bad` backup name when possible. If it can't make a backup, it leaves the file alone. Once the file is accessible, reopen Downright or the reader profile picker to load it and resume saving.
+- If your recent files, saved windows, or a document's reading position can't be read, Downright keeps the original under a `.bad` backup name. Turning on **Open agent edits in Downright** never replaces a Claude Code settings file it can't read.
 - Document Health and Compatibility refresh their findings if you edit the document before applying a fix. Both panels report how many fixes they applied. Tidy also checks that its proposed edits match the current text.
 - Copy Section includes your latest edits and keeps your clipboard intact if the section disappeared. Copying and bold or italic wrapping also use your latest edits.
+- Saving or opening a code block, or copying a section as rich text, right after typing includes what you just typed.
 - Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists opens instead of crashing.
 - Large Mermaid diagrams render at a lower resolution when needed. Diagrams that can't be drawn safely still show their source.
 - Compare and History say when a file couldn't be read instead of showing a blank side that looks like an empty document.

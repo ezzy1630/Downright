@@ -602,6 +602,8 @@ public enum MarkdownCLI {
         guard data.count <= maximumBytes else {
             throw SettingsFileError.tooLarge(path: url.path, maximumBytes: maximumBytes)
         }
+        // Nothing written yet, so there is nothing to lose.
+        guard !data.isEmpty else { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let settings = object as? [String: Any]
         else {

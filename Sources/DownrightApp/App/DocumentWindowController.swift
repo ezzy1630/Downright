@@ -449,7 +449,7 @@ final class DocumentWindowController: NSWindowController {
         primaryContainer.textView.foldedHeadingSlugs = markdownDocument.state.foldedHeadings
         // The full initial tree is ready before the first decoration.
         primaryContainer.textView.update(
-            document: markdownDocument.parsed,
+            document: markdownDocument.lastParse,
             dirty: .wholesale,
             preservingSelection: false
         )
@@ -741,7 +741,7 @@ final class DocumentWindowController: NSWindowController {
         markdownDocument.adopt(text: text, displayURL: nil)
         window?.title = title
         applyMode(.live)
-        primaryContainer.textView.update(document: markdownDocument.parsed, dirty: .wholesale)
+        primaryContainer.textView.update(document: markdownDocument.lastParse, dirty: .wholesale)
         refreshDerivedUI()
     }
 
@@ -1075,7 +1075,7 @@ final class DocumentWindowController: NSWindowController {
             return
         }
         isClearingDisabledPathState = false
-        pathResolver?.warm(markdownDocument.parsed.pathTokens.map(\.token)) { [weak self] in
+        pathResolver?.warm(markdownDocument.lastParse.pathTokens.map(\.token)) { [weak self] in
             guard let self, self.resolvesPathTokens else { return }
             for pane in self.documentPanes {
                 pane.textView.invalidatePathExistenceCache()
@@ -1381,7 +1381,7 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func refreshDerivedUI() {
-        let parsed = markdownDocument.parsed
+        let parsed = markdownDocument.lastParse
         let source = containerTextView
         let metrics = sectionMetrics(for: parsed)
         if let taskPanel, isTaskPanelFloating {
@@ -1443,7 +1443,7 @@ final class DocumentWindowController: NSWindowController {
     func refreshDensityBands(metrics: [ReadingMetrics]? = nil) {
         primaryContainer.refreshMarginNotes()
         splitContainer?.refreshMarginNotes()
-        let parsed = markdownDocument.parsed
+        let parsed = markdownDocument.lastParse
         _ = metrics ?? sectionMetrics(for: parsed)
         let wordCount = cachedWordCount
         let readMinutes = max(1, (wordCount + 199) / 200)
@@ -1472,7 +1472,7 @@ final class DocumentWindowController: NSWindowController {
     func refreshBreadcrumb() {
         breadcrumbView.zoomLevel = containerTextView.zoomLevel
         let offset = containerTextView.topVisibleOffset
-        let headings = markdownDocument.parsed.headings
+        let headings = markdownDocument.lastParse.headings
         let resolved = visibleHeadingIndex(at: offset)
         let cacheKey = resolved ?? -1
         guard cacheKey != lastBreadcrumbHeadingIndex else { return }
@@ -1494,7 +1494,7 @@ final class DocumentWindowController: NSWindowController {
     /// Last heading beginning at or before `offset`, resolved in logarithmic
     /// time. Scroll callbacks use this once and share the answer across chrome.
     func visibleHeadingIndex(at offset: Int) -> Int? {
-        let headings = markdownDocument.parsed.headings
+        let headings = markdownDocument.lastParse.headings
         var low = 0
         var high = headings.count
         while low < high {
@@ -2276,7 +2276,7 @@ final class DocumentWindowController: NSWindowController {
     private func refreshInspectorContent(for section: InspectorSection?) {
         switch section {
         case .tasks:
-            let parsed = markdownDocument.parsed
+            let parsed = markdownDocument.lastParse
             taskPanel?.update(tasks: parsed.tasks, headings: parsed.headings)
         case .history:
             historyInspector?.versions = markdownDocument.versions()
@@ -2827,7 +2827,7 @@ final class DocumentWindowController: NSWindowController {
         let offset = containerTextView.topVisibleOffset
         return JumpHistory.Entry(
             url: markdownDocument.url, offset: offset, label: label,
-            anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.parsed)
+            anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.currentParse())
         )
     }
 
@@ -2836,7 +2836,7 @@ final class DocumentWindowController: NSWindowController {
             from: readingHistoryEntry(label: "Reading position"),
             to: JumpHistory.Entry(
                 url: markdownDocument.url, offset: offset, label: label,
-                anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.parsed)
+                anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.currentParse())
             )
         )
     }
@@ -2899,7 +2899,7 @@ final class DocumentWindowController: NSWindowController {
     private func restoreHistoryAnchor(_ entry: JumpHistory.Entry, changesDocument: Bool) {
         markdownDocument.ensureParsedCurrent()
         prepareForExplicitNavigation()
-        let offset = entry.anchor.map { ScrollAnchoring.offset(for: $0, in: markdownDocument.parsed) }
+        let offset = entry.anchor.map { ScrollAnchoring.offset(for: $0, in: markdownDocument.currentParse()) }
             ?? entry.offset
         let source = containerTextView
         source.scroll(toOffset: offset, position: .top, animated: false)

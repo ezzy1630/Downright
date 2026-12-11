@@ -1,17 +1,42 @@
 {
   "Tests/DownrightAppTests/RenderSmokeTests.swift": {
-    "known-issue": 1
+    "known-issue": {
+      "count": 1,
+      "reason": "TextKit 2 draws only inside a real display cycle, which the unit-test host cannot provide; the in-code withKnownIssue reason names it.",
+      "expires": "2027-05-18",
+      "approved": "Ezzy, 2026-12-10"
+    }
   },
   "Tests/DownrightAppTests/ScrollGestureChainTests.swift": {
-    "test-double": 1
+    "test-double": {
+      "count": 1,
+      "reason": "The ScrollGestureHandler stub is the seam under test; it records the handled chain instead of replacing the subject.",
+      "expires": "2027-05-18",
+      "approved": "Ezzy, 2026-12-10"
+    }
   },
   "Tests/DownrightAppTests/UpdateCoordinatorTests.swift": {
-    "test-double": 1
+    "test-double": {
+      "count": 1,
+      "reason": "FakeReleaseFeedProbe sits on the production ReleaseFeedProbe seam, scripts feed results, and records the validators offered.",
+      "expires": "2027-05-18",
+      "approved": "Ezzy, 2026-12-10"
+    }
   },
   "Tests/DownrightUITests/DownrightActivatedAppTests.swift": {
-    "fixed-wait": 1
+    "fixed-wait": {
+      "count": 1,
+      "reason": "Crosses the star-suggestion sampling deadline with real keystrokes; WindowServer idle exposes no condition to await.",
+      "expires": "2027-05-18",
+      "approved": "Ezzy, 2026-12-10"
+    }
   },
   "Tests/MarkdownRenderTests/DensityRailTests.swift": {
-    "fixed-wait": 1
+    "fixed-wait": {
+      "count": 1,
+      "reason": "Detent re-tap timing is wall-clock behavior; the wait is twice the production detent interval and tap counts are compared across it.",
+      "expires": "2027-05-18",
+      "approved": "Ezzy, 2026-12-10"
+    }
   }
 }

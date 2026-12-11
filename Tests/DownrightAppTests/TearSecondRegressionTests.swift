@@ -110,28 +110,6 @@ struct TearSecondRegressionTests {
         #expect(session.matches == fresh, "changing a regex must invalidate the cached source ranges")
     }
 
-    @Test func damagedReadingStateAndRecentsAreSetAsideAndReplaced() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = DocumentStateStore(supportDirectory: root)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let document = root.appendingPathComponent("note.md")
-        try Data("a".utf8).write(to: document)
-        let stateFile = root.appendingPathComponent("state/" + SnapshotStore.documentKey(for: document) + ".json")
-        let recentsFile = root.appendingPathComponent("recents.json")
-        let truncated = Data("{".utf8)
-        try truncated.write(to: stateFile)
-        try truncated.write(to: recentsFile)
-
-        store.save(store.state(for: document), for: document)
-        store.noteOpened(document, document: MarkdownParser.parse("a"))
-
-        #expect(try Data(contentsOf: stateFile.appendingPathExtension("damaged")) == truncated, "a damaged document state stays recoverable")
-        #expect(try Data(contentsOf: recentsFile.appendingPathExtension("damaged")) == truncated, "a damaged recents list stays recoverable")
-        let reopened = DocumentStateStore(supportDirectory: root)
-        #expect(reopened.recents().map(\.displayName) == ["note"], "recents work again after the damaged list is set aside")
-        #expect(throws: Never.self) { try JSONDecoder.snapshotDecoder.decode(DocumentState.self, from: Data(contentsOf: stateFile)) }
-    }
-
     @Test func undoWhileAnExternalDiffIsPreparingMakesTheBufferEligibleForReload() async throws {
         try await withDocument { document, url in
             document.replace(NSRange(location: 0, length: 1), with: "L", actionName: "Typing")

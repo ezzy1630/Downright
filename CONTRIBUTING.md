@@ -41,8 +41,12 @@ For the complete installed app and Quick Look extensions:
 ```bash
 Scripts/bundle-xcode-app.sh
 APP_SOURCE=.build-xcode/Build/Products/Release/Downright.app Scripts/install.sh
-Scripts/check-app.sh
+Scripts/check-app.sh --build-only
 ```
+
+Debug builds, and any launch with `DOWNRIGHT_SUPPORT_DIRECTORY` set, refuse to
+open so automated runs stay off your screen. Set `DOWNRIGHT_SHOW_ON_SCREEN=1` to
+watch one, or to run the acceptance tests in `Scripts/check-app.sh` locally.
 
 Changes to rendering or storage should include a focused regression test and
 must preserve the source file's exact bytes. Changes to external-write review
@@ -72,7 +76,8 @@ notification, or completion. When AppKit only exposes state, use the test
 target's bounded condition helper and name the expected state in the failure.
 The fast gate rejects fixed waits, assertion retries, time-limit overrides, and
 untracked known issues. Lower the corresponding allowance when retiring an
-existing violation. [Test honesty allowlist](Scripts/test-lint-allowlist.json)
+existing violation. Each allowance gives its reason, who approved it, and an
+expiry date, after which it fails. [Test honesty allowlist](Scripts/test-lint-allowlist.json)
 
 ## Pull requests
 

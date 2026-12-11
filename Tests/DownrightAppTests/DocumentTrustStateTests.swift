@@ -353,7 +353,7 @@ struct DocumentTrustStateTests {
         // Outdent the nested item: the raw edit only removes its indent.
         document.ensureParsedCurrent()
         let line = (document.text as NSString).lineRange(for: NSRange(location: 7, length: 0))
-        let edits = ListEditing.indent(document.parsed, lineRange: line, outdent: true)
+        let edits = ListEditing.indent(document.lastParse, lineRange: line, outdent: true)
         #expect(!edits.isEmpty)
         document.apply(edits, actionName: "Outdent", tidyRules: [.orderedListNumbers])
 
@@ -628,10 +628,10 @@ struct DocumentTrustStateTests {
             hunks: TextDiff.hunks(old: original, new: incoming)
         )
         #expect(document.text == incoming)
-        #expect(document.parsed.text != incoming, "the main actor must not synchronously parse a wholesale rewrite")
+        #expect(document.lastParse.text != incoming, "the main actor must not synchronously parse a wholesale rewrite")
 
         try #require(await reparsed.wait(), "The external rewrite never committed")
-        #expect(document.parsed.text == incoming)
+        #expect(document.lastParse.text == incoming)
         #expect(incomingCommits == 1)
         document.close()
     }
@@ -657,7 +657,7 @@ struct DocumentTrustStateTests {
         ))
 
         try #require(await reparsed.wait(), "The latest local revision never committed")
-        #expect(document.parsed.text == document.text)
+        #expect(document.lastParse.text == document.text)
         #expect(document.text.hasSuffix("Local tail.\n"))
         #expect(document.isDirty)
         #expect(document.presentationState.provenance == "Paste")

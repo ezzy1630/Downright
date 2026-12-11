@@ -54,11 +54,11 @@ struct SeededDocumentInvariantTests {
             let context = "seed=\(seed) step=\(step)"
             #expect(document.text.utf16.elementsEqual(expected.utf16), "\(context)")
             document.ensureParsedCurrent()
-            #expect(document.parsed.length == document.storage.length, "\(context)")
+            #expect(document.lastParse.length == document.storage.length, "\(context)")
 
             // Both panes must adopt the current presentation before either
             // decorates their shared storage, just like the window controller.
-            primary.update(document: document.parsed, dirty: .wholesale)
+            primary.update(document: document.lastParse, dirty: .wholesale)
             secondary.adoptSharedPresentation(from: primary)
             primary.mode = .source
             secondary.mode = .source
@@ -73,7 +73,7 @@ struct SeededDocumentInvariantTests {
             #expect(document.text.utf16.elementsEqual(expected.utf16), "\(context)")
 
             let map = DisplayMap(paragraphs: ParagraphIndex(text: document.text as NSString),
-                hidden: engine.hiddenRanges(document: document.parsed, caret: nil, selections: []))
+                hidden: engine.hiddenRanges(document: document.lastParse, caret: nil, selections: []))
             var previous = -1
             for offset in 0...document.storage.length {
                 let displayed = map.textKitOffset(forSource: offset)

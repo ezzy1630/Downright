@@ -175,7 +175,12 @@ final class MarkdownDocument: NSObject {
     let storage = NSTextStorage()
     private(set) var url: URL?
     private(set) var fidelity: ByteFidelity = .default
-    private(set) var parsed: ParsedDocument = .empty
+    /// The newest finished parse. Typing parses off-main, so this lags
+    /// `storage` while one is in flight: draw from it, but never take a range
+    /// to edit, copy or jump to. `currentParse()` is for that.
+    private(set) var lastParse: ParsedDocument = .empty
+    @available(*, unavailable, message: "Use currentParse() for anything you edit, copy, export or jump to. Use lastParse only to draw or to validate a menu: it lags typing.")
+    var parsed: ParsedDocument { fatalError() }
     private(set) var isDirty = false
     /// Hash of what is currently on disk, as far as we know.
     private(set) var diskHash: String = ""
@@ -411,7 +416,7 @@ final class MarkdownDocument: NSObject {
         // decoration, and maps during the highest-memory part of an open.
         // Publish full semantics once; subsequent typing still parses off-main.
         let document = MarkdownParser.parse(text)
-        parsed = document
+        lastParse = document
         lastCompletedParseRevision = revision
 
         snapshotStore.record(text, for: canonical, kind: .baseline)
@@ -778,6 +783,7 @@ final class MarkdownDocument: NSObject {
     /// Drops local edits and their undo history without writing to disk.
     func discardUnsavedChanges() {
         let replacement: String
+        // unreadable-ok: the last text we read or saved stands in, and nothing is written.
         if let url, let snapshot = try? DocumentIO.readSnapshot(contentsOf: url) {
             replacement = snapshot.text
             fidelity = snapshot.fidelity
@@ -833,7 +839,7 @@ final class MarkdownDocument: NSObject {
         state.reviewBaselineHash = reviewBaselineHash
         state.marks = changes.persistedMarks
         if let top = currentTopOffsetProvider?() {
-            state.anchor = ScrollAnchoring.anchor(for: top, in: parsed)
+            state.anchor = ScrollAnchoring.anchor(for: top, in: lastParse)
         }
         state.lastOpened = Date()
         self.state = state
@@ -842,7 +848,7 @@ final class MarkdownDocument: NSObject {
 
     /// Restores the reader's place from persisted state (§8.2).
     func restoredOffset() -> Int {
-        ScrollAnchoring.offset(for: state.anchor, in: parsed)
+        ScrollAnchoring.offset(for: state.anchor, in: lastParse)
     }
 
     /// Keep reference-valued fragment metadata aligned with the storage while
@@ -969,7 +975,7 @@ final class MarkdownDocument: NSObject {
             // pass above (back-to-front landing keeps lower ranges intact).
             let tidyLiveText = storage.string as NSString
             var tidyLastStart = Int.max
-            for edit in TidyDocument.plan(parsed, rules: tidyRules)
+            for edit in TidyDocument.plan(lastParse, rules: tidyRules)
                 .sorted(by: { $0.range.location > $1.range.location }) {
                 guard edit.range.location >= 0,
                       edit.range.upperBound <= tidyLastStart,
@@ -994,8 +1000,7 @@ final class MarkdownDocument: NSObject {
     /// Persist a standalone toggle immediately (§7.1, §8.5). An already-dirty
     /// buffer keeps its normal save policy for this edit and the others.
     func toggleTask(atMarkOffset offset: Int) {
-        ensureParsedCurrent()
-        guard let edit = Restructure.toggleTask(parsed, atMarkOffset: offset) else { return }
+        guard let edit = Restructure.toggleTask(currentParse(), atMarkOffset: offset) else { return }
         let shouldSaveImmediately = url != nil && !isDirty
         apply([edit], actionName: "Toggle Task")
         if shouldSaveImmediately { _ = saveIfNeeded() }
@@ -1119,7 +1124,7 @@ final class MarkdownDocument: NSObject {
 
     private func finishUndoRedo() {
         refreshDirtyState()
-        guard !undoRedoEditedRanges.isEmpty || !parsed.text.utf16.elementsEqual(storage.string.utf16) else { return }
+        guard !undoRedoEditedRanges.isEmpty || !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
         // A grouped undo/redo can invoke several inverse closures. Keep the
         // renderer suspended for the whole transaction, then publish exactly
         // one parsed/display-map repair after AppKit has finished mutating the
@@ -1127,10 +1132,17 @@ final class MarkdownDocument: NSObject {
         reparseNow()
     }
 
-    /// Forces convergence before an operation that reads the tree.  Commands
-    /// that rewrite source must never plan edits from an older async parse.
+    /// The parse of exactly what is in `storage` now. Commands must never plan
+    /// an edit, copy or jump from an older async parse.
+    func currentParse() -> ParsedDocument {
+        ensureParsedCurrent()
+        return lastParse
+    }
+
+    /// Converges without reading the tree, for a command whose next step reads
+    /// the screen or calls something that reads it.
     func ensureParsedCurrent() {
-        guard !parsed.text.utf16.elementsEqual(storage.string.utf16) else { return }
+        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
         reparseNow()
     }
 
@@ -1143,7 +1155,7 @@ final class MarkdownDocument: NSObject {
             // Finish the comparison before replacing the model, so the caller
             // does not pin the old tree throughout fresh decoration/layout.
             var dirty: DirtySet? = notifying
-                ? (wholesale ? .wholesale : ASTDiff.dirtySet(old: parsed, new: fresh))
+                ? (wholesale ? .wholesale : ASTDiff.dirtySet(old: lastParse, new: fresh))
                 : nil
             if notifying, !undoRedoEditedRanges.isEmpty {
                 if dirty?.isWholesale == false, storage.length > 0 {
@@ -1157,7 +1169,7 @@ final class MarkdownDocument: NSObject {
                 undoRedoEditedRanges.removeAll(keepingCapacity: true)
                 undoRedoShiftStart = nil
             }
-            parsed = fresh
+            lastParse = fresh
             lastCompletedParseRevision = revision
             if let dirty { onReparse?(fresh, dirty) }
         }
@@ -1166,7 +1178,7 @@ final class MarkdownDocument: NSObject {
     private func startAsyncReparse() {
         guard !suppressReparse, !isClosed else { return }
         let text = storage.string
-        let previous = parsed
+        let previous = lastParse
         let parseRevision = revision
         let coordinator = parseCoordinator
         enqueueParseControl { await $0.submit(MarkdownParseRequest(
@@ -1189,7 +1201,7 @@ final class MarkdownDocument: NSObject {
         guard !suppressReparse, !isClosed else { return }
         let request = MarkdownParseRequest(
             text: storage.string,
-            previous: parsed,
+            previous: lastParse,
             revision: revision
         )
         let coordinator = parseCoordinator
@@ -1208,7 +1220,7 @@ final class MarkdownDocument: NSObject {
               result.revision == revision,
               result.text == storage.string,
               result.document.text == result.text else { return }
-        parsed = result.document
+        lastParse = result.document
         lastCompletedParseRevision = result.revision
         let dirty = nextExternalDirtyOverride ?? result.dirty
         nextExternalDirtyOverride = nil
@@ -1857,7 +1869,7 @@ extension MarkdownDocument: NSTextStorageDelegate {
         // parse before this delegate hop runs. Do not schedule a second parse
         // merely because NSTextStorage delivered the callback later.
         refreshDirtyState()
-        guard !parsed.text.utf16.elementsEqual(storage.string.utf16) else { return }
+        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
         // `NSTextStorageDelegate` is delivered on a later main-actor turn. The
         // external transaction already submitted this exact snapshot; consume
         // only its callback above. A subsequent user edit must take the normal

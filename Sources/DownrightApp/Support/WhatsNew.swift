@@ -21,6 +21,7 @@ struct WhatsNew {
 
     static var bundled: WhatsNew? {
         guard let url = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md"),
+              // unreadable-ok: part of the app itself; What's New stays hidden.
               let changelog = try? String(contentsOf: url, encoding: .utf8)
         else { return nil }
         return WhatsNew(changelog: changelog)

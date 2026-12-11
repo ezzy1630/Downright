@@ -1,5 +1,7 @@
 import AppKit
 
+ScreenPermission.exitIfRefused()
+
 // SwiftPM builds this target as a plain executable, so there is no Info.plist
 // telling AppKit we are an app until `Scripts/bundle-app.sh` wraps it in one.
 // Setting the activation policy here means the binary behaves correctly whether

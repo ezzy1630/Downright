@@ -28,8 +28,8 @@ Follow the repository’s authorization rules for dispatch and publishing a bran
 Use `Scripts/verify-downright.sh --fast` for an explicit lint-only request.
 It checks versions, contrast, script syntax, test lint, and workflows without
 building or opening the app. Use `Scripts/test.sh --filter REGEX` for focused
-source tests when a suitable runner is available. Local Downright test
-workloads require Ezzy’s approval.
+source tests; agents may run those on Ezzy’s Mac, where test windows stay
+invisible. Run the full suite on hosted CI.
 
 ## Launch
 

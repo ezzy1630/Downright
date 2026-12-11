@@ -246,7 +246,7 @@ It writes `dist/Downright-<MARKETING_VERSION>.dmg` and verifies the image. The
 Finder window uses the hand-drawn `Scripts/dmg-background.svg`, rasterised at
 the exact 720×450 Finder canvas so the cute lettering and drag gesture stay
 aligned with the icons, and persists the icon positions plus `/Applications`
-alias when Finder is available. Set `DMG_LAYOUT=0` for a headless/default-window
+alias when Finder is available. The layout opens a Finder window, so it is on by default only on CI. Set `DMG_LAYOUT=0` for a headless/default-window
 package; the image remains a valid drag installer either way.
 For distribution, run it on the signed and notarised app. Both release paths
 sign the finished read-only DMG with the same Developer ID Application identity,
