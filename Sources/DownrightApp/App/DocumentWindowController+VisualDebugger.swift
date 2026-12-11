@@ -43,9 +43,9 @@ extension DocumentWindowController: VisualDebuggerViewDelegate {
             documentURL: markdownDocument.url,
             workspaceRoot: markdownDocument.url?.deletingLastPathComponent()
         )
-        let report = MarkdownCompatibility.diagnose(markdownDocument.parsed, for: .gitHub)
+        let report = MarkdownCompatibility.diagnose(markdownDocument.lastParse, for: .gitHub)
         panel.model = VisualDebuggerModel(input: VisualDebuggerInput(
-            document: markdownDocument.parsed,
+            document: markdownDocument.lastParse,
             selection: selection,
             mode: textView.mode,
             style: attributes,
@@ -57,7 +57,7 @@ extension DocumentWindowController: VisualDebuggerViewDelegate {
                 isCanonical: textView.sourceSelectedRanges.first == selection
             ),
             renderTargetReport: report,
-            assets: AssetDoctor.diagnose(markdownDocument.parsed, context: context, probe: localAssetProbe())
+            assets: AssetDoctor.diagnose(markdownDocument.lastParse, context: context, probe: localAssetProbe())
         ))
     }
 

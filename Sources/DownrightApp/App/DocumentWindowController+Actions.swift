@@ -46,7 +46,7 @@ extension DocumentWindowController {
                 let offset = targetOffset
                 jumpHistory.record(from: previousPosition, to: JumpHistory.Entry(
                     url: markdownDocument.url, offset: offset, label: url.lastPathComponent,
-                    anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.parsed)
+                    anchor: ScrollAnchoring.anchor(for: offset, in: markdownDocument.currentParse())
                 ))
             }
             if reachedTarget { onDocumentOpen?() }
@@ -71,8 +71,7 @@ extension DocumentWindowController {
     }
 
     private func linkedHeadingOffset(_ fragment: String) -> Int? {
-        markdownDocument.ensureParsedCurrent()
-        guard let heading = markdownDocument.parsed.headings.first(where: { $0.slug == fragment }) else {
+        guard let heading = markdownDocument.currentParse().headings.first(where: { $0.slug == fragment }) else {
             presentOperationError("Heading not found", error: NSError(
                 domain: "Downright.Navigation", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "This document has no heading named “\(fragment)”."]
@@ -90,7 +89,7 @@ extension DocumentWindowController {
     func updateBreadcrumbAndGutter() {
         refreshBreadcrumb()
         let current = visibleHeadingIndex(at: containerTextView.topVisibleOffset)
-        let length = max(1, markdownDocument.parsed.length)
+        let length = max(1, markdownDocument.lastParse.length)
         let top = CGFloat(containerTextView.topVisibleOffset) / CGFloat(length)
         let activeContainer = documentPanes.first { $0.textView === containerTextView } ?? primaryContainer!
         let visibleHeight = activeContainer.scrollView.contentView.bounds.height
@@ -183,10 +182,10 @@ extension DocumentWindowController {
 
     // MARK: - Code blocks
 
-    private func codeBlockContents(for range: NSRange) -> String {
+    func codeBlockContents(for range: NSRange) -> String {
         let source = markdownDocument.text as NSString
         guard source.length > 0 else { return "" }
-        if let block = markdownDocument.parsed.root.block(at: range.location),
+        if let block = markdownDocument.currentParse().root.block(at: range.location),
            case .codeBlock(_, _, let contentRange) = block.content,
            contentRange.location >= 0,
            contentRange.upperBound <= source.length {
@@ -226,7 +225,7 @@ extension DocumentWindowController {
             .appendingPathComponent("Downright", isDirectory: true)
 
         var name = "snippet.txt"
-        if let block = markdownDocument.parsed.root.block(at: range.location),
+        if let block = markdownDocument.currentParse().root.block(at: range.location),
            case .codeBlock(let language, _, _) = block.content,
            let language {
             name = "snippet.\(CodeFileExtensions.extension(for: language))"
@@ -247,36 +246,33 @@ extension DocumentWindowController {
     // MARK: - Tables (§6.3)
 
     func tableInsertRow(_ tableRange: NSRange, at hitOffset: Int? = nil) {
-        markdownDocument.ensureParsedCurrent()
         let row = rowIndex(in: tableRange, at: hitOffset)
         markdownDocument.apply(
-            Restructure.insertRow(markdownDocument.parsed, tableRange: tableRange, afterRow: row),
+            Restructure.insertRow(markdownDocument.currentParse(), tableRange: tableRange, afterRow: row),
             actionName: "Insert Row"
         )
     }
 
     func tableDeleteRow(_ tableRange: NSRange, at hitOffset: Int? = nil) {
-        markdownDocument.ensureParsedCurrent()
         let row = rowIndex(in: tableRange, at: hitOffset)
         markdownDocument.apply(
-            Restructure.deleteRow(markdownDocument.parsed, tableRange: tableRange, row: row),
+            Restructure.deleteRow(markdownDocument.currentParse(), tableRange: tableRange, row: row),
             actionName: "Delete Row"
         )
     }
 
     func tableSetAlignment(_ tableRange: NSRange, _ alignment: TableAlignment, at hitOffset: Int? = nil) {
-        markdownDocument.ensureParsedCurrent()
         let column = columnIndex(in: tableRange, at: hitOffset)
         markdownDocument.apply(
             Restructure.setColumnAlignment(
-                markdownDocument.parsed, tableRange: tableRange, column: column, alignment: alignment
+                markdownDocument.currentParse(), tableRange: tableRange, column: column, alignment: alignment
             ),
             actionName: "Set Column Alignment"
         )
     }
 
     private func rowIndex(in tableRange: NSRange, at hitOffset: Int? = nil) -> Int {
-        guard let block = markdownDocument.parsed.root.block(at: tableRange.location),
+        guard let block = markdownDocument.currentParse().root.block(at: tableRange.location),
               case .table(let data) = block.content
         else { return 0 }
         let offset = hitOffset ?? caretOffset()
@@ -284,7 +280,7 @@ extension DocumentWindowController {
     }
 
     private func columnIndex(in tableRange: NSRange, at hitOffset: Int? = nil) -> Int {
-        guard let block = markdownDocument.parsed.root.block(at: tableRange.location),
+        guard let block = markdownDocument.currentParse().root.block(at: tableRange.location),
               case .table(let data) = block.content
         else { return 0 }
         let offset = hitOffset ?? caretOffset()

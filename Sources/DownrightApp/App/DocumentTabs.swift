@@ -73,7 +73,7 @@ enum DocumentTabs {
                 folder: folder,
                 path: window.representedURL.map { ($0.path as NSString).abbreviatingWithTildeInPath },
                 isEdited: window.isDocumentEdited,
-                sketch: controller.map { DocumentSketch($0.markdownDocument.parsed) } ?? DocumentSketch()
+                sketch: controller.map { DocumentSketch($0.markdownDocument.lastParse) } ?? DocumentSketch()
             )
         }
     }

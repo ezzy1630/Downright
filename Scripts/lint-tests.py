@@ -2,6 +2,7 @@
 """Check a small set of test-honesty rules without language toolchains."""
 import ast
 from collections import Counter
+from datetime import date
 import json
 from pathlib import Path
 import re
@@ -207,23 +208,48 @@ def read_allowlist(path):
 
     allowances = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     if not isinstance(allowances, dict):
-        raise ValueError("expected an object of test paths and rule counts")
-    for file, counts in allowances.items():
-        if not isinstance(counts, dict) or not counts:
+        raise ValueError("expected an object of test paths and allowlist entries")
+    for file, entries in allowances.items():
+        if not isinstance(entries, dict) or not entries:
             raise ValueError(f"{file}: remove empty or invalid allowance")
-        for rule, count in counts.items():
-            if rule not in MESSAGES or type(count) is not int or count <= 0:
-                raise ValueError(f"{file}: {rule!r} must name a rule with a positive integer count")
+        for rule, entry in entries.items():
+            if rule not in MESSAGES:
+                raise ValueError(f"{file}: {rule!r} must name a known rule")
+            # A bare count cannot say why the exception exists or when it
+            # ends, so every allowance carries both, and who approved it. Without an expiry a
+            # temporary exception quietly becomes permanent.
+            if not isinstance(entry, dict) or set(entry) != {"count", "reason", "expires", "approved"}:
+                raise ValueError(
+                    f"{file}: [{rule}] allowance must carry count, reason, expires (YYYY-MM-DD), "
+                    "and approved (who allowed it, and when; ask Ezzy)")
+            count, reason, expires = entry["count"], entry["reason"], entry["expires"]
+            if type(count) is not int or count <= 0:
+                raise ValueError(f"{file}: [{rule}] count must be a positive integer")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"{file}: [{rule}] allowance needs a reason")
+            if not isinstance(entry["approved"], str) or not entry["approved"].strip():
+                raise ValueError(f"{file}: [{rule}] allowance needs an approval")
+            try:
+                expiry = date.fromisoformat(expires)
+            except (TypeError, ValueError):
+                raise ValueError(f"{file}: [{rule}] expires must be a YYYY-MM-DD date") from None
+            entries[rule] = {"count": count, "reason": reason.strip(), "expires": expiry}
     return allowances
 
 
-def check(findings, allowances):
+def check(findings, allowances, today=None):
+    today = today or date.today()
     for path in sorted(findings.keys() | allowances.keys()):
         violations = findings.get(path, ())
         actual = Counter(rule for _, rule in violations)
         expected = allowances.get(path, {})
         for rule in sorted(actual.keys() | expected.keys()):
-            found, allowed = actual[rule], expected.get(rule, 0)
+            entry = expected.get(rule)
+            found, allowed = actual[rule], entry["count"] if entry else 0
+            if entry and entry["expires"] < today:
+                yield (f"{path}: [{rule}] allowance expired {entry['expires'].isoformat()} "
+                       f"({entry['reason']}). Renew it with a new expiry or remove the "
+                       f"violations it covers.")
             if found > allowed:
                 yield f"{path}: [{rule}] found {found}, allowance is {allowed}. {MESSAGES[rule]}"
                 for line, violation in violations:

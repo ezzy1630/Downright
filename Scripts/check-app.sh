@@ -12,6 +12,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+BUILD_ONLY=0
+case "$*" in
+    "") ;;
+    --build-only) BUILD_ONLY=1 ;;
+    *) echo "Usage: Scripts/check-app.sh [--build-only]" >&2; exit 2 ;;
+esac
+# The acceptance tests drive a real app in front of everything else.
+if [ "$BUILD_ONLY" = 0 ] && [ "${CI:-}" != true ] && [ "${DOWNRIGHT_SHOW_ON_SCREEN:-}" != 1 ]; then
+    cat >&2 <<'MESSAGE'
+check-app: not run. These tests take over the screen of whoever is using this Mac.
+  Hosted CI runs them: Scripts/verify-downright.sh OWNER/REPO BRANCH EXPECTED_SHA
+  Build and verify the bundle without the tests: Scripts/check-app.sh --build-only
+  Set DOWNRIGHT_SHOW_ON_SCREEN=1 only when the owner asked for a local run.
+MESSAGE
+    exit 1
+fi
+
 command -v xcodegen >/dev/null || {
     echo "check-app: xcodegen is required (brew install xcodegen)" >&2
     exit 1
@@ -155,6 +172,12 @@ if [ "$APP_ACCEPTANCE_PRODUCTION" = "1" ]; then
     "$ROOT/Scripts/verify-bundle.sh" "$APP" --production
 else
     "$ROOT/Scripts/verify-bundle.sh" "$APP"
+fi
+
+if [ "$BUILD_ONLY" = 1 ]; then
+    echo "Built and verified $APP"
+    echo "Acceptance tests did NOT run. This is not acceptance evidence."
+    exit 0
 fi
 
 echo "==> Running activated-app acceptance tests"

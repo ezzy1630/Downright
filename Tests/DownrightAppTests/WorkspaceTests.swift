@@ -190,7 +190,7 @@ struct WorkspaceTests {
         controller.workspaceSidebar(WorkspaceSidebarView(), didSelect: result.url, range: result.range, inNewWindow: false)
         await drainTestMainQueue()
 
-        let document = controller.markdownDocument.parsed
+        let document = controller.markdownDocument.lastParse
         let selection = controller.containerTextView.sourceSelectedRange
         #expect(controller.markdownDocument.url == target.resolvingSymlinksInPath())
         #expect(selection == document.text.nsRange(of: "needle"))

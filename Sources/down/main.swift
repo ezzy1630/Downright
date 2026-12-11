@@ -174,9 +174,9 @@ func launch(_ app: URL, request: CommandLineOpenRequest, options: MarkdownCLI.Op
     configuration.activates = !options.background
     configuration.createsNewApplicationInstance = options.newWindow
     configuration.allowsRunningApplicationSubstitution = false
-    if let support = ProcessInfo.processInfo.environment["DOWNRIGHT_SUPPORT_DIRECTORY"] {
-        configuration.environment = ["DOWNRIGHT_SUPPORT_DIRECTORY": support]
-    }
+    let inherited = ["DOWNRIGHT_SUPPORT_DIRECTORY", "DOWNRIGHT_SHOW_ON_SCREEN"]
+    let environment = ProcessInfo.processInfo.environment.filter { inherited.contains($0.key) }
+    if !environment.isEmpty { configuration.environment = environment }
     // Keep the CLI alive for the Launch Services handoff, or until the exact
     // receiver terminates when --wait was given.
     let handoff: URL

@@ -134,18 +134,11 @@ enum KeybindingLoad {
     }
 
     static func read(contentsOf url: URL) -> KeybindingLoad {
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            // Any read failure other than "no such file" is still a reason not
-            // to clobber the file, so only a missing file counts as absent.
-            let cocoa = error as NSError
-            let missing = cocoa.domain == NSCocoaErrorDomain
-                && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(cocoa.code)
-            return missing ? .absent : .unreadable(error)
+        switch SavedFile.read(url, decode: { $0 }) {
+        case .missing: return .absent
+        case .unreadable(let error): return .unreadable(error)
+        case .loaded(let data): return decode(data)
         }
-        return decode(data)
     }
 
     static func decode(_ data: Data) -> KeybindingLoad {

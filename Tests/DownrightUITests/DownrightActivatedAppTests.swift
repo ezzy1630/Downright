@@ -66,6 +66,7 @@ final class DownrightActivatedAppTests: XCTestCase {
             ]
         }
         app.launchEnvironment["DOWNRIGHT_SUPPORT_DIRECTORY"] = support.path
+        app.launchEnvironment["DOWNRIGHT_SHOW_ON_SCREEN"] = "1"
         app.launchEnvironment["DOWNRIGHT_DEBUG_LAYOUT"] = "1"
     }
 

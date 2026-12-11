@@ -158,7 +158,7 @@ extension DocumentWindowController: CommandResponder {
         case .nextLink: return textView.moveToLink(forward: true)
         case .previousLink: return textView.moveToLink(forward: false)
         case .documentStart: jump(to: 0, label: "Top")
-        case .documentEnd: jump(to: markdownDocument.parsed.length, label: "End")
+        case .documentEnd: jump(to: markdownDocument.currentParse().length, label: "End")
         case .goBack: goBack()
         case .goForward: goForward()
         case .goToLine: goToLine()
@@ -287,7 +287,7 @@ extension DocumentWindowController: CommandResponder {
 
     private func jumpHeading(forward: Bool) {
         let offset = textView.topVisibleOffset
-        let headings = markdownDocument.parsed.headings
+        let headings = markdownDocument.currentParse().headings
         let target = forward
             ? headings.first { $0.range.location > offset + 1 }
             : headings.last { $0.range.location < offset - 1 }
@@ -318,11 +318,10 @@ extension DocumentWindowController: CommandResponder {
     // MARK: - Restructuring
 
     private func restructureHeading(promote: Bool) {
-        markdownDocument.ensureParsedCurrent()
         guard let index = currentHeadingIndex() else { return }
         let edits = promote
-            ? Restructure.promoteHeading(markdownDocument.parsed, headingIndex: index)
-            : Restructure.demoteHeading(markdownDocument.parsed, headingIndex: index)
+            ? Restructure.promoteHeading(markdownDocument.currentParse(), headingIndex: index)
+            : Restructure.demoteHeading(markdownDocument.currentParse(), headingIndex: index)
         guard !edits.isEmpty else { return }
         applyInPlaceDocumentEdits(
             edits, actionName: promote ? "Promote Heading" : "Demote Heading"
@@ -330,21 +329,19 @@ extension DocumentWindowController: CommandResponder {
     }
 
     private func setHeadingLevel(_ level: Int) {
-        markdownDocument.ensureParsedCurrent()
         guard let index = currentHeadingIndex() else { return }
-        let edits = Restructure.setHeadingLevel(markdownDocument.parsed, headingIndex: index, level: level)
+        let edits = Restructure.setHeadingLevel(markdownDocument.currentParse(), headingIndex: index, level: level)
         guard !edits.isEmpty else { return }
         applyInPlaceDocumentEdits(
             edits,
             actionName: "Set Heading \(level)",
-            anchorOffset: markdownDocument.parsed.headings[index].range.location
+            anchorOffset: markdownDocument.currentParse().headings[index].range.location
         )
     }
 
     private func convertHeadingToBody() {
-        markdownDocument.ensureParsedCurrent()
         guard let index = currentHeadingIndex() else { return }
-        let edits = Restructure.headingToBodyText(markdownDocument.parsed, headingIndex: index)
+        let edits = Restructure.headingToBodyText(markdownDocument.currentParse(), headingIndex: index)
         guard !edits.isEmpty else { return }
         applyInPlaceDocumentEdits(edits, actionName: "Body Text")
     }
@@ -369,29 +366,25 @@ extension DocumentWindowController: CommandResponder {
     }
 
     private func moveBlock(_ direction: MoveDirection) {
-        markdownDocument.ensureParsedCurrent()
         let offset = caretOffset()
-        let edits = Restructure.moveBlock(markdownDocument.parsed, containing: offset, direction)
+        let edits = Restructure.moveBlock(markdownDocument.currentParse(), containing: offset, direction)
         markdownDocument.apply(edits, actionName: direction == .up ? "Move Block Up" : "Move Block Down")
     }
 
     private func convertSelection(to conversion: ListConversion) {
-        markdownDocument.ensureParsedCurrent()
-        let edits = Restructure.convert(markdownDocument.parsed, range: selectionRange(), to: conversion)
+        let edits = Restructure.convert(markdownDocument.currentParse(), range: selectionRange(), to: conversion)
         markdownDocument.apply(edits, actionName: "Convert to \(conversion.title)")
     }
 
     private func sortList(order: ListSortOrder) {
-        markdownDocument.ensureParsedCurrent()
-        let edits = Restructure.sortList(markdownDocument.parsed, containing: caretOffset(), order: order)
+        let edits = Restructure.sortList(markdownDocument.currentParse(), containing: caretOffset(), order: order)
         markdownDocument.apply(edits, actionName: "Sort List")
     }
 
     private func insertTableOfContents() {
-        markdownDocument.ensureParsedCurrent()
-        let toc = Restructure.tableOfContents(markdownDocument.parsed, maxLevel: 3)
+        let toc = Restructure.tableOfContents(markdownDocument.currentParse(), maxLevel: 3)
         guard !toc.isEmpty else { return }
-        let insertion = markdownDocument.parsed.frontMatter.map { $0.range.upperBound } ?? 0
+        let insertion = markdownDocument.currentParse().frontMatter.map { $0.range.upperBound } ?? 0
         markdownDocument.apply(
             [TextEdit(range: NSRange(location: insertion, length: 0), replacement: toc, summary: "Table of contents")],
             actionName: "Insert Table of Contents"
@@ -399,22 +392,19 @@ extension DocumentWindowController: CommandResponder {
     }
 
     private func foldCurrentSection(fold: Bool) {
-        markdownDocument.ensureParsedCurrent()
         guard let index = currentHeadingIndex() else { return }
-        let slug = markdownDocument.parsed.headings[index].slug
+        let slug = markdownDocument.currentParse().headings[index].slug
         var folds = textView.foldedHeadingSlugs
         if fold { folds.insert(slug) } else { folds.remove(slug) }
         setSharedFolds(folds, from: textView)
     }
 
     private func setAllFolds(folded: Bool) {
-        markdownDocument.ensureParsedCurrent()
-        setSharedFolds(folded ? Set(markdownDocument.parsed.headings.map(\.slug)) : [], from: textView)
+        setSharedFolds(folded ? Set(markdownDocument.currentParse().headings.map(\.slug)) : [], from: textView)
     }
 
     private func showTidySheet() {
-        markdownDocument.ensureParsedCurrent()
-        let edits = TidyDocument.plan(markdownDocument.parsed)
+        let edits = TidyDocument.plan(markdownDocument.currentParse())
         guard !edits.isEmpty else {
             let alert = NSAlert()
             alert.messageText = L10n.tr("Nothing to tidy")
@@ -490,9 +480,8 @@ extension DocumentWindowController: CommandResponder {
     /// lets Tab reach the text view and type a literal tab instead.
     @discardableResult
     private func indentSelection(outdent: Bool) -> Bool {
-        markdownDocument.ensureParsedCurrent()
         let line = (markdownDocument.text as NSString).lineRange(for: selectionRange())
-        let edits = ListEditing.indent(markdownDocument.parsed, lineRange: line, outdent: outdent)
+        let edits = ListEditing.indent(markdownDocument.currentParse(), lineRange: line, outdent: outdent)
         guard !edits.isEmpty else { return false }
         // §6.4: indent and outdent renumber ordered lists automatically. The
         // rule only touches markers that genuinely disagree with their
@@ -506,9 +495,8 @@ extension DocumentWindowController: CommandResponder {
     }
 
     private func toggleTaskAtCaret() {
-        markdownDocument.ensureParsedCurrent()
         let offset = caretOffset()
-        guard let task = markdownDocument.parsed.tasks.first(where: {
+        guard let task = markdownDocument.currentParse().tasks.first(where: {
             $0.contentRange.touches(offset: offset) || $0.markRange.touches(offset: offset)
         }) else { return }
         markdownDocument.toggleTask(atMarkOffset: task.markRange.location)
@@ -517,8 +505,7 @@ extension DocumentWindowController: CommandResponder {
     /// Shows a small dialog to jump to a line number.  The line number is
     /// one-based, matching what a reader sees in a text editor status bar.
     private func goToLine() {
-        markdownDocument.ensureParsedCurrent()
-        let totalLines = markdownDocument.parsed.lineStarts.count
+        let totalLines = markdownDocument.currentParse().lineStarts.count
         let alert = NSAlert()
         alert.messageText = L10n.tr("Go to Line")
         alert.informativeText = L10n.tr("Enter a line number (1–%lld):", totalLines)
@@ -537,8 +524,7 @@ extension DocumentWindowController: CommandResponder {
     }
 
     func jumpToLine(_ lineNumber: Int, animated: Bool = true) {
-        markdownDocument.ensureParsedCurrent()
-        let starts = markdownDocument.parsed.lineStarts
+        let starts = markdownDocument.currentParse().lineStarts
         let line = min(max(1, lineNumber), starts.count)
         jump(to: starts[line - 1], label: "Line \(line)", animated: animated)
     }

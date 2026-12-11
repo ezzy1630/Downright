@@ -186,26 +186,22 @@ final class JSONReaderProfileStore: ReaderProfileStore {
     }
 
     func loadCustomProfiles() -> [ReaderProfile] {
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) {
+        switch SavedFile.read(url, decode: { try JSONDecoder().decode([ReaderProfile].self, from: $0) }) {
+        case .missing:
             // A file moved aside stays reported until a save replaces it.
             if case .recovered = loadState { return [] }
             loadState = .absent
             return []
-        } catch {
+        case .unreadable:
             return recoverUnreadableFile()
+        case .loaded(let profiles):
+            loadState = .loaded
+            return profiles.filter { !$0.isBuiltIn }
         }
-        guard let profiles = try? JSONDecoder().decode([ReaderProfile].self, from: data) else {
-            return recoverUnreadableFile()
-        }
-        loadState = .loaded
-        return profiles.filter { !$0.isBuiltIn }
     }
 
     private func recoverUnreadableFile() -> [ReaderProfile] {
-        loadState = .recovered(backup: moveAside(url))
+        loadState = .recovered(backup: fileManager.moveAside(url))
         onLoadFault?(loadState)
         return []
     }
@@ -238,23 +234,5 @@ final class JSONReaderProfileStore: ReaderProfileStore {
         let isFirstOfRun = lastPersistenceError == nil
         lastPersistenceError = error
         if isFirstOfRun { onPersistenceFailure?(error) }
-    }
-
-    /// Moves an unreadable profiles file aside under the next free
-    /// `bad`/`bad.N` name so an earlier backup is never destroyed.
-    /// Returns where it went, or nil if even that failed.
-    private func moveAside(_ url: URL) -> URL? {
-        var backup = url.appendingPathExtension("bad")
-        var counter = 1
-        while fileManager.fileExists(atPath: backup.path) {
-            backup = url.appendingPathExtension("bad.\(counter)")
-            counter += 1
-        }
-        do {
-            try fileManager.moveItem(at: url, to: backup)
-            return backup
-        } catch {
-            return nil
-        }
     }
 }

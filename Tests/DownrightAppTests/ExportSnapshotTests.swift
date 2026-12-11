@@ -59,7 +59,7 @@ struct ExportSnapshotTests {
         let document = controller.markdownDocument
         document.adopt(text: "# Original\n", displayURL: nil)
         document.storage.replaceCharacters(in: NSRange(location: 2, length: 8), with: "Current")
-        #expect(document.parsed.text != document.text)
+        #expect(document.lastParse.text != document.text)
 
         let html = controller.exporter(forPrint: forPrint).html()
         #expect(html.contains(">Current</h1>"))
@@ -76,11 +76,24 @@ struct ExportSnapshotTests {
         let document = controller.markdownDocument
         document.adopt(text: "# First\n\nBody.\n\n# Next\n", displayURL: nil)
         document.storage.replaceCharacters(in: NSRange(location: 14, length: 0), with: " More.")
-        #expect(document.parsed.text != document.text)
+        #expect(document.lastParse.text != document.text)
 
         controller.copyCurrentSection(to: pasteboard)
 
         #expect(pasteboard.string(forType: .string) == "# First\n\nBody. More.\n\n")
+    }
+
+    @Test func codeBlockIncludesEditsBeforeAsyncParsingFinishes() {
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        let document = controller.markdownDocument
+        document.adopt(text: "```\nold\n```\n", displayURL: nil)
+        document.storage.replaceCharacters(in: NSRange(location: 7, length: 0), with: "er line")
+        #expect(document.lastParse.text != document.text)
+
+        let code = controller.codeBlockContents(for: NSRange(location: 0, length: document.storage.length))
+
+        #expect(code.trimmingCharacters(in: .newlines) == "older line")
     }
 
     @Test func copyingWithoutACurrentSectionPreservesClipboard() {
@@ -93,7 +106,7 @@ struct ExportSnapshotTests {
         let document = controller.markdownDocument
         document.adopt(text: "# Old heading\n\nBody.\n", displayURL: nil)
         document.storage.replaceCharacters(in: NSRange(location: 0, length: 1), with: "A")
-        #expect(document.parsed.text != document.text)
+        #expect(document.lastParse.text != document.text)
 
         controller.copyCurrentSection(to: pasteboard)
 

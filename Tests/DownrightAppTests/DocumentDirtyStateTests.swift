@@ -54,7 +54,7 @@ struct DocumentDirtyStateTests {
         #expect(document.replace(NSRange(location: 0, length: document.storage.length), with: "e\u{301}\n", actionName: "Replace"))
         #expect(document.isDirty)
         document.ensureParsedCurrent()
-        #expect(document.parsed.length == 3)
+        #expect(document.lastParse.length == 3)
         document.undoManager.undo()
         #expect(!document.isDirty)
     }
