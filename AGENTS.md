@@ -54,6 +54,23 @@ This file contains Downright-specific context, invariants, and evidence gates. F
 - Report performance by the layer measured: edit/storage response, parse/semantic convergence, TextKit layout, and visible frame/scroll stability are different claims. Pair performance-sensitive editor changes with the repository budgets and a real large-document exercise.
 - Strengthen existing evidence, bundle, and public-update scripts when failures recur; retain the original failing journey as regression coverage. Avoid parallel success checks or more instruction paragraphs. Acceptance records and resource ownership belong in `Docs/CI.md`.
 
+## Repeated mistakes
+
+When Ezzy corrects you, fix the mistake and add its rule here. If the rule is already here and nothing enforces it, add the check in the same change. Delete a rule once its mistake can't happen.
+
+| Rule | What enforces it |
+| --- | --- |
+| Nothing an agent runs appears on Ezzy's screen | `NativeUITestBridge.m` hides every test window; `ScreenPermission.swift` and `check-app.sh` refuse other launches |
+| A command acts on the text as it is now | `MarkdownDocument.currentParse()`; the old `parsed` does not compile |
+| A file that can't be read is never treated as missing, then overwritten | `SavedFile.read`; `Scripts/lint-sources.py` |
+| A push compiles | `Scripts/pre-push.py` |
+| A change to the app brings its release notes | `Scripts/pre-push.py`, unless a commit message says `changelog: none` |
+| A test waits for a real event and exercises the real code | `Scripts/lint-tests.py`; an exception needs a reason and an expiry date |
+| Text on screen goes through `L10n` | `Scripts/lint-localization.py`, except `MarkdownRender`, which has no localization yet |
+| Every copy of the Sparkle version matches | `packageAndXcodeProjectDeclareSparkleExactly` in `UpdateCoordinatorTests` |
+| A new test fails on the bug it covers | Nothing. Run it against the old code and say so in the commit. |
+| Only `MarkdownTextView` restores a reading position | Nothing. Extend its one scroll owner; don't add a second correction. |
+
 ## Plans and Release Evidence
 
 - For a numbered audit or broad implementation plan, keep an acceptance record mapping each original item and later correction to its reproduction, changed behavior, exact artifact, evidence, and remaining limitation. Reconcile each as proved, explicitly approved as changed, or blocked before claiming completion; use the format in `Docs/CI.md`.
