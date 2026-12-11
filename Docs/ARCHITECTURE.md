@@ -27,6 +27,11 @@ Sources/
   down/             terminal launcher
 ```
 
+The packaged app carries one copy of the parser and renderer, as
+`DownrightEngine.framework` in `Contents/Frameworks`. The app and the Quick Look
+preview both load it. The thumbnail extension links only `MarkdownCore`, which
+is small enough to link directly.
+
 `MarkdownCore` has no UI dependency. `MarkdownRender` owns AppKit rendering.
 The app owns windows, file access, and user actions. Quick Look uses the same
 core and render contracts as the app. The Spotlight targets share only the
@@ -343,7 +348,9 @@ changed draft and reveals the original table only while its revision is current.
 ## File watching and snapshots
 
 Watch the parent directory with FSEvents. Do not watch only the inode; atomic
-writes replace the inode. On an external write:
+writes replace the inode. On a local disk the watcher does nothing between
+events. Network and other volumes, whose changes FSEvents can miss, are also
+polled. Returning to the app rechecks the open file. On an external write:
 
 1. Read and validate the new bytes.
 2. Create a content-addressed snapshot.

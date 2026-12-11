@@ -22,8 +22,13 @@ Spotlight importer — builds with the Command Line Tools alone. `swift build` f
 XCFramework (pinned exactly in `Package.swift`), so building the app needs
 network access the first time.
 
-The Mac host must also carry the generated PlantUML runtime and its two
-upstream licenses. Xcode copies `Sources/PlantUMLRuntime/Resources/PlantUML`
+`Scripts/embed-engine.sh` puts `DownrightEngine.framework` in
+`Contents/Frameworks` and moves the renderer's themes and fonts inside it, so
+the app and Quick Look share one copy. The release workflow signs it and keeps
+its dSYM. `verify-bundle.sh` fails if either loader cannot find it.
+
+The Mac host must also carry the generated PlantUML runtime, stored compressed
+as `runtime.js.lzfse`, and its two upstream licenses. Xcode copies `Sources/PlantUMLRuntime/Resources/PlantUML`
 into `Contents/Resources/PlantUML`; SwiftPM bundles carry it inside
 `Downright_PlantUMLRuntime.bundle`. `verify-bundle.sh` checks both layouts.
 The embedded CLI remains universal with its host and runs diagram work in
