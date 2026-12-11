@@ -139,6 +139,7 @@ public final class ThemeStore {
                 let values = try? url.resourceValues(
                     forKeys: [.isRegularFileKey, .fileSizeKey]
                 )
+                // unreadable-ok: half-written themes are skipped; see above.
                 guard values?.isRegularFile == true,
                       let size = values?.fileSize,
                       size > 0, size <= maximumThemeFileBytes,
@@ -201,6 +202,7 @@ public final class ThemeStore {
     /// blocks and mermaid diagrams end up sharing one palette (§11.2).
     @discardableResult
     public func importVSCodeTheme(at url: URL) throws -> Theme {
+        // unreadable-ok: thrown to the caller.
         guard let data = try? Data(contentsOf: url) else { throw ThemeStoreError.unreadable(url) }
         let theme = try VSCodeThemeImporter.theme(from: data, fallbackName: url.deletingPathExtension().lastPathComponent)
         guard let directory = ThemeStore.userThemesDirectory else {

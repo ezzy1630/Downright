@@ -61,7 +61,8 @@ Its `Scripts/verify-downright.sh OWNER/REPO BRANCH EXPECTED_SHA` command starts
 and waits for hosted CI. Use `--fast` for local lint only.
 
 - `Scripts/check-fast.sh`: version consistency, contrast, shell/Python syntax,
-  test honesty, and pinned Actionlint validation.
+  test honesty, source patterns that have shipped the same bug twice
+  (`Scripts/lint-sources.py`), and pinned Actionlint validation.
 - `Scripts/test.sh [--filter REGEX]`: serial Swift tests with CLT framework
   flags when needed and a fresh Application Support sandbox each run. A filter
   that matches zero executed tests fails. Use the same `SCRATCH` as the source

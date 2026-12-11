@@ -778,6 +778,7 @@ final class MarkdownDocument: NSObject {
     /// Drops local edits and their undo history without writing to disk.
     func discardUnsavedChanges() {
         let replacement: String
+        // unreadable-ok: the last text we read or saved stands in, and nothing is written.
         if let url, let snapshot = try? DocumentIO.readSnapshot(contentsOf: url) {
             replacement = snapshot.text
             fidelity = snapshot.fidelity

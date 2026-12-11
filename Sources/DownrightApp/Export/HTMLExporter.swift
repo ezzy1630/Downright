@@ -342,6 +342,7 @@ struct HTMLExporter {
         // megabytes for one (or many) assets.  Oversized files stay referenced
         // by path rather than inlined.
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+        // unreadable-ok: the export shows the missing-image placeholder.
         guard size > 0, size <= Self.maxEmbeddedAssetBytes, let data = try? Data(contentsOf: url) else {
             return missingImage(source: source, alt: alt, caption: caption)
         }

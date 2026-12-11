@@ -147,13 +147,9 @@ final class DocumentStateStore {
             }
 
             let fileURL = stateDirectory.appendingPathComponent(key + ".json")
-            var state: DocumentState
-            if let data = try? Data(contentsOf: fileURL),
-               let decoded = try? JSONDecoder.snapshotDecoder.decode(DocumentState.self, from: data) {
-                state = decoded
-            } else {
-                state = DocumentState(path: url.path)
-            }
+            var state = SavedFile.readOrMoveAside(fileURL) {
+                try JSONDecoder.snapshotDecoder.decode(DocumentState.self, from: $0)
+            } ?? DocumentState(path: url.path)
             state.path = url.path
             storeInCache(state, forKey: key)
             return state
@@ -175,9 +171,9 @@ final class DocumentStateStore {
     private var recentsURL: URL { supportDirectory.appendingPathComponent("recents.json") }
 
     func recents(limit: Int = 30) -> [RecentDocument] {
-        guard let data = try? Data(contentsOf: recentsURL),
-              let list = try? JSONDecoder.snapshotDecoder.decode([RecentDocument].self, from: data)
-        else { return [] }
+        guard let list = SavedFile.readOrMoveAside(recentsURL, decode: {
+            try JSONDecoder.snapshotDecoder.decode([RecentDocument].self, from: $0)
+        }) else { return [] }
         var seen = Set<String>()
         let liveDocuments = list.compactMap { recent -> RecentDocument? in
             let canonical = Self.canonicalPath(recent.path)

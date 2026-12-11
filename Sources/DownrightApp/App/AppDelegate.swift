@@ -690,10 +690,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func restoreSession() -> Bool {
-        guard let data = try? Data(contentsOf: AppPaths.sessionFile),
-              let windows = try? JSONDecoder().decode([SessionWindow].self, from: data),
-              !windows.isEmpty
-        else { return false }
+        guard let windows = SavedFile.readOrMoveAside(AppPaths.sessionFile, decode: {
+            try JSONDecoder().decode([SessionWindow].self, from: $0)
+        }), !windows.isEmpty else { return false }
 
         var restored = 0
         var missing: [String] = []
