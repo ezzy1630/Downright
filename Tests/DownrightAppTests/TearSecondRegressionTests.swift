@@ -123,4 +123,43 @@ struct TearSecondRegressionTests {
             #expect(!document.isDirty, "the adopted disk version is clean")
         }
     }
+
+    @Test func undoingWhatDiskAlreadySaysStillMarksTheChangeWhenItIsAdopted() async throws {
+        try await withDocument { document, url in
+            document.replace(NSRange(location: 0, length: 1), with: "B", actionName: "Typing")
+            try Data("B".utf8).write(to: url, options: .atomic)
+            document.onExternalSnapshotReadForTesting = { [weak document] in
+                document?.undoManager.undo()
+            }
+            try await completeExternalWrite(document) { document.handleExternalWrite() }
+            #expect(document.text == "B", "the clean buffer adopts the external text")
+            #expect(!document.changes.isEmpty, "text the reader undid came back, so it needs review")
+        }
+    }
+
+    @Test func undoingAnExternalChangeKeepsTheMissingFileBar() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("note.md")
+        try Data("A".utf8).write(to: url)
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(url, mode: .live)
+        let document = controller.markdownDocument
+        try Data("B".utf8).write(to: url, options: .atomic)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        try #require(document.text == "B")
+
+        try FileManager.default.removeItem(at: url)
+        document.handleWatchEvent(.removed)
+        try #require(controller.conflictBar?.situation == .missing)
+        document.undoManager.undo()
+        #expect(document.text == "A")
+        #expect(controller.conflictBar?.situation == .missing)
+        document.undoManager.redo()
+        #expect(document.text == "B")
+        #expect(controller.conflictBar?.situation == .missing)
+        #expect(document.presentationState.detail == "File missing")
+    }
 }
