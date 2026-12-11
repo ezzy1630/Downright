@@ -12,6 +12,8 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.0.31] - 2026-12-10
+
 ### Added
 
 - **Settings → General → Vertical tabs** lists a window’s open documents beside the page instead of in the tab bar. Each icon is a tiny picture of its document. Put the list on the left or right, drag its edge to resize it, collapse it to icons, or open another file from **New Tab**. Off by default.
