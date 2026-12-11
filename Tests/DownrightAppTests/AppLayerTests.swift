@@ -291,6 +291,32 @@ struct AppLayerTests {
                 "the recorded object must survive a prune that fails closed")
     }
 
+    /// A full disk or a damaged store must not leave a version the timeline
+    /// lists but cannot open, or stop the same text being saved later.
+    @Test func aFailedHistoryWriteIsNotListedAndCanBeRetried() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("downright-history-failure-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let historyDirectory = root.appendingPathComponent("history", isDirectory: true)
+        let store = SnapshotStore(historyDirectory: historyDirectory)
+        let document = root.appendingPathComponent("document.md")
+        let text = "the version that could not be stored\n"
+        // A file where the object's folder belongs makes its write fail.
+        let blocker = historyDirectory.appendingPathComponent("objects")
+            .appendingPathComponent(String(SnapshotStore.hash(text).prefix(2)))
+        try Data().write(to: blocker)
+
+        #expect(store.record(text, for: document, kind: .external) != nil)
+        await store.waitForPendingWrites()
+        #expect(store.versions(for: document).isEmpty)
+
+        try FileManager.default.removeItem(at: blocker)
+        #expect(store.record(text, for: document, kind: .external) != nil)
+        await store.waitForPendingWrites()
+        let saved = try #require(store.versions(for: document).first)
+        #expect(store.content(for: saved) == .text(text))
+    }
+
     @Test func pruneKeepsOldHistoryForLiveDocument() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-prune-\(UUID().uuidString)", isDirectory: true)
