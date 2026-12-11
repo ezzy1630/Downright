@@ -480,6 +480,34 @@ struct MarkdownCLITests {
         return root
     }
 
+    /// `yes | down check` has to stop on its own: the writer never finishes.
+    @Test func checkStopsReadingInputThatIsTooLarge() throws {
+        let process = Process()
+        let input = Pipe()
+        process.executableURL = try downExecutable()
+        process.arguments = ["check"]
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        try process.run()
+        try input.fileHandleForReading.close()
+        // The CLI closes its end as soon as it gives up. That write failing is
+        // the point, so it must not raise SIGPIPE here.
+        let writer = input.fileHandleForWriting
+        _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+        defer { try? writer.close() }
+        DispatchQueue.global().async {
+            try? writer.write(contentsOf: Data(repeating: 0x61, count: 12 * 1_024 * 1_024))
+        }
+        // Standard input is still open here.
+        let stopped = exited.wait(timeout: .now() + 20) == .success
+        if !stopped { process.terminate() }
+        try #require(stopped)
+        #expect(process.terminationStatus == 65)
+    }
+
     private func runHookInstall(in directory: URL) throws -> Int32 {
         try runDown(["hook", "--install", "--scope", "project"], in: directory).status
     }

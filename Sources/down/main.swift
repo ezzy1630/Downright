@@ -9,18 +9,25 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 // document paths, network APIs, or user configuration enter this execution.
 if arguments == ["--downright-render-plantuml"] || arguments == ["--downright-render-plantuml-dark"] {
     do {
-        var input = Data()
-        while input.count <= PlantUMLRuntime.maximumSourceBytes {
-            let chunk = try FileHandle.standardInput.read(upToCount: PlantUMLRuntime.maximumSourceBytes + 1 - input.count) ?? Data()
-            if chunk.isEmpty { break }
-            input.append(chunk)
-        }
+        let input = try readStandardInput(stoppingAfter: PlantUMLRuntime.maximumSourceBytes)
         guard input.count <= PlantUMLRuntime.maximumSourceBytes,
               let source = String(data: input, encoding: .utf8) else { exit(65) }
         let svg = try PlantUMLRuntime.render(source: source, dark: arguments[0].hasSuffix("-dark"))
         FileHandle.standardOutput.write(svg)
         exit(0)
     } catch { exit(65) }
+}
+
+/// Reads to the end of standard input, or one byte past `limit`, which is
+/// enough to know the input is too large without waiting for its writer.
+func readStandardInput(stoppingAfter limit: Int) throws -> Data {
+    var input = Data()
+    while input.count <= limit,
+          let chunk = try FileHandle.standardInput.read(upToCount: limit + 1 - input.count),
+          !chunk.isEmpty {
+        input.append(chunk)
+    }
+    return input
 }
 
 func writeError(_ message: String, status: Int32) -> Never {
@@ -32,7 +39,11 @@ func readInputs(_ paths: [String], maximumBytes: Int? = nil) -> [(String, String
     let requested = paths.isEmpty ? ["-"] : paths
     return requested.map { path in
         if path == "-" {
-            let data = FileHandle.standardInput.readDataToEndOfFile()
+            let data: Data
+            do {
+                data = try maximumBytes.map(readStandardInput(stoppingAfter:))
+                    ?? FileHandle.standardInput.readToEnd() ?? Data()
+            } catch { writeError("cannot read stdin (\(error.localizedDescription))", status: 66) }
             guard !data.isEmpty else { writeError("stdin is empty", status: 66) }
             if let maximumBytes, data.count > maximumBytes {
                 writeError("stdin exceeds the \(maximumBytes / 1_024 / 1_024) MB check limit", status: 65)
