@@ -398,7 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return nil
         }
         adopt(controller)
-        let parsed = controller.markdownDocument.parsed
+        let parsed = controller.markdownDocument.currentParse()
         // Keep the importer's bounded large-file path. Ordinary documents can
         // index the same immutable snapshot the editor just opened.
         let openedURL = controller.markdownDocument.url ?? url

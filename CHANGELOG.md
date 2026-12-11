@@ -52,6 +52,7 @@ every release; Sparkle orders updates by it.
 - If Downright can't read your settings or reader profiles, it keeps the original under a `.bad` backup name when possible. If it can't make a backup, it leaves the file alone. Once the file is accessible, reopen Downright or the reader profile picker to load it and resume saving.
 - Document Health and Render Targets refresh their findings if you edit the document before applying a fix. Both panels report how many fixes they applied. Tidy also checks that its proposed edits match the current text.
 - Copy Section includes your latest edits and keeps your clipboard intact if the section disappeared. Copying and bold or italic wrapping also use your latest edits.
+- Saving or opening a code block, or copying a section as rich text, right after typing includes what you just typed.
 - Pasted rich text ending in a stray `<` no longer hangs, and a file with hundreds of nested quotes or lists opens instead of crashing.
 - Large Mermaid diagrams render at a lower resolution when needed. Diagrams that can't be drawn safely still show their source.
 - Compare and History say when a file couldn't be read instead of showing a blank side that looks like an empty document.
