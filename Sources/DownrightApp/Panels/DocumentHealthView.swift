@@ -244,12 +244,8 @@ final class DocumentHealthView: NSView, PanelSurface {
     }
 
     private func updateEmptyState() {
-        guard rows.isEmpty else {
-            emptyState.isHidden = true
-            scroll.isHidden = false
-            return
-        }
-        emptyState.configure(
+        emptyState.show(
+            rows.isEmpty, insteadOf: scroll,
             symbol: "checkmark.seal",
             title: L10n.tr("No findings"),
             subtitle: diagnostics.isEmpty
@@ -257,8 +253,6 @@ final class DocumentHealthView: NSView, PanelSurface {
                 : L10n.tr("Every finding in this document\nhas been ignored."),
             styleSheet: styleSheet
         )
-        emptyState.isHidden = false
-        scroll.isHidden = true
     }
 
     private func severityOrder(_ lhs: DocumentHealthSeverity, _ rhs: DocumentHealthSeverity) -> Bool {
@@ -288,13 +282,7 @@ final class DocumentHealthView: NSView, PanelSurface {
 
     /// Every fix this button would apply, in the order they will be written.
     private var safeFixes: [TextEdit] {
-        let length = (sourceText as NSString).length
-        let fixes = visibleDiagnostics.compactMap { index -> TextEdit? in
-            guard let fix = diagnostics[index].fix,
-                  fix.range.location >= 0, fix.range.upperBound <= length else { return nil }
-            return fix
-        }
-        return nonOverlapping(fixes)
+        visibleDiagnostics.compactMap { diagnostics[$0].fix }.accepted(in: sourceText)
     }
 
     private func applySafeFixes() {
@@ -311,15 +299,6 @@ final class DocumentHealthView: NSView, PanelSurface {
             ? L10n.tr("Applied 1 safe fix.")
             : L10n.tr("Applied %lld safe fixes.", applied)
         reloadPreview()
-    }
-
-    private func nonOverlapping(_ edits: [TextEdit]) -> [TextEdit] {
-        var lastStart = Int.max
-        return edits.sorted { $0.range.location > $1.range.location }.filter {
-            guard $0.range.upperBound <= lastStart else { return false }
-            lastStart = $0.range.location
-            return true
-        }
     }
 
     private func ignoreSelection() {
@@ -399,9 +378,7 @@ extension DocumentHealthView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard row < rows.count else { return PanelMetrics.wideRowHeight }
-        if case .group = rows[row] { return PanelMetrics.groupRowHeight }
-        return PanelMetrics.wideRowHeight
+        self.tableView(tableView, isGroupRow: row) ? PanelMetrics.groupRowHeight : PanelMetrics.wideRowHeight
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -415,9 +392,7 @@ extension DocumentHealthView: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        guard row < rows.count else { return false }
-        if case .group = rows[row] { return false }
-        return true
+        !self.tableView(tableView, isGroupRow: row)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -427,74 +402,32 @@ extension DocumentHealthView: NSTableViewDataSource, NSTableViewDelegate {
             let id = NSUserInterfaceItemIdentifier("documentHealthGroup")
             let cell = tableView.makeView(withIdentifier: id, owner: self) as? PanelGroupRowView
                 ?? PanelGroupRowView(identifier: id)
-            cell.configure(text: "\(category.rawValue.uppercased())  ·  \(count)", color: color(for: severity))
+            cell.configure(text: "\(category.rawValue.uppercased())  ·  \(count)", color: color(for: severity, info: styleSheet.textFaint))
             return cell
         case .diagnostic(let index):
             guard index < diagnostics.count else { return nil }
             let id = NSUserInterfaceItemIdentifier("documentHealthRow")
-            let cell = tableView.makeView(withIdentifier: id, owner: self) as? HealthDiagnosticRowView
-                ?? HealthDiagnosticRowView(identifier: id)
+            let cell = tableView.makeView(withIdentifier: id, owner: self) as? DiagnosticRowView
+                ?? DiagnosticRowView(identifier: id)
+            let diagnostic = diagnostics[index]
             cell.configure(
-                diagnostic: diagnostics[index],
-                lineCaption: lineIndex.caption(for: diagnostics[index].range),
+                title: "\(diagnostic.severity.rawValue.capitalized): \(diagnostic.message)",
+                detail: diagnostic.explanation,
+                color: color(for: diagnostic.severity, info: styleSheet.textSecondary),
+                toolTip: "\(diagnostic.message)\n\(diagnostic.explanation)",
+                range: diagnostic.range,
+                lineCaption: lineIndex.caption(for: diagnostic.range),
                 styleSheet: styleSheet
             )
             return cell
         }
     }
 
-    private func color(for severity: DocumentHealthSeverity) -> NSColor {
-        switch severity { case .error: styleSheet.calloutColor(.danger); case .warning: styleSheet.calloutColor(.warning); case .info: styleSheet.textFaint }
-    }
-}
-
-private final class HealthDiagnosticRowView: NSView {
-    private let messageLabel = NSTextField(labelWithString: "")
-    private let reasonLabel = NSTextField(labelWithString: "")
-    private let rangeLabel = NSTextField(labelWithString: "")
-
-    init(identifier: NSUserInterfaceItemIdentifier) {
-        super.init(frame: .zero)
-        self.identifier = identifier
-        for label in [messageLabel, reasonLabel, rangeLabel] {
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            addSubview(label)
+    private func color(for severity: DocumentHealthSeverity, info: NSColor) -> NSColor {
+        switch severity {
+        case .error: styleSheet.calloutColor(.danger)
+        case .warning: styleSheet.calloutColor(.warning)
+        case .info: info
         }
-        messageLabel.font = PanelFont.rowEmphasised
-        reasonLabel.font = PanelFont.secondary
-        rangeLabel.font = PanelFont.secondary
-        NSLayoutConstraint.activate([
-            messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PanelMetrics.inset),
-            messageLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
-            messageLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            reasonLabel.leadingAnchor.constraint(equalTo: messageLabel.leadingAnchor),
-            reasonLabel.trailingAnchor.constraint(equalTo: messageLabel.trailingAnchor),
-            reasonLabel.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: 2),
-            rangeLabel.leadingAnchor.constraint(equalTo: messageLabel.leadingAnchor),
-            rangeLabel.trailingAnchor.constraint(equalTo: messageLabel.trailingAnchor),
-            rangeLabel.topAnchor.constraint(equalTo: reasonLabel.bottomAnchor, constant: 2),
-        ])
-        setAccessibilityRole(.button)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    func configure(diagnostic: DocumentHealthDiagnostic, lineCaption: String, styleSheet: StyleSheet) {
-        messageLabel.stringValue = "\(diagnostic.severity.rawValue.capitalized): \(diagnostic.message)"
-        reasonLabel.stringValue = diagnostic.explanation
-        // A reader locates a finding by line.  VoiceOver keeps the exact source
-        // range, which is the one place the byte offsets are still useful.
-        rangeLabel.stringValue = lineCaption
-        messageLabel.textColor = color(for: diagnostic.severity, styleSheet: styleSheet)
-        reasonLabel.textColor = styleSheet.textSecondary
-        rangeLabel.textColor = styleSheet.textFaint
-        toolTip = "\(diagnostic.message)\n\(diagnostic.explanation)"
-        let range = "Source range \(diagnostic.range.location)–\(diagnostic.range.upperBound)"
-        setAccessibilityLabel("\(messageLabel.stringValue). \(reasonLabel.stringValue). \(lineCaption). \(range)")
-    }
-
-    private func color(for severity: DocumentHealthSeverity, styleSheet: StyleSheet) -> NSColor {
-        switch severity { case .error: styleSheet.calloutColor(.danger); case .warning: styleSheet.calloutColor(.warning); case .info: styleSheet.textSecondary }
     }
 }

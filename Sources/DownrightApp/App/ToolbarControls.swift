@@ -1233,12 +1233,6 @@ final class ToolbarMenuButton: ToolbarInteractiveButton {
 
 /// A plain symbol button for the toolbar's trailing cluster.
 ///
-/// The toolbar used to carry exactly one interactive control on the right — the
-/// `···` overflow — with Outline, Find, and everything else folded inside it.
-/// That is a lot of the app to hide behind an unlabelled glyph in a window that
-/// has room for three more buttons, and it made the two panels a reader reaches
-/// for constantly cost a menu each time.
-///
 /// It shares `ToolbarInteractiveButton`'s hover plate and press feedback with
 /// `ToolbarMenuButton`, and its 30pt square is the same geometry, so the
 /// cluster reads as one row of controls rather than as a row of near-misses.

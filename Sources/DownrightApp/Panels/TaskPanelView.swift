@@ -1413,7 +1413,7 @@ private final class TaskRowView: TaskRowSurfaceView {
         toolTip = task.text.trimmingCharacters(in: .whitespaces)
 
         checkbox.setStyleSheet(styleSheet)
-        checkbox.setChecked(task.isChecked, animated: false)
+        checkbox.setState(task.isChecked ? .on : .off, animated: false)
         checkbox.setAccessibilityLabel(task.isChecked ? L10n.tr("Mark incomplete: %@", task.text) : L10n.tr("Mark complete: %@", task.text))
         checkbox.setAccessibilityValue(task.isChecked ? L10n.tr("Completed") : L10n.tr("Incomplete"))
 

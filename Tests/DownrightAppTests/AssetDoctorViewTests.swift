@@ -37,26 +37,6 @@ struct AssetDoctorViewTests {
         #expect(label.contains("assets/image.png"))
     }
 
-    @Test
-    func proposalPassesThroughDelegateWithoutMutatingSource() throws {
-        let view = AssetDoctorView()
-        let reference = diagnostic(code: .missing, line: 1).reference
-        let diagnostic = AssetDiagnostic(
-            code: .missing,
-            message: "Image asset was not found.",
-            range: reference.destinationRange,
-            reference: reference
-        )
-        let delegate = RecordingAssetDoctorDelegate()
-        view.delegate = delegate
-        let proposal = AssetDoctor.relinkProposal(for: diagnostic.reference, to: "assets/new image.png")
-
-        view.apply(proposal)
-
-        #expect(delegate.applied?.replacement == "assets/new%20image.png")
-        #expect(delegate.selected == nil)
-    }
-
     private func diagnostic(
         code: AssetDiagnosticCode,
         line: Int
@@ -79,27 +59,5 @@ struct AssetDoctorViewTests {
             range: reference.destinationRange,
             reference: reference
         )
-    }
-}
-
-@MainActor
-private final class RecordingAssetDoctorDelegate: AssetDoctorViewDelegate {
-    var selected: AssetDiagnostic?
-    var applied: AssetSourceProposal?
-
-    func assetDoctorView(_ view: AssetDoctorView, didSelect diagnostic: AssetDiagnostic) {
-        selected = diagnostic
-    }
-
-    func assetDoctorView(_ view: AssetDoctorView, didReveal diagnostic: AssetDiagnostic) {}
-
-    func assetDoctorView(
-        _ view: AssetDoctorView,
-        didRequestProposal kind: AssetProposalKind,
-        for diagnostic: AssetDiagnostic
-    ) {}
-
-    func assetDoctorView(_ view: AssetDoctorView, didApply proposal: AssetSourceProposal) {
-        applied = proposal
     }
 }

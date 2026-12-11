@@ -854,7 +854,7 @@ struct FloatingTaskPanelTests {
             animated: false
         )
         let outbound = surface.currentWindowFrameForTesting
-        surface.startAnchorPresentation(animated: true)
+        surface.startAnchorPresentation()
         #expect(surface.currentWindowFrameForTesting == outbound)
 
         // A transient zero frame from a disappearing window must be ignored.

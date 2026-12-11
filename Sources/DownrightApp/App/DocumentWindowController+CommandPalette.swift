@@ -25,10 +25,10 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
 
         let palette = CommandPaletteView(
             styleSheet: activeStyleSheet,
-            recentStore: UserDefaultsCommandPaletteRecentStore(),
+            recentStore: CommandPaletteRecentStore(),
             model: CommandPaletteModel(
                 commands: Command.allCases.filter { $0.isEnabled(in: commandContext) },
-                recentCommands: UserDefaultsCommandPaletteRecentStore().recentCommands(),
+                recentCommands: CommandPaletteRecentStore().recentCommands(),
                 providers: [
                     CurrentDocumentQuickOpenProvider(document: markdownDocument.currentParse()),
                     RecentFilesQuickOpenProvider(
@@ -93,10 +93,7 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
         case .command(let command):
             perform(command)
         case .select(let range):
-            guard range.upperBound <= markdownDocument.storage.length else { return }
-            containerTextView.setSourceSelectedRanges([range])
-            containerTextView.scroll(toOffset: range.location, position: .visible, animated: true)
-            window?.makeFirstResponder(containerTextView)
+            selectSourceRange(range)
         case .open(let url):
             (NSApp.delegate as? AppDelegate)?.open(url, mode: mode)
         case .openAt(let url, let range):

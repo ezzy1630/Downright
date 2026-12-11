@@ -551,14 +551,14 @@ enum PrintRenderer {
 
 /// Bridges the app's export path to the renderers so exported HTML carries the
 /// same math and diagrams the app draws — no WebView, no KaTeX (§3.3).
-struct NativeFragmentImageProvider: FragmentImageProvider {
+struct NativeFragmentImageProvider {
     var styleSheet: StyleSheet
 
     func image(forMath latex: String, display: Bool, pointSize: CGFloat, color: NSColor) -> NSImage? {
         MathRenderer.image(latex: latex, display: display, pointSize: pointSize, color: color)
     }
 
-    func image(forMermaid source: String, theme: Theme) -> NSImage? {
+    func image(forMermaid source: String) -> NSImage? {
         MermaidRendererBridge.image(source: source, styleSheet: styleSheet)
     }
 }

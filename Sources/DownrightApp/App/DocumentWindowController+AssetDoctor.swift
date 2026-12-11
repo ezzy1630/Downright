@@ -51,11 +51,7 @@ extension DocumentWindowController: AssetDoctorViewDelegate {
     }
 
     func assetDoctorView(_ view: AssetDoctorView, didSelect diagnostic: AssetDiagnostic) {
-        let range = diagnostic.reference.imageRange
-        guard range.location >= 0, range.upperBound <= markdownDocument.storage.length else { return }
-        containerTextView.setSourceSelectedRanges([range])
-        containerTextView.scroll(toOffset: range.location, position: .visible, animated: true)
-        window?.makeFirstResponder(containerTextView)
+        selectSourceRange(diagnostic.reference.imageRange)
     }
 
     func assetDoctorView(_ view: AssetDoctorView, didReveal diagnostic: AssetDiagnostic) {
@@ -82,24 +78,11 @@ extension DocumentWindowController: AssetDoctorViewDelegate {
             : L10n.tr("Choose the image path to use.")
         guard panel.runModal() == .OK, let url = panel.url,
               let replacement = relativeAssetPath(for: url) else { return }
-        let proposal = kind == .relink
-            ? AssetDoctor.relinkProposal(for: diagnostic.reference, to: replacement)
-            : AssetDoctor.renameProposal(for: diagnostic.reference, to: replacement)
-        applyAssetProposal(proposal)
-    }
-
-    func assetDoctorView(_ view: AssetDoctorView, didApply proposal: AssetSourceProposal) {
-        applyAssetProposal(proposal)
-    }
-
-    private func applyAssetProposal(_ proposal: AssetSourceProposal) {
-        guard proposal.apply(to: markdownDocument.text) != nil else { return }
-        let actionName = proposal.kind == .relink ? "Relink Image" : "Rename Image"
-        guard markdownDocument.replace(
-            proposal.range,
-            with: proposal.replacement,
-            actionName: actionName
-        ) else { return }
+        let proposal = AssetDoctor.proposal(kind, for: diagnostic.reference, to: replacement)
+        guard proposal.applying(to: markdownDocument.text) != nil,
+              markdownDocument.replace(
+                  proposal.range, with: proposal.replacement, actionName: proposal.summary
+              ) else { return }
         markdownDocument.reparseNow()
         refreshDerivedUI()
     }

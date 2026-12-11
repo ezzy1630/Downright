@@ -77,11 +77,8 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
 
     func reviewPanel(_ panel: ReviewPanelView, didSelect review: ReviewItem) {
         let resolution = ReviewAnchorResolver.resolve(review.anchor, in: markdownDocument.text)
-        guard let range = resolution.range,
-              range.upperBound <= markdownDocument.storage.length else { return }
-        containerTextView.setSourceSelectedRanges([range])
-        containerTextView.scroll(toOffset: range.location, position: .visible, animated: true)
-        window?.makeFirstResponder(containerTextView)
+        guard let range = resolution.range else { return }
+        selectSourceRange(range)
     }
 
     func reviewPanel(_ panel: ReviewPanelView, didApply review: ReviewItem) {

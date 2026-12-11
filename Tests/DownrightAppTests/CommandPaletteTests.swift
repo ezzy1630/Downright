@@ -81,7 +81,7 @@ struct CommandPaletteTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let palette = CommandPaletteView(
             styleSheet: .current,
-            recentStore: UserDefaultsCommandPaletteRecentStore(defaults: defaults),
+            recentStore: CommandPaletteRecentStore(defaults: defaults),
             model: CommandPaletteModel(entries: entries)
         )
         let recorder = PaletteChoiceRecorder()
@@ -98,7 +98,7 @@ struct CommandPaletteTests {
     @Test func recentStoreDeduplicatesAndLimitsHistory() {
         let suite = "CommandPaletteTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        let store = UserDefaultsCommandPaletteRecentStore(defaults: defaults, limit: 2)
+        let store = CommandPaletteRecentStore(defaults: defaults, limit: 2)
         store.record(.find)
         store.record(.tableEditor)
         store.record(.find)

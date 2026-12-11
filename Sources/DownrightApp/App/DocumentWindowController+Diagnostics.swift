@@ -46,7 +46,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic) {
-        selectDiagnosticRange(diagnostic.range)
+        selectSourceRange(diagnostic.range)
     }
 
     func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) -> Int {
@@ -64,7 +64,7 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
     }
 
     func renderTargetsView(_ view: RenderTargetsView, didSelect diagnostic: CompatibilityDiagnostic) {
-        selectDiagnosticRange(diagnostic.range)
+        selectSourceRange(diagnostic.range)
     }
 
     func renderTargetsView(_ view: RenderTargetsView, didApply fixes: [TextEdit]) -> Int {
@@ -83,7 +83,8 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         if let renderTargetsPanel { configureRenderTargets(renderTargetsPanel) }
     }
 
-    private func selectDiagnosticRange(_ range: NSRange) {
+    /// A panel row was clicked: select what it names and bring it into view.
+    func selectSourceRange(_ range: NSRange) {
         guard range.location >= 0, range.upperBound <= markdownDocument.storage.length else { return }
         containerTextView.setSourceSelectedRanges([range])
         containerTextView.scroll(toOffset: range.location, position: .visible, animated: true)
@@ -95,10 +96,8 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
         window?.makeFirstResponder(containerTextView)
     }
 
-    /// Returns how many edits were handed to the validating apply.  The
-    /// filter below applies the same bounds, expected-text, and overlap rules
-    /// `MarkdownDocument.apply` re-checks against the same text in this
-    /// synchronous pass, so the count returned is the count that landed.
+    /// Returns how many edits landed: `MarkdownDocument.apply` runs the same
+    /// acceptance check against the same text in this synchronous pass.
     private func applyDiagnosticEdits(_ edits: [TextEdit], from source: String, actionName: String) -> Int {
         let text = markdownDocument.text
         // Changes outside an edit's range can invalidate the finding. Compare
@@ -108,27 +107,12 @@ extension DocumentWindowController: DocumentHealthViewDelegate, RenderTargetsVie
             markdownDocument.ensureParsedCurrent()
             return 0
         }
-        let liveText = text as NSString
-        let safe = edits
-            .filter { edit in
-                guard edit.range.location >= 0, edit.range.upperBound <= liveText.length else { return false }
-                guard let expectedOriginal = edit.expectedOriginal else { return true }
-                return liveText.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16)
-            }
-            .sorted { $0.range.location > $1.range.location }
-        guard !safe.isEmpty else { return 0 }
-
-        var lastStart = Int.max
-        let nonOverlapping = safe.filter {
-            guard $0.range.upperBound <= lastStart else { return false }
-            lastStart = $0.range.location
-            return true
-        }
-        guard !nonOverlapping.isEmpty else { return 0 }
-        markdownDocument.apply(nonOverlapping, actionName: actionName)
+        let accepted = edits.accepted(in: text)
+        guard !accepted.isEmpty else { return 0 }
+        markdownDocument.apply(accepted, actionName: actionName)
         markdownDocument.reparseNow()
         refreshDerivedUI()
         refreshDiagnosticsPanels()
-        return nonOverlapping.count
+        return accepted.count
     }
 }

@@ -216,7 +216,7 @@ struct LocalizationTests {
         // 1. Command Palette / Quick Open
         let palette = CommandPaletteView(
             styleSheet: .current,
-            recentStore: UserDefaultsCommandPaletteRecentStore(),
+            recentStore: CommandPaletteRecentStore(),
             model: CommandPaletteModel(commands: [.exportPDF, .open, .preferences], bindings: { _ in [] })
         )
         let paletteRecorder = CommandPaletteRecorder()

@@ -262,19 +262,13 @@ final class RenderTargetsView: NSView, PanelSurface {
     }
 
     private func updateEmptyState() {
-        guard rows.isEmpty else {
-            emptyState.isHidden = true
-            scroll.isHidden = false
-            return
-        }
-        emptyState.configure(
+        emptyState.show(
+            rows.isEmpty, insteadOf: scroll,
             symbol: "checkmark.seal",
             title: L10n.tr("Compatible with %@", selectedProfile.name),
             subtitle: L10n.tr("Everything in this document renders\non the selected target."),
             styleSheet: styleSheet
         )
-        emptyState.isHidden = false
-        scroll.isHidden = true
     }
 
     private func updateActionState() {
@@ -317,7 +311,7 @@ final class RenderTargetsView: NSView, PanelSurface {
                 expectedOriginal: document.substring(proposal.range)
             )
         }
-        return nonOverlapping(edits)
+        return edits.accepted(in: document.text)
     }
 
     private func applySafeFixes() {
@@ -333,15 +327,6 @@ final class RenderTargetsView: NSView, PanelSurface {
             ? L10n.tr("Applied 1 safe fix.")
             : L10n.tr("Applied %lld safe fixes.", applied)
         reloadPreview()
-    }
-
-    private func nonOverlapping(_ edits: [TextEdit]) -> [TextEdit] {
-        var lastStart = Int.max
-        return edits.sorted { $0.range.location > $1.range.location }.filter {
-            guard $0.range.upperBound <= lastStart else { return false }
-            lastStart = $0.range.location
-            return true
-        }
     }
 
     /// Shows the diff box only when there is a diff.  Asking the reader to
@@ -401,9 +386,7 @@ final class RenderTargetsView: NSView, PanelSurface {
 extension RenderTargetsView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard row < rows.count else { return PanelMetrics.wideRowHeight }
-        if case .group = rows[row] { return PanelMetrics.groupRowHeight }
-        return PanelMetrics.wideRowHeight
+        self.tableView(tableView, isGroupRow: row) ? PanelMetrics.groupRowHeight : PanelMetrics.wideRowHeight
     }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         PanelList.selectionRow(in: tableView, owner: self, styleSheet: styleSheet)
@@ -414,9 +397,7 @@ extension RenderTargetsView: NSTableViewDataSource, NSTableViewDelegate {
         return false
     }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        guard row < rows.count else { return false }
-        if case .group = rows[row] { return false }
-        return true
+        !self.tableView(tableView, isGroupRow: row)
     }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < rows.count else { return nil }
@@ -430,61 +411,19 @@ extension RenderTargetsView: NSTableViewDataSource, NSTableViewDelegate {
         case .diagnostic(let index):
             guard index < report.diagnostics.count else { return nil }
             let id = NSUserInterfaceItemIdentifier("renderTargetsRow")
-            let cell = tableView.makeView(withIdentifier: id, owner: self) as? CompatibilityDiagnosticRowView
-                ?? CompatibilityDiagnosticRowView(identifier: id)
+            let cell = tableView.makeView(withIdentifier: id, owner: self) as? DiagnosticRowView
+                ?? DiagnosticRowView(identifier: id)
+            let diagnostic = report.diagnostics[index]
             cell.configure(
-                diagnostic: report.diagnostics[index],
-                lineCaption: lineIndex.caption(for: report.diagnostics[index].range),
+                title: diagnostic.title,
+                detail: diagnostic.explanation,
+                color: styleSheet.calloutColor(.warning),
+                toolTip: "\(diagnostic.title)\n\(diagnostic.explanation)",
+                range: diagnostic.range,
+                lineCaption: lineIndex.caption(for: diagnostic.range),
                 styleSheet: styleSheet
             )
             return cell
         }
-    }
-}
-
-private final class CompatibilityDiagnosticRowView: NSView {
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let detailLabel = NSTextField(labelWithString: "")
-    private let rangeLabel = NSTextField(labelWithString: "")
-
-    init(identifier: NSUserInterfaceItemIdentifier) {
-        super.init(frame: .zero)
-        self.identifier = identifier
-        for label in [titleLabel, detailLabel, rangeLabel] {
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            addSubview(label)
-        }
-        titleLabel.font = PanelFont.rowEmphasised
-        detailLabel.font = PanelFont.secondary
-        rangeLabel.font = PanelFont.secondary
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PanelMetrics.inset),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            detailLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            rangeLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            rangeLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-            rangeLabel.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 2),
-        ])
-        setAccessibilityRole(.button)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    func configure(diagnostic: CompatibilityDiagnostic, lineCaption: String, styleSheet: StyleSheet) {
-        titleLabel.stringValue = diagnostic.title
-        detailLabel.stringValue = diagnostic.explanation
-        // Line for the reader; the exact range stays on the accessibility
-        // label, where a precise source position is still worth having.
-        rangeLabel.stringValue = lineCaption
-        titleLabel.textColor = styleSheet.calloutColor(.warning)
-        detailLabel.textColor = styleSheet.textSecondary
-        rangeLabel.textColor = styleSheet.textFaint
-        toolTip = "\(diagnostic.title)\n\(diagnostic.explanation)"
-        let range = "Source range \(diagnostic.range.location)–\(diagnostic.range.upperBound)"
-        setAccessibilityLabel("\(diagnostic.title). \(diagnostic.explanation). \(lineCaption). \(range)")
     }
 }
