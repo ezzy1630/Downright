@@ -1242,7 +1242,10 @@ public final class MarkdownTextView: NSTextView {
         contentStorage.performEditingTransaction {
             rebuildParagraphIndex()
 
-            engine.decorate(storage, document: document, dirty: decorationDirty)
+            engine.decorate(
+                storage, document: document, dirty: decorationDirty,
+                hidden: isFullRefresh
+                    ? engine.hiddenRanges(document: document, caret: nil, selections: []) : [])
             applySourcePresentation(scopes: isFullRefresh ? nil : dirtyScopes)
             if configuration.showInvisibles || invisiblesApplied {
                 applyInvisibles(scopes: isFullRefresh ? nil : dirtyScopes)

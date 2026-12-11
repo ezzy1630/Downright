@@ -103,6 +103,7 @@ enum PresentationMaps {
                 document: document,
                 text: source,
                 hiddenRanges: hidden,
+                paragraphs: paragraphIndex,
                 enabled: reflowsMarkdown,
                 softBreak: preserveSoftLineBreaks ? .lineBreak : .space,
                 joinsHTMLParagraphs: joinsHTML
@@ -259,14 +260,22 @@ extension PresentationMaps {
         guard storage.length > 0 else { return }
         let window = scope ?? NSRange(location: 0, length: storage.length)
         guard window.length > 0 else { return }
+        // Touch only what differs: each run added to or removed from a long
+        // document's storage shifts every run after it.
+        let wanted = RangeSet.subtracting(
+            RangeSet.normalized(RangeSet.intersecting(excluding, window)),
+            from: RangeSet.normalized(RangeSet.intersecting(hidden, window)))
+        var marked: [NSRange] = []
+        storage.enumerateAttribute(.drHidden, in: window) { value, range, _ in
+            if value != nil { marked.append(range) }
+        }
+        marked = RangeSet.normalized(marked)
+        let stale = RangeSet.subtracting(wanted, from: marked)
+        let missing = RangeSet.subtracting(marked, from: wanted)
+        guard !stale.isEmpty || !missing.isEmpty else { return }
         storage.beginEditing()
-        storage.removeAttribute(.drHidden, range: window)
-        for range in RangeSet.intersecting(hidden, window) {
-            storage.addAttribute(.drHidden, value: true, range: range)
-        }
-        for range in RangeSet.intersecting(excluding, window) {
-            storage.removeAttribute(.drHidden, range: range)
-        }
+        for range in stale { storage.removeAttribute(.drHidden, range: range) }
+        for range in missing { storage.addAttribute(.drHidden, value: true, range: range) }
         storage.endEditing()
     }
 }

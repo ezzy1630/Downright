@@ -101,7 +101,13 @@ final class BlockStyleFactory {
     var baseWritingDirection: NSWritingDirection = .leftToRight {
         didSet {
             guard baseWritingDirection != oldValue else { return }
+            // Everything below holds paragraph styles built for one direction.
             paragraphCache.removeAll(keepingCapacity: true)
+            attributeCache.removeAll(keepingCapacity: true)
+            codeRowCache.removeAll(keepingCapacity: true)
+            baseCache.removeAll(keepingCapacity: true)
+            wrappedRowCache.removeAll(keepingCapacity: true)
+            paragraphSets.removeAll(keepingCapacity: true)
         }
     }
 
@@ -109,6 +115,38 @@ final class BlockStyleFactory {
     /// indentation is measured in.
     private let monoAdvance: CGFloat
     private var codeRowCache: [CodeRowKey: NSParagraphStyle] = [:]
+
+    private var baseCache: [StyleKey: Base] = [:]
+    private var wrappedRowCache: [WrappedRowKey: WrappedRow] = [:]
+    private var paragraphSets: [ObjectIdentifier: AttributeSet] = [:]
+    private var fontSets: [ObjectIdentifier: AttributeSet] = [:]
+    private var inlineCodeSets: [CGFloat: AttributeSet] = [:]
+    private var markerSets: [MarkerKey: AttributeSet] = [:]
+    private var codeSets: [SyntaxToken: AttributeSet] = [:]
+
+    /// A block's starting attributes, with its paragraph style kept apart
+    /// because the two reach different ranges.
+    struct Base {
+        let text: AttributeSet
+        let paragraph: NSParagraphStyle
+    }
+
+    private struct WrappedRowKey: Hashable {
+        var style: ObjectIdentifier
+        var opens: Bool
+        var closes: Bool
+    }
+
+    private struct WrappedRow {
+        /// Held so that its identity, the key, cannot be reused.
+        let original: NSParagraphStyle
+        let style: NSParagraphStyle
+    }
+
+    private struct MarkerKey: Hashable {
+        var dimmed: Bool
+        var gutter: String?
+    }
 
     private struct CodeRowKey: Hashable {
         var columns: Int
@@ -481,12 +519,79 @@ final class BlockStyleFactory {
         }
     }
 
+    func base(for block: MDBlock, context: BlockContext) -> Base {
+        let k = key(for: block, context: context)
+        if let cached = baseCache[k] { return cached }
+        var attributes = baseAttributes(for: block, context: context)
+        attributes.removeValue(forKey: .paragraphStyle)
+        let base = Base(text: AttributeSet(attributes, isShared: true),
+                        paragraph: paragraphStyle(for: block, context: context))
+        baseCache[k] = base
+        return base
+    }
+
+    // MARK: Shared attribute sets
+
+    /// `style` as a set, the same instance each time.
+    func paragraph(_ style: NSParagraphStyle) -> AttributeSet {
+        if let cached = paragraphSets[ObjectIdentifier(style)] { return cached }
+        // A style made for one paragraph would otherwise stay here for good.
+        if paragraphSets.count > 512 { paragraphSets.removeAll(keepingCapacity: true) }
+        let set = AttributeSet([.paragraphStyle: style], isShared: true)
+        paragraphSets[ObjectIdentifier(style)] = set
+        return set
+    }
+
+    /// One source line of a hard-wrapped paragraph styled `original`.
+    func wrappedRow(of original: NSParagraphStyle, opens: Bool, closes: Bool) -> NSParagraphStyle {
+        let key = WrappedRowKey(style: ObjectIdentifier(original), opens: opens, closes: closes)
+        if let cached = wrappedRowCache[key] { return cached.style }
+        guard let row = original.mutableCopy() as? NSMutableParagraphStyle else { return original }
+        if !opens { row.paragraphSpacingBefore = 0 }
+        if !closes { row.paragraphSpacing = 0 }
+        let style = row.copy() as? NSParagraphStyle ?? original
+        if wrappedRowCache.count > 512 { wrappedRowCache.removeAll(keepingCapacity: true) }
+        wrappedRowCache[key] = WrappedRow(original: original, style: style)
+        return style
+    }
+
+    func font(_ font: NSFont) -> AttributeSet {
+        if let cached = fontSets[ObjectIdentifier(font)] { return cached }
+        let set = AttributeSet([.font: font], isShared: true)
+        fontSets[ObjectIdentifier(font)] = set
+        return set
+    }
+
+    func inlineCode(beside font: NSFont) -> AttributeSet {
+        if let cached = inlineCodeSets[font.pointSize] { return cached }
+        let set = AttributeSet([
+            .foregroundColor: styleSheet.text,
+            .drInlineCode: true,
+            .font: styleSheet.monoFont(size: font.pointSize * 0.94),
+        ], isShared: true)
+        inlineCodeSets[font.pointSize] = set
+        return set
+    }
+
+    func code(_ token: SyntaxToken) -> AttributeSet {
+        if let cached = codeSets[token] { return cached }
+        let set = AttributeSet([.foregroundColor: styleSheet.codeColor(token)], isShared: true)
+        codeSets[token] = set
+        return set
+    }
+
     /// Marker styling: dimmed, same metrics as the text it sits in, so showing
     /// or hiding one changes nothing but the horizontal run (§6.1).
-    func markerAttributes(dimmed: Bool) -> [NSAttributedString.Key: Any] {
-        [
+    func marker(dimmed: Bool, gutter: String? = nil) -> AttributeSet {
+        let key = MarkerKey(dimmed: dimmed, gutter: gutter)
+        if let cached = markerSets[key] { return cached }
+        var attributes: [NSAttributedString.Key: Any] = [
             .drMarker: true,
             .foregroundColor: dimmed ? styleSheet.marker : styleSheet.textSecondary,
         ]
+        if let gutter { attributes[.drGutterMarker] = gutter }
+        let set = AttributeSet(attributes, isShared: true)
+        markerSets[key] = set
+        return set
     }
 }
