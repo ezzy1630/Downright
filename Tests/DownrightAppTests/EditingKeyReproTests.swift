@@ -804,9 +804,10 @@ struct EditingKeyReproTests {
             left.flushResponsiveMeasure()
             right.flushResponsiveMeasure()
         }
-        try #require(await waitForAppKitState("external edit and both pane layouts") {
-            controller.markdownDocument.lastParse.text == incoming &&
-                left.pendingResizeRequestForTesting == nil && right.pendingResizeRequestForTesting == nil
+        try #require(await waitForAppKitState("external edit, split widths and both pane layouts") {
+            controller.markdownDocument.lastParse.text == incoming && [left, right].allSatisfy {
+                !$0.responsiveMeasurePendingForTesting && $0.pendingResizeRequestForTesting == nil
+            }
         })
         #expect(left.sourceSelectedRange == NSRange(location: caret.location + prefix.utf16.count, length: 0))
         #expect(right.sourceSelectedRange == NSRange(location: selection.location + prefix.utf16.count, length: selection.length))
