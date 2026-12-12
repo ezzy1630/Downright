@@ -12,7 +12,7 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-12-11
+## [1.1.0] - 2026-12-12
 
 ### Added
 

@@ -62,6 +62,26 @@ class BundleArchitectureTests(unittest.TestCase):
         result = self.verify("arm64-host", "arm64-helper")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_debug_loaders_cannot_hide_a_missing_engine(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            products = pathlib.Path(temporary)
+            app = products / "Downright.app"
+            engine = products / "DownrightEngine.framework/Versions/A/DownrightEngine"
+            engine.parent.mkdir(parents=True)
+            clang = ["xcrun", "clang", "-arch", "arm64", "-dynamiclib", str(self.root / "main.c")]
+            subprocess.run([*clang, "-install_name", "@rpath/" + str(engine.relative_to(products)), "-o", engine],
+                           check=True, timeout=TIMEOUT)
+            for bundle, name in ((app, "Downright"), (app / "Contents/PlugIns/DownrightQL.appex", "DownrightQL")):
+                macos = bundle / "Contents/MacOS"
+                macos.mkdir(parents=True)
+                shutil.copy2(self.root / "arm64-host", macos / name)
+                subprocess.run([*clang, "-Xlinker", "-needed_library", "-Xlinker", engine,
+                                "-o", macos / f"{name}.debug.dylib"], check=True, timeout=TIMEOUT)
+            result = subprocess.run([ROOT / "Scripts/verify-bundle.sh", app], text=True,
+                                    capture_output=True, timeout=TIMEOUT)
+            self.assertIn("FAIL DownrightEngine.framework embedded", result.stdout)
+            self.assertIn("FAIL DownrightQL.appex finds the embedded DownrightEngine.framework", result.stdout)
+
     def test_repackaging_replaces_the_cached_engine_with_the_built_product(self):
         with tempfile.TemporaryDirectory(dir=self.root) as temporary:
             products = pathlib.Path(temporary) / "Build Products"

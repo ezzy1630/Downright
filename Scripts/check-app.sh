@@ -110,7 +110,8 @@ if [ "$APP_ACCEPTANCE_PRODUCTION" = "0" ]; then
     done
 fi
 
-echo "==> Embedding the CLI and flattening Xcode resource bundles"
+echo "==> Embedding the shared engine and CLI, then flattening Xcode resource bundles"
+"$ROOT/Scripts/embed-engine.sh" "$APP" "$ROOT/$APP_ACCEPTANCE_SCRATCH/Build/Products/$CONFIGURATION"
 CLI_HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || true)"
 [ -n "$CLI_HOST_ARCHS" ] || {
     echo "check-app: cannot read host architectures from $APP/Contents/MacOS/Downright" >&2
@@ -130,6 +131,7 @@ APP="$APP" \
     SPOTLIGHT_CONFIGURATION="$SPOTLIGHT_CONFIGURATION" \
     "$ROOT/Scripts/bundle-spotlight.sh"
 
+codesign --force --sign - "$APP/Contents/Frameworks/DownrightEngine.framework"
 for appex in "$APP"/Contents/PlugIns/*.appex; do
     [ -e "$appex" ] || continue
     codesign --force --sign - --entitlements "$ROOT/Config/QuickLook.entitlements" "$appex"
