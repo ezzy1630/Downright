@@ -93,6 +93,38 @@ final class PassageReviewView: NSView, PanelSurface, FloatingContentMeasuring {
         return PanelButton.text(title, action: action)
     }
 
+    // The floating child panel can be key instead of the document window.
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if !navigate(with: event) { super.keyDown(with: event) }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        navigate(with: event) || super.performKeyEquivalent(with: event)
+    }
+
+    private func navigate(with event: NSEvent) -> Bool {
+        guard preview != nil, !isHiddenOrHasHiddenAncestor, let key = KeyBinding.key(for: event) else { return false }
+        let store = KeybindingStore.shared
+        var command = store.command(for: event, scope: .live)
+        // AppKit also marks the dedicated arrow keys as numeric-pad events.
+        if command == nil, key == "up" || key == "down" {
+            let binding = KeyBinding(key, event.modifierFlags.subtracting(.numericPad))
+            command = [Command.nextChange, .previousChange].first { store.bindings(for: $0).contains(binding) }
+        }
+        switch command {
+        case .previousChange: move(-1); return true
+        case .nextChange: move(1); return true
+        default: return false
+        }
+    }
+
+    func report(_ message: String) {
+        status.stringValue = message
+        status.toolTip = message
+    }
+
     @objc private func selectPassage() { onSelect?(chooser.indexOfSelectedItem) }
 
     func move(_ delta: Int) {
@@ -111,6 +143,7 @@ final class PassageReviewView: NSView, PanelSurface, FloatingContentMeasuring {
             chooser.removeAllItems()
             chooser.addItems(withTitles: titles)
         }
+        status.toolTip = nil
         preview = passage
         chooser.isEnabled = passage != nil
         passageButtons.forEach { $0.isEnabled = passage != nil }

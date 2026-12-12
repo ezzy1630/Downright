@@ -19,8 +19,8 @@ extension DocumentWindowController {
         panel.onDecide = { [weak self] decision, preview in
             guard let self else { return }
             guard markdownDocument.decide(decision, for: preview) else {
-                announceTransientStatus(L10n.tr("The file changed. Review the latest version first."))
                 refreshPassageReview()
+                reportPassageStatus(L10n.tr("The file changed. Review the latest version first."))
                 return
             }
             dismissChangeSummary()
@@ -30,11 +30,16 @@ extension DocumentWindowController {
         panel.onComment = { [weak self] in self?.presentAddReview(kind: .comment, passage: $0) }
         panel.onCopy = { [weak self] in
             guard let self else { return }
-            if !copyComments() { announceTransientStatus(L10n.tr("No open comments")) }
+            if !copyComments() { reportPassageStatus(L10n.tr("No open comments")) }
         }
         dismissChangeSummary()
         installTrailing(panel, title: Command.reviewChanges.title)
         refreshPassageReview(index: 0, navigate: true)
+    }
+
+    func reportPassageStatus(_ message: String) {
+        passagePanel?.report(message)
+        announceTransientStatus(message)
     }
 
     func clearPassageHighlight() {
@@ -54,7 +59,10 @@ extension DocumentWindowController {
 
         let selected = min(index ?? panel.preview?.index ?? 0, hunks.count - 1)
         guard let preview = markdownDocument.passage(at: selected) else { return }
-        if !navigate, panel.preview?.generation == preview.generation { return }
+        if !navigate, panel.preview?.generation == preview.generation {
+            if primaryContainer.textView.changeMarks.isEmpty { highlight(preview, navigate: false) }
+            return
+        }
         let document = markdownDocument.currentParse()
         var heading = 0
         let titles = hunks.enumerated().map { i, hunk in
