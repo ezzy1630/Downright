@@ -28,7 +28,11 @@ done
 if ! [ "$SOURCE" -ef "$DESTINATION" ]; then
     mkdir -p "$APP/Contents/Frameworks"
     rm -rf "$DESTINATION"
-    ditto "$SOURCE" "$DESTINATION"
+    if [ "$candidate" -ef "$(dirname "$APP")" ]; then
+        mv "$SOURCE" "$DESTINATION"
+    else
+        ditto "$SOURCE" "$DESTINATION"
+    fi
 fi
 
 # Headers and module maps are for compiling against the framework, and the

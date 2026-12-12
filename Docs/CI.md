@@ -88,7 +88,11 @@ and waits for hosted CI. Use `--fast` for local lint only.
   locally unless `DOWNRIGHT_SHOW_ON_SCREEN=1` is set for a run the owner asked for.
   `--build-only` builds and verifies the bundle without driving it.
   Debug and Release both embed and sign the shared engine before verifying
-  the host. The verifier checks Xcode's debug libraries as well as the main
+  the host. When packaging an app in Xcode's products directory, move the
+  engine into the app. Otherwise XCTest and the local loader can pick up a
+  second copy in `PackageFrameworks` that has no themes or math fonts.
+  Archive builds copy the engine from a separate build directory.
+  The verifier checks Xcode's debug libraries as well as the main
   executables for the app and Quick Look preview.
   Main native acceptance runs the complete existing suite.
 
