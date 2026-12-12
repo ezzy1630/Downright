@@ -43,10 +43,8 @@ struct WhatsNewTests {
         let skipped = notes.releases(after: "1.0.30", through: "1.0.32")
         #expect(skipped.map(\.version) == ["1.0.32", "1.0.31"])
         #expect(WhatsNew.markdown(for: skipped) == "## 1.0.32\n\n### Added\n\n- Third.\n\n## 1.0.31\n\n- Second.")
-        // A version that isn't running yet isn't news.
         #expect(notes.releases(after: "1.0.30", through: "1.0.31").map(\.version) == ["1.0.31"])
         #expect(WhatsNew.markdown(for: notes.releases(after: "1.0.30", through: "1.0.31")) == "- Second.")
-        // 1.0.9 is older than 1.0.30, whatever the letters say.
         #expect(notes.releases(after: "1.0.9", through: "1.0.30").map(\.version) == ["1.0.30"])
     }
 
@@ -65,9 +63,6 @@ struct WhatsNewTests {
         #expect(notes.releases.allSatisfy { !$0.notes.isEmpty })
     }
 
-    // MARK: - Who is told
-
-    /// Preferences as an earlier launch left them, or none at all.
     private func preferences(file: String?) throws -> (Preferences, URL) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -87,19 +82,16 @@ struct WhatsNewTests {
         #expect(pending(preferences, running: "1.0.31") == nil)
         #expect(preferences.values.lastSeenVersion == "1.0.31")
 
-        // Its next update is a real one, and by then its settings file exists.
         let relaunched = Preferences(fileURL: folder.appendingPathComponent("preferences.json"))
         #expect(relaunched.load == .loaded)
         #expect(pending(relaunched, running: "1.0.31") == nil)
         #expect(pending(relaunched, running: "1.0.32") == "1.0.31")
     }
 
-    /// 1.0.30 kept no record of itself, but every launch saved its settings.
     @Test func someoneComingFrom1_0_30IsTold() throws {
         let (preferences, folder) = try preferences(file: #"{"launchCount": 4}"#)
         defer { try? FileManager.default.removeItem(at: folder) }
         #expect(pending(preferences, running: "1.0.31") == "1.0.30")
-        // Nothing is recorded until the notice is actually on screen.
         #expect(preferences.values.lastSeenVersion.isEmpty)
     }
 
@@ -143,8 +135,6 @@ struct WhatsNewTests {
         preferences.update { $0.lastSeenVersion = "1.0.31" }
         #expect(notifications == 0)
     }
-
-    // MARK: - What they see
 
     private func text(in view: NSView) -> String {
         view.subviews.reduce((view as? NSTextView)?.string ?? "") { $0 + text(in: $1) }

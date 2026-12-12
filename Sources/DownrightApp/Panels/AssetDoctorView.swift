@@ -6,15 +6,8 @@ protocol AssetDoctorViewDelegate: AnyObject {
     func assetDoctorView(_ view: AssetDoctorView, didSelect diagnostic: AssetDiagnostic)
     func assetDoctorView(_ view: AssetDoctorView, didReveal diagnostic: AssetDiagnostic)
     func assetDoctorView(_ view: AssetDoctorView, didRequestProposal kind: AssetProposalKind, for diagnostic: AssetDiagnostic)
-    func assetDoctorView(_ view: AssetDoctorView, didApply proposal: AssetSourceProposal)
 }
 
-/// A local, source-first report for image references.
-///
-/// The view does not resolve URLs, read files, or contact the network.  The
-/// host supplies the diagnostics and owns every edit.  This keeps the panel
-/// safe to open while a document is dirty and makes every source change pass
-/// through the document's normal undo path.
 @MainActor
 final class AssetDoctorView: NSView, PanelSurface {
     weak var delegate: AssetDoctorViewDelegate?
@@ -62,7 +55,6 @@ final class AssetDoctorView: NSView, PanelSurface {
         statusLabel.font = PanelFont.secondary
         statusLabel.alignment = .right
         statusLabel.lineBreakMode = .byTruncatingTail
-        // The header must give way before it runs off a narrow inspector.
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -104,22 +96,14 @@ final class AssetDoctorView: NSView, PanelSurface {
         updateEmptyState()
     }
 
-    /// "No issues" in a corner over an empty list is not an answer.  Every
-    /// image resolving is a *result*, and the panel should say so (§11.4).
     private func updateEmptyState() {
-        guard rows.isEmpty else {
-            emptyState.isHidden = true
-            scroll.isHidden = false
-            return
-        }
-        emptyState.configure(
+        emptyState.show(
+            rows.isEmpty, insteadOf: scroll,
             symbol: "photo.on.rectangle",
             title: L10n.tr("Every image resolves"),
             subtitle: L10n.tr("No missing files, unsafe destinations,\nor absolute paths in this document."),
             styleSheet: styleSheet
         )
-        emptyState.isHidden = false
-        scroll.isHidden = true
     }
 
     private func rebuildRows() {
@@ -199,22 +183,13 @@ final class AssetDoctorView: NSView, PanelSurface {
         guard let index = diagnosticIndex(for: row) else { return }
         delegate?.assetDoctorView(self, didReveal: diagnostics[index])
     }
-
-    /// Used by a host after it validates a replacement.  The panel does not
-    /// mutate source text itself; this method only forwards the proposal so a
-    /// caller can test the same one-edit path as the buttons.
-    func apply(_ proposal: AssetSourceProposal) {
-        delegate?.assetDoctorView(self, didApply: proposal)
-    }
 }
 
 extension AssetDoctorView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard row < rows.count else { return PanelMetrics.detailRowHeight }
-        if case .group = rows[row] { return PanelMetrics.groupRowHeight }
-        return PanelMetrics.detailRowHeight
+        self.tableView(tableView, isGroupRow: row) ? PanelMetrics.groupRowHeight : PanelMetrics.detailRowHeight
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -228,9 +203,7 @@ extension AssetDoctorView: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        guard row < rows.count else { return false }
-        if case .group = rows[row] { return false }
-        return true
+        !self.tableView(tableView, isGroupRow: row)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -284,21 +257,13 @@ extension AssetDoctorView: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// One asset finding.
-///
-/// The row's four actions live in a menu rather than four bordered buttons.
-/// Four bezels per row in a list of twenty is the loudest thing in a low-chrome
-/// app, and at 54pt they clipped anyway.  The menu is on the row's context
-/// menu (pointer) and behind one quiet glyph that appears on hover, so every
-/// action still has a pointer path and a keyboard path (§11.3).
+/// menu (pointer) and behind one quiet glyph, so every
 private final class AssetDiagnosticRowView: NSView {
-    private var reduceMotion = false
     private let severityLabel = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(labelWithString: "")
     private let lineLabel = NSTextField(labelWithString: "")
     private let actionsButton: NSButton
     private var actionsAction: ButtonAction?
-    private var trackingArea: NSTrackingArea?
     private var handlers: Handlers?
 
     private struct Handlers {
@@ -334,7 +299,6 @@ private final class AssetDiagnosticRowView: NSView {
         actionsAction = action
         actionsButton.target = action
         actionsButton.action = #selector(ButtonAction.fire(_:))
-        actionsButton.alphaValue = 1
         addSubview(actionsButton)
 
         NSLayoutConstraint.activate([
@@ -364,19 +328,16 @@ private final class AssetDiagnosticRowView: NSView {
         onRelink: @escaping () -> Void,
         onRename: @escaping () -> Void
     ) {
-        reduceMotion = styleSheet.reduceMotion
         severityLabel.stringValue = diagnostic.severity == .error ? "!" : "•"
         severityLabel.textColor = switch diagnostic.severity {
         case .error: styleSheet.calloutColor(.danger)
         case .warning: styleSheet.calloutColor(.warning)
         case .info: styleSheet.textFaint
         }
-        // Which image, not just what's wrong with it.
         let message = NSMutableAttributedString(string: diagnostic.message, attributes: [
             .font: PanelFont.row, .foregroundColor: styleSheet.text,
         ])
         if !diagnostic.reference.source.isEmpty {
-            // The file name is the end of the path, so a long one gives up its middle.
             let oneLine = NSMutableParagraphStyle()
             oneLine.lineBreakMode = .byTruncatingMiddle
             message.append(NSAttributedString(string: "\n\(diagnostic.reference.source)", attributes: [
@@ -423,17 +384,5 @@ private final class AssetDiagnosticRowView: NSView {
     private func showActionsMenu() {
         guard let menu else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: actionsButton.frame.minX, y: actionsButton.frame.maxY), in: self)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect])
-    }
-
-    override func mouseEntered(with event: NSEvent) { setActionsVisible(true) }
-    override func mouseExited(with event: NSEvent) { setActionsVisible(true) }
-
-    private func setActionsVisible(_ visible: Bool) {
-        actionsButton.alphaValue = 1
     }
 }

@@ -29,10 +29,6 @@ struct QuickOpenQuery: Equatable {
     let filter: QuickOpenFilter
     let terms: String
 
-    /// Prefixes, longest first, because `#task` must win over `#`.  One table
-    /// rather than a chain of `hasPrefix` branches, so a filter cannot be
-    /// declared and then left unreachable — which is exactly how `.headings`
-    /// became dead code.
     private static let prefixes: [(marker: String, filter: QuickOpenFilter)] = [
         ("#tasks", .tasks),
         ("#task", .tasks),
@@ -70,11 +66,7 @@ struct QuickOpenResult: Identifiable, Equatable {
     let id: String
     let kind: QuickOpenProviderKind
     let title: String
-    /// Rendered chrome — "⌘⇧K  ·  Edit", "Heading 2".  Displayed, never
-    /// searched: matching against it made `doc` match most of the app.
     let subtitle: String
-    /// Extra text the query may match: a file path, a link destination, a
-    /// command's synonyms.  Searched, never displayed.
     let searchText: String
     let action: QuickOpenAction
     let score: Int
@@ -97,8 +89,6 @@ struct QuickOpenResult: Identifiable, Equatable {
         self.score = score
     }
 
-    /// The same result with a rank attached.  Scoring lives in the palette
-    /// model, so every provider's results are ranked by one function.
     func scored(_ score: Int) -> QuickOpenResult {
         QuickOpenResult(
             id: id, kind: kind, title: title, subtitle: subtitle, searchText: searchText,
@@ -108,12 +98,10 @@ struct QuickOpenResult: Identifiable, Equatable {
 }
 
 protocol QuickOpenProvider {
-    var id: String { get }
     func results(for query: QuickOpenQuery) -> [QuickOpenResult]
 }
 
 struct CurrentDocumentQuickOpenProvider: QuickOpenProvider {
-    let id = "current-document"
     let document: ParsedDocument
 
     func results(for query: QuickOpenQuery) -> [QuickOpenResult] {
@@ -174,7 +162,6 @@ struct CurrentDocumentQuickOpenProvider: QuickOpenProvider {
 }
 
 struct WorkspaceQuickOpenProvider: QuickOpenProvider {
-    let id = "workspace"
     let files: [URL]
     let symbols: [QuickOpenResult]
 
@@ -193,7 +180,6 @@ struct WorkspaceQuickOpenProvider: QuickOpenProvider {
 }
 
 struct RecentFilesQuickOpenProvider: QuickOpenProvider {
-    let id = "recent-files"
     let files: [URL]
 
     func results(for query: QuickOpenQuery) -> [QuickOpenResult] {

@@ -106,7 +106,7 @@ struct TearSecondRegressionTests {
         session.update(query: FindQuery(text: precomposed, isRegex: true), in: text, caret: 0)
         let changed = FindQuery(text: decomposed, isRegex: true)
         session.update(query: changed, in: text, caret: 0, preservingCurrentMatch: true)
-        let fresh = FindEngine.matches(in: text, query: changed)
+        let fresh = FindEngine.outcomeMatches(in: text, query: changed).ranges
         #expect(fresh == [NSRange(location: 2, length: 2)], "the regex matches the exact decomposed source")
         #expect(session.matches == fresh, "changing a regex must invalidate the cached source ranges")
     }

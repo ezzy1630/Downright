@@ -3,9 +3,6 @@ import MarkdownCore
 import MarkdownRender
 import XCTest
 
-/// WindowServer coverage for the empty-to-loaded transition that offscreen
-/// package tests cannot establish. These windows belong to the test runner;
-/// no diagnostic switches or alternate views are installed in Downright.app.
 @MainActor
 final class TextKitLifecycleAcceptanceTests: XCTestCase {
     func testNativeTextSystemConstructedWithContentRenders() throws {

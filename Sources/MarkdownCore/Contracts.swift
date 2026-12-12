@@ -1,11 +1,5 @@
 import Foundation
 
-// Result and option types shared across modules.  Declared separately from the
-// code that produces them so the render and app layers can compile against a
-// stable surface.
-
-// MARK: - Parsing
-
 public struct ParseOptions: Sendable {
     public var detectFrontMatter: Bool
     public var detectMath: Bool
@@ -49,8 +43,6 @@ public struct ParseOptions: Sendable {
     )
 }
 
-// MARK: - AST diff (§3.5)
-
 /// What changed between two parses.  The decorator restyles exactly these
 /// ranges and nothing else; that is the whole reason full reparse is cheap
 /// enough to do on every keystroke.
@@ -73,8 +65,6 @@ public struct DirtySet: Sendable {
     public static let none = DirtySet(ranges: [], isWholesale: false)
     public var isEmpty: Bool { !isWholesale && ranges.isEmpty && shiftedLayoutStart == nil }
 }
-
-// MARK: - Text diff (§8.1)
 
 public enum ChangeKind: String, Sendable {
     case inserted, deleted, modified
@@ -103,8 +93,6 @@ public struct ChangeHunk: Sendable {
     }
 }
 
-// MARK: - Tidy (§9.1)
-
 public enum TidyRule: String, Sendable, CaseIterable {
     case headingLevels        // H2 → H4 jumps collapsed to H2 → H3
     case tablePipes           // realign
@@ -113,18 +101,6 @@ public enum TidyRule: String, Sendable, CaseIterable {
     case orderedListNumbers   // renumber 1. 2. 3.
     case listMarkers          // normalise to a single bullet char
     case trailingWhitespace   // strip, except a deliberate two-space break
-
-    public var title: String {
-        switch self {
-        case .headingLevels: return "Fix skipped heading levels"
-        case .tablePipes: return "Align table pipes"
-        case .blankLines: return "Collapse blank line runs"
-        case .codeFenceLanguages: return "Add code fence languages"
-        case .orderedListNumbers: return "Renumber ordered lists"
-        case .listMarkers: return "Normalize list markers"
-        case .trailingWhitespace: return "Trim trailing whitespace"
-        }
-    }
 }
 
 /// One accept/reject-able edit.  Everything the app mutates a document with
@@ -156,30 +132,36 @@ public struct TextEdit: Sendable, Identifiable {
 }
 
 extension Array where Element == TextEdit {
-    /// Applies edits to `text`, back to front so earlier offsets stay valid.
-    /// Overlapping edits are resolved by keeping the later-located one and
+    /// The edits that can land on `text`, in the order to apply them: back to
+    /// front, so earlier offsets stay valid. Overlapping edits are resolved by keeping the later-located one and
     /// dropping the edit that precedes it.  An edit carrying an
     /// `expectedOriginal` is skipped when the live text at its range no
     /// longer matches what was captured — bounds are checked first, so a
     /// stale range can never trap the substring comparison.
-    public func applied(to text: String) -> String {
-        let ns = NSMutableString(string: text)
+    public func accepted(in text: String) -> [TextEdit] {
+        let ns = text as NSString
         var lastStart = Int.max
-        for edit in sorted(by: { $0.range.location > $1.range.location }) {
-            guard edit.range.location >= 0, edit.range.upperBound <= ns.length else { continue }
+        return sorted { $0.range.location > $1.range.location }.filter { edit in
+            guard edit.range.location >= 0, edit.range.upperBound <= ns.length else { return false }
             if let expectedOriginal = edit.expectedOriginal,
                !ns.substring(with: edit.range).utf16.elementsEqual(expectedOriginal.utf16) {
-                continue
+                return false
             }
-            guard edit.range.upperBound <= lastStart else { continue }
-            ns.replaceCharacters(in: edit.range, with: edit.replacement)
+            guard edit.range.upperBound <= lastStart else { return false }
             lastStart = edit.range.location
+            return true
+        }
+    }
+
+    /// `text` with every edit `accepted(in:)` lets through.
+    public func applied(to text: String) -> String {
+        let ns = NSMutableString(string: text)
+        for edit in accepted(in: text) {
+            ns.replaceCharacters(in: edit.range, with: edit.replacement)
         }
         return ns as String
     }
 }
-
-// MARK: - Restructuring (§9.2)
 
 public enum ListConversion: String, Sendable, CaseIterable {
     case paragraph, bulletList, numberedList, taskList, blockquote
@@ -199,8 +181,6 @@ public enum ListSortOrder: String, Sendable {
     case alphabetical, reverseAlphabetical, uncheckedFirst, checkedFirst
 }
 
-// MARK: - Reading metrics (§9.6)
-
 public struct ReadingMetrics: Sendable {
     public var words: Int
     public var characters: Int
@@ -217,8 +197,6 @@ public struct ReadingMetrics: Sendable {
 
     public static let zero = ReadingMetrics(words: 0, characters: 0, sentences: 0, readMinutes: 0)
 }
-
-// MARK: - Structural zoom (§5.2)
 
 public enum ZoomLevel: Int, Codable, Sendable, CaseIterable, Comparable {
     case h1 = 1, h2 = 2, headings = 3, skeleton = 4, everything = 5

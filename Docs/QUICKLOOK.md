@@ -2,10 +2,9 @@
 
 Downright contains code for two Quick Look extensions: a **preview**
 (`DownrightQL`) and a **thumbnail generator** (`DownrightThumb`). The default
-SwiftPM app bundle does not include their `.appex` bundles. Both import the same
-`MarkdownRender` package the app draws with, so neither can drift from the app's
-rendering — that is the whole reason the renderer is native rather than a
-WebView (spec §3.3).
+SwiftPM app bundle does not include their `.appex` bundles. The packaged preview
+shares the app's parser and renderer through `DownrightEngine.framework`.
+The thumbnail generator links only `MarkdownCore` and draws its own thumbnail.
 
 ## Enabling it — read this first
 
@@ -162,8 +161,10 @@ The extension targets use these plists and principal classes:
 - `Config/DownrightQL-Info.plist` → `DownrightQL.PreviewViewController`
 - `Config/DownrightThumb-Info.plist` → `DownrightThumb.ThumbnailProvider`
 
-Both declare the Markdown UTIs listed above. XcodeGen wires `MarkdownCore` and
-`MarkdownRender` into both extensions and embeds both into the host app.
+Both declare the Markdown UTIs listed above. XcodeGen embeds both into the host
+app. The preview loads the host's `DownrightEngine.framework` rather than
+carrying its own renderer, themes and fonts; the thumbnail extension links only
+`MarkdownCore`.
 
 For reference, each extension plist contains an `NSExtension` dictionary like
 this:

@@ -245,8 +245,6 @@ struct DocumentTrustStateTests {
         let replacement = Data([0xEF, 0xBB, 0xBF, 0xFE])
         try replacement.write(to: fixture.url, options: .atomic)
 
-        // Another save may detect the new bytes while the original prompt
-        // stays open. That prompt still carries only the first save's error.
         guard case .failure(SaveError.fileUnreadable) = document.saveIfNeeded() else {
             Issue.record("The new bytes must also require recovery")
             return
@@ -277,8 +275,6 @@ struct DocumentTrustStateTests {
 
         document.handleWatchEvent(.changed)
         let preparation = try #require(document.flushPendingExternalWrite())
-        // The observer saves after the real disk read and before prepared
-        // results are delivered. Await that delivery before checking the buffer.
         await preparation.value
         try #require(keepMine, "The watcher never read the external bytes").get()
 
@@ -340,9 +336,6 @@ struct DocumentTrustStateTests {
         document.close()
     }
 
-    /// §6.4: indent/outdent renumber ordered lists automatically, and the
-    /// renumbering lands in the SAME undo group as the indentation — one ⌘Z
-    /// restores the original text exactly.
     @Test @MainActor
     func outdentingAnOrderedListRenumbersInOneUndoGroup() throws {
         let fixture = try Fixture(text: "1. one\n   1. child\n2. two\n")
@@ -350,7 +343,6 @@ struct DocumentTrustStateTests {
         let document = MarkdownDocument()
         try document.open(fixture.url)
 
-        // Outdent the nested item: the raw edit only removes its indent.
         document.ensureParsedCurrent()
         let line = (document.text as NSString).lineRange(for: NSRange(location: 7, length: 0))
         let edits = ListEditing.indent(document.lastParse, lineRange: line, outdent: true)
@@ -360,15 +352,11 @@ struct DocumentTrustStateTests {
         #expect(document.text == "1. one\n2. child\n3. two\n",
                 "the outdented list is renumbered automatically")
 
-        // One undo step removes the renumber and the indent together.
         document.undoManager.undo()
         #expect(document.text == "1. one\n   1. child\n2. two\n")
         document.close()
     }
 
-    /// The Discard composition, end to end: whatever implicit save work was
-    /// already queued when the user pressed Discard must find a clean buffer
-    /// afterwards and leave the declined bytes off disk.
     @Test @MainActor
     func lateImplicitSaveAfterDiscardWritesNothing() throws {
         let fixture = try Fixture(text: "on disk\n")
@@ -381,7 +369,6 @@ struct DocumentTrustStateTests {
         ))
         let diskBefore = try Data(contentsOf: fixture.url)
 
-        // The alert handler's action for "Discard Changes".
         document.discardUnsavedChanges()
         #expect(!document.isDirty)
 
@@ -529,7 +516,6 @@ struct DocumentTrustStateTests {
         controller.markdownDocument.handleWatchEvent(.removed)
         #expect(shownButtons() == ["Save a Copy…", "Recreate File"])
 
-        // An unedited document still has to land on disk.
         let bar = try #require(controller.conflictBar)
         controller.conflictBarDidRequestRecreateFile(bar)
         #expect(try String(contentsOf: fixture.url, encoding: .utf8) == "mine\n")

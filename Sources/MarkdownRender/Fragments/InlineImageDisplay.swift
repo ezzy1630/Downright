@@ -2,23 +2,15 @@
 import AppKit
 import MarkdownCore
 
-/// What inline images need from the view that presents them.
-///
-/// The host controls remote-image consent; source spans remain authoritative.
 final class InlineImageContext {
     var documentURL: URL?
     var localAssetAuthorizer: ((URL) -> Bool)?
-    /// `nil` leaves `https:` images as alt text, and HTML ones inert.
     var remoteImageLoader: RemoteImageLoading?
     var allowsPlayback = true
     var items: [InlineImageDisplay.Item] = []
-    /// Pictures are scaled down to fit inside this, in points.
     var maximumSize = CGSize(width: 640, height: 480)
     var displayScale: CGFloat = 2
-    /// Called on the main queue when a picture lands, so the host can rebuild
-    /// its presentation.  Hosts should coalesce: a badge row lands in a burst.
     var imageDidArrive: (@MainActor @Sendable () -> Void)?
-    /// Animated pictures in the last build, for the reader to overlay.
     struct AnimatedItem {
         let anchor: ImagePlaybackAnchor
         let image: NSImage
@@ -30,36 +22,17 @@ final class InlineImageContext {
     }
 }
 
-/// Images inside a line of text: README badges, a logo in a centred
-/// `<p>`, `[![badge](…)](…)`.
-///
-/// Block images (a paragraph that is only an image, an `<img>` that starts
-/// its line) are fragments with captions.  An image sharing its line cannot
-/// be a fragment: `FragmentProvider` looks for a fragment payload only at the
-/// start of a paragraph (after indentation and `>`), so upstream never drew
-/// an image inside a sentence, a link or a `<p>` — on the Mac either.  An
-/// HTML `<img>` there got a payload that layout never picked up; a Markdown
-/// inline image only ever got link styling, so its alt text showed.  So
-/// inline images use inline math's path: the logical display map
-/// replaces its source span with one attachment, and the source text is never
-/// touched.  Until the picture is loaded, and if it never is, the alt text
-/// stands in for it.
 enum InlineImageDisplay {
 
     struct Item: Equatable {
-        /// The whole image syntax: `![alt](src)` or the `<img …>` tag.
         let range: NSRange
         let source: String
         let alt: String
-        /// The enclosing link, so a badge stays tappable.
         let link: String?
-        /// `<img width height>`, in points; `nil` uses the picture's own size.
         var width: CGFloat? = nil
         var height: CGFloat? = nil
     }
 
-    /// `joinsHTMLParagraphs` matches `PresentationMaps`: inside a joined HTML
-    /// paragraph no image starts its display line, so every one is inline.
     static func items(
         in document: ParsedDocument, includesRemoteHTML: Bool, joinsHTMLParagraphs: Bool = false
     ) -> [Item] {
@@ -79,8 +52,6 @@ enum InlineImageDisplay {
                     case .remoteImage(let s, let a) where includesRemoteHTML: (source, alt) = (s, a)
                     default: continue
                     }
-                    // First on its line: the block fragment path draws it,
-                    // unless the line is joined into its paragraph.
                     if startsItsLine(annotation.range, in: text),
                        !(joinsHTMLParagraphs && HardWrapReflow.isParagraphLike(block, html: html, text: text)) {
                         continue
@@ -110,9 +81,6 @@ enum InlineImageDisplay {
         }
     }
 
-    /// A `width`/`height` attribute in pixels (`128`, `"128"`, `128px`).
-    /// Percentages and anything else are ignored.  The sanitizer drops these
-    /// attributes, so they are read from the tag's own source text.
     private static let attributePattern = try? NSRegularExpression(
         pattern: #"([a-z][a-z0-9:._-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#,
         options: [.caseInsensitive])
@@ -131,8 +99,6 @@ enum InlineImageDisplay {
         return nil
     }
 
-    /// Whether only indentation and `>` markers precede `range` on its line,
-    /// the same prefix `FragmentProvider` steps over to find a block fragment.
     private static func startsItsLine(_ range: NSRange, in text: NSString) -> Bool {
         var index = range.location
         while index > 0 {
@@ -159,7 +125,6 @@ enum InlineImageDisplay {
             attributes[.link] = link
         }
         guard let image = image(for: item, context: context), image.size.width > 0, image.size.height > 0 else {
-            // Alt text stands in, styled as a link when it is one.
             attributes[.font] = styleSheet.bodyFont()
             attributes[.foregroundColor] = item.link == nil ? styleSheet.textSecondary : styleSheet.link
             let alt = item.alt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -174,9 +139,6 @@ enum InlineImageDisplay {
             context.animatedItems.append(.init(anchor: anchor, image: image))
         }
         let font = styleSheet.bodyFont()
-        // Pictures that fit the line (badges, icons) centre on the text;
-        // taller ones sit on the descender, and the paragraph's lines grow to
-        // hold them (`MarkdownContentStorage.fittingInlineImages`).
         let y = size.height <= styleSheet.lineHeight
             ? (font.capHeight - size.height) / 2
             : font.descender
@@ -187,8 +149,6 @@ enum InlineImageDisplay {
         return string
     }
 
-    /// The author's `width`/`height`, keeping the picture's aspect ratio
-    /// when only one is given.
     static func requested(_ natural: CGSize, width: CGFloat?, height: CGFloat?) -> CGSize {
         switch (width, height) {
         case let (w?, h?): return CGSize(width: w, height: h)
@@ -203,7 +163,6 @@ enum InlineImageDisplay {
         return CGSize(width: (natural.width * scale).rounded(), height: (natural.height * scale).rounded())
     }
 
-    /// A cached picture, or `nil` after starting its load.
     private static func image(for item: Item, context: InlineImageContext) -> NSImage? {
         let dimension = context.maximumPixelDimension
         let raw = item.source.trimmingCharacters(in: .whitespacesAndNewlines)

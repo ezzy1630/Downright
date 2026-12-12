@@ -2,9 +2,6 @@ import AppKit
 import Testing
 @testable import MarkdownRender
 
-/// Issue #55: LaTeX written for KaTeX, MathJax, Typora or Obsidian must render
-/// rather than fall back to its source text. SwiftMath 1.7.3 lacks these
-/// spellings; `SwiftMathDialect` and the vendored patches supply them.
 @Suite("Math dialect")
 struct MathDialectTests {
 
@@ -34,8 +31,6 @@ struct MathDialectTests {
         }
     }
 
-    /// SwiftMath used to delete every non-ASCII character without an error,
-    /// so `\text{中文}` and a typed `α` rendered as nothing at all.
     @Test @MainActor func nonASCIICharactersAreDrawnNotDropped() throws {
         func width(_ latex: String) throws -> CGFloat {
             try #require(MathRenderer.image(latex: latex, display: false, pointSize: 16, color: .labelColor)).size.width
@@ -44,8 +39,6 @@ struct MathDialectTests {
         #expect(try width(#"x\text{中文}"#) > width("x") + 16, "CJK text draws with a fallback font")
     }
 
-    /// `\\` is a row break, never the start of a command: `\\label` is a break
-    /// followed by the letters "label", which must survive the rewrite.
     @Test func escapedBackslashIsNotACommand() {
         #expect(SwiftMathDialect.source(from: #"a \\label{x}"#, display: false) == #"a \\label{x}"#)
         #expect(SwiftMathDialect.source(from: #"a \label{x} b"#, display: false) == #"a  b"#)

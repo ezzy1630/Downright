@@ -3,9 +3,6 @@ import Foundation
 import MarkdownCore
 import UniformTypeIdentifiers
 
-/// The small command surface shared by Services, App Intents, and future
-/// share extensions.  Integrations never reach into a window controller: they
-/// resolve a file, then hand it to this one owner.
 @available(macOS 14.0, *)
 @MainActor
 public final class IntegrationRegistry {
@@ -30,8 +27,6 @@ public final class IntegrationRegistry {
     }
 }
 
-/// Pure routing rules.  Keeping these separate makes extension entry points
-/// testable without starting AppKit or touching a user's files.
 @available(macOS 14.0, *)
 public enum NativeIntegrationPolicy {
     public static let markdownExtensions: Set<String> = Set(DocumentIO.markdownExtensions)
@@ -70,9 +65,6 @@ public enum ServiceInputResolver {
     }
 }
 
-/// Principal class for the optional macOS Services registration.  The service
-/// itself is declared by the app's Info.plist; this class only handles the
-/// pasteboard and delegates opening to `IntegrationRegistry`.
 @available(macOS 14.0, *)
 @MainActor
 public final class DownrightServicesProvider: NSObject {

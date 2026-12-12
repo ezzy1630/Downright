@@ -1,7 +1,5 @@
 import AppKit
 
-/// Settings → Updates: which version this is, whether a newer one is waiting,
-/// and when Downright last looked.
 @MainActor
 final class UpdateStatusView: NSView {
     private let coordinator: UpdateCoordinator
@@ -14,8 +12,6 @@ final class UpdateStatusView: NSView {
     private let spinner = NSProgressIndicator()
     private var observer: NSObjectProtocol?
 
-    /// A build either carries the update configuration or it doesn't, so it's
-    /// read once; passing it in lets a build without one show the others.
     init(coordinator: UpdateCoordinator = .shared, isConfigured: Bool? = nil) {
         self.coordinator = coordinator
         self.isConfigured = isConfigured ?? coordinator.isUpdateConfigurationPresent
@@ -74,7 +70,6 @@ final class UpdateStatusView: NSView {
 
     deinit { observer.map(NotificationCenter.default.removeObserver) }
 
-    /// Between cycles only a finished download is still waiting.
     private var pendingUpdate: UpdateMetadata? {
         coordinator.phase == .idle ? coordinator.downloadedUpdate : coordinator.pendingUpdate
     }
@@ -100,7 +95,6 @@ final class UpdateStatusView: NSView {
         lastChecked.isHidden = lastChecked.stringValue.isEmpty
         action.title = current.action?.title ?? ""
         action.isHidden = current.action == nil
-        // A finished download installs through a fresh check.
         action.isEnabled = coordinator.phase != .idle || coordinator.canCheckForUpdates
         action.keyEquivalent = current.action == nil ? "" : "\r"
         checkNow.isHidden = !isConfigured

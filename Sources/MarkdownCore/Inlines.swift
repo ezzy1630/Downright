@@ -1,21 +1,11 @@
 import Foundation
 import Markdown
 
-// MARK: - Inline construction
-//
-// Marker ranges are derived from the *gap* between a span's own range and its
-// children's, rather than from a table of delimiter strings.  That single rule
-// gets `*em*`, `_em_`, `**strong**`, `__strong__`, `~~strike~~`, `[text](url)`,
-// `![alt](src)` and `<autolink>` right without enumerating any of them, which
-// matters because §6.1b reveals exactly these ranges and nothing else.
-
 struct InlineBuilder {
     let map: SourceMap
     let lineOffset: Int
     let options: ParseOptions
     let runExtensions: Bool
-    /// Footnote identifiers found by the block scan, so `[^1]` can be told
-    /// apart from a shortcut link that merely looks like one.
     let footnoteIdentifiers: Set<String>
     private(set) var pathTokens: [ResolvableToken] = []
 
@@ -35,27 +25,17 @@ struct InlineBuilder {
 
     private var text: NSString { map.text }
 
-    // MARK: Entry point
-
-    /// Inline spans for the children of a leaf text block, covering `bounds`.
     mutating func spans(for markup: Markup, bounds: NSRange) -> [InlineSpan] {
         var built = markup.children.compactMap { span(for: $0, depth: 0) }
         fillBreaks(&built, bounds: bounds)
         return applyExtensions(to: built)
     }
 
-    // MARK: swift-markdown → InlineSpan
-
     private mutating func span(for markup: Markup, depth: Int) -> InlineSpan? {
         guard let range = map.range(markup.range, lineOffset: lineOffset) else { return nil }
         if depth > ParserDepthLimit.maximumInlineDepth {
-            // Capped inline subtree: one literal text span over the
-            // whole range, so the words survive without recursing
-            // (or building a child tree later walks must recurse).
             return InlineSpan(kind: .text, range: range, contentRange: range)
         }
-        // Leaves cannot contribute child markers or reconstructed breaks.
-        // Avoid constructing a child iterator for every text/code token.
         if markup is Markdown.Text {
             return InlineSpan(kind: .text, range: range, contentRange: range)
         }
@@ -108,9 +88,6 @@ struct InlineBuilder {
             return linkSpan(link, range: range, content: content, children: children)
 
         default:
-            // Symbol links, custom inlines and inline attributes have no
-            // decoration policy of their own; treat them as text so their
-            // characters still get covered.
             if children.isEmpty {
                 return InlineSpan(kind: .text, range: range, contentRange: range)
             }
@@ -146,8 +123,6 @@ struct InlineBuilder {
         )
     }
 
-    /// Whether `markup`'s subtree is more than `remaining` levels deep,
-    /// measured iteratively so the measurement itself cannot recurse.
     private func depthExceedsLimit(_ markup: Markup, remaining: Int) -> Bool {
         var stack: [(Markup, Int)] = [(markup, 0)]
         while let (node, depth) = stack.popLast() {
@@ -299,23 +274,16 @@ struct InlineBuilder {
         spans = out
     }
 
-    /// Re-anchor a degenerate `.text` span whose range collapsed to zero-length
-    /// onto the line its content actually lives on.  Returns the `LineBreak`
-    /// span to insert for the consumed terminator and the corrected text span.
     private func reanchoredTextSpan(
         _ span: InlineSpan, nextLocation: Int, bounds: NSRange
     ) -> (breakRange: NSRange, span: InlineSpan)? {
         guard case .text = span.kind, span.range.length == 0 else { return nil }
         let anchor = span.range.location
         guard anchor >= bounds.location, anchor < bounds.upperBound, isNewline(at: anchor) else { return nil }
-        // The break's marker is the newline, plus a trailing backslash if the
-        // source wrote one — cover both so the marker is not read as content.
         var breakStart = anchor
         if anchor > bounds.location, text.character(at: anchor - 1) == 0x5C { breakStart = anchor - 1 }
         var breakEnd = anchor + 1
         while breakEnd < bounds.upperBound, isNewline(at: breakEnd) { breakEnd += 1 }
-        // The continuation runs to the next physical line end, stopped early by
-        // a following sibling span when one is nearer.
         var lineEnd = breakEnd
         while lineEnd < bounds.upperBound, !isNewline(at: lineEnd) { lineEnd += 1 }
         let stop = min(nextLocation > breakEnd ? min(lineEnd, nextLocation) : lineEnd, bounds.upperBound)
@@ -331,19 +299,6 @@ struct InlineBuilder {
         return unicode == 0x0A || unicode == 0x0D || unicode == 0x2028 || unicode == 0x2029
     }
 
-    /// The kind of line break a span gap represents, or `nil` if the gap holds
-    /// no terminator.  A two-space (or trailing backslash) run before the
-    /// terminator is the explicit `LineBreak`; everything else is `SoftBreak`.
-    /// The marker spaces may already sit inside the preceding text span (the
-    /// gap is often just the newline), so the test looks at the source too.
-    ///
-    /// Only what precedes the terminator can carry the marker.  Trimming
-    /// newlines off the whole gap instead left the *continuation line's
-    /// indentation* in play: inside a list item the gap is `"\n   "`, whose
-    /// three leading spaces read as the two-space hard break, so every
-    /// hard-wrapped line in every list was classified `.lineBreak` — and
-    /// `HardWrapReflow` protects those, which cost list prose its reflow
-    /// entirely and made `HTMLExporter` emit a `<br>` per wrapped line.
     private func breakKind(in gap: NSRange) -> InlineKind? {
         guard gap.length > 0 else { return nil }
         let source = text.substring(with: gap)
@@ -360,8 +315,6 @@ struct InlineBuilder {
         return .softBreak
     }
 
-    // MARK: Extension passes
-
     private mutating func codeSpanChildren(_ content: NSRange) -> [InlineSpan] {
         guard runExtensions, options.detectPathTokens, content.length > 0 else { return [] }
         guard let match = PathTokenScanner.codeSpanMatch(in: text, range: content) else { return [] }
@@ -371,9 +324,6 @@ struct InlineBuilder {
 
     private enum Pass { case math, footnote, wikilink, path }
 
-    /// Runs the text-level extension passes in a fixed order.  Each one only
-    /// ever splits `.text` spans, so later passes see the leftovers and can
-    /// never reach inside code, math or a wikilink target.
     private mutating func applyExtensions(to spans: [InlineSpan]) -> [InlineSpan] {
         guard runExtensions else { return spans }
         var result = spans
@@ -500,7 +450,6 @@ struct InlineBuilder {
         return out
     }
 
-    /// Rebuilds `range` as alternating plain text and matched spans.
     private func interleave(
         _ range: NSRange, _ matched: [NSRange], _ make: (Int) -> InlineSpan
     ) -> [InlineSpan] {
@@ -523,9 +472,6 @@ struct InlineBuilder {
 }
 
 extension InlineSpan {
-    /// Drops everything at or before `offset` and clips a span that straddles
-    /// it — used when a callout marker is lifted out of the quote's first
-    /// paragraph (§4.1).
     static func clipLeading(_ spans: [InlineSpan], to offset: Int) -> [InlineSpan] {
         var out: [InlineSpan] = []
         for var span in spans {

@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// Moves the live scroll surface until the switch is committed. Only a
-/// committed switch captures the outgoing viewport, at its backing scale.
 @MainActor
 final class PanePresentationTrack {
     private var surfaces: [Surface] = []
@@ -29,9 +27,6 @@ final class PanePresentationTrack {
         CATransaction.commit()
     }
 
-    /// Let the compositor continue the hand's movement while the next
-    /// presentation is being prepared. The old page keeps covering the
-    /// viewport if the rebuild takes longer than this movement.
     func carryRelease(direction: CGFloat) {
         isSettling = true
         CATransaction.begin()
@@ -177,9 +172,6 @@ extension PanePresentationTrack {
         }
 
         func settle(velocity: CGFloat) {
-            // After installing the still the model holds both pages at the
-            // handoff. Precompute the shared spring so CA can play it without
-            // a main-thread display link.
             let start = live.transform.m41
             setOffset(0)
             guard start != 0 else { return }
@@ -252,7 +244,6 @@ extension PanePresentationTrack {
     }
 }
 
-/// Capture existing viewport layers without asking TextKit to draw a second time.
 @MainActor
 enum PresentationStill {
     static func capture(frame: CGRect, views: [NSView], scale: CGFloat) -> CGImage? {

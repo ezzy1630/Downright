@@ -1,10 +1,7 @@
 import Foundation
 import MarkdownCore
 
-/// Open comments as Markdown that makes sense away from Downright: what each
-/// one is about and where, in document order.
 enum ReviewExport {
-    /// Nil when nothing is open.
     static func markdown(_ reviews: [ReviewItem], documentURL: URL, document: ParsedDocument) -> String? {
         let places = reviews.filter { $0.state == .open }.map { ($0, place(of: $0.anchor, in: document)) }
             .sorted { $0.1.order < $1.1.order }
@@ -25,7 +22,6 @@ enum ReviewExport {
                 .components(separatedBy: .newlines)
                 .map { $0.isEmpty ? ">" : "> \($0)" }.joined(separator: "\n"),
         ]
-        // What a suggestion's empty reason is saved as, which says nothing.
         if !isSuggestion || review.body != "Suggested replacement" {
             parts.append(review.body.trimmingCharacters(in: .whitespacesAndNewlines))
         }
@@ -65,7 +61,6 @@ enum ReviewExport {
         return source.range(of: passage, options: .backwards) == match ? match : nil
     }
 
-    /// In a fence longer than any the text has itself.
     private static func fenced(_ text: String) -> String {
         var longest = 0
         var run = 0

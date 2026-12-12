@@ -38,8 +38,6 @@ struct ExternalTextPositions {
            equalUnits(at: offset, and: new.upperBound - trailing, length: trailing) {
             return new.upperBound - trailing
         }
-        // A complete section can be moved by an external writer. Recover an
-        // unchanged unique line even when the diff represents it as a deletion.
         let line = before.lineRange(for: NSRange(location: offset, length: 0))
         let text = before.substring(with: line)
         if line.length > 1 {

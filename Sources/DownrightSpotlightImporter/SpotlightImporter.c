@@ -6,8 +6,6 @@
 
 #define DOWNRIGHT_SPOTLIGHT_FACTORY_ID "E55A6D2B-5C76-4E83-9C13-6F4BF1D98D77"
 
-// The Markdown parser and metadata policy live in the Swift target. This C
-// layer owns only the ABI that mdworker expects from a classic MDImporter.
 extern bool DownrightSpotlightPopulateMetadata(
     CFMutableDictionaryRef attributes,
     CFStringRef contentTypeUTI,

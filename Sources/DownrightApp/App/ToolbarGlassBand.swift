@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// The owned titlebar material. It follows the content safe area instead of
-/// duplicating AppKit's toolbar-height calculation.
 @MainActor
 final class ToolbarGlassBand: NSView {
     var styleSheet: StyleSheet { didSet { glass.styleSheet = styleSheet } }

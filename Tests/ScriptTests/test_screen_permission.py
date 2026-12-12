@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class ScreenPermissionTests(unittest.TestCase):
     def check_app(self, *arguments, **variables):
-        # Without xcodegen on PATH the script stops right after the permission check.
         environment = {"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], **variables}
         return subprocess.run([str(ROOT / "Scripts/check-app.sh"), *arguments], env=environment,
                               text=True, capture_output=True, timeout=15)

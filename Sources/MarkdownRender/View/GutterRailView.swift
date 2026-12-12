@@ -1,16 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// §6.1a — the reason Live mode does not jump.
-///
-/// The source-marker lane is gone. This rail now owns only state that earns a
-/// pointer action: change bars, Source-mode line numbers, and the contextual
-/// H1...H6 control. The chip hangs outside the text column, so its arrival can
-/// never move the heading.
-///
-/// The rail is a plain `NSView` positioned from the layout manager's fragment
-/// geometry, not a text container of its own; there is exactly one layout in
-/// this app and the rail reads it.
 public final class GutterRailView: NSView {
     weak var textView: MarkdownTextView?
 
@@ -20,11 +10,6 @@ public final class GutterRailView: NSView {
     private var headingMenuAction: HeadingMenuAction?
     private var trackingArea: NSTrackingArea?
 
-    /// Gap between the rail's right edge — which is the text column's left edge
-    /// — and the shared right edge everything in the rail hangs from.  Named
-    /// because the block markers and the source-mode line numbers both use it:
-    /// two literals drifted apart is a rail whose alignment moves when the mode
-    /// does.
     private static let markerInset: CGFloat = 8
 
     public override var isFlipped: Bool { true }
@@ -72,15 +57,12 @@ public final class GutterRailView: NSView {
 
     public required init?(coder: NSCoder) { nil }
 
-    /// Recomputed when the document changes; positions are resolved per draw
-    /// because scrolling moves them and nothing else does.
     public func reload() {
         guard let textView else { return }
         markers = textView.engine.gutterMarkers(document: textView.parsedDocument)
         changeBars = textView.changeMarks.map { ($0.kind, $0.range) }
         let document = textView.parsedDocument
         let starts = document.lineStarts
-        // A terminal separator has no following source text to label.
         lineStarts = starts.count > 1 && starts.last == document.length ? starts.dropLast() : starts[...]
         needsDisplay = true
     }
@@ -97,7 +79,6 @@ public final class GutterRailView: NSView {
             drawLineNumbers(style: style, textView: textView, visible: visible)
         }
 
-        // §8.1: changed blocks get a coloured bar in the margin.
         let changeBarHeight = style.lineHeight
         for bar in changeBars {
             guard let rect = blockRect(for: bar.range, in: textView), rect.intersects(visible) else { continue }
@@ -147,73 +128,6 @@ public final class GutterRailView: NSView {
 
     }
 
-    /// Lazily resolved active block; computed once per draw pass so the
-    /// marker loop does not walk the AST for every marker.
-    private var activeBlock: MDBlock? {
-        guard let textView else { return nil }
-        let caret = textView.primarySourceCaret
-        return caret.flatMap { textView.parsedDocument.root.block(at: $0) }
-    }
-
-    private func visibleMarkerSlice(in textView: MarkdownTextView)
-        -> ArraySlice<(offset: Int, text: String, level: Int)> {
-        guard let visibleSourceRange = visibleSourceRange(in: textView) else {
-            return markers[...]
-        }
-
-        var lower = 0
-        var upper = markers.count
-        while lower < upper {
-            let middle = (lower + upper) / 2
-            if markers[middle].offset < visibleSourceRange.location {
-                lower = middle + 1
-            } else {
-                upper = middle
-            }
-        }
-        // One entry back, because a marker sits at its block's *start* while the
-        // bound above is the offset the viewport's top edge lands on — inside
-        // that same block.  Searching from it dropped the topmost marker on
-        // screen every time, which at the top of a file is the document's `#`.
-        let start = max(0, lower - 1)
-
-        upper = markers.count
-        while lower < upper {
-            let middle = (lower + upper) / 2
-            if markers[middle].offset <= visibleSourceRange.upperBound {
-                lower = middle + 1
-            } else {
-                upper = middle
-            }
-        }
-        return markers[start..<lower]
-    }
-
-    private func visibleSourceRange(in textView: MarkdownTextView) -> NSRange? {
-        guard let storage = textView.textStorage, storage.length > 0 else { return nil }
-        let visible = textView.visibleRect
-        guard visible.height > 0 else { return nil }
-
-        // Keep the same small draw-ahead band used by the row intersection
-        // below, while resolving the viewport in source coordinates once.
-        let sourceVisible = visible.insetBy(dx: 0, dy: -40)
-        let origin = textView.textContainerOrigin
-        // A hit test above the container's vertical inset resolves to the *end*
-        // of the document, not to the first line.  The draw-ahead band starts
-        // 40pt above the viewport, so at the top of a file both probes landed in
-        // that empty strip, the slice below began past every marker, and the
-        // rail drew nothing at all until the reader scrolled 76pt.  Sample
-        // inside the laid-out text — the clamp `topVisibleOffset` already makes.
-        let top = max(sourceVisible.minY, origin.y) + 1
-        let start = textView.sourceOffset(at: NSPoint(x: origin.x, y: top))
-        let end = textView.sourceOffset(at: NSPoint(x: origin.x, y: max(top, sourceVisible.maxY)))
-        guard (0...storage.length).contains(start),
-              (0...storage.length).contains(end) else { return nil }
-        let lower = min(start, end)
-        let upper = max(start, end)
-        return NSRange(location: lower, length: upper - lower)
-    }
-
     private func drawLineNumbers(style: StyleSheet, textView: MarkdownTextView, visible: NSRect) {
         let top = textView.topVisibleOffset
         let first = max(0, (lineStarts.lastIndex { $0 <= top } ?? 0) - 2)
@@ -236,10 +150,6 @@ public final class GutterRailView: NSView {
                 y: rect.minY + max(0, (style.lineHeight - size.height) / 2)
             ))
 
-            // Wrapped source lines keep one logical number. Mark every visual
-            // continuation so it cannot be mistaken for an unnumbered blank
-            // line. The next logical line's origin gives the exact wrapped
-            // height without duplicating TextKit's line-breaking policy.
             let nextY: CGFloat? = {
                 guard index + 1 < lineStarts.count else { return nil }
                 return rowRect(
@@ -303,13 +213,6 @@ public final class GutterRailView: NSView {
         )
     }
 
-    /// Return only the heading whose visible chip contains `point`.
-    ///
-    /// The old fallback to the active caret heading made a click in empty rail
-    /// space mutate whichever heading happened to own the caret.  Besides
-    /// being surprising, this became dangerous after a parse moved heading
-    /// indices.  Geometry is the source of truth: if a chip is not visible at
-    /// the pointer, no heading action is offered.
     func headingIndex(at point: NSPoint) -> Int? {
         guard let textView, textView.mode != .source else { return nil }
         guard let index = textView.hoveredHeadingIndex ?? activeHeadingIndex,
@@ -322,8 +225,6 @@ public final class GutterRailView: NSView {
         let chip = headingChipRect(for: index, row: row, in: textView)
         return chip.intersects(bounds) && chip.contains(point) ? index : nil
     }
-
-    // MARK: - Pointer handoff
 
     public override func updateTrackingAreas() {
         if let trackingArea { removeTrackingArea(trackingArea) }
@@ -359,15 +260,6 @@ public final class GutterRailView: NSView {
         textView.needsDisplay = true
     }
 
-    /// The full vertical span of `range`: the first line's top to the last
-    /// line's bottom.
-    ///
-    /// `rowRect` answers "which row is this offset on", which is the question a
-    /// line number and a heading chip ask.  A change *bar* asks a different one.
-    /// §8.1 says changed blocks get a coloured bar in the margin, and measuring
-    /// it with `rowRect` made it one line tall however much had changed — a stub
-    /// that marked where a rewritten section *began* and said nothing about how
-    /// far it ran, which is the one thing a margin bar exists to say.
     private func blockRect(for range: NSRange, in textView: MarkdownTextView) -> NSRect? {
         guard let start = textView.rect(forOffset: range.location) else { return nil }
         let last = textView.rect(forOffset: max(range.location, range.upperBound - 1)) ?? start
@@ -377,8 +269,6 @@ public final class GutterRailView: NSView {
         let maxY = max(top.maxY, bottom.maxY)
         return NSRect(x: 0, y: minY, width: bounds.width, height: max(1, maxY - minY))
     }
-
-    // MARK: - Clicking (§7.1)
 
     public override func mouseDown(with event: NSEvent) {
         guard let textView else { return }

@@ -14,14 +14,6 @@ protocol TrustPromptViewDelegate: AnyObject {
     func trustPrompt(_ view: TrustPromptView, didChoose decision: TrustPromptDecision, request: TrustRequest)
 }
 
-/// Non-modal, read-only prompt for an external effect.  It reports a typed
-/// decision; it never opens a URL, reads a file, or launches an application.
-///
-/// The safe answer is the default one.  `⏎` denies and `⎋` denies, so a reader
-/// clearing a stack of prompts by holding Return grants nothing — the previous
-/// arrangement, where Return meant Allow, made the fastest possible input the
-/// most dangerous one (§11.4).  Allow keeps a plain bezel so it never looks
-/// like the recommended answer.
 @MainActor
 final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
     weak var delegate: TrustPromptViewDelegate?
@@ -37,10 +29,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
     var preferredWidth: CGFloat { PanelMetrics.detailWidth }
 
     private let backdrop: PanelBackdrop
-    /// The explanation scrolls; the decisions never do. A height-capped
-    /// prompt used to compress its buttons into one unclickable strip
-    /// (issue #56), so they live in a footer at their natural height and only
-    /// the text above them gives way.
     private let body = TrustPromptBody()
     private let scrollView: NSScrollView
     private let buttons = NSStackView()
@@ -78,8 +66,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
             body.addSubview(label)
         }
 
-        // Deny is the default and also the Esc key.  Both keys agree, and both
-        // agree with the safe answer.
         configure(denyButton, action: #selector(deny(_:)), label: L10n.tr("Do not allow this action"))
         denyButton.keyEquivalent = "\r"
         configure(allowOnceButton, action: #selector(allowOnce(_:)), label: L10n.tr("Allow this action once"))
@@ -138,8 +124,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
         button.action = action
         button.bezelStyle = .rounded
         button.controlSize = .small
-        // A long file or folder name truncates in the middle, keeping its
-        // extension, instead of widening the panel; height never gives way.
         button.lineBreakMode = .byTruncatingMiddle
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -167,16 +151,12 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
 
     var prefersFullFloatingHeight: Bool { true }
 
-    /// The whole prompt at the current width. The floating inspector fits to
-    /// this; when its cap is lower, only the explanation scrolls.
     var fittedContentHeight: CGFloat {
         updateWrapWidth(bounds.width > 0 ? bounds.width : preferredWidth)
         body.layoutSubtreeIfNeeded()
         return body.fittingSize.height + Self.footerGap
             + buttons.fittingSize.height + PanelMetrics.inset
     }
-
-    // MARK: - Copy
 
     func reload() {
         guard let request else {
@@ -189,9 +169,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
         }
         for button in allButtons { button.isHidden = false }
 
-        // Lead with what is about to happen and to what, not with the word
-        // "Permission".  A raw URL under a generic heading tells a reader
-        // nothing they can decide on.
         titleLabel.stringValue = Self.headline(for: request)
         targetLabel.stringValue = request.target.displayName
         consequenceLabel.stringValue = Self.consequence(for: request.effect)
@@ -202,13 +179,9 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
         let fileName = Self.fileGrantName(for: request)
         allowFileButton.isHidden = fileName == nil
         allowFileButton.title = fileName.map { L10n.tr("Always Allow for %@", $0) } ?? L10n.tr("Always Allow for This File")
-        // Name the folder.  "Allow for Folder" without the folder is a grant
-        // whose scope the reader cannot see.
         allowFolderButton.isHidden = folderName == nil
         allowFolderButton.title = folderName.map { L10n.tr("Always Allow for “%@”", $0) } ?? L10n.tr("Always Allow for This Folder")
 
-        // The group keeps its name; the specifics are its value, so VoiceOver
-        // reads "Permission Needed — Open example.com in your browser?".
         setAccessibilityValue("\(titleLabel.stringValue) \(request.target.displayName)")
         for button in [allowFileButton, allowFolderButton] {
             button.setAccessibilityLabel(button.title)
@@ -219,15 +192,11 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
         [denyButton, allowOnceButton, allowFileButton, allowFolderButton, revokeButton]
     }
 
-    /// The file the policy will actually persist. Local effects are scoped to
-    /// their target; URL effects without a local target are scoped to the
-    /// requesting document. The button must name that same file.
     static func fileGrantName(for request: TrustRequest) -> String? {
         let path = request.target.canonicalPath ?? request.documentPath
         return path.map { URL(fileURLWithPath: $0).lastPathComponent }
     }
 
-    /// The folder a "Allow for Folder" grant would actually cover.
     private var folderName: String? {
         guard let request else { return nil }
         let path = request.target.canonicalPath ?? request.documentPath
@@ -271,8 +240,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
         return host
     }
 
-    // MARK: - Decisions
-
     func chooseForTesting(_ decision: TrustPromptDecision) {
         choose(decision)
     }
@@ -281,7 +248,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// Esc denies, matching the default button rather than fighting it.
     override func cancelOperation(_ sender: Any?) { choose(.deny) }
 
     @objc private func allowOnce(_ sender: Any?) { choose(.allowOnce) }
@@ -296,8 +262,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
     }
 
     private func applyStyle() {
-        // The headline is the most important text on the panel, so it uses the
-        // primary colour — it used to use the faintest one on the surface.
         titleLabel.textColor = styleSheet.text
         targetLabel.textColor = styleSheet.textSecondary
         consequenceLabel.textColor = styleSheet.textSecondary
@@ -309,7 +273,6 @@ final class TrustPromptView: NSView, PanelSurface, FloatingContentMeasuring {
     }
 }
 
-/// Flipped so the prompt reads from the top when it scrolls.
 private final class TrustPromptBody: NSView {
     override var isFlipped: Bool { true }
 }

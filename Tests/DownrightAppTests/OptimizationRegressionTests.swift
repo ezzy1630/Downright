@@ -24,7 +24,7 @@ struct OptimizationRegressionTests {
         ```
         """)
         let count = Metrics.documentWordCount(doc)
-        #expect(count == 4) // Title + Two words here
+        #expect(count == 4)
     }
 
     @Test
@@ -36,8 +36,6 @@ struct OptimizationRegressionTests {
 
     @Test
     func fuzzyMatcherScoresTheBestAlignment() {
-        // Enumerate alignments instead of using the matcher's dynamic program.
-        // These repeated letters admit both consecutive and separated matches.
         for haystack in ["a_aAa", "ab_aB_ab", "a---bAb", "ba_a_ba", "xxabc_ab_c"] {
             let characters = Array(haystack)
             for needle in ["aa", "ab", "aB", "ba", "abc", "zz"] {
@@ -94,18 +92,6 @@ struct OptimizationRegressionTests {
     }
 
     @Test
-    func findSessionClears() {
-        let session = FindSession()
-        var query = FindQuery()
-        query.text = "alpha"
-        session.update(query: query, in: "alpha beta alpha", caret: 0)
-        #expect(session.matches.count == 2)
-        session.clear()
-        #expect(session.matches.isEmpty)
-        #expect(session.query.isEmpty)
-    }
-
-    @Test
     func workspaceSearchLoadsTextOnDemand() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-ws-search-\(UUID().uuidString)", isDirectory: true)
@@ -158,15 +144,6 @@ struct OptimizationRegressionTests {
         #expect(anchor.headingIndex == 0)
         let restoredOffset = ScrollAnchoring.offset(for: anchor, in: doc)
         #expect(restoredOffset >= 8 && restoredOffset <= 12)
-    }
-
-    @Test
-    func snapshotStoreObjectInventoryPreservesShardDirectories() {
-        let inventory = SnapshotStore.shared.objectInventory()
-        for item in inventory {
-            #expect(item.hash.count == 64)
-            #expect(item.url.lastPathComponent.count == 64)
-        }
     }
 
     @Test

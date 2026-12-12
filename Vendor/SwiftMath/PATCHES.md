@@ -4,14 +4,12 @@
 |---|---|
 | Upstream | <https://github.com/mgriebling/SwiftMath> |
 | Version | `1.7.3` |
-| Commit | `fa8244ed032f4a1ade4cb0571bf87d2f1a9fd2d7` |
+| Commit | [`fa8244ed032f4a1ade4cb0571bf87d2f1a9fd2d7`](https://github.com/mgriebling/SwiftMath/tree/fa8244ed032f4a1ade4cb0571bf87d2f1a9fd2d7) |
 | Licence | MIT — `LICENSE`, © 2023 Computer Inspirations. Unmodified. |
-| Copied from | `.build/checkouts/SwiftMath` at that tag, verbatim (minus `.git`) |
+| Copied from | `.build/checkouts/SwiftMath` at that tag, with upstream demo docs and images omitted |
 
-Everything here is upstream source except the two items under **The patch**
-and the five under **Rendering patches**. Every patched line carries a
-`Downright patch` comment; `grep -rn 'Downright patch' Vendor/SwiftMath/Sources`
-lists them.
+The Downright changes are listed under **The patch**, **Rendering patches**, and **Bundled fonts**.
+Run `rg "Downright patch" Vendor/SwiftMath/Sources` to find the patched lines.
 
 ## Why it is vendored
 
@@ -193,17 +191,30 @@ automatically, with one deliberate exception: `\square` is always replaced,
 because SwiftMath's own `\square` is a blue editing placeholder and a
 document needs the end-of-proof box. Keep that override after an update.
 
+## Bundled fonts
+
+**8. Only Latin Modern ships** (`MathFont` in `MathFont.swift`; the named
+font functions in `MTFontManager.swift`; every other font and table in
+`mathFonts.bundle`). Downright typesets in Latin Modern alone, and the other
+twelve fonts added 6 MB to the app. `MathFont` has one case so nothing can ask
+for a font that is not there, and `Tests/` and the converter script that
+build on the removed fonts are not run here.
+
 ## Updating to a new upstream version
 
 1. `git clone --depth 1 --branch <tag> https://github.com/mgriebling/SwiftMath /tmp/SwiftMath`
-2. `rsync -a --delete --exclude .git /tmp/SwiftMath/ Vendor/SwiftMath/`
+2. ```bash
+   rsync -a --delete --exclude .git --exclude /img/ --exclude /README.md --exclude /EXAMPLES.md \
+       /tmp/SwiftMath/ Vendor/SwiftMath/
+   ```
    (this deletes `PATCHES.md` and `MathResourceBundle.swift` — restore both from
    git: `git checkout -- Vendor/SwiftMath/PATCHES.md Vendor/SwiftMath/Sources/SwiftMath/MathBundle/MathResourceBundle.swift`)
 3. `grep -rn 'Bundle.module' Vendor/SwiftMath/Sources` — replace every hit with
    `MathResourceBundle.resources`. If a hit resolves a resource *other than*
    `mathFonts.bundle`, stop and think: the resolver answers one question only.
 4. Re-apply the **Rendering patches** whose behaviour upstream still lacks
-   (the `MathDialectTests` suite tells you which).
+   (the `MathDialectTests` suite tells you which). Reapply patch 8 and remove
+   all fonts and tables except Latin Modern from `mathFonts.bundle`.
 5. Update the version, commit, and diff in this file.
 6. `swift build && LC_ALL=en_US.UTF-8 Scripts/check.sh`, then
    `Scripts/bundle-app.sh && Scripts/bundle-quicklook.sh` — `verify-bundle.sh`

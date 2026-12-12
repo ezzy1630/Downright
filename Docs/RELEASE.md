@@ -22,8 +22,13 @@ Spotlight importer — builds with the Command Line Tools alone. `swift build` f
 XCFramework (pinned exactly in `Package.swift`), so building the app needs
 network access the first time.
 
-The Mac host must also carry the generated PlantUML runtime and its two
-upstream licenses. Xcode copies `Sources/PlantUMLRuntime/Resources/PlantUML`
+`Scripts/embed-engine.sh` puts `DownrightEngine.framework` in
+`Contents/Frameworks` and moves the renderer's themes and fonts inside it, so
+the app and Quick Look share one copy. The release workflow signs it and keeps
+its dSYM. `verify-bundle.sh` fails if either loader cannot find it.
+
+The Mac host must also carry the generated PlantUML runtime, stored compressed
+as `runtime.js.lzfse`, and its two upstream licenses. Xcode copies `Sources/PlantUMLRuntime/Resources/PlantUML`
 into `Contents/Resources/PlantUML`; SwiftPM bundles carry it inside
 `Downright_PlantUMLRuntime.bundle`. `verify-bundle.sh` checks both layouts.
 The embedded CLI remains universal with its host and runs diagram work in
@@ -149,7 +154,8 @@ Scripts/sign-and-notarize.sh                     # sign, notarise, staple (+ DMG
 
 `Scripts/sign-and-notarize.sh` is the manual twin of the workflow's signing
 steps: it signs every nested executable individually (Sparkle framework and its
-XPC helpers, the Spotlight importer, both Quick Look extensions, the `down` CLI, then the host — never
+XPC helpers, DownrightEngine when present, the Spotlight importer, both Quick Look extensions,
+the `down` CLI, then the host — never
 `codesign --deep`), verifies each, notarises with `notarytool`, staples, and
 runs the `codesign`/`spctl`/`stapler validate` battery. Set `NO_NOTARIZE=1` to
 sign and verify only the app. For a full manual release, set `MAKE_DMG=1` to

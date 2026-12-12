@@ -1,5 +1,3 @@
-/* DownrightApp Simplified Chinese (zh-Hans) Localization */
-
 "%@, line %lld: %@. Image %@" = "%@，第 %lld 行：%@。图片 %@";
 "%lld passages %@" = "%lld 处内容（%@）";
 "1 passage %@" = "1 处内容（%@）";
@@ -152,7 +150,6 @@
 "All" = "全部";
 "All Headings" = "所有标题";
 "All done" = "全部完成";
-"All headings" = "所有标题";
 "All of your custom shortcuts go back to the ones Downright ships with. This can't be undone." = "您的所有自定义快捷键都将恢复为 Downright 默认设置，此操作无法撤销。";
 "Allow Once" = "仅允许本次";
 "Allow this action once" = "仅允许本次操作";
@@ -956,6 +953,7 @@
 "Source change preview" = "源码变更预览";
 "Source change preview: replace %@ with %@" = "源码变更预览：将 %@ 替换为 %@";
 "Source edit is not available" = "源码编辑不可用";
+"Source range %lld–%lld" = "源码范围 %lld–%lld";
 "Speak Selection or Document" = "朗读所选内容或整篇文档";
 "Speech" = "语音";
 "Spelling and Grammar" = "拼写和语法";
@@ -1169,7 +1167,6 @@
 "menu::View" = "显示";
 "menu::Window" = "窗口";
 "menuSection::Share" = "共享";
-"now" = "刚刚";
 "prefix::Replaced" = "已替换";
 "pt" = "pt";
 "readerProfile::Academic" = "学术论文";
@@ -1202,3 +1199,19 @@
 "windowSide::Right" = "右侧";
 "version update status check now what's new" = "版本 更新 状态 立即检查 更新内容";
 "↑ ↓ Move   Return Open   Esc Close" = "↑ ↓ 移动   Return 打开   Esc 关闭";
+
+"Review Changes" = "审阅更改";
+"Before" = "更改前";
+"After" = "更改后";
+"Before and after" = "更改前后对比";
+"Change %lld of %lld" = "第 %lld 处更改，共 %lld 处";
+"Comment added" = "已添加批注";
+"Keep" = "保留";
+"Keep Change" = "保留更改";
+"Restore Change" = "还原更改";
+"Keep this passage and move to the next change" = "保留此段并前往下一处更改";
+"Put the previous text back in the editor" = "在编辑器中还原原文";
+"No open comments" = "没有待处理的批注";
+"Couldn’t save review progress" = "无法保存审阅进度";
+"Review unavailable for this edit" = "暂时无法审阅此编辑";
+"The file changed. Review the latest version first." = "文件已更改。请先审阅最新版本。";

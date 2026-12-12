@@ -1,5 +1,4 @@
 #!/bin/bash
-# Print a stable build number for committed trees and a unique one for local builds.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

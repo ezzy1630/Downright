@@ -2,8 +2,6 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// The small, safe front matter editor.  It edits only flat scalar fields.
-/// Nested YAML, comments, anchors, and block scalars stay in Source mode.
 @MainActor
 protocol FrontMatterEditorDelegate: AnyObject {
     func frontMatterEditor(
@@ -30,9 +28,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
 
     var preferredWidth: CGFloat { PanelMetrics.detailWidth }
 
-    /// The field list's preferred viewport, and the least it may shrink to
-    /// (about one field row) when the window caps the panel. Below the
-    /// preferred height the list scrolls; the add form never gives up room.
     private enum FieldViewport {
         static let preferred: CGFloat = 176
         static let minimum: CGFloat = 48
@@ -69,8 +64,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
     private let detailLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let fieldStack = NSStackView()
-    /// Flipped so the field list starts at the top of the scroller rather than
-    /// its bottom, which is what an unflipped document view would do.
     private let fieldHost = FrontMatterFieldHost()
     private lazy var fieldScroll = PanelList.makeScrollView(documentView: fieldHost)
     private let emptyState = PanelEmptyStateView()
@@ -82,9 +75,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
     private var addAction: ButtonAction?
     private var sourceAction: ButtonAction?
     private var rows: [FrontMatterFieldRow] = []
-    /// Notices are not errors.  A fallback ("Nested YAML needs Source Focus")
-    /// is a warning about what this editor will not touch; a rejected value is
-    /// a danger.  They must not share the accent with a selected task (§11.3).
     private var statusIsWarning = true
 
     convenience init() { self.init(styleSheet: .current) }
@@ -129,16 +119,11 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
         ])
     }
 
-    /// The field list scrolls; the add form and the Source Focus button are a
-    /// pinned footer.  Pinning the stack itself let a ten-field block push both
-    /// of them off the bottom of the panel with no way to reach either.
     private func buildFields() {
         fieldStack.orientation = .vertical
         fieldStack.alignment = .leading
         fieldStack.spacing = 7
         fieldStack.translatesAutoresizingMaskIntoConstraints = false
-        // The document view is constrained, not autoresized: its height comes
-        // from the field list so the scroller knows when there is more.
         fieldHost.translatesAutoresizingMaskIntoConstraints = false
         fieldHost.addSubview(fieldStack)
 
@@ -159,10 +144,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
             fieldScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PanelMetrics.inset),
             fieldScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
             fieldScroll.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 12),
-            // NSScrollView has no useful vertical intrinsic size. Without an
-            // explicit viewport it collapsed to zero: AX exposed every field,
-            // while the panel showed only the pinned Add Field footer. A
-            // capped panel shrinks the list, not the required form below it.
             fieldScroll.heightAnchor.constraint(lessThanOrEqualToConstant: FieldViewport.preferred),
             fieldScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: FieldViewport.minimum),
             {
@@ -208,9 +189,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
         sourceButton.action = #selector(ButtonAction.fire(_:))
         sourceButton.setAccessibilityLabel(L10n.tr("Edit front matter in Source"))
 
-        // Two short lines rather than one long one: a single row of name,
-        // value, type, and button needs about 313pt and the inspector can be
-        // narrower than that, so the row used to run off the panel.
         let nameRow = NSStackView(views: [addKeyField, addTypePopup])
         let valueRow = NSStackView(views: [addValueField, addButton])
         for row in [nameRow, valueRow] {
@@ -314,9 +292,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
         applyStyle()
     }
 
-    /// Focus the requested rendered field after the trailing panel has been
-    /// installed.  Card activation can name a semantic key (title/author),
-    /// while an unqualified activation simply lands on the first value.
     func focusField(named key: String? = nil) {
         let target = key.map { wanted in
             rows.first { $0.fieldKey.caseInsensitiveCompare(wanted) == .orderedSame }
@@ -334,9 +309,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
         target.valueEditor.selectText(nil)
     }
 
-    /// A reused inspector remembers its previous scroll position.  Opening the
-    /// metadata card must always reveal the existing fields, then place the
-    /// keyboard in the field the reader activated.
     func prepareForPresentation(focus key: String? = nil) {
         layoutSubtreeIfNeeded()
         fieldHost.layoutSubtreeIfNeeded()
@@ -351,8 +323,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
         fieldScroll.isHidden = true
     }
 
-    /// The editor asks the core writer to validate the full block.  This keeps
-    /// the UI conservative: a complex block always gets a Source mode path.
     private func editabilityFallback(front: FrontMatter) -> FrontMatterSourceFallback? {
         guard let field = front.fields.first else { return nil }
         return FrontMatterEditing.set(document, key: field.key, value: .text(field.value)).fallback
@@ -393,7 +363,6 @@ final class FrontMatterEditorView: NSView, PanelSurface, FloatingContentMeasurin
     }
 }
 
-/// Flipped host for the scrolling field list.
 private final class FrontMatterFieldHost: NSView {
     override var isFlipped: Bool { true }
 }
@@ -468,8 +437,6 @@ private final class FrontMatterFieldRow: NSView, NSTextFieldDelegate {
         controls.translatesAutoresizingMaskIntoConstraints = false
         addSubview(controls)
 
-        // The key can give up width before the value does; neither may push the
-        // row past the panel.
         keyField.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
         valueField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for fixed: NSView in [kindPopup, dirtyDot, removeButton] {
@@ -503,14 +470,10 @@ private final class FrontMatterFieldRow: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { nil }
 
-    // MARK: - Editing
-
-    /// A typed value is visibly unsaved…
     func controlTextDidChange(_ notification: Notification) {
         dirtyDot.isDirty = valueField.stringValue != committedValue
     }
 
-    /// …and clicking away or tabbing out saves it instead of dropping it.
     func controlTextDidEndEditing(_ notification: Notification) {
         guard valueField.stringValue != committedValue else { return }
         commit()
@@ -565,9 +528,6 @@ private final class FrontMatterFieldRow: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// A field whose value has been typed but not yet written to source shows a
-    /// dot, not a button: the row saves itself when you leave it, and the dot
-    /// is there so "unsaved" is visible while you are still in it (§11.3).
     private final class FrontMatterDirtyDot: NSView {
         var isDirty = false { didSet { needsDisplay = true } }
         var color: NSColor = .clear { didSet { needsDisplay = true } }

@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// What changed, from the notes the app carries with it.  A window of its own
-/// rather than a sheet, so it never holds up a document.
 @MainActor
 final class WhatsNewWindowController: NSWindowController {
     convenience init(notes: WhatsNew, running: String?, since previous: String?) {
@@ -23,7 +21,6 @@ final class WhatsNewWindowController: NSWindowController {
         self.init(window: window)
     }
 
-    /// Esc closes it, like every other summonable surface.
     override func cancelOperation(_ sender: Any?) {
         window?.performClose(sender)
     }
@@ -95,7 +92,6 @@ final class WhatsNewView: NSView {
         refresh()
     }
 
-    /// Older notes follow the new ones, in the same list.
     private func showEarlierVersions() {
         releases = notes.releases
         earlier.isHidden = true

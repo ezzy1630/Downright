@@ -15,7 +15,7 @@ struct CopyPathTests {
 
         var palette = CommandPaletteModel(bindings: { _ in [] })
         palette.updateQuery("Copy File Path")
-        #expect(palette.results.first?.command == command)
+        #expect(palette.listedCommands.first == command)
         #expect(command.isEnabled(in: CommandContext(hasDocument: true, documentHasFile: true)))
         #expect(!command.isEnabled(in: CommandContext(hasDocument: true)))
         #expect(!command.isEnabled(in: .applicationOnly(canCheckForUpdates: false)))

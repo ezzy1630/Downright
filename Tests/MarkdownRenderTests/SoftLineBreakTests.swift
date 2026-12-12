@@ -3,8 +3,6 @@ import MarkdownCore
 import Testing
 @testable import MarkdownRender
 
-/// The CommonMark "breaks" option: a single newline inside a paragraph becomes
-/// a line break instead of a space, without changing the bytes.
 @Suite("Soft line breaks")
 @MainActor
 struct SoftLineBreakTests {

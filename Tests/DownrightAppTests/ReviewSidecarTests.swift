@@ -105,10 +105,4 @@ struct ReviewSidecarTests {
         #expect(result.range == nil)
         #expect(result.status == .stale)
     }
-
-    @Test func criticMarkupIsDetectedButNeverGenerated() {
-        let source = "++add++ and {--remove--} and ==mark=="
-        #expect(ReviewSidecarEngine.criticMarkupRanges(in: source).count == 3)
-        #expect(ReviewSidecarEngine.criticMarkupRanges(in: "plain markdown").isEmpty)
-    }
 }

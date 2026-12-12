@@ -43,6 +43,47 @@ The 8 ms keystroke target is the P0 architecture gate. Semantic parsing runs
 outside this synchronous path. Its result is revision checked before the app
 applies dirty decoration.
 
+## Lighter app (2026-12-11)
+
+Apple Silicon, macOS 27.2, release builds of `87b8907a` (before) and the
+`perf/lighter-app` branch (after), measured on the same machine. Open times are
+main-thread CPU, the median of eight opens of the same file in a hidden
+document window under a running `NSApplication` loop. The machine was shared,
+so CPU time stands in for wall time; the two agreed within 10% in these runs.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Open 5 KB | 96 ms | 86 ms |
+| Open 100 KB | 186 ms | 131 ms |
+| Open 1 MB | 1,496 ms | 655 ms |
+| Memory after opening and closing a 1 MB file eight times | 3,077 MB | 154 MB |
+| Idle with five 100 KB documents open: CPU | 2.42 ms/s | 0.41 ms/s |
+| Idle with five 100 KB documents open: wakeups | 4.3/s | 1.3/s |
+| App, arm64 slice, unpacked | 66 MB | 27 MB |
+| App, arm64 slice, zipped | 35.1 MB | 11.6 MB |
+
+- A closed document window kept its whole document in memory: the key handler
+  held its text view. `DocumentLifetimeTests` covers it.
+- Decoration built a merged attribute dictionary for every operation on every
+  run. `AttributeCanvas` keeps runs as shared `AttributeSet`s, merges each pair
+  once, and writes each section to storage in ascending order.
+- Files on local APFS and HFS+ volumes rely on FSEvents alone; other volumes
+  are still polled. Star and What's New timers stop while the app is inactive.
+  The sibling scanner starts with the first sibling search.
+- The parser and renderer ship once, in `DownrightEngine.framework`, instead of
+  in the app and both extensions. The thumbnail extension links only
+  `MarkdownCore`. Helper binaries are stripped, SwiftMath keeps the one math
+  font it uses, and the PlantUML runtime is stored compressed.
+
+The universal release was not built for this comparison. Its binaries are
+about twice their arm64 slices, which puts the app near 42 MB instead of
+106 MB. Cold launch, Quick Look preview time and thumbnail time were not
+measured.
+
+One unexplained result: on the third open of the same 1 MB file in a session,
+peak memory reached about 470 MB both before and after these changes. Sampling
+or malloc stack logging hides it.
+
 ## Release pipeline comparison (2026-10-27)
 
 In the initial recorded snapshot, all ten unchanged pipeline cases exceeded

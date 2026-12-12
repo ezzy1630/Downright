@@ -2,29 +2,14 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// An **opt-in** footer strip showing the live caret position.
-///
-/// DESIGN.md's "Avoid" list names a permanent status bar outright, so this is
-/// off by default and shown only when `Preferences.showStatusBar` asks for it
-/// (View ▸ Show Status Bar).  What survives that constraint is the one figure
-/// nothing else in the app reports — line and column while editing — plus the
-/// unsaved marker.
-///
-/// Word count and reading time used to sit on the right of this bar.  They were
-/// removed rather than restyled: `DensityGutterView` already owns them, and its
-/// own note says they belong in its hover summary "rather than as permanent
-/// chrome".  Two surfaces reporting one number is how a calm app stops being
-/// one.
-///
-/// The bar never takes the first responder and never scrolls — it is pinned to
-/// the bottom of the document root view, just above the window's bottom edge.
+/// Word count and reading time belong to `DensityGutterView`'s hover summary,
+/// not here.
 @MainActor
 final class DocumentStatusBarView: NSView {
     var styleSheet: StyleSheet {
         didSet { applyStyle() }
     }
 
-    /// Set from the text view's selection change handler.
     var cursorPosition: (line: Int, column: Int)? {
         didSet {
             guard cursorPosition?.line != oldValue?.line
@@ -33,8 +18,6 @@ final class DocumentStatusBarView: NSView {
         }
     }
 
-    /// Whether the document has ever been saved to disk.  An unsaved new
-    /// document shows a different cue so the reader knows saving is required.
     var hasFileURL: Bool = true {
         didSet {
             guard hasFileURL != oldValue else { return }
@@ -66,7 +49,6 @@ final class DocumentStatusBarView: NSView {
     private let cursorLabel = NSTextField(labelWithString: "")
     private let unsavedDot = NSView()
     private let divider = NSView()
-    private var trackingAreaRef: NSTrackingArea?
 
     init(styleSheet: StyleSheet) {
         self.styleSheet = styleSheet
@@ -86,9 +68,6 @@ final class DocumentStatusBarView: NSView {
         divider.wantsLayer = true
         addSubview(divider)
 
-        // One-pass layout: the divider runs full width, the cursor sits on the
-        // left, metrics on the right.  `translatesAutoresizingMaskIntoConstraints`
-        // is off so we use Auto Layout.
         cursorLabel.translatesAutoresizingMaskIntoConstraints = false
         unsavedDot.translatesAutoresizingMaskIntoConstraints = false
         divider.translatesAutoresizingMaskIntoConstraints = false
@@ -120,8 +99,6 @@ final class DocumentStatusBarView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    // MARK: - Updates
-
     private func updateCursorLabel() {
         guard let (line, column) = cursorPosition else {
             cursorLabel.stringValue = ""
@@ -134,17 +111,10 @@ final class DocumentStatusBarView: NSView {
         applyStyle()
     }
 
-    // MARK: - Style
-
     private func applyStyle() {
         let contrast = styleSheet.increaseContrast
         divider.layer?.backgroundColor = styleSheet.rule
             .withAlphaComponent(contrast ? 0.6 : 0.35).cgColor
-        // `textSecondary`, not `textFaint`.  Faint is the marker tier — it
-        // measures 3.35:1 against the warm dark page, well under WCAG AA's
-        // 4.5:1, and at this bar's 11pt the readout was effectively invisible.
-        // Secondary clears AA at 6.25:1 and is still unmistakably chrome
-        // (§11.4).
         cursorLabel.textColor = styleSheet.textSecondary
         unsavedDot.layer?.backgroundColor = styleSheet.accent.cgColor
         needsDisplay = true

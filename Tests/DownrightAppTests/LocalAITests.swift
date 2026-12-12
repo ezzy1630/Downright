@@ -67,8 +67,6 @@ struct LocalAITests {
     }
 }
 
-/// Gate delivery at the provider boundary while generating the result with the
-/// real deterministic provider. A provider may finish even after cancellation.
 private final class GatedLocalAIProvider: LocalAIProvider {
     private let provider = DeterministicLocalAIProvider()
     var availability: LocalAIAvailability { provider.availability }

@@ -1,4 +1,3 @@
-/* Downright Info.plist English strings */
 "NSAppleEventsUsageDescription" = "Downright uses Terminal to open files in your $EDITOR.";
 "NSHumanReadableCopyright" = "MIT licensed.";
 "Open Markdown in Downright" = "Open Markdown in Downright";

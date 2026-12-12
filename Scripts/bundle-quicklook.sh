@@ -1,16 +1,4 @@
 #!/bin/bash
-# Build DownrightQL.appex and DownrightThumb.appex and embed them in the app.
-#
-# Docs/QUICKLOOK.md says an .appex needs Xcode.  It does not: an .appex is an
-# ordinary bundle whose executable uses `NSExtensionMain` as its entry point
-# instead of `main`.  SwiftPM can produce that executable, so this script keeps
-# the Quick Look extensions on the same Command-Line-Tools-only path as
-# Scripts/bundle-app.sh.
-#
-# The extension sources live in the main package as library targets so they are
-# type-checked by `swift build`.  Linking them into an executable needs an
-# *executable* target, so we generate a throwaway helper package in the scratch
-# directory that depends on this one and re-uses the same source files.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,9 +10,6 @@ APP="${APP:-$ROOT/$SCRATCH/bundle/Downright.app}"
 
 [ -d "$APP" ] || { echo "No app bundle at $APP — run Scripts/bundle-app.sh first" >&2; exit 1; }
 
-# Take both versions from the host rather than recomputing them: an extension
-# has to carry its host's numbers, and Scripts/build-number.sh returns the epoch
-# on a dirty tree, so two independent calls minutes apart never agree.
 plist_value() { /usr/libexec/PlistBuddy -c "Print :$1" "$APP/Contents/Info.plist"; }
 VERSION="$(plist_value CFBundleShortVersionString)"
 BUILD="$(plist_value CFBundleVersion)"
@@ -56,7 +41,6 @@ let package = Package(
             name: "DownrightThumb",
             dependencies: [
                 .product(name: "MarkdownCore", package: "Downright"),
-                .product(name: "MarkdownRender", package: "Downright"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
@@ -90,9 +74,6 @@ done
 
 HELPER_BIN="$HELPER/.build/$CONFIGURATION"
 
-# Keep Xcode, the direct SwiftPM bundler, and production signing on one
-# entitlement contract. The read-only grant covers the file URL Quick Look
-# hands the extension; no broader directory entitlement is present.
 ENTITLEMENTS="$ROOT/Config/QuickLook.entitlements"
 
 PLUGINS="$APP/Contents/PlugIns"
@@ -109,9 +90,6 @@ mkdir -p "$PLUGINS"
 # "unsealed contents present in the bundle root" — which is the constraint that
 # made SwiftPM's generated `Bundle.module` unusable in a shipped .app in the
 # first place.
-#
-# $(...) placeholders in the checked-in plists are Xcode build settings; this
-# script substitutes the same values so the two build paths stay identical.
 bundle_extension() {
     local name="$1" bundle_id="$2" src_plist="$3"
     local appex="$PLUGINS/$name.appex"
@@ -127,8 +105,6 @@ bundle_extension() {
         -e "s|\$(CURRENT_PROJECT_VERSION)|$BUILD|g" \
         "$src_plist" > "$appex/Info.plist"
 
-    # Copy from the helper's own build products, not the app's, so the resources
-    # match the code that was linked into this executable.
     for bundle in "$HELPER_BIN"/*.bundle; do
         [ -e "$bundle" ] || continue
         cp -R "$bundle" "$appex/"
@@ -150,16 +126,10 @@ bundle_extension() {
 bundle_extension DownrightQL com.ezzy.downright.quicklook "$ROOT/Config/DownrightQL-Info.plist"
 bundle_extension DownrightThumb com.ezzy.downright.thumbnail "$ROOT/Config/DownrightThumb-Info.plist"
 
-# Embedding new code invalidates the host's signature, so re-sign it.  Nested
-# code (Sparkle, the extensions) is already signed and is left alone.
 echo "==> Re-signing $APP"
 codesign --force --sign - "$APP" 2>/dev/null \
     || echo "    (codesign unavailable, continuing unsigned)"
 
-# The layout above is load-bearing, not cosmetic: an extension whose resource
-# bundles are not where its resolvers look previews math as raw LaTeX at best.
-# Verify here rather than in bundle-app.sh, which runs before Contents/PlugIns
-# exists.
 echo
 echo "==> Verifying bundle layout"
 "$ROOT/Scripts/verify-bundle.sh" "$APP"

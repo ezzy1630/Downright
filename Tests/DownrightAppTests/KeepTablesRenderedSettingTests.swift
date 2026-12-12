@@ -1,13 +1,10 @@
 import AppKit
 import Foundation
-import MarkdownCore
 @testable import MarkdownRender
 import Testing
 
 @testable import DownrightApp
 
-/// The "Keep tables rendered" preference is one persisted switch that reaches
-/// every pane and applies live.
 @Suite("Keep tables rendered setting", .serialized)
 @MainActor
 struct KeepTablesRenderedSettingTests {

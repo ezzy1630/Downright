@@ -29,7 +29,6 @@
     <text x="360" y="211" fill="#766e66" font-size="14" font-weight="500" transform="rotate(-2 360 211)">Applications</text>
   </g>
 
-  <!-- Hand-drawn underline and double arrow echo the original gesture. -->
   <path d="M236 96C300 107 420 107 484 95" fill="none" stroke="url(#underline)" stroke-linecap="round" stroke-width="3"/>
   <path d="M240 102C304 111 416 111 480 100" fill="none" stroke="#307afe" stroke-linecap="round" stroke-width="1.2" opacity="0.27"/>
 

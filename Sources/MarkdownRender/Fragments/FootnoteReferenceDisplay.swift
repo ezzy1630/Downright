@@ -1,9 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// Turns `[^12]` into one semantic superscript without touching source bytes.
-/// The replacement keeps the reference identifier as an attribute, so the
-/// existing navigation and tooltip path gets the larger semantic hit range.
 enum FootnoteReferenceDisplay {
     struct Reference {
         var range: NSRange

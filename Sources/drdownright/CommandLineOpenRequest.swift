@@ -1,9 +1,6 @@
 import Darwin
 import Foundation
 
-/// A request from `down` to a running Downright: open local files and set
-/// their presentation (line, Live mode, Review).
-///
 /// Launch Services delivers it as a `downright-cli:` URL, but any app or web
 /// page can open such a URL.  So the URL carries only a random handoff ID;
 /// the request itself travels in a one-shot file the CLI creates with
@@ -34,8 +31,6 @@ public struct CommandLineOpenRequest {
         review = options.review
     }
 
-    // MARK: Handoff
-
     /// The per-user temporary directory (`/var/folders/…/T`), from the system
     /// rather than `$TMPDIR`, so the CLI and the app agree on it.
     public static var handoffDirectory: URL {
@@ -56,14 +51,11 @@ public struct CommandLineOpenRequest {
         return path.hasSuffix("/Library/Containers/\(id)/Data/tmp") ? id : nil
     }
 
-    /// Writes the request to a new owner-only file and returns the URL to
-    /// deliver.  Call `discardHandoff(_:)` if delivery fails.
     public func handoffURL(directory: URL = handoffDirectory, container: String? = callerContainer) throws -> URL {
         let payload = Array(payloadURL.absoluteString.utf8)
         guard payload.count <= Self.maximumPayloadBytes else { throw HandoffError.payloadTooLarge }
         let id = UUID().uuidString
         let file = Self.handoffFile(id: id, in: directory)
-        // O_EXCL + O_NOFOLLOW: never reuse or follow something already there.
         let descriptor = Darwin.open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(descriptor) }
@@ -84,16 +76,11 @@ public struct CommandLineOpenRequest {
         return parts.url!
     }
 
-    /// Removes the handoff file behind a URL that was never delivered.
     public static func discardHandoff(_ url: URL, directory: URL = handoffDirectory) {
         guard let handoff = handoff(in: url) else { return }
         unlink(handoffFile(id: handoff.id, in: directory).path)
     }
 
-    /// Reads and consumes the request behind a delivered URL.  Returns nil
-    /// for any URL whose one-shot file is missing, expired, not a private
-    /// regular file owned by this user, or malformed.  A sandboxed caller's
-    /// file is looked up only in `<home>/Library/Containers/<id>/Data/tmp`.
     public static func receive(
         _ url: URL, directory: URL = handoffDirectory, containers: URL = userContainersDirectory,
         now: Date = Date()
@@ -107,7 +94,6 @@ public struct CommandLineOpenRequest {
         let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
-        // One shot: consume it whatever it contains.
         unlink(path)
         var status = stat()
         guard fstat(descriptor, &status) == 0,
@@ -176,8 +162,6 @@ public struct CommandLineOpenRequest {
     private static func handoffFile(id: String, in directory: URL) -> URL {
         directory.appendingPathComponent("downright-cli-\(id).request", isDirectory: false)
     }
-
-    // MARK: Payload
 
     var payloadURL: URL {
         var parts = URLComponents()

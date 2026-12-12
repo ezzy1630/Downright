@@ -52,7 +52,6 @@ import Testing
             #expect(range.upperBound <= length)
             #expect(range.length > 0)
         }
-        // Together they must tile the document exactly once.
         let total = (plan.visibleRanges + plan.elidedRanges).reduce(0) { $0 + $1.length }
         #expect(total == length)
     }
@@ -94,8 +93,6 @@ import Testing
         #expect(!visible.contains("Detail prose"))
     }
 
-    /// §5.2: "every claim's headline plus all the concrete artifacts, and none
-    /// of the connective padding."
     @Test func skeletonKeepsHeadingsFirstSentencesAndArtifacts() {
         let doc = MarkdownParser.parse(document)
         let plan = StructuralZoom.plan(doc, level: .skeleton)
@@ -107,8 +104,6 @@ import Testing
         #expect(visible.contains("| 1 | 2 |"))
         #expect(visible.contains("- [ ] a task"))
         #expect(visible.contains("Alpha's first sentence."))
-        // The connective padding goes: a plain bullet list is not an artifact,
-        // and only a section's *first* sentence survives.
         #expect(!visible.contains("plain bullet"))
         #expect(!visible.contains("Closing prose sentence"))
     }
@@ -176,7 +171,6 @@ import Testing
         ```
         """
         let metrics = Metrics.metrics(for: text)
-        // "One Two" + "Three four five six seven" = 7 words.
         #expect(metrics.words == 7)
         #expect(metrics.readMinutes == 7.0 / 238.0)
     }
@@ -188,12 +182,9 @@ import Testing
         #expect(abs(metrics.readMinutes - 1.0) < 0.0001)
     }
 
-    /// §9.6 regression: soft and hard line breaks inside a paragraph must count
-    /// as word separators, not vanish and merge their lines into run-on words.
     @Test func hardWrappedParagraphsCountEveryWord() {
         let disposed = Metrics.metrics(for: "alpha beta\ngamma delta\n")
         #expect(disposed.words == 4)
-        // A two-space hard break is still a single word gap.
         let spaces = Metrics.metrics(for: "one two  \nthree four\n")
         #expect(spaces.words == 4)
         let paragraph = MarkdownParser.parse("one two  \nthree four\n").root.children.first
@@ -215,10 +206,6 @@ import Testing
         #expect(paragraph.inlines.contains { if case .lineBreak = $0.kind { return true }; return false })
     }
 
-    /// §9.6 regression: swift-markdown anchors the continuation Text of a
-    /// backslash hard break at the newline with a zero-length range (the line
-    /// advance is lost), collapsing the rest of the line into one run-on word.
-    /// `fillBreaks` must re-anchor it to the physical next line.
     @Test func backslashHardBreaksCountEveryWord() {
         let disposed = Metrics.metrics(for: "one two\\\nthree four\n")
         #expect(disposed.words == 4, "word count was \(disposed.words)")
@@ -239,8 +226,6 @@ import Testing
         #expect(Metrics.metrics(for: "").readMinutes == 0)
     }
 
-    /// §9.6: per-section read time is what tells you where the bulk of a
-    /// document actually is, so a section must not count its subsections.
     @Test func sectionMetricsAreParallelAndExcludeSubsections() {
         let text = """
         # Top

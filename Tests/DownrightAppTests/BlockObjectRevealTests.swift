@@ -5,8 +5,6 @@ import Testing
 @testable import DownrightApp
 @testable import MarkdownRender
 
-/// The table from issue #68: four physical lines including the delimiter, with
-/// bold and code in a cell.
 private let issueTable = """
     | Metric | Value | Notes |
     |---|---:|---|
@@ -14,11 +12,6 @@ private let issueTable = """
     | Latency P99 | 1.98 ms | second row |
     """
 
-/// Issue #68: a block object (table, image line, diagram, front matter, display
-/// math) swaps to source only while the caret is strictly inside it. Every
-/// physical line of the object has to switch together, on entry and on exit,
-/// including after Source Focus hands a caret inside the object back to
-/// Document view.
 @Suite(.serialized)
 @MainActor
 struct BlockObjectRevealTests {
@@ -36,7 +29,6 @@ struct BlockObjectRevealTests {
                     "The body row is not drawn as a table row: \(describe(table, in: ui))")
                 let frame = fragment.layoutFragmentFrame
                 let origin = ui.textView.textContainerOrigin
-                // A user clicks the first cell's text, not the invisible pipes.
                 let cell = NSPoint(x: origin.x + frame.minX + 24, y: origin.y + frame.midY)
                 try ui.input.click(at: ui.textView.convert(cell, to: nil))
                 let caret = ui.selectedSourceRange
@@ -44,7 +36,6 @@ struct BlockObjectRevealTests {
                              "Clicking the rendered row put the caret at \(caret), outside table \(table)")
                 try expect(.source, table, in: ui, "With the caret at \(caret.location) inside it, the table")
 
-                // A selection is observation: made inside the revealed table, it keeps the source.
                 try ui.doubleClick(onText: "P50")
                 ui.check(ui.selectedSourceText == "P50", "Double-click selected \(ui.selectedSourceRange)")
                 try expect(.source, table, in: ui, "With P50 selected inside it, the table")
@@ -62,9 +53,6 @@ struct BlockObjectRevealTests {
         }
     }
 
-    /// Document replacement sets the selection without a caret presentation.
-    /// Going Back must not leave the returning document's table drawn as
-    /// source from the caret the sibling's table held at the same offsets.
     @Test func goingBackDoesNotRevealFromTheSiblingsCaret() async throws {
         let original = "[Open](sibling.md)\n\n" + issueTable + "\n\nOriginal after.\n"
         let sibling = "[Back](origin.md)\n\n" + issueTable + "\n\nSibling after.\n"
@@ -88,9 +76,6 @@ struct BlockObjectRevealTests {
             let table = try ui.range(of: issueTable)
             let selection = ui.selectedSourceRange
             let inside = selection.length == 0 && selection.location > table.location && selection.location < table.upperBound
-            // Navigation never reveals its destination, so a restored caret
-            // inside the table may leave it rendered.  Source with the caret
-            // elsewhere is the stale reveal this guards against.
             let fragments = try lineFragments(in: table, of: ui)
             let rendered = fragments.allSatisfy { !($0 is ProseFragment) }
             let source = fragments.allSatisfy { $0 is ProseFragment }
@@ -104,9 +89,7 @@ struct BlockObjectRevealTests {
 
     struct RevealCase: CustomTestStringConvertible, Sendable {
         let name: String
-        /// Exact object source, without its trailing newline.
         let object: String
-        /// Unique text inside the object that a Source Focus click targets.
         let insideText: String
         let leadsDocument: Bool
         let needsImage: Bool
@@ -122,7 +105,6 @@ struct BlockObjectRevealTests {
         static let all: [RevealCase] = [
             RevealCase(name: "table", object: issueTable, insideText: "Latency P50",
                        leadsDocument: false, needsImage: false),
-            // The caret lands on an inline-math payload that overlaps the table's.
             RevealCase(name: "table with math cell", object: "| Symbol | Meaning |\n|---|---|\n| $\\alpha$ | angle |",
                        insideText: "alpha", leadsDocument: false, needsImage: false),
             RevealCase(name: "image line", object: "![Pixel](pixel.png)", insideText: "Pixel",
@@ -131,7 +113,6 @@ struct BlockObjectRevealTests {
                        leadsDocument: false, needsImage: false),
             RevealCase(name: "front matter", object: "---\ntitle: Alpha\nstatus: draft\n---", insideText: "Alpha",
                        leadsDocument: true, needsImage: false),
-            // Display math already tracks its own reveal; it guards the shared path.
             RevealCase(name: "display math", object: "$$\nE = mc^2\n$$", insideText: "mc^2",
                        leadsDocument: false, needsImage: false),
         ]
@@ -175,11 +156,8 @@ struct BlockObjectRevealTests {
         }
     }
 
-    // MARK: - Observation
-
     enum Presentation: String { case rendered, source, mixed }
 
-    /// The fragment TextKit actually holds for each physical line of `range`.
     private func lineFragments(in range: NSRange, of ui: UIDriver) throws -> [NSTextLayoutFragment] {
         let text = ui.source as NSString
         var fragments: [NSTextLayoutFragment] = []
@@ -215,18 +193,6 @@ struct BlockObjectRevealTests {
         }
     }
 
-    private func layoutFragment(at sourceOffset: Int, in textView: MarkdownTextView) throws -> NSTextLayoutFragment {
-        let layout = try #require(textView.textLayoutManager)
-        let storage = try #require(layout.textContentManager)
-        let offset = textView.currentDisplayMap.textKitOffset(forSource: sourceOffset)
-        let location = try #require(storage.location(storage.documentRange.location, offsetBy: offset))
-        layout.ensureLayout(for: NSTextRange(location: location))
-        return try #require(layout.textLayoutFragment(for: location))
-    }
-
-    // MARK: - Input
-
-    /// The user's ⌘⇧E binding, through the editor's real key handling.
     private func toggleSourceFocus(_ ui: UIDriver, expecting focus: SourceFocus) throws {
         try ui.press("e", modifiers: [.command, .shift])
         try #require(ui.textView.sourceFocus == focus,
@@ -234,8 +200,6 @@ struct BlockObjectRevealTests {
         ui.layout()
     }
 
-    /// `click(onText:)` aims inside the middle glyph, which AppKit resolves to
-    /// the boundary before it.
     private func expectCaret(beforeMiddleOf text: String, in ui: UIDriver) throws {
         let range = try ui.range(of: text)
         let expected = NSRange(location: range.location + (range.length - 1) / 2, length: 0)

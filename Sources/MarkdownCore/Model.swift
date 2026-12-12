@@ -1,16 +1,5 @@
 import Foundation
 
-// MARK: - Positions
-//
-// Every range in this model is an `NSRange` of UTF-16 offsets into the
-// document's `text`.  That is not an implementation detail — it is the contract
-// that lets the render layer hand ranges straight to `NSTextStorage` without a
-// conversion step, and it is why §3.1 ("raw text is the only source of truth")
-// holds all the way down.  Nothing here ever stores a copy of document text
-// that could drift from the buffer; content is addressed, not duplicated.
-
-// Foundation already provides `NSRange.union(_:)`; adding one here would make
-// every call site ambiguous rather than convenient.
 extension NSRange {
     public func contains(offset: Int) -> Bool {
         offset >= location && offset < upperBound
@@ -22,8 +11,6 @@ extension NSRange {
         offset >= location && offset <= upperBound
     }
 }
-
-// MARK: - Blocks
 
 public enum CalloutKind: String, Sendable, CaseIterable {
     case note, tip, important, warning, caution, info, success, question, danger, example, quote, abstract, bug, todo
@@ -175,8 +162,6 @@ public final class MDBlock: @unchecked Sendable {
     /// Leading block marker — `"## "`, `"> "`, `"- [ ] "`.  Rendered in the
     /// gutter rather than inline (§6.1a), never at the start of the text.
     public var markerRange: NSRange?
-    /// Rare block data is boxed together so ordinary prose and tasks do not
-    /// reserve space for HTML annotations and a closing fence on every node.
     private final class ExtendedData: Sendable {
         let trailingMarkerRange: NSRange?
         let safeHTML: SafeHTMLDocument?
@@ -285,16 +270,6 @@ extension MDBlock {
         return nil
     }
 
-    /// Deepest block whose range contains `offset`.
-    /// Deepest block touching `offset`, preferring the leftmost sibling where
-    /// two meet — `touches` includes the upper bound, so adjacent blocks both
-    /// answer to the offset between them.
-    ///
-    /// Children are in source order and do not overlap, so this binary searches
-    /// for the leftmost child that could still reach `offset` instead of
-    /// scanning every sibling.  The decoration engine asks this question once
-    /// per line on a wholesale pass, which made the linear scan quadratic in
-    /// block count.
     /// Deepest block touching `offset`, preferring the leftmost sibling where
     /// two meet — `touches` includes the upper bound, so adjacent blocks both
     /// answer to the offset between them.
@@ -329,8 +304,6 @@ extension MDBlock {
         return out
     }
 }
-
-// MARK: - Inlines
 
 public struct PathToken: Hashable, Sendable {
     public var rawPath: String
@@ -371,9 +344,6 @@ public indirect enum InlineKind: Sendable {
 }
 
 public struct InlineSpan: Sendable {
-    /// Most spans are plain text: their content is their source range and
-    /// both markers are absent. Immutable exceptional data keeps those spans
-    /// compact while preserving value semantics when a copied span is edited.
     private final class Details: Sendable {
         let contentRange: NSRange
         let leadingMarkerRange: NSRange?
@@ -459,20 +429,7 @@ public struct InlineSpan: Sendable {
             stack.append(contentsOf: span.children.reversed())
         }
     }
-
-    /// Innermost span touching `offset`, used to decide what to reveal.
-    public func span(touching offset: Int) -> InlineSpan? {
-        guard range.touches(offset: offset) else { return nil }
-        var current = self
-        while true {
-            guard let next = current.children.first(where: { $0.range.touches(offset: offset) })
-            else { return current }
-            current = next
-        }
-    }
 }
-
-// MARK: - Document
 
 public enum TextEncodingKind: String, Sendable {
     case utf8, utf16LE, utf16BE, utf32LE, utf32BE, latin1
@@ -488,10 +445,7 @@ public enum TextEncodingKind: String, Sendable {
         }
     }
 
-    /// Approximate width of one code unit in bytes, used to repair a file that
-    /// was truncated mid-code-unit (a torn UTF-16 surrogate pair or a UTF-32
-    /// word sliced at a non-word boundary).
-    var codeUnitWidth: Int {
+    public var codeUnitWidth: Int {
         switch self {
         case .utf16LE, .utf16BE: return 2
         case .utf32LE, .utf32BE: return 4
@@ -616,8 +570,6 @@ public struct LinkReference: Sendable {
         self.range = range
     }
 }
-
-// MARK: - Derived structures
 
 public struct HeadingNode: Sendable {
     public var level: Int

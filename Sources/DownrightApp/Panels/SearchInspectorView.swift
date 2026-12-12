@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownRender
 
-/// One search surface for document find and optional cross-file results.
-/// The controller owns the search session; this view owns only composition.
 @MainActor
 final class SearchInspectorView: NSView {
     let findBar: FindBarView
@@ -21,9 +19,6 @@ final class SearchInspectorView: NSView {
             findBar.showsReplace = newValue
             let target = newValue ? Metrics.replaceBarHeight : Metrics.findBarHeight
             guard findHeight.constant != target else { return }
-            // The bar's row content fades in through the find bar itself; the
-            // container's height follows with the same glide rather than
-            // snapping the guidance below it.
             guard window != nil, !styleSheet.reduceMotion else {
                 findHeight.constant = target
                 return
@@ -35,13 +30,8 @@ final class SearchInspectorView: NSView {
         }
     }
 
-    /// The find bar is exactly its rows plus air.  The old fixed heights
-    /// (132/178) left a dead band between the navigation row and whatever
-    /// sat below — the void the empty state used to float under.
     private enum Metrics {
-        /// 8 top + one 28pt field row + 8 bottom above the hairline.
         static let findBarHeight: CGFloat = 52
-        /// Adds 8 spacing + a 24pt replace row.
         static let replaceBarHeight: CGFloat = 88
     }
 

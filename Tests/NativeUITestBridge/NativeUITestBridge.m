@@ -29,10 +29,6 @@ void CFPreferencesSetValue(CFStringRef key, CFPropertyListRef value, CFStringRef
 
 #import <objc/runtime.h>
 
-// Tests run on the Mac someone is working on. Keep every window this process
-// creates invisible and out of the pointer's way, and never take focus, however
-// a test shows it. Windows still order, lay out, and receive sent events.
-// DOWNRIGHT_SHOW_ON_SCREEN=1 turns this off for runs the owner asked to watch.
 typedef NSWindow *(*DRWindowInit)(NSWindow * __attribute__((ns_consumed)), SEL, NSRect, NSWindowStyleMask,
                                   NSBackingStoreType, BOOL) __attribute__((ns_returns_retained));
 static DRWindowInit originalWindowInit;
@@ -51,7 +47,6 @@ static void DRStayTransparent(NSWindow *self, SEL selector, CGFloat alpha) {
     originalSetAlpha(self, selector, 0);
 }
 
-// A nonactivating panel takes the keyboard even from an inactive process.
 static void (*originalMakeKey)(NSWindow *, SEL);
 static void (*originalMakeKeyAndOrderFront)(NSWindow *, SEL, id);
 
@@ -163,8 +158,6 @@ void DRSendWindowTrackedMove(NSWindow *window, NSEvent *event, NSResponder *owne
     }
 }
 
-// Record delivery to a specific fixture responder while forwarding the
-// unchanged event to its original AppKit or editor implementation.
 void DRObserveResponderEvent(NSResponder *target, SEL selector, void (^receive)(NSEvent *),
                              void (NS_NOESCAPE ^run)(void)) {
     Method method = class_getInstanceMethod(object_getClass(target), selector);

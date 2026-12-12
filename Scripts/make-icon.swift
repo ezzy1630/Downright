@@ -1,74 +1,38 @@
 #!/usr/bin/env swift
-import AppKit
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
-// Builds the macOS iconset from the approved brand master.  Keeping one source
-// image prevents the app bundle, start screen, and README from drifting apart.
+// Converts one image to an 8-bit sRGB PNG, keeping its transparency.
 
-let arguments = CommandLine.arguments
-guard arguments.count >= 2 else {
-    FileHandle.standardError.write(Data("usage: make-icon.swift <output.iconset>\n".utf8))
-    exit(64)
-}
-
-let outputDirectory = URL(fileURLWithPath: arguments[1])
-let repositoryRoot = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent()
-    .deletingLastPathComponent()
-let masterURL = repositoryRoot.appendingPathComponent("Resources/AppIcon.png")
-
-guard let master = NSImage(contentsOf: masterURL) else {
-    FileHandle.standardError.write(Data("missing icon master: \(masterURL.path)\n".utf8))
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data("make-icon: \(message)\n".utf8))
     exit(66)
 }
 
-try FileManager.default.createDirectory(
-    at: outputDirectory,
-    withIntermediateDirectories: true
-)
+guard CommandLine.arguments.count == 3 else { fail("usage: make-icon.swift <input> <output.png>") }
+let input = URL(fileURLWithPath: CommandLine.arguments[1])
+let output = URL(fileURLWithPath: CommandLine.arguments[2])
 
-func write(pixels: Int, name: String) throws {
-    guard let target = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: pixels,
-        pixelsHigh: pixels,
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-    ) else {
-        throw CocoaError(.fileWriteUnknown)
-    }
-
-    target.size = NSSize(width: pixels, height: pixels)
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: target)
-    NSGraphicsContext.current?.imageInterpolation = .high
-    master.draw(
-        in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
-        from: .zero,
-        operation: .copy,
-        fraction: 1
-    )
-    NSGraphicsContext.restoreGraphicsState()
-
-    guard let png = target.representation(using: .png, properties: [:]) else {
-        throw CocoaError(.fileWriteUnknown)
-    }
-    try png.write(to: outputDirectory.appendingPathComponent(name), options: .atomic)
+guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+    fail("cannot read \(input.path)")
 }
-
-for (points, scale) in [
-    (16, 1), (16, 2), (32, 1), (32, 2), (128, 1),
-    (128, 2), (256, 1), (256, 2), (512, 1), (512, 2),
-] {
-    let suffix = scale == 2 ? "@2x" : ""
-    try write(
-        pixels: points * scale,
-        name: "icon_\(points)x\(points)\(suffix).png"
-    )
+guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil, width: image.width, height: image.height,
+        bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else {
+    fail("cannot allocate a canvas")
 }
+context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
 
-print("wrote iconset to \(outputDirectory.path)")
+guard let converted = context.makeImage(),
+      let destination = CGImageDestinationCreateWithURL(
+        output as CFURL, UTType.png.identifier as CFString, 1, nil
+      ) else {
+    fail("cannot write \(output.path)")
+}
+CGImageDestinationAddImage(destination, converted, nil)
+guard CGImageDestinationFinalize(destination) else { fail("cannot write \(output.path)") }

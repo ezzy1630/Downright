@@ -25,7 +25,6 @@ runs:
       run: |
         ID=$( { xcodebuild -version; swift --version; xcrun --sdk macosx --show-sdk-version; } | shasum -a 256 | cut -d ' ' -f 1)
         echo "id=$ID" >> "$GITHUB_OUTPUT"
-        # check-app.sh supplies both version settings to every Xcode build.
         PROJECT=$(sed -E '/^[[:space:]]+(MARKETING_VERSION|CURRENT_PROJECT_VERSION):/d' project.yml | shasum -a 256 | cut -d ' ' -f 1)
         echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
     - name: Restore native build intermediates

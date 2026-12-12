@@ -7,8 +7,6 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-# Every subprocess is bounded. The script under test walks a bundle tree, so a
-# regression that loops would otherwise hang the gate instead of failing it.
 TIMEOUT = 60
 
 
@@ -17,15 +15,11 @@ class BundleArchitectureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory(prefix="downright-architectures-")
-        # Registered before anything can fail, so a compile error still removes
-        # the partial artifacts rather than leaking the temporary directory.
         cls.addClassCleanup(cls.directory.cleanup)
         cls.root = pathlib.Path(cls.directory.name)
         source = cls.root / "main.c"
         source.write_text("int main(void) { return 0; }\n")
         for arch in ("arm64", "x86_64"):
-            # A distinct binary per slice, so the "matching thin" case cannot
-            # pass by handing the checker the very same file twice.
             for copy in ("host", "helper"):
                 subprocess.run(
                     ["xcrun", "clang", "-arch", arch, str(source),
@@ -122,8 +116,6 @@ class BundleArchitectureTests(unittest.TestCase):
             result = subprocess.run(
                 [str(ROOT / "Scripts/verify-bundle-architectures.sh"), str(app)],
                 text=True, capture_output=True, timeout=TIMEOUT)
-            # The real thin helper is still caught; the loop neither hangs nor
-            # swallows the verdict.
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("missing x86_64", result.stderr)
 

@@ -1,24 +1,5 @@
 import Foundation
 
-// These tests use swift-testing (`import Testing`).  XCTest is not installed on
-// this machine — there is no Xcode.app and the Command Line Tools ship no
-// XCTest.framework, so `import XCTest` fails with "no such module" in any
-// package.  swift-testing *is* present, but at a path SwiftPM does not search
-// by default, so the suite needs two extra flags:
-//
-//   swift test --scratch-path .build-core --filter MarkdownCoreTests \
-//     -Xswiftc -F -Xswiftc /Library/Developer/CommandLineTools/Library/Developer/Frameworks \
-//     -Xlinker -rpath -Xlinker /Library/Developer/CommandLineTools/Library/Developer/Frameworks \
-//     -Xlinker -rpath -Xlinker /Library/Developer/CommandLineTools/Library/Developer/usr/lib
-//
-// Installing Xcode, or adding those search paths to the test target in
-// Package.swift, would let the bare `swift test` command work.
-
-// A small corpus of documents that have historically broken markdown tooling:
-// odd spacing, mixed markers, nested structure, tabs, CRLF, no trailing
-// newline, a BOM, and the agent-flavoured constructs from §4.1.  Kept inline
-// so the tests carry their own fixtures.
-
 enum Corpus {
     static let kitchenSink = """
     ---
@@ -142,7 +123,6 @@ enum Corpus {
     Use $VAR and $(cmd) freely.
     """
 
-    /// Everything above, for sweeps that want maximum surface.
     static let all: [(name: String, text: String)] = [
         ("kitchenSink", kitchenSink),
         ("nestedLists", nestedLists),
@@ -156,7 +136,6 @@ enum Corpus {
         ("shellSnippets", shellSnippets),
     ]
 
-    /// A synthetic 200-block document for the AST-diff locality test.
     static func manyBlocks(count: Int) -> String {
         (0..<count).map { index in
             index % 5 == 0 ? "## Section \(index)" : "Paragraph number \(index) with some words in it."

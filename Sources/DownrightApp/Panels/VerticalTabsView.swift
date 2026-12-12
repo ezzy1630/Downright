@@ -3,21 +3,16 @@ import MarkdownRender
 
 @MainActor
 protocol VerticalTabsViewDelegate: AnyObject {
-    /// `keepingListFocus` is set when the arrow keys chose the tab, so the
-    /// list in the window that comes forward can take the next arrow.
     func verticalTabs(_ view: VerticalTabsView, select id: DocumentTab.ID, keepingListFocus: Bool)
     func verticalTabs(_ view: VerticalTabsView, close id: DocumentTab.ID)
     func verticalTabs(_ view: VerticalTabsView, move id: DocumentTab.ID, to index: Int) -> Bool
     func verticalTabs(_ view: VerticalTabsView, tearOff id: DocumentTab.ID, at screenPoint: NSPoint)
     func verticalTabs(_ view: VerticalTabsView, menuFor id: DocumentTab.ID) -> NSMenu?
-    /// The edge is being dragged; `isFinal` when it is let go.
     func verticalTabs(_ view: VerticalTabsView, resizeTo width: CGFloat, isFinal: Bool)
     func verticalTabsResetWidth(_ view: VerticalTabsView)
     func verticalTabsNewTabMenu(_ view: VerticalTabsView) -> NSMenu
 }
 
-/// The vertical list of this window's tabs. Collapsed, it is the same list
-/// clipped to its icons: nothing in a row moves between the two widths.
 @MainActor
 final class VerticalTabsView: NSView {
     enum Metrics {
@@ -38,7 +33,6 @@ final class VerticalTabsView: NSView {
         didSet { applyStyle() }
     }
 
-    /// The edge the page is on, which gets the separating hairline.
     var side: VerticalTabsSettings.Side = .left {
         didSet {
             needsDisplay = true
@@ -46,8 +40,6 @@ final class VerticalTabsView: NSView {
         }
     }
 
-    /// How wide the list is with its names showing. Rows are laid out to this
-    /// whatever the current width, so collapsing clips a name in place.
     var expandedWidth = Metrics.expandedWidth {
         didSet { if expandedWidth != oldValue { refreshAllRows() } }
     }
@@ -109,7 +101,6 @@ final class VerticalTabsView: NSView {
         table.onFocusChange = { [weak self] in self?.refreshAllRows() }
         table.setAccessibilityLabel(L10n.tr("Open documents"))
 
-        // Overlay always: a legacy scroller would cover the collapsed icons.
         scroll.scrollerStyle = .overlay
         scroll.contentInsets = NSEdgeInsets(top: Metrics.listInset, left: 0, bottom: Metrics.listInset, right: 0)
         addSubview(scroll)
@@ -174,8 +165,6 @@ final class VerticalTabsView: NSView {
         delegate?.verticalTabs(self, resizeTo: side == .left ? x : bounds.width - x, isFinal: isFinal)
     }
 
-    // MARK: - Contents
-
     func update(tabs newTabs: [DocumentTab], activeID newActive: DocumentTab.ID, animated: Bool) {
         guard newTabs != tabs || newActive != activeID else { return }
         let changes = newTabs.map(\.id).difference(from: tabs.map(\.id))
@@ -218,8 +207,6 @@ final class VerticalTabsView: NSView {
         table.scrollRowToVisible(activeRow)
     }
 
-    /// Every window in a tab group draws its own list. Taking the scroll
-    /// position from the one the reader just left makes them look like one.
     private func windowBecameKey() {
         if let last = Self.lastKeyList, last !== self, let group = window?.tabGroup,
            last.window?.tabGroup === group {
@@ -267,8 +254,6 @@ final class VerticalTabsView: NSView {
         )
     }
 
-    // MARK: - Input
-
     @objc private func rowClicked() {
         guard let tab = tabs.element(at: table.clickedRow) else { return }
         delegate?.verticalTabs(self, select: tab.id, keepingListFocus: false)
@@ -290,8 +275,6 @@ final class VerticalTabsView: NSView {
         }
     }
 
-    // MARK: - Drawing
-
     static func fill(_ styleSheet: StyleSheet) -> NSColor {
         guard !styleSheet.increaseContrast else { return styleSheet.background }
         return styleSheet.background.blended(withFraction: 0.035, of: styleSheet.text) ?? styleSheet.background
@@ -309,19 +292,14 @@ final class VerticalTabsView: NSView {
         (styleSheet.increaseContrast ? styleSheet.textSecondary : styleSheet.rule).setFill()
         NSRect(
             x: side == .left ? bounds.maxX - PanelMetrics.hairline : bounds.minX, y: bounds.minY,
-            // Short of the titlebar, whose glass would show it through.
             width: PanelMetrics.hairline, height: bounds.height - safeAreaInsets.top
         ).fill()
     }
 }
 
-// MARK: - Table
-
 extension VerticalTabsView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { tabs.count }
 
-    /// The selection is whichever document this window shows; picking another
-    /// brings that window forward instead.
     func selectionShouldChange(in tableView: NSTableView) -> Bool { false }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -353,8 +331,6 @@ extension VerticalTabsView: NSTableViewDataSource, NSTableViewDelegate {
         _ tableView: NSTableView, draggingSession session: NSDraggingSession,
         willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet
     ) {
-        // Dropped outside, the tab becomes a window there. An image that flies
-        // back to the list first would say the drop failed.
         session.animatesToStartingPositionsOnCancelOrFail = false
     }
 
@@ -385,8 +361,6 @@ extension VerticalTabsView: NSTableViewDataSource, NSTableViewDelegate {
         delegate?.verticalTabs(self, tearOff: id, at: screenPoint)
     }
 
-    /// Where a tab lands when it is dropped above `row`. Its own row leaves
-    /// the list first, so everything below that moves up one.
     func dropIndex(of id: DocumentTab.ID, above row: Int) -> Int {
         guard let from = tabs.firstIndex(where: { $0.id == id }) else { return row }
         return row > from ? row - 1 : row
@@ -399,8 +373,6 @@ extension VerticalTabsView: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// Keeps the pointer from taking focus out of the document, and the arrow
-/// keys from moving the selection before the window has changed.
 final class VerticalTabsTableView: NSTableView {
     var onKey: ((String) -> Bool)?
     var onMenu: ((Int) -> NSMenu?)?
@@ -449,8 +421,6 @@ final class VerticalTabsTableView: NSTableView {
     }
 }
 
-// MARK: - Row
-
 final class VerticalTabRowView: NSTableRowView {
     var styleSheet: StyleSheet { didSet { needsDisplay = true } }
     var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
@@ -470,8 +440,6 @@ final class VerticalTabRowView: NSTableRowView {
         Self.drawSurface(in: bounds, styleSheet.text.withAlphaComponent(styleSheet.increaseContrast ? 0.12 : 0.055))
     }
 
-    /// Quiet, because the icon carries the accent: the page beside the list is
-    /// the selection, and a blue slab would outshout it.
     override func drawSelection(in dirtyRect: NSRect) {
         Self.drawSurface(
             in: bounds,
@@ -495,8 +463,6 @@ final class VerticalTabRowView: NSTableRowView {
         ).fill()
     }
 }
-
-// MARK: - Cell
 
 final class VerticalTabCell: NSTableCellView {
     private typealias Metrics = VerticalTabsView.Metrics
@@ -544,7 +510,6 @@ final class VerticalTabCell: NSTableCellView {
         name = tab.displayName
         nameLabel.stringValue = name
         nameLabel.font = .systemFont(ofSize: 12.5, weight: isActive ? .semibold : .regular)
-        // A long name takes the line a folder would have.
         nameLabel.maximumNumberOfLines = tab.folder == nil ? 2 : 1
         nameLabel.lineBreakMode = tab.folder == nil ? .byWordWrapping : .byTruncatingMiddle
         nameLabel.textColor = isActive || isHovered || styleSheet.increaseContrast
@@ -556,7 +521,6 @@ final class VerticalTabCell: NSTableCellView {
         closeButton.isHidden = isCollapsed || !isHovered
         closeButton.contentTintColor = styleSheet.text
 
-        // The rail shows no names, so there the tip has to say one.
         toolTip = [isCollapsed || tab.path == nil ? tab.name : nil, tab.path]
             .compactMap { $0 }.joined(separator: "\n")
         setAccessibilityLabel([tab.name, tab.folder].compactMap { $0 }.joined(separator: ", "))
@@ -576,8 +540,6 @@ final class VerticalTabCell: NSTableCellView {
         return true
     }
 
-    /// Placed from the expanded width whatever the current one, so collapsing
-    /// clips the row instead of squeezing and re-truncating it.
     override func layout() {
         super.layout()
         let middle = bounds.midY
@@ -589,8 +551,6 @@ final class VerticalTabCell: NSTableCellView {
             x: expandedWidth - Metrics.closeInset - Metrics.closeSide, y: middle - Metrics.closeSide / 2,
             width: Metrics.closeSide, height: Metrics.closeSide
         )
-        // The close button's room is always kept, so hovering a long name
-        // doesn't re-wrap it.
         let width = closeButton.frame.minX - 4 - Metrics.textX
         let fit = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         if nameLabel.maximumNumberOfLines > 1 { shortenName(toFit: fit) }
@@ -602,8 +562,6 @@ final class VerticalTabCell: NSTableCellView {
         folderLabel.frame = NSRect(x: Metrics.textX, y: nameLabel.frame.maxY, width: width, height: folderHeight)
     }
 
-    /// Takes the middle out of a name too long for its lines. Names that start
-    /// alike, as drafts and dated notes do, differ at the end.
     private func shortenName(toFit bounds: NSRect) {
         let lines = nameLabel.maximumNumberOfLines
         nameLabel.maximumNumberOfLines = 0
@@ -631,9 +589,6 @@ final class VerticalTabCell: NSTableCellView {
     }
 }
 
-// MARK: - New tab
-
-/// The last row: not a document, so it stays out of the table and its drags.
 private final class NewTabButton: NSButton {
     private typealias Metrics = VerticalTabsView.Metrics
 
@@ -653,7 +608,6 @@ private final class NewTabButton: NSButton {
         sendAction(on: .leftMouseDown)
         toolTip = title
         setAccessibilityLabel(title)
-        // Not a plain button: every button in the list is a document.
         setAccessibilityRole(.menuButton)
     }
 
@@ -702,11 +656,7 @@ private final class NewTabButton: NSButton {
     }
 }
 
-// MARK: - Resizing
-
-/// The list's edge with the page.
 private final class ResizeEdge: NSView {
-    /// The pointer's place across the window, and whether it was let go.
     var onDrag: ((CGFloat, Bool) -> Void)?
     var onReset: (() -> Void)?
     private var didDrag = false

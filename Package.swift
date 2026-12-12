@@ -38,20 +38,6 @@ let testLinkerSettings: [LinkerSetting] = needsCLTTestPaths
       ])]
     : []
 
-// Downright — a native macOS markdown reader/editor for a world where most
-// markdown is written by machines.  See markdown-app-spec.md.
-//
-// Layout mirrors §12 of the spec:
-//   MarkdownCore    parse + extension passes + AST diff   (no UI, no AppKit)
-//   MarkdownRender  decoration engine, layout fragments   (AppKit)
-//   DownrightApp    windows, modes, sidebar, AI layer
-//   DownrightQL     Quick Look preview extension          (needs Xcode to bundle)
-//   DownrightThumb  Quick Look thumbnail extension        (needs Xcode to bundle)
-//   down            terminal launcher
-//
-// MarkdownCore and MarkdownRender are the standalone artifacts worth releasing
-// on their own, so they carry no dependency on the app target.
-
 let package = Package(
     name: "Downright",
     defaultLocalization: "en",
@@ -60,6 +46,13 @@ let package = Package(
         .library(name: "MarkdownCore", targets: ["MarkdownCore"]),
         .library(name: "MarkdownRender", targets: ["MarkdownRender"]),
         .library(name: "drdownright", targets: ["drdownright"]),
+        // The shipped app and its Quick Look preview load this one framework
+        // instead of each carrying its own copy of the parser and renderer.
+        .library(
+            name: "DownrightEngine",
+            type: .dynamic,
+            targets: ["MarkdownCore", "MarkdownRender", "DownrightSpotlightMetadata", "drdownright"]
+        ),
         .library(name: "DownrightSpotlightMetadata", targets: ["DownrightSpotlightMetadata"]),
         .library(
             name: "DownrightSpotlightImporter",
@@ -71,8 +64,6 @@ let package = Package(
         .executable(name: "drbench", targets: ["drbench"]),
     ],
     dependencies: [
-        // Pinned upstream sources with a measured cmark conversion patch.
-        // Vendor/swift-markdown/PATCHES.md records provenance and verification.
         .package(path: "Vendor/swift-markdown"),
         // SwiftMath is vendored, not fetched: its generated `Bundle.module`
         // accessor resolves only on the machine that compiled it and calls
@@ -81,10 +72,6 @@ let package = Package(
         // version, the diff, and how to re-apply it after an update.
         .package(path: "Vendor/SwiftMath"),
         .package(url: "https://github.com/lukilabs/beautiful-mermaid-swift.git", from: "1.0.0"),
-        // Sparkle is a binary framework pinned exactly: update ordering, secure
-        // download, validation, extraction, authorization, atomic replacement,
-        // and relaunch are all owned by Sparkle 2.10.1.  Only the host app links
-        // it — never MarkdownCore, MarkdownRender, the CLI, or Quick Look.
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
     ],
     targets: [
@@ -111,17 +98,11 @@ let package = Package(
             resources: [.copy("Themes")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        // The app and the filesystem importer must derive Spotlight metadata
-        // from one parser-backed implementation. Keeping this target free of
-        // AppKit also lets mdworker load it without starting the application.
         .target(
             name: "DownrightSpotlightMetadata",
             dependencies: ["MarkdownCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        // The CFPlugIn bridge is intentionally a tiny C target. It owns the
-        // ABI Spotlight loads; DownrightSpotlightMetadata owns all Markdown
-        // interpretation and is linked into this dynamic bundle.
         .target(
             name: "DownrightSpotlightImporter",
             dependencies: ["DownrightSpotlightMetadata"],
@@ -140,16 +121,12 @@ let package = Package(
                 "MarkdownCore",
                 "MarkdownRender",
                 "DownrightSpotlightMetadata",
-                // The app and `down` share one definition of the agent hook, so
-                // the Settings toggle and the CLI can never disagree about what
-                // is installed.
                 "drdownright",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        // The §12 budget, made runnable: `swift run -c release drbench`.
         .executableTarget(
             name: "drbench",
             dependencies: [
@@ -168,9 +145,6 @@ let package = Package(
             dependencies: ["MarkdownCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        // The Quick Look extensions build as libraries here so they are
-        // type-checked in CI.  Producing the actual `.appex` bundles needs an
-        // Xcode app-extension target — see Docs/QUICKLOOK.md.
         .target(
             name: "DownrightQL",
             dependencies: ["MarkdownCore", "MarkdownRender"],
@@ -179,7 +153,7 @@ let package = Package(
         ),
         .target(
             name: "DownrightThumb",
-            dependencies: ["MarkdownCore", "MarkdownRender"],
+            dependencies: ["MarkdownCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(

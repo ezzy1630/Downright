@@ -82,7 +82,6 @@ func cancelledDensePathClearRestarts() async throws {
     probe.exists = true
     view.refreshPathExistence()
     #expect(probe.calls >= 128)
-    // A parse commit cancels the remaining scheduled batches.
     view.update(document: document, dirty: DirtySet(ranges: [document.pathTokens[0].range], isWholesale: false))
     view.refreshPathExistence()
 

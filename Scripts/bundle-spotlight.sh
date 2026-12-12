@@ -1,9 +1,4 @@
 #!/bin/bash
-# Build and embed Downright's macOS Spotlight importer.
-#
-# A Spotlight importer is a classic CFPlugIn, not an app extension. The SwiftPM
-# target type-checks and links the importer ABI; this script supplies the
-# bundle layout that mdworker discovers inside a macOS app.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,17 +33,17 @@ HOST_ARCHS="$(lipo -archs "$APP/Contents/MacOS/Downright" 2>/dev/null || true)"
     echo "error: cannot read host architectures from $APP/Contents/MacOS/Downright" >&2
     exit 1
 }
+read -r -a HOST_ARCH_LIST <<< "$HOST_ARCHS"
 
 echo "==> Building Spotlight importer ($SPOTLIGHT_CONFIGURATION) for $HOST_ARCHS"
 SOURCE="$SPOTLIGHT_SCRATCH-universal/libDownrightSpotlightImporter.dylib"
-# shellcheck disable=SC2086  # HOST_ARCHS is a deliberate word list.
 "$ROOT/Scripts/build-universal-product.sh" \
     DownrightSpotlightImporter \
     libDownrightSpotlightImporter.dylib \
     "$SPOTLIGHT_CONFIGURATION" \
     "$SPOTLIGHT_SCRATCH" \
     "$SOURCE" \
-    $HOST_ARCHS
+    "${HOST_ARCH_LIST[@]}"
 
 IMPORTER="$APP/Contents/Library/Spotlight/DownrightSpotlight.mdimporter"
 EXECUTABLE="$IMPORTER/Contents/MacOS/DownrightSpotlight"
@@ -65,8 +60,6 @@ sed \
     > "$IMPORTER/Contents/Info.plist"
 cp "$ROOT/Resources/Spotlight/schema.xml" "$RESOURCES/schema.xml"
 
-# The importer is nested code. Seal it before the host is sealed so both
-# ad-hoc development bundles and the production workflow have the same order.
 codesign --force --sign - \
     --identifier "$SPOTLIGHT_BUNDLE_IDENTIFIER.binary" \
     "$EXECUTABLE" 2>/dev/null \

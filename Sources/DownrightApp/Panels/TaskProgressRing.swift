@@ -3,25 +3,6 @@ import CoreText
 import MarkdownCore
 import MarkdownRender
 
-/// Toolbar progress ring (§8.5).
-///
-/// It is the Tasks button, and it is the only permanent-looking element the
-/// task layer adds to the toolbar.  It earns that by answering two questions
-/// without a panel being open — *is there a plan* and *how much of it is left* —
-/// and by staying a button in every state, including the state where the
-/// document has no tasks at all.  A control that vanishes when its count is
-/// zero takes its own empty state with it, and takes the only pointer path to
-/// the panel with it too.
-///
-/// The glyph is a ring, a remaining count, and nothing else:
-///
-/// * no tasks — a quiet empty track.  Nothing to say, still clickable.
-/// * some done — an accent arc from twelve o'clock plus the number of tasks
-///   still open, which is the figure a reader acts on.
-/// * all done — the ring closes and a check draws in its centre.
-///
-/// The arc travels rather than jumps, the count crossfades, and the panel-open
-/// state lights the disc, so the icon never silently stops meaning "Tasks".
 final class TaskProgressRing: NSView {
     static let morphSide: CGFloat = 22
     var progress: (done: Int, total: Int) = (0, 0) {
@@ -52,38 +33,21 @@ final class TaskProgressRing: NSView {
         }
     }
 
-    /// Mirrors whether the task panel is open so the toolbar icon shows its
-    /// on-state — the ring is the button that owns that panel (§8.5).
     var isActive: Bool = false {
         didSet {
             guard isActive != oldValue else { return }
-            // Opening the panel hands it the numbers, so the ring stops
-            // repeating them — see `countText`.
             updateCount(animated: window != nil)
             applyStyle(animated: true)
         }
     }
 
-    /// Fired when the reader clicks the ring — typically opens the task panel.
     var onActivate: (() -> Void)?
-    /// Kept for hosts that ask the toolbar to revalidate when the ring's
-    /// meaning changes.  The ring itself is never hidden: see the type comment.
     var onVisibilityChange: ((Bool) -> Void)?
 
     private enum Metrics {
-        /// The glyph.  Two points larger than it was, because the count has to
-        /// sit inside it and 20pt could not hold two digits.
         static let ring: CGFloat = 22
-        /// The button.  30pt with a 1pt plate inset is `ToolbarMenuButton`'s
-        /// geometry to the point: the ring sat at 28 and so carried a hover
-        /// plate two points smaller than the one beside it, which is exactly
-        /// the kind of near-miss that makes a toolbar look assembled rather
-        /// than drawn.
         static let control: CGFloat = PanelMetrics.toolbarControlSide
         static let lineWidth: CGFloat = 2.5
-        /// The trigger carries the same surface curvature as the body. AppKit
-        /// clamps it to the 30pt control's capsule bounds, so the ring stays a
-        /// capsule while sharing the panel's radius family.
         static let plateRadius: CGFloat = PanelMetrics.surfaceRadius
         static let countSize: CGFloat = 9.5
     }
@@ -93,22 +57,12 @@ final class TaskProgressRing: NSView {
     )
 
     private let feedbackLayer = CALayer()
-    /// Everything the ring *is*, in one container.
-    ///
-    /// The press used to scale the whole view — plate, hit area and all — so
-    /// the gesture read as "a toolbar button was pushed" with the ring along
-    /// for the ride.  Giving the glyph its own layer lets the circle be the
-    /// thing that answers: it compresses, springs back, and throws the wave
-    /// that the panel then unfolds out of, while the plate underneath stays
-    /// still and keeps doing its one job (saying the pointer is here).
     private let glyphLayer = CALayer()
     private let discLayer = CAShapeLayer()
     private let trackLayer = CAShapeLayer()
     private let arcLayer = CAShapeLayer()
     private let checkLayer = CAShapeLayer()
     private let countLayer = CATextLayer()
-    /// The sonar ping a successful press emits — the panel's arrival told in
-    /// the ring's own shape, rather than in a grey plate alone.
     private let pingLayer = CAShapeLayer()
     private var animatedFraction: CGFloat = 0
     private var didCelebrateCompletion = false
@@ -116,8 +70,6 @@ final class TaskProgressRing: NSView {
     private var isPointerInside = false
     private var isPressedForFeedback = false
 
-    /// Hosts build panels before they have a theme in hand and assign
-    /// `styleSheet` immediately afterwards.
     convenience init() { self.init(styleSheet: .current) }
 
     init(styleSheet: StyleSheet) {
@@ -136,8 +88,6 @@ final class TaskProgressRing: NSView {
         pingLayer.fillColor = NSColor.clear.cgColor
         pingLayer.opacity = 0
         pingLayer.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull()]
-        // Outside the glyph container: the wave has to keep travelling while
-        // the ring springs back, not inherit the spring.
         layer?.addSublayer(pingLayer)
         countLayer.alignmentMode = .center
         countLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
@@ -161,8 +111,6 @@ final class TaskProgressRing: NSView {
     /// leaking through to the titlebar and miniaturizing the window.
     override var mouseDownCanMoveWindow: Bool { false }
 
-    // MARK: - Geometry
-
     override func layout() {
         super.layout()
         CATransaction.begin()
@@ -183,13 +131,9 @@ final class TaskProgressRing: NSView {
 
         for sub in [discLayer, trackLayer, arcLayer, checkLayer] { sub.frame = glyphLayer.bounds }
 
-        // The ping rides the track's circle exactly, so the wave leaves from
-        // the ring the reader pressed, not from some rect near it.
         pingLayer.frame = bounds
         pingLayer.lineWidth = Metrics.lineWidth
 
-        // The lit disc stops at the inside of the track, so the panel-open
-        // state fills the ring's core rather than washing over the ring itself.
         discLayer.path = CGPath(
             ellipseIn: square.insetBy(dx: Metrics.lineWidth / 2, dy: Metrics.lineWidth / 2),
             transform: nil
@@ -201,7 +145,6 @@ final class TaskProgressRing: NSView {
         trackLayer.lineWidth = Metrics.lineWidth
         pingLayer.path = track.cgPath
 
-        // Twelve o'clock, clockwise — the direction a reader reads a dial.
         let arc = NSBezierPath()
         arc.appendArc(withCenter: centre, radius: radius,
                       startAngle: 90, endAngle: 90 - 360, clockwise: true)
@@ -209,9 +152,6 @@ final class TaskProgressRing: NSView {
         arcLayer.lineWidth = Metrics.lineWidth
         arcLayer.lineCap = .round
         arcLayer.strokeStart = 0
-        // Layout must not undo state: re-placing the paths used to reset the
-        // arc and wipe the completion check, so a finished plan drew as a bare
-        // accent disc the moment the toolbar laid out again.
         arcLayer.strokeEnd = animatedFraction
 
         checkLayer.path = Self.checkPath(in: square.insetBy(dx: radius * 0.34, dy: radius * 0.34))
@@ -235,9 +175,6 @@ final class TaskProgressRing: NSView {
         )
     }
 
-    /// The check is drawn in the view's (unflipped) coordinates from the same
-    /// unit tick the checkbox and the document renderer use, so "done" is one
-    /// mark everywhere in the app (§8.5).
     private static func checkPath(in rect: NSRect) -> CGPath {
         let path = NSBezierPath()
         for (index, unit) in PanelCheckbox.Geometry.tick.enumerated() {
@@ -257,34 +194,13 @@ final class TaskProgressRing: NSView {
 
     private var remaining: Int { max(0, progress.total - progress.done) }
 
-    /// What the reader acts on is what is left, not what is finished.  Three
-    /// digits will not fit a 22pt ring, so a very long plan says "99+" and the
-    /// tooltip carries the exact figure.
-    /// The numeral inside the ring — and the two states that deliberately have
-    /// none.  A single remaining task is useful information at a glance, so
-    /// the ring keeps the compact numeral for every short plan as well as for
-    /// larger plans.  The open-panel and all-done states deliberately drop it:
-    /// the panel owns the tally while open, and the checkmark owns completion.
-    /// The count is never lost: `updateAccessibility` and the tooltip spell it
-    /// out in words in every state.
     private var countText: String {
         guard progress.total > 0, !isComplete, !isActive else { return "" }
         return remaining > 99 ? "99+" : "\(remaining)"
     }
 
-    /// Internal read-only hook for focused UI tests. The drawn text remains
-    /// owned by the layer; tests only need to verify which states expose it.
     var countTextForTesting: String { countText }
 
-    // MARK: - Styling
-
-    /// Every colour the ring wears, set in one place.
-    ///
-    /// Assigning a `CAShapeLayer`'s colours outside a transaction hands each
-    /// one Core Animation's default quarter-second implicit animation — a
-    /// duration the motion system does not have and a fade Reduce Motion never
-    /// hears about.  Styling is therefore instantaneous by default, and the one
-    /// styling change a reader watches (the panel opening) asks for `quick`.
     private func applyStyle(animated: Bool = false) {
         CATransaction.begin()
         if animated, !styleSheet.reduceMotion, window != nil {
@@ -304,20 +220,10 @@ final class TaskProgressRing: NSView {
         feedbackLayer.borderColor = styleSheet.text
             .panelAlpha(contrast ? 0.55 : 0.18, increaseContrast: false).cgColor
 
-        // Open panel: the whole glyph tints.  The core lights and the track
-        // takes the accent instead of the rule, so "this is the button that is
-        // on" is said in the button's own colour rather than in grey — and the
-        // track stays legible against the lit core, which a neutral rule at
-        // the same value could not.
         discLayer.fillColor = styleSheet.accent
             .panelAlpha(isActive ? 0.13 : 0, increaseContrast: contrast).cgColor
         discLayer.opacity = isActive ? 1 : 0
 
-        // An empty plan keeps its track, one step quieter: the button is still
-        // there, it simply has nothing to report.  The track is a fraction of
-        // the text colour rather than the rule, because a toolbar glyph has to
-        // hold its shape against a warm paper *and* a warm dark toolbar, and
-        // only the text token is guaranteed to sit opposite the background.
         trackLayer.strokeColor = isActive
             ? styleSheet.accent.panelAlpha(0.34, increaseContrast: contrast).cgColor
             : styleSheet.text.panelAlpha(hasTasks ? 0.20 : 0.12, increaseContrast: contrast).cgColor
@@ -334,8 +240,6 @@ final class TaskProgressRing: NSView {
         countLayer.fontSize = Metrics.countSize
     }
 
-    // MARK: - Animation
-
     private func animateArc(to target: CGFloat) {
         let previous = animatedFraction
         animatedFraction = target
@@ -345,9 +249,6 @@ final class TaskProgressRing: NSView {
             arcLayer.opacity = target > 0 ? 1 : 0
             return
         }
-        // The arc travels.  Ticking one task of eleven moves it nine degrees,
-        // and a jump that small is invisible — the travel is what the eye
-        // catches, which is the whole point of putting progress in the toolbar.
         let animation = CABasicAnimation(keyPath: "strokeEnd")
         animation.fromValue = arcLayer.presentation()?.strokeEnd ?? previous
         animation.toValue = target
@@ -379,9 +280,6 @@ final class TaskProgressRing: NSView {
             checkLayer.opacity = 1
             return
         }
-        // The last task of a plan gets a moment, not a mutation: the ring
-        // closes (that is `animateArc`, already running), then the check draws
-        // itself and the whole glyph lands with one short pop.
         let draw = CABasicAnimation(keyPath: "strokeEnd")
         draw.fromValue = 0
         draw.toValue = 1
@@ -404,8 +302,6 @@ final class TaskProgressRing: NSView {
         pop.fillMode = .backwards
         glyphLayer.add(pop, forKey: "completion-pop")
     }
-
-    // MARK: - Interaction
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -441,17 +337,6 @@ final class TaskProgressRing: NSView {
         }
     }
 
-    /// The moment the press hands off to the panel.
-    ///
-    /// This is the ring's half of one gesture: the circle springs back out of
-    /// its compression and throws a wave outward, and the inspector's own
-    /// arrival unfurls downward on the same clock (`InspectorHostView`
-    /// borrows `Motion.deliberate` for exactly this reason).  Read together
-    /// they say the panel came *out of the ring* rather than appearing beside
-    /// it.  The wave runs a shade wider and softer than a plain button's
-    /// acknowledgement, because it has further to carry.
-    ///
-    /// Reduce Motion keeps the state change and drops the moment entirely.
     private func playReleaseMoment() {
         guard !styleSheet.reduceMotion, window != nil else {
             glyphLayer.transform = CATransform3DIdentity
@@ -494,11 +379,6 @@ final class TaskProgressRing: NSView {
         CATransaction.commit()
     }
 
-    // MARK: - Keyboard
-
-    /// Tab reaches the ring and Space or Return opens the panel: the toolbar's
-    /// pointer path and its keyboard path are the same action (§11.4).
-    ///
     /// Gated on Full Keyboard Access, like every AppKit control that is not a
     /// text field.  Without the gate the window makes the ring first responder
     /// on the click that opens the panel, and the ring then wears a system
@@ -542,8 +422,6 @@ final class TaskProgressRing: NSView {
         updatePressTransform(animated: true)
     }
 
-    /// Release inside skips the plain scale-back: the release moment's spring
-    /// owns the transform from here, so the two never fight over one key.
     private func releasePressedFeedbackForActivation() {
         guard isPressedForFeedback else { return }
         isPressedForFeedback = false
@@ -551,10 +429,6 @@ final class TaskProgressRing: NSView {
     }
 
     private func refreshInteractionFeedback(animated: Bool) {
-        // A press does not darken the plate.  Two things moving at once —
-        // a deepening rectangle and a compressing circle — is what made the
-        // gesture read as "button" instead of "ring"; the plate holds its
-        // hover value and the glyph carries the whole press.
         let state: ToolbarChromePolicy.InteractionState =
             isPressedForFeedback || isPointerInside ? .hover : .idle
         let targetOpacity = ToolbarChromePolicy.feedbackOpacity(
@@ -597,10 +471,6 @@ final class TaskProgressRing: NSView {
         glyphLayer.transform = transform
     }
 
-    /// The count in words, always — this is where the figure lives now that the
-    /// glyph only draws a numeral past ten (`countText`).  A tooltip that said
-    /// "3 of 7 tasks complete" while the ring showed nothing would leave the
-    /// remainder to arithmetic, so it names what is left as well.
     private func updateAccessibility() {
         guard progress.total > 0 else {
             setAccessibilityLabel(L10n.tr("No tasks"))

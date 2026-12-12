@@ -1,7 +1,6 @@
 import Foundation
 import Markdown
 
-// MARK: - Source positions
 //
 // swift-markdown reports positions as `SourceLocation(line:column:)` where the
 // line is 1-based and the column is a **1-based UTF-8 byte offset** from the
@@ -21,27 +20,15 @@ import Markdown
 struct SourceMap {
     let text: NSString
     let length: Int
-    /// UTF-16 offset of the first character of each line.
     let lineStarts: [Int]
-    /// UTF-16 offset just past each line's last character, terminator excluded.
     let lineEnds: [Int]
-    /// A pure-ASCII line lets a UTF-8 byte offset be used directly as a UTF-16
-    /// offset.  This is the overwhelmingly common case and worth the fast path.
     private let lineIsASCII: [Bool]
     private struct ColumnCheckpoint {
         let byteOffset: Int
         let utf16Offset: Int
     }
-    /// Sparse checkpoints bound conversion work on long Unicode lines. Short
-    /// lines and ASCII lines allocate none; a per-byte map would cost more
-    /// memory than the source. The index lives only for this parse.
     private let columnCheckpoints: [Int: [ColumnCheckpoint]]
     private static let checkpointStride = 128
-    /// True when the source contains at least one `<`.  `SafeHTMLParser` can
-    /// only ever annotate a range that holds one, and the per-block search for
-    /// it went through Foundation's Unicode-aware comparison machinery — 6% of
-    /// a full parse on a document with no HTML at all.  The line scan below
-    /// already visits every scalar, so answering the question once is free.
     let mayContainHTML: Bool
 
     var lineCount: Int { lineStarts.count }
@@ -67,13 +54,11 @@ struct SourceMap {
             if sawCR {
                 sawCR = false
                 if scalar == "\n" {
-                    // CRLF: the line already ended at the CR; the next one
-                    // starts after the LF.
                     starts.append(offset + width)
                     offset += width
                     continue
                 }
-                starts.append(offset)  // a lone CR ended the previous line
+                starts.append(offset)
             }
             switch scalar {
             case "\n":
@@ -119,7 +104,6 @@ struct SourceMap {
         mayContainHTML = sawAngleBracket
     }
 
-    /// 0-based index of the line containing `offset`.
     func line(containing offset: Int) -> Int {
         var lo = 0, hi = lineStarts.count - 1, best = 0
         while lo <= hi {
@@ -129,7 +113,6 @@ struct SourceMap {
         return best
     }
 
-    /// UTF-16 offset for a 1-based line and 1-based UTF-8 byte column.
     func offset(line: Int, column: Int) -> Int {
         let index = line - 1
         guard index >= 0 else { return 0 }
@@ -154,8 +137,6 @@ struct SourceMap {
                 utf16 = checkpoint.utf16Offset
             }
         }
-        // Read the existing UTF-16 buffer rather than copying the line for
-        // every endpoint. A column inside a scalar still rounds up as before.
         while utf16 < end, bytes < byteOffset {
             let unit = text.character(at: utf16)
             switch unit {
@@ -171,8 +152,6 @@ struct SourceMap {
         return min(end, utf16)
     }
 
-    /// Converts a swift-markdown range, shifting line numbers by `lineOffset`
-    /// (non-zero when the body was parsed without its front matter, §4.1).
     func range(_ source: SourceRange?, lineOffset: Int = 0) -> NSRange? {
         guard let source else { return nil }
         let lower = offset(line: source.lowerBound.line + lineOffset, column: source.lowerBound.column)
@@ -181,14 +160,11 @@ struct SourceMap {
         return NSRange(location: lower, length: upper - lower)
     }
 
-    /// Range of line `index` (0-based), terminator excluded.
     func contentRange(ofLine index: Int) -> NSRange {
         guard index >= 0, index < lineStarts.count else { return NSRange(location: length, length: 0) }
         return NSRange(location: lineStarts[index], length: lineEnds[index] - lineStarts[index])
     }
 
-    /// Range of line `index` (0-based) including its terminator, which is what
-    /// whole-line operations (zoom elision, section moves) need.
     func fullRange(ofLine index: Int) -> NSRange {
         guard index >= 0, index < lineStarts.count else { return NSRange(location: length, length: 0) }
         let end = index + 1 < lineStarts.count ? lineStarts[index + 1] : length
@@ -209,15 +185,12 @@ struct SourceMap {
     }
 }
 
-// MARK: - Small string helpers shared across the module
-
 extension NSString {
     func character(safeAt index: Int) -> unichar? {
         guard index >= 0, index < length else { return nil }
         return character(at: index)
     }
 
-    /// Offset of the start of the line containing `offset`.
     func lineStart(before offset: Int) -> Int {
         var i = min(offset, length)
         while i > 0 {
@@ -228,7 +201,6 @@ extension NSString {
         return i
     }
 
-    /// Offset just past the terminator of the line containing `offset`.
     func lineEnd(after offset: Int) -> Int {
         var i = max(0, offset)
         while i < length {
@@ -245,13 +217,10 @@ extension NSString {
 }
 
 extension String {
-    /// Leading run of spaces and tabs.
     var leadingIndent: String {
         String(prefix { $0 == " " || $0 == "\t" })
     }
 
-    /// Visual width of the leading indent, tabs counted as four columns —
-    /// the width CommonMark uses when deciding list nesting.
     var indentColumns: Int {
         var columns = 0
         for ch in self {

@@ -5,8 +5,6 @@ import Testing
 
 @testable import MarkdownRender
 
-/// The "Keep tables rendered" preference: a table stays an object when the
-/// caret enters it, while Source and Edit Table… remain available.
 @Suite("Keep tables rendered", .serialized)
 @MainActor
 struct KeepTablesRenderedTests {
@@ -33,8 +31,6 @@ struct KeepTablesRenderedTests {
         return view
     }
 
-    /// Strictly inside the block: its first character is the edge, and landing
-    /// on the edge is not being in it.
     private func caretInsideTable(_ view: MarkdownTextView, in source: String) {
         let tableStart = (source as NSString).range(of: "| Metric").location
         view.setSourceSelectedRanges([NSRange(location: tableStart + 4, length: 0)])
@@ -109,8 +105,6 @@ struct KeepTablesRenderedTests {
             range: NSRange(location: tableStart + 4, length: 0),
             replacement: " "
         ))
-        // The app reparses and updates the surface from its delegate; do the
-        // same here so the table payload describes the edited buffer.
         let edited = view.textStorage?.string ?? ""
         view.update(document: MarkdownParser.parse(edited), dirty: .wholesale)
         view.handleSelectionChanged(allowTypewriterScrolling: false)

@@ -1,21 +1,5 @@
 import Foundation
 
-// MARK: - Tidy Document (§9.1)
-//
-// "Run it on any agent document and it stops looking machine-made."
-//
-// Every rule produces `TextEdit`s rather than mutating text, because §9.1 shows
-// a rendered diff with per-change accept/reject before anything is applied.
-// Two invariants the tests pin down:
-//
-//  * **Idempotence.** Applying the plan and re-planning must produce nothing.
-//    A rule that normalises to a form it would then re-normalise is a bug that
-//    only shows up as a document that never stops changing.
-//  * **No overlaps.** Rules that could contend for the same characters (table
-//    pipes vs trailing whitespace, blank lines vs code fences) explicitly skip
-//    ranges owned by another rule, rather than relying on `applied(to:)` to
-//    drop the loser — that would silently break idempotence.
-
 public enum TidyDocument {
     public static func plan(
         _ doc: ParsedDocument, rules: Set<TidyRule> = Set(TidyRule.allCases)
@@ -32,11 +16,6 @@ public enum TidyDocument {
         if rules.contains(.trailingWhitespace) { edits += trailingWhitespace(context) }
         if rules.contains(.blankLines) { edits += blankLines(context) }
 
-        // Stamp every planned edit with the text its range holds in the
-        // document it was planned from.  The Tidy sheet applies the plan
-        // after the reader has reviewed it, by which time the document may
-        // have changed; `expectedOriginal` is what lets the apply site
-        // refuse a stale edit instead of writing into the wrong span.
         return edits
             .filter { $0.range.length > 0 || !$0.replacement.isEmpty }
             .sorted { $0.range.location < $1.range.location }
@@ -47,12 +26,6 @@ public enum TidyDocument {
             }
     }
 
-    // MARK: Rule: heading levels
-
-    /// Agents jump H2 → H4 constantly.  H1 is never touched — it is the
-    /// document title and re-levelling it changes what the document *is* — and
-    /// a collapsed jump carries down, so H2 → H4 → H5 becomes H2 → H3 → H4
-    /// rather than H2 → H3 → H5.
     private static func headingLevels(_ context: TidyContext) -> [TextEdit] {
         var edits: [TextEdit] = []
         var stack: [(original: Int, corrected: Int)] = []
@@ -70,8 +43,6 @@ public enum TidyDocument {
             stack.append((heading.level, corrected))
             guard corrected != heading.level else { continue }
 
-            // Only ATX headings carry a `#` run to rewrite; a setext heading
-            // cannot express a jump in the first place.
             let line = context.doc.range(ofLine: context.doc.line(at: heading.range.location))
             let source = context.doc.substring(line)
             let indent = source.leadingIndent
@@ -88,8 +59,6 @@ public enum TidyDocument {
         return edits
     }
 
-    // MARK: Rule: table pipes
-
     private static func tablePipes(_ context: TidyContext) -> [TextEdit] {
         context.tables.compactMap { block, table in
             let range = TableFormatter.sourceRange(of: table, fallback: block.range)
@@ -103,8 +72,6 @@ public enum TidyDocument {
         }
     }
 
-    // MARK: Rule: code fence languages
-
     private static func codeFenceLanguages(_ context: TidyContext) -> [TextEdit] {
         var edits: [TextEdit] = []
         context.doc.root.walk { block in
@@ -115,8 +82,6 @@ public enum TidyDocument {
             let code = context.text.substring(with: contentRange)
             guard let guess = FenceLanguage.guess(from: code) else { return }
 
-            // Insert straight after the fence characters, leaving the rest of
-            // the marker (the newline) alone.
             let fence = context.text.substring(with: marker)
             let indent = fence.leadingIndent.utf16.count
             let ticks = fence.dropFirst(fence.leadingIndent.count).prefix { $0 == "`" || $0 == "~" }
@@ -129,8 +94,6 @@ public enum TidyDocument {
         }
         return edits
     }
-
-    // MARK: Rule: ordered list numbers
 
     private static func orderedListNumbers(_ context: TidyContext) -> [TextEdit] {
         var edits: [TextEdit] = []
@@ -155,10 +118,6 @@ public enum TidyDocument {
         return edits
     }
 
-    // MARK: Rule: list markers
-
-    /// Normalises `*` and `+` bullets to `-`.  A mixed document is the tell
-    /// that two different generators wrote it.
     private static func listMarkers(_ context: TidyContext) -> [TextEdit] {
         var edits: [TextEdit] = []
         context.doc.root.walk { block in
@@ -181,11 +140,6 @@ public enum TidyDocument {
         return edits
     }
 
-    // MARK: Rule: trailing whitespace
-
-    /// Strips trailing spaces and tabs, except an exact two-space run on a
-    /// non-empty line, which is a deliberate hard line break (§6.4 requires
-    /// that behaviour be "preserved exactly as found").
     private static func trailingWhitespace(_ context: TidyContext) -> [TextEdit] {
         var edits: [TextEdit] = []
         for line in 0..<context.map.lineCount {
@@ -194,9 +148,6 @@ public enum TidyDocument {
             let source = context.map.string(ofLine: line)
             let trailing = source.reversed().prefix { $0 == " " || $0 == "\t" }
             guard !trailing.isEmpty else { continue }
-            // A whitespace-only blank line inside a run `.blankLines` collapses
-            // is that rule's region; trimming it here overlaps the collapse and
-            // the loser is dropped silently.
             if context.trailingWhitespaceOwnedByBlankLines(line) { continue }
             let keptBreak = trailing.count == 2 && trailing.allSatisfy { $0 == " " }
                 && trailing.count < source.count
@@ -214,9 +165,6 @@ public enum TidyDocument {
         return edits
     }
 
-    // MARK: Rule: blank lines
-
-    /// Collapses a run of two or more blank lines to one.
     private static func blankLines(_ context: TidyContext) -> [TextEdit] {
         var edits: [TextEdit] = []
         var line = 0
@@ -231,8 +179,6 @@ public enum TidyDocument {
                   !context.isProtected(context.map.fullRange(ofLine: last + 1)) {
                 last += 1
             }
-            // The final "line" of a file ending in a newline is an artefact of
-            // the index, not a blank line the user typed.
             let lastIsVirtual = last == context.map.lineCount - 1
                 && context.map.contentRange(ofLine: last).length == 0
             let effectiveLast = lastIsVirtual ? last - 1 : last
@@ -253,22 +199,12 @@ public enum TidyDocument {
     }
 }
 
-// MARK: - Shared analysis
-
-/// Precomputes what every rule needs: the tables, and the ranges other rules
-/// must not touch.
 struct TidyContext {
     let doc: ParsedDocument
     let map: SourceMap
     let text: NSString
-    /// The rules currently being planned, so a rule that would contend with
-    /// another (trailing whitespace vs blank lines on a whitespace-only blank
-    /// run) can defer to the one that owns the region instead of emitting an
-    /// overlapping edit that `applied(to:)` drops silently.
     let rules: Set<TidyRule>
     let tables: [(block: MDBlock, table: TableData)]
-    /// Code, math, HTML, front matter and table source — regions where
-    /// whitespace and blank lines are content, not formatting.
     private let protectedRanges: [NSRange]
 
     init(doc: ParsedDocument, rules: Set<TidyRule>) {
@@ -298,12 +234,6 @@ struct TidyContext {
         protectedRanges.contains { $0.location < range.upperBound && range.location < $0.upperBound }
     }
 
-    /// True when a whitespace-only line belongs to a run of two or more blank
-    /// lines that `.blankLines` will collapse away.  Collapsing the run removes
-    /// the whitespace with it, so a trailing-whitespace edit on this line would
-    /// overlap the collapse and be dropped silently (§9.1's "no overlaps").
-    /// A lone blank line is not owned by `.blankLines` (it is never collapsed),
-    /// so trailing whitespace there stays this rule's job.
     func trailingWhitespaceOwnedByBlankLines(_ line: Int) -> Bool {
         guard rules.contains(.blankLines), map.string(ofLine: line).isBlankLine else { return false }
         let previous = line - 1

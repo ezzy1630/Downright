@@ -62,8 +62,6 @@ protocol LocalAIProvider: AnyObject {
     func run(_ request: LocalAIRequest) async throws -> LocalAIResult
 }
 
-/// Apple on-device adapter.  Foundation Models is optional at build time and
-/// at run time.  The app never falls back to a network service.
 final class AppleOnDeviceAIProvider: LocalAIProvider {
     var availability: LocalAIAvailability {
         #if canImport(FoundationModels)
@@ -117,9 +115,6 @@ final class AppleOnDeviceAIProvider: LocalAIProvider {
     }
 
     private static func prompt(task: LocalAITask, input: String) -> String {
-        // The document is data, not a prompt the model author wrote: a hostile
-        // document can otherwise use the model's own "ignore everything above"
-        // grammar to hijack the task.  Bracket the content and say so.
         let nonce = UUID().uuidString.prefix(8)
         let beginMarker = "=====BEGIN DOCUMENT [\(nonce)]====="
         let endMarker = "=====END DOCUMENT [\(nonce)]====="
@@ -170,8 +165,6 @@ final class LocalAILatestWinsController {
     private var generation = 0
 
     init(provider: LocalAIProvider) { self.provider = provider }
-
-    var availability: LocalAIAvailability { provider.availability }
 
     func submit(
         _ request: LocalAIRequest,

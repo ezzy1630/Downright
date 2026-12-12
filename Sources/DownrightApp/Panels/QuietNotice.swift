@@ -1,21 +1,14 @@
 import AppKit
 import MarkdownRender
 
-/// A small notice in a window's top-right corner.  A child window leaves
-/// TextKit geometry, reading anchors, and first responder alone. It uses an
-/// opaque themed surface, with no continuous animation.
 @MainActor
 class QuietNotice: NSObject {
-    /// The notice on screen.  One at a time, so two can never stack in the
-    /// same corner; this is also what keeps it alive until it's dismissed.
     private(set) static var current: QuietNotice?
 
     let panel: NSPanel
     let body = NSView()
     let close = NSButton(title: "", target: nil, action: nil)
     private(set) weak var parent: NSWindow?
-    /// Whether leaving the app takes the notice with it, and how long a click
-    /// elsewhere leaves it alone.
     private let dismissesWhenInactive: Bool
     private let ignoresOutsideClicksFor: TimeInterval
     private var shownAt: TimeInterval = 0
@@ -110,7 +103,7 @@ class QuietNotice: NSObject {
                 }
                 guard event.window !== self.panel, !self.isIgnoringOutsideClicks else { return false }
                 self.dismiss()
-                return false // Keep the outside click's original action live.
+                return false
             }
             return consume ? nil : event
         }
@@ -143,7 +136,6 @@ class QuietNotice: NSObject {
 
     final func applyStyle() {
         guard let parent else { return }
-        // Native button chrome must use the same appearance as the themed body.
         panel.appearance = parent.effectiveAppearance
         apply(StyleSheet(theme: ThemeStore.shared.current, appearance: parent.effectiveAppearance))
     }

@@ -10,19 +10,15 @@ public final class AnimatedImageSource: @unchecked Sendable {
     static let substitutedDelay: TimeInterval = 0.1
 
     public let frameCount: Int
-    /// Seconds each frame shows, after the browser substitution above.
     public let delays: [TimeInterval]
-    /// 0 plays forever; n plays n times, then rests on the last frame.
     public let loopCount: Int
     public let pixelSize: CGSize
 
-    /// Encoded bytes and timing metadata retained alongside the still frame.
     public var retainedByteCount: Int { (data?.count ?? 0) + delays.count * MemoryLayout<TimeInterval>.stride }
 
     private let url: URL?
     private let data: Data?
 
-    /// `nil` for a single-frame image: those stay ordinary stills.
     public convenience init?(url: URL) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         self.init(source: source, url: url, data: nil)
@@ -46,8 +42,6 @@ public final class AnimatedImageSource: @unchecked Sendable {
         self.data = data
     }
 
-    /// A fresh ImageIO source.  Each player decodes on its own queue with its
-    /// own source rather than sharing one across threads.
     func makeImageSource() -> CGImageSource? {
         if let url { return CGImageSourceCreateWithURL(url as CFURL, nil) }
         if let data { return CGImageSourceCreateWithData(data as CFData, nil) }
@@ -107,9 +101,6 @@ public final class AnimatedImageSource: @unchecked Sendable {
 private nonisolated(unsafe) var animatedSourceKey: UInt8 = 0
 
 extension NSImage {
-    /// The animation this still frame belongs to, if it has more than one
-    /// frame.  Carried on the image itself so every cache and code path that
-    /// already handles stills passes animations through untouched.
     public var animatedSource: AnimatedImageSource? {
         get { objc_getAssociatedObject(self, &animatedSourceKey) as? AnimatedImageSource }
         set { objc_setAssociatedObject(self, &animatedSourceKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }

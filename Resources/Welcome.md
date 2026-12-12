@@ -75,8 +75,11 @@ Leave a file open, let an agent edit it, and come back. The changed regions are
 marked in the text and in the gutter, and {{shortcut:nextChange}} walks through
 them one at a time.
 
-Every outside write is snapshotted first. {{shortcut:versionTimeline}} opens the version timeline, so a
-change you did not want is a change you can take back.
+Choose **Navigate → Review Changes** to compare each passage. **Keep**
+accepts the new wording without writing to the file. **Restore** puts the
+previous wording back in the editor. You can undo either choice.
+
+Press {{shortcut:versionTimeline}} to see the file’s saved versions.
 
 > [!TIP]
 > None of this needs an account, a server, or an AI service.

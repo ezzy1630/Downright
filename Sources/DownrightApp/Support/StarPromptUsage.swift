@@ -1,7 +1,5 @@
 import Foundation
 
-/// Aggregate, device-local eligibility only. No paths, document contents, or
-/// GitHub identity are retained, and an offer never resets with an app update.
 struct StarPromptUsage: Codable, Equatable {
     static let requiredOpens = 5
     static let requiredForegroundSeconds: TimeInterval = 10 * 60
@@ -44,8 +42,6 @@ struct StarPromptUsage: Codable, Equatable {
     mutating func retire() { hasBeenOffered = true }
 }
 
-/// Only consecutive visible/active samples count. Focus transitions discard
-/// their partial interval so time in another app cannot make the offer eligible.
 struct StarPromptReadingClock {
     /// One five-second sample plus timer tolerance. Event-tracking loops can
     /// suspend the timer for minutes; a longer gap earns at most one sample.

@@ -1,7 +1,5 @@
 import AppKit
 
-/// Typographic list markers. Markdown syntax remains hidden while the semantic
-/// ornament sits in the hanging indent in Read and Live modes.
 final class ListOrnamentFragment: DownrightFragment {
     static let taskBoxSide: CGFloat = RenderMetrics.taskBoxSide
     static let taskHitTargetSide: CGFloat = 28
@@ -17,10 +15,6 @@ final class ListOrnamentFragment: DownrightFragment {
     }
 
     static func taskBoxRect(textEdge: CGFloat, centreY: CGFloat, bodySize: CGFloat) -> CGRect {
-        // The paragraph reserves `taskMarkerColumn` (box + gap + clearance) as
-        // its head indent, so the box's right edge meets the label's left edge
-        // after exactly one gap and the box itself starts ≥ 4pt inside the
-        // fragment — never on or past the fragment origin (P1-6/7).
         CGRect(
             x: textEdge - taskBoxSide - RenderMetrics.taskBoxGap,
             y: centreY - taskBoxSide / 2,
@@ -29,15 +23,6 @@ final class ListOrnamentFragment: DownrightFragment {
         )
     }
 
-    /// Where an ornament's optical centre belongs: the middle of the *first*
-    /// line's x-height.
-    ///
-    /// A fraction of the fragment height cannot express that.  A wrapped item
-    /// is two lines tall and a task row carries a grid of paragraph spacing, so
-    /// the same fraction lands near the ascender on one row and near the
-    /// descender on the next — which is exactly what made adjacent bullets
-    /// disagree.
-    ///
     /// Every block here has a fixed line height (`BlockStyleFactory` pins
     /// minimum and maximum), and TextKit places such a line's baseline so the
     /// descent rests on the box's bottom edge.  That gives the baseline from
@@ -85,10 +70,6 @@ final class ListOrnamentFragment: DownrightFragment {
         }
         let attributed = NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: color])
         let size = attributed.size()
-        // `drawText` lays out from the line-fragment origin, so the marker's
-        // baseline sits `size.height + descender` below the rect's top
-        // (`descender` is negative).  Put that baseline half a cap-height under
-        // the line's optical centre and the glyph — digit or dot — is centred.
         cg.drawText(attributed,
                     in: CGRect(x: textEdge - size.width - style.bodyFont().pointSize * 0.5,
                                y: centreY + font.capHeight / 2 - (size.height + font.descender),
@@ -110,8 +91,6 @@ final class ListOrnamentFragment: DownrightFragment {
             bodySize: style.bodyFont().pointSize
         )
 
-        // Micro-feedback: the box pops and a ring fades out, so a toggle is
-        // answered in place even when the new state is a single dark tick (§7.1).
         var ring: (radius: CGFloat, alpha: CGFloat)?
         if let pulse = context?.checkboxPulses.first(where: { $0.sourceRange == payload.sourceRange }) {
             let elapsed = CFAbsoluteTimeGetCurrent() - pulse.started
@@ -127,18 +106,6 @@ final class ListOrnamentFragment: DownrightFragment {
             }
         }
 
-        // One checkbox look everywhere (§8.5): a rounded square whose radius and
-        // tick come from `RenderMetrics`, which is also what the panel checkbox
-        // scales, so the two can no longer drift apart — they used to be the
-        // same drawing written out twice.
-        //
-        // Both states are now the *same* object: one ring at one weight, plus a
-        // tinted field and a tick when the task is done.  The checked box used
-        // to be a solid accent slab with a knocked-out tick, which made the
-        // loudest mark on the page the one thing the reader has already
-        // finished with — and said "done" a second time, since the label
-        // carries a strikethrough.  It also spent the accent, which links and
-        // the caret need, on a page's worth of completed rows.
         let radius = box.width * RenderMetrics.taskBoxCornerRatio
         let path = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
         if checked {
@@ -155,8 +122,6 @@ final class ListOrnamentFragment: DownrightFragment {
             cg.setLineWidth(box.width * RenderMetrics.taskTickStrokeRatio)
             cg.setLineCap(.round)
             cg.setLineJoin(.round)
-            // The unit tick is measured from the bottom of the box and this
-            // context is flipped, so y counts down from `maxY`.
             for (index, unit) in RenderMetrics.taskTick.enumerated() {
                 let point = CGPoint(x: box.minX + unit.x * box.width,
                                     y: box.maxY - unit.y * box.height)

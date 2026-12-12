@@ -5,22 +5,9 @@ import Testing
 
 @testable import MarkdownRender
 
-/// A drag hovering over the text, and a force click on it.
-///
-/// The whole feature turns on one number.  A drop point is a screen point,
-/// `characterIndexForInsertion(at:)` answers in TextKit's hybrid space, and
-/// only `DisplayMap` can turn one into a source offset.  What makes that easy
-/// to get wrong is that the two are usually the *same* number: the layout map
-/// pads hidden marker runs out with zero-width joiners so hit testing stays
-/// aligned, so a drop that skipped the conversion would behave perfectly on
-/// almost every document and then quietly land mid-word on one that has a
-/// footnote in the paragraph.  The fixture below is built specifically to be
-/// that document, so the mistake fails loudly instead.
 @Suite("Document drops and Quick Look", .serialized)
 @MainActor
 struct DropAndQuickLookTests {
-
-    // MARK: - Harness
 
     @MainActor
     private final class Delegate: NSObject, MarkdownTextViewDelegate {
@@ -46,9 +33,6 @@ struct DropAndQuickLookTests {
         }
     }
 
-    /// A minimal `NSDraggingInfo`.  AppKit only ever hands the real one to a
-    /// destination mid-gesture, so the only way to exercise the destination
-    /// methods at all is to stand one up.
     nonisolated private final class SyntheticDrag: NSObject, NSDraggingInfo {
         var draggingPasteboard: NSPasteboard
         var draggingLocation: NSPoint
@@ -79,24 +63,8 @@ struct DropAndQuickLookTests {
         ) {}
     }
 
-    /// Deliberately built so the drop point's source offset and its TextKit
-    /// offset are *different numbers*.
-    ///
-    /// That takes more than dense Markdown.  Hidden markers do not shift the
-    /// two apart: `layoutSubstitution` pads every hidden run out with
-    /// zero-width joiners exactly so hit testing stays aligned, and
-    /// `DisplayMap` scopes conversions to a paragraph, so a length-changing
-    /// substitution in an *earlier* paragraph does not move anything either.
-    /// What does shift them is a substitution that changes length inside the
-    /// same paragraph as the drop — and a footnote reference is one: `[^a]`
-    /// (four source characters) is drawn as the single superscript `ᵃ`.  Three
-    /// of them put the drop point nine characters away from where the raw
-    /// TextKit index says it is.
     nonisolated private static func document() -> String {
         var lines: [String] = ["# A Title With Markers", ""]
-        // Long enough to have real geometry, short enough that eight full
-        // layout passes do not sit on the main actor while the rest of the
-        // suite's timing-sensitive tests are trying to drain their own work.
         for index in 0..<6 {
             lines.append("## Section \(index)")
             lines.append("")
@@ -118,10 +86,6 @@ struct DropAndQuickLookTests {
         return lines.joined(separator: "\n")
     }
 
-    /// The container is part of the harness, not scaffolding: the text view's
-    /// geometry comes from the scroll view it sits in, and letting ARC free the
-    /// container makes `rect(forOffset:)` answer for a layout nothing is
-    /// driving.  Tests that dropped it passed for the wrong reason.
     private struct Harness {
         var container: MarkdownContainerView
         var view: MarkdownTextView
@@ -146,13 +110,6 @@ struct DropAndQuickLookTests {
         view.markdownDelegate = delegate
         view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
         container.layoutSubtreeIfNeeded()
-        // Deliberately no `resizeToFitContent()`: that lays the whole document
-        // out eagerly, and nothing here needs it — `rect(forOffset:)` and the
-        // pointer hit test each resolve the band they are asked about.  The
-        // suite runs beside `TypingInvalidationTests`, which drains chunked
-        // work against a wall-clock deadline on the same main actor, so a
-        // full-document layout pass per test is load with no assertion behind
-        // it.
         return Harness(container: container, view: view, delegate: delegate, text: text)
     }
 
@@ -170,15 +127,11 @@ struct DropAndQuickLookTests {
         return pasteboard
     }
 
-    /// A point inside the glyphs of `offset`, expressed the way AppKit hands a
-    /// drop location over: in the window's coordinate space.
     private func dragLocation(for offset: Int, in view: MarkdownTextView) throws -> NSPoint {
         let rect = try #require(view.rect(forOffset: offset), "no geometry for offset \(offset)")
         let inside = NSPoint(x: rect.minX + 1, y: rect.midY)
         return view.convert(inside, to: nil)
     }
-
-    // MARK: - The conversion this whole feature rests on
 
     @Test("a drop reports the source offset under the pointer, not the display offset")
     func dropReportsSourceCoordinates() throws {
@@ -189,10 +142,6 @@ struct DropAndQuickLookTests {
         let location = try dragLocation(for: target, in: view)
         let viewPoint = view.convert(location, from: nil)
 
-        // The premise, asserted rather than assumed: at this point the two
-        // coordinate spaces really have come apart.  If a future change makes
-        // them coincide here, every assertion below goes quiet and stops
-        // testing anything, so the fixture has to fail loudly instead.
         let displayOffset = view.characterIndexForInsertion(at: viewPoint)
         let sourceOffset = view.sourceOffset(at: viewPoint)
         #expect(
@@ -208,16 +157,9 @@ struct DropAndQuickLookTests {
         let reported = try #require(harness.delegate.drops.last)
         #expect(reported == sourceOffset)
         #expect(reported != displayOffset, "the drop reported a TextKit offset as a source offset")
-        // And the offset really does point at the word the pointer was over,
-        // in the *source* string — the check that would catch a conversion
-        // that is merely self-consistent.
         #expect(ns.substring(with: NSRange(location: reported, length: 10)) == "TARGETWORD")
     }
 
-    /// Every hop through the drag lifecycle has to convert independently.  The
-    /// hover indicator reading source coordinates while the drop read display
-    /// coordinates would be invisible until the image landed in the wrong
-    /// paragraph.
     @Test("the hover indicator and the drop agree about where the drag is")
     func hoverAndDropUseTheSameCoordinateSpace() throws {
         let harness = Self.harness()
@@ -271,8 +213,6 @@ struct DropAndQuickLookTests {
         #expect(harness.delegate.drops == [0])
     }
 
-    // MARK: - Which drags the surface claims
-
     @Test("an editable surface registers for files and image bytes")
     func editableSurfaceRegistersDropTypes() {
         let harness = Self.harness()
@@ -288,8 +228,6 @@ struct DropAndQuickLookTests {
         #expect(view.registeredDraggedTypes == before)
     }
 
-    /// A registration that only ever *added* would leave a read-only surface
-    /// holding the types the mode before it registered.
     @Test("switching to a read-only mode gives the drop types back")
     func readOnlyModeUnregistersDropTypes() {
         let harness = Self.harness()
@@ -300,9 +238,6 @@ struct DropAndQuickLookTests {
         #expect(harness.view.registeredDraggedTypes.contains(.fileURL))
     }
 
-    /// A drop is a source mutation, so a read-only surface takes none.  This is
-    /// the same door `super.updateDragTypeRegistration` closes, re-checked
-    /// because re-adding our types after it would open it again.
     @Test("a read-only surface claims nothing")
     func readOnlySurfaceClaimsNothing() throws {
         let harness = Self.harness(mode: .read)
@@ -310,7 +245,6 @@ struct DropAndQuickLookTests {
         let text = harness.text
         #expect(!view.isEditable)
         #expect(!view.registeredDraggedTypes.contains(.fileURL))
-        // Belt and braces: even handed a drag directly, it takes nothing.
 
         let location = try dragLocation(for: (text as NSString).range(of: "TARGETWORD").location, in: view)
         let drag = SyntheticDrag(pasteboard: filePasteboard(URL(fileURLWithPath: "/tmp/a.png")),
@@ -320,9 +254,6 @@ struct DropAndQuickLookTests {
         #expect(view.dropInsertionOffset == nil)
     }
 
-    /// Text dragged in from another app is `NSTextView`'s business and must
-    /// keep working exactly as it did.  Claiming it would turn every text drag
-    /// into a no-op the moment the host declined it.
     @Test("a plain text drag is left to NSTextView")
     func textDragsAreNotClaimed() throws {
         let harness = Self.harness()
@@ -361,8 +292,6 @@ struct DropAndQuickLookTests {
         #expect(!view.claimsActiveDrag)
     }
 
-    // MARK: - Quick Look targets
-
     private static let linkedDocument = """
     # Notes
 
@@ -398,8 +327,6 @@ struct DropAndQuickLookTests {
         #expect(token.rawPath == "src/auth/session.ts")
     }
 
-    /// The half that is easy to lose: force-clicking a word has to keep
-    /// reaching `NSTextView`, which is what gives macOS's Look Up popover.
     @Test("a force click on an ordinary word is not claimed")
     func forceClickOnAWordFallsThrough() throws {
         let harness = linkedHarness()
@@ -424,8 +351,6 @@ struct DropAndQuickLookTests {
         #expect(view.quickLookTarget(at: heading) == nil)
     }
 
-    // MARK: - Space
-
     private func spaceEvent() throws -> NSEvent {
         try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -434,9 +359,6 @@ struct DropAndQuickLookTests {
         ))
     }
 
-    /// The one that matters more than the feature does.  Space is a character
-    /// on an editable surface, and no amount of "the selection happens to be a
-    /// link" may change that.
     @Test("Space never previews while the surface is editable")
     func spaceNeverPreviewsWhileEditing() throws {
         let harness = linkedHarness()
@@ -461,10 +383,6 @@ struct DropAndQuickLookTests {
         #expect(destination == "design.md")
     }
 
-    /// With nothing selected, Space has to stay Space — a page-down in a
-    /// read-only view.  A collapsed selection at offset zero is the state a
-    /// document is in before anybody touches it, and previewing whatever
-    /// happens to be there is not a feature.
     @Test("Space with no selection is left alone")
     func spaceWithoutASelectionFallsThrough() throws {
         let harness = Self.harness(mode: .read, text: Self.linkedDocument)

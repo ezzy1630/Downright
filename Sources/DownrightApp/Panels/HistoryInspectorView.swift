@@ -7,8 +7,6 @@ protocol HistoryInspectorViewDelegate: AnyObject {
     func historyInspector(_ inspector: HistoryInspectorView, didRequestRestore record: SnapshotStore.VersionRecord)
 }
 
-/// Compact history controls for the shared inspector. Full rendered comparison
-/// remains a separate window because it needs document-scale room.
 @MainActor
 final class HistoryInspectorView: NSView {
     weak var delegate: HistoryInspectorViewDelegate?

@@ -1,7 +1,5 @@
 import AppKit
 
-/// Native bitmap conversion for local and explicitly requested remote SVGs.
-/// It never resolves a URL or accesses the network.
 public enum SVGImageDecoder {
     public static func decode(_ data: Data, maxPixelDimension: Int, scale: CGFloat = 1) -> NSImage? {
         guard data.count <= 20 * 1024 * 1024, let svg = NSImage(data: data),

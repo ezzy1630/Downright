@@ -1,10 +1,6 @@
 import AppKit
 import Foundation
 
-/// Appearance and theme names shared by the host app and its Quick Look
-/// extension.  See `PreviewAppearanceStore` below for how the names actually
-/// travel between processes — not an app group, despite what the type name
-/// might suggest.
 public enum PreviewAppearance: String, CaseIterable, Codable, Sendable {
     case system
     case light

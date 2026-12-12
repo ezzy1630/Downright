@@ -27,6 +27,11 @@ Sources/
   down/             terminal launcher
 ```
 
+The packaged app carries one copy of the parser and renderer, as
+`DownrightEngine.framework` in `Contents/Frameworks`. The app and the Quick Look
+preview both load it. The thumbnail extension links only `MarkdownCore`, which
+is small enough to link directly.
+
 `MarkdownCore` has no UI dependency. `MarkdownRender` owns AppKit rendering.
 The app owns windows, file access, and user actions. Quick Look uses the same
 core and render contracts as the app. The Spotlight targets share only the
@@ -343,7 +348,9 @@ changed draft and reveals the original table only while its revision is current.
 ## File watching and snapshots
 
 Watch the parent directory with FSEvents. Do not watch only the inode; atomic
-writes replace the inode. On an external write:
+writes replace the inode. On a local disk the watcher does nothing between
+events. Network and other volumes, whose changes FSEvents can miss, are also
+polled. Returning to the app rechecks the open file. On an external write:
 
 1. Read and validate the new bytes.
 2. Create a content-addressed snapshot.
@@ -683,3 +690,20 @@ the `down` CLI, Spotlight importers, and exporters never localize.
   preview update when reopened. macOS system panels (`NSOpenPanel`,
   `NSSavePanel`, Print, Share) and Sparkle dialogs follow `AppleLanguages` and
   update on the next launch.
+
+## Reviewing individual external changes
+
+The review inspector pairs the original UTF-16 hunk ranges with a generation
+identifier. Highlights use display anchors only. Keep replaces one range of
+the review baseline, while Restore edits the corresponding source range through
+the document undo manager. Both require the current comparison, an unchanged
+editor snapshot, no conflict and a matching disk inspection. A changed buffer
+disables decisions. Existing save-time checks still protect the actual write.
+
+A partially accepted comparison can differ from every real file version.
+SnapshotStore retains one such object per document under its ordinary pruning
+limits, excluding it from the visible version list. Keep waits for the object and index writes
+before adopting a new hash, so an immediate close and reopen retains the comparison.
+A failed write leaves the passage undecided. Comments recheck the same generation
+and disk bytes when the sheet closes. Taking the disk version after a conflict
+recomputes the remaining changes against the reader's review baseline.

@@ -13,7 +13,6 @@ def rules(text):
 
 class SourceLintTests(unittest.TestCase):
     def test_reading_a_saved_file_with_try_question_mark_is_rejected(self):
-        # The shape behind b95441c (preferences) and 220aa88 (history index).
         for line in ("let data = try? Data(contentsOf: url)",
                      "let text = try? String(contentsOf: url, encoding: .utf8)",
                      "let value = try? decoder.decode(T.self, from: Data(contentsOf: url))",

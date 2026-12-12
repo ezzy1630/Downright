@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// The gutter's hover/scrub tooltip (§8.6).
-///
 /// A borderless child window rather than an `NSPopover`: a popover animates,
 /// takes focus, and draws an anchor arrow, all of which are wrong for something
 /// that has to track a drag at 120fps. Compact overlays and scrub previews
@@ -21,8 +19,6 @@ final class DensityGutterPreviewWindow: NSWindow {
 
     private let content: PreviewContentView
     static let preferredWidth: CGFloat = 320
-    /// Narrowest margin the card squeezes into: a title and two wrapped
-    /// snippet lines. In less, it lies over the prose.
     static let minimumUsefulWidth: CGFloat = 140
     static let anchorGap: CGFloat = 8
     static func compactOverlayWidth(parentWidth: CGFloat) -> CGFloat {
@@ -31,12 +27,10 @@ final class DensityGutterPreviewWindow: NSWindow {
 
     static func resolvedMaximumWidth(
         anchorX: CGFloat,
-        maximumTrailingX: CGFloat?,
-        minimumOriginX: CGFloat? = nil,
-        opensInward: Bool
+        maximumTrailingX: CGFloat,
+        minimumOriginX: CGFloat = -.greatestFiniteMagnitude
     ) -> CGFloat? {
-        guard !opensInward, let maximumTrailingX else { return preferredWidth }
-        let originX = max(anchorX + anchorGap, minimumOriginX ?? -.greatestFiniteMagnitude)
+        let originX = max(anchorX + anchorGap, minimumOriginX)
         let available = min(preferredWidth, maximumTrailingX - originX)
         return available >= minimumUsefulWidth ? available : nil
     }
@@ -66,9 +60,6 @@ final class DensityGutterPreviewWindow: NSWindow {
         }
     }
 
-    /// `rail` and `pointerY` are in screen coordinates. The entire rail stays
-    /// clear of the child window. The hover form carries the heading and a short text
-    /// glimpse; `footer` carries the §9.6 reading metrics.
     func show(
         title: String,
         snippet: String,
@@ -83,9 +74,6 @@ final class DensityGutterPreviewWindow: NSWindow {
         presentationGeneration &+= 1
         let titleChanged = content.update(title: title, snippet: snippet, footer: footer)
         let alreadyPresented = isVisible && self.parent === parent
-        // Pointer movement should not trigger a new text measurement on every
-        // event. Keep the card geometry stable within a section; reflow only
-        // when a new heading arrives, where the change carries meaning.
         let opensInward = maximumTrailingX == nil && rail.midX > parent.frame.midX
         let visibleFrame = (parent.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 4, dy: 4)
         let hostBounds = visibleFrame.map { $0.intersection(parent.frame) } ?? parent.frame
@@ -104,13 +92,9 @@ final class DensityGutterPreviewWindow: NSWindow {
             resolvedWidth = Self.resolvedMaximumWidth(
                 anchorX: rail.maxX,
                 maximumTrailingX: min(hostBounds.maxX, maximumTrailingX ?? hostBounds.maxX),
-                minimumOriginX: hostBounds.minX,
-                opensInward: false
+                minimumOriginX: hostBounds.minX
             )
         }
-        // Larger text or a narrower window can leave no margin to sit in. Lie
-        // over the prose then: a rail that stops answering the pointer reads
-        // as broken, and the card goes when the pointer does.
         let usesCompactOverlay = resolvedWidth == nil
         let maximumWidth = resolvedWidth
             ?? min(available, Self.compactOverlayWidth(parentWidth: parent.frame.width))
@@ -127,8 +111,6 @@ final class DensityGutterPreviewWindow: NSWindow {
             return
         }
 
-        // Fit the width before choosing the origin. Clamping the finished
-        // card horizontally can slide it over the rail it is anchored to.
         let origin = NSPoint(
             x: opensInward ? edge - size.width : edge,
             y: min(max(hostBounds.minY, pointerY - size.height / 2), hostBounds.maxY - size.height)
@@ -136,9 +118,6 @@ final class DensityGutterPreviewWindow: NSWindow {
         let finalFrame = NSRect(origin: origin, size: size)
 
         if alreadyPresented {
-            // Once visible, the preview tracks the pointer directly. An
-            // easing animation here makes rapid line-to-line movement lag
-            // behind the rail; entrance and exit carry the intentional motion.
             alphaValue = 1
             setFrame(finalFrame, display: true)
             if titleChanged {
@@ -149,7 +128,6 @@ final class DensityGutterPreviewWindow: NSWindow {
             return
         }
 
-        // Rise ~4pt while fading in — card lifts toward the mark.
         let entranceFrame = finalFrame.offsetBy(
             dx: reduceMotion ? 0 : (opensInward ? 4 : -4),
             dy: reduceMotion ? 0 : -4
@@ -189,9 +167,6 @@ final class DensityGutterPreviewWindow: NSWindow {
             return
         }
 
-        // Keep the child window attached during the short fade. A quick
-        // re-entry can then reverse the transition without tearing down and
-        // rebuilding the surface.
         GutterChrome.animate(reduceMotion: false, duration: exitDuration, { _ in
             self.animator().alphaValue = 0
         }, completion: { [weak self] in
@@ -210,8 +185,6 @@ final class DensityGutterPreviewWindow: NSWindow {
         alphaValue = 1
     }
 }
-
-// MARK: - Content
 
 private final class PreviewContentView: NSView {
     var onPointerPresence: ((Bool) -> Void)?
@@ -233,7 +206,6 @@ private final class PreviewContentView: NSView {
     private var cachedSnippet: NSAttributedString?
     private var cachedFooter: NSAttributedString?
     private let padding: CGFloat = 9
-    /// Enough to recognise the section, not enough to read it here.
     private let snippetLimit = 220
     private var trackingArea: NSTrackingArea?
     private var snippetAlpha: CGFloat = 1
@@ -285,7 +257,6 @@ private final class PreviewContentView: NSView {
         layer.add(transition, forKey: "preview-content-change")
     }
 
-    /// Title paints immediately; snippet waits a beat on entrance / section change.
     func prepareSnippetStagger(reduceMotion: Bool) {
         snippetRevealWork?.cancel()
         if reduceMotion || snippet.isEmpty {

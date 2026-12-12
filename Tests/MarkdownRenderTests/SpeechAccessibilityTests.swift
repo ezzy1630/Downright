@@ -56,8 +56,6 @@ struct SpeechAccessibilityTests {
         rail.frame = NSRect(x: 0, y: 0, width: RenderMetrics.gutterWidth, height: 300)
         rail.reload()
 
-        // The caret can still make the heading active, but empty rail space is
-        // not a heading control. Only the drawn H-chip is actionable.
         view.setSourceSelectedRanges([NSRange(location: 0, length: 0)])
         #expect(rail.headingIndex(at: NSPoint(x: rail.bounds.midX, y: 8)) == nil)
     }

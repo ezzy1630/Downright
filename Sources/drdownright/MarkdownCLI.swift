@@ -1,16 +1,9 @@
 import Foundation
 import MarkdownCore
 
-/// The command-line surface shared by `down` and the `md` alias.
-///
-/// Parsing and pure document operations live in a library so they can be
-/// exercised without launching an app or touching the user's files.
 public enum MarkdownCLI {
-    public static let version = "1.0.31"
+    public static let version = "1.1.0"
 
-    /// Settings are user-owned configuration. Bound reads so a special file or
-    /// unexpectedly large document cannot make `down hook` consume unbounded
-    /// memory, and never turn a read failure into an empty configuration.
     public static let maximumSettingsBytes = 1_048_576
 
     public enum SettingsFileError: Error, CustomStringConvertible, LocalizedError, Sendable {
@@ -59,21 +52,13 @@ public enum MarkdownCLI {
         public init() {}
     }
 
-    /// `down notify` — the agent hook endpoint.  Reads a hook payload on stdin
-    /// and hands any Markdown file it names to Downright.
     public struct NotifyOptions: Equatable, Sendable {
-        /// Bring Downright to the front.  Off by default: the whole point is to
-        /// queue a change for review without pulling focus out of the terminal
-        /// the agent is running in.
         public var focus = false
-        /// Print the resolved paths instead of opening them, for wiring up a
-        /// hook without launching anything.
         public var dryRun = false
 
         public init() {}
     }
 
-    /// `down watch` — the no-hook fallback for agents with no hook system.
     public struct WatchOptions: Equatable, Sendable {
         public var focus = false
         public var debounce = AgentWatcher.defaultDebounce
@@ -81,8 +66,6 @@ public enum MarkdownCLI {
         public init() {}
     }
 
-    /// `down hook` — print or install the agent configuration that wires
-    /// `down notify` in.
     public struct HookOptions: Equatable, Sendable {
         public enum Mode: String, Equatable, Sendable {
             case print
@@ -128,10 +111,19 @@ public enum MarkdownCLI {
         if first == "-v" || first == "--version" { return .version }
 
         switch first {
-        case "read": return try parseRead(Array(arguments.dropFirst()))
+        case "read":
+            return try parseDocumentCommand(Array(arguments.dropFirst())) { json, _, paths in
+                .read(json: json, paths: paths)
+            }
         case "export": return try parseExport(Array(arguments.dropFirst()))
-        case "check": return try parseCheck(Array(arguments.dropFirst()))
-        case "outline": return try parseOutline(Array(arguments.dropFirst()))
+        case "check":
+            return try parseDocumentCommand(Array(arguments.dropFirst()), acceptsTarget: true) { json, target, paths in
+                .check(json: json, target: target, paths: paths)
+            }
+        case "outline":
+            return try parseDocumentCommand(Array(arguments.dropFirst())) { json, _, paths in
+                .outline(json: json, paths: paths)
+            }
         case "doctor": return try parseDoctor(Array(arguments.dropFirst()))
         case "open": return try parseOpen(Array(arguments.dropFirst()))
         case "link": return try parseLink(Array(arguments.dropFirst()))
@@ -288,26 +280,13 @@ public enum MarkdownCLI {
         return .doctor(json: json, appPath: appPath)
     }
 
-    private static func parseRead(_ arguments: [String]) throws -> Action {
-        var json = false
-        var paths: [String] = []
-        var parsingOptions = true
-        for argument in arguments {
-            if parsingOptions, argument == "--" { parsingOptions = false; continue }
-            if !parsingOptions { paths.append(argument); continue }
-            switch argument {
-            case "--json": json = true
-            case "-h", "--help": return .help
-            case "-v", "--version": return .version
-            default:
-                if argument != "-", argument.hasPrefix("-") { throw ParseError.unknownOption(argument) }
-                paths.append(argument)
-            }
-        }
-        return .read(json: json, paths: paths)
-    }
-
-    private static func parseCheck(_ arguments: [String]) throws -> Action {
+    /// `read`, `check` and `outline` take the same arguments, except that only
+    /// `check` has a target.
+    private static func parseDocumentCommand(
+        _ arguments: [String],
+        acceptsTarget: Bool = false,
+        action: (_ json: Bool, _ target: BuiltInRenderTarget?, _ paths: [String]) -> Action
+    ) throws -> Action {
         var json = false
         var target: BuiltInRenderTarget?
         var paths: [String] = []
@@ -316,7 +295,7 @@ public enum MarkdownCLI {
             let argument = arguments[index]
             switch argument {
             case "--json": json = true
-            case "--target":
+            case "--target" where acceptsTarget:
                 index += 1
                 guard index < arguments.count else { throw ParseError.missingValue(argument) }
                 guard let value = renderTarget(named: arguments[index]) else {
@@ -334,29 +313,7 @@ public enum MarkdownCLI {
             }
             index += 1
         }
-        return .check(json: json, target: target, paths: paths)
-    }
-
-    private static func parseOutline(_ arguments: [String]) throws -> Action {
-        var json = false
-        var paths: [String] = []
-        var index = 0
-        while index < arguments.count {
-            let argument = arguments[index]
-            switch argument {
-            case "--json": json = true
-            case "--":
-                paths.append(contentsOf: arguments[(index + 1)...])
-                index = arguments.count
-            case "-h", "--help": return .help
-            case "-v", "--version": return .version
-            default:
-                if argument != "-", argument.hasPrefix("-") { throw ParseError.unknownOption(argument) }
-                paths.append(argument)
-            }
-            index += 1
-        }
-        return .outline(json: json, paths: paths)
+        return action(json, target, paths)
     }
 
     private static func parseNotify(_ arguments: [String]) throws -> Action {
@@ -456,8 +413,6 @@ public enum MarkdownCLI {
         return .export(format: format, output: output, paths: paths)
     }
 
-    /// A small, deterministic HTML writer for terminal exports. It deliberately
-    /// emits no external resources, scripts, or network references.
     public static func html(for markdown: String, title: String = "Markdown") -> String {
         let lines = markdown.components(separatedBy: .newlines)
         var body: [String] = []
@@ -556,8 +511,6 @@ public enum MarkdownCLI {
         DocumentIO.markdownExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
     }
 
-    /// Loads a hook settings object without ever treating damaged input as an
-    /// absent file. The caller may safely write only after this returns.
     public static func loadSettings(
         at url: URL,
         maximumBytes: Int = maximumSettingsBytes
@@ -602,7 +555,6 @@ public enum MarkdownCLI {
         guard data.count <= maximumBytes else {
             throw SettingsFileError.tooLarge(path: url.path, maximumBytes: maximumBytes)
         }
-        // Nothing written yet, so there is nothing to lose.
         guard !data.isEmpty else { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let settings = object as? [String: Any]
@@ -612,12 +564,7 @@ public enum MarkdownCLI {
         return settings
     }
 
-    private static func escape(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
+    private static func escape(_ value: String) -> String { HTMLText.escaped(value) }
 
     private static func inline(_ value: String) -> String {
         var result = escape(value)
@@ -660,21 +607,16 @@ public enum MarkdownCLI {
         let trimmed = removingURLLineBreaks(destination)
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        guard let colon = trimmed.firstIndex(of: ":") else { return true }
-        let prefix = String(trimmed[..<colon])
-        if prefix.rangeOfCharacter(from: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-.")).inverted) != nil {
-            // A character a URL scheme cannot contain means this parses as a
-            // relative path (browsers never treat it as a scheme), so it is
-            // inert by construction — no fuzzy substring block needed.
-            return true
-        }
-        return linkSchemeAllowlist.contains(prefix)
+        // Anything a scheme cannot be spelled with before the colon makes this
+        // a relative path, which is inert.
+        guard HTMLText.hasURLScheme(trimmed) else { return true }
+        return linkSchemeAllowlist.contains(String(trimmed.unicodeScalars.prefix { $0 != ":" }))
     }
 
     private static func imageSourceIsSafe(_ source: String) -> Bool {
         guard !source.hasPrefix("/"),
               !source.hasPrefix("\\"),
-              !hasURLScheme(removingURLLineBreaks(source))
+              !HTMLText.hasURLScheme(removingURLLineBreaks(source))
         else { return false }
         let decoded = source.removingPercentEncoding ?? source
         guard let path = decoded.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: {
@@ -682,14 +624,6 @@ public enum MarkdownCLI {
         }).first, !path.isEmpty else { return false }
         let normalized = path.replacingOccurrences(of: "\\", with: "/")
         return !normalized.split(separator: "/", omittingEmptySubsequences: false).contains("..")
-    }
-
-    private static func hasURLScheme(_ source: String) -> Bool {
-        guard let colon = source.firstIndex(of: ":") else { return false }
-        let prefix = source[..<colon]
-        guard !prefix.isEmpty else { return false }
-        let scheme = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-."))
-        return prefix.unicodeScalars.allSatisfy { scheme.contains($0) }
     }
 
     private static func replacingMatches(

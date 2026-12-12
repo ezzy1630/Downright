@@ -1,12 +1,5 @@
 import Foundation
 
-// The language table.  Everything here is data: one `LanguageSpec` per
-// language, read by the one scanner in `GenericLexer`.
-//
-// Word lists are the *reserved* spellings only.  Anything a program names
-// itself is classified structurally — a call site, a screaming-case constant, a
-// capitalised type — so the tables stay small and stay right as languages grow.
-
 enum LanguageDefinitions {
 
     static func spec(for name: String) -> LanguageSpec? {
@@ -31,8 +24,6 @@ enum LanguageDefinitions {
         default: return nil
         }
     }
-
-    // MARK: - Swift
 
     private static let swift = LanguageSpec(
         name: "swift",
@@ -60,8 +51,6 @@ enum LanguageDefinitions {
         attributeSigils: [.of("@")],
         hashDirectiveToken: .attribute
     )
-
-    // MARK: - TypeScript / JavaScript
 
     private static let ecmaKeywords = [
         "as", "async", "await", "break", "case", "catch", "class", "const", "continue",
@@ -111,8 +100,6 @@ enum LanguageDefinitions {
         )
     }
 
-    // MARK: - Python
-
     private static let python = LanguageSpec(
         name: "python",
         words: WordTable(foldsCase: false, [
@@ -147,8 +134,6 @@ enum LanguageDefinitions {
         attributeSigils: [.of("@")]
     )
 
-    // MARK: - Rust
-
     private static let rust = LanguageSpec(
         name: "rust",
         words: WordTable(foldsCase: false, [
@@ -169,15 +154,12 @@ enum LanguageDefinitions {
         callsAreFunctions: true,
         lineComments: [Array("//".utf8)],
         blockComments: [BlockCommentSpec("/*", "*/", nests: true)],
-        // Rust string literals may contain raw newlines.
         strings: [StringSpec("\"", spansLines: true), StringSpec("'")],
         stringPrefixes: [StringPrefixSpec("b")],
         rawStrings: [.rustHash],
         hashAttributes: true,
         hasLifetimes: true
     )
-
-    // MARK: - Go
 
     private static let go = LanguageSpec(
         name: "go",
@@ -206,8 +188,6 @@ enum LanguageDefinitions {
         ]
     )
 
-    // MARK: - Ruby
-
     private static let ruby = LanguageSpec(
         name: "ruby",
         words: WordTable(foldsCase: false, [
@@ -231,8 +211,6 @@ enum LanguageDefinitions {
         hasSymbols: true
     )
 
-    // MARK: - Java
-
     private static let java = LanguageSpec(
         name: "java",
         words: WordTable(foldsCase: false, [
@@ -255,8 +233,6 @@ enum LanguageDefinitions {
         strings: [StringSpec("\"\"\"", spansLines: true), StringSpec("\""), StringSpec("'")],
         attributeSigils: [.of("@")]
     )
-
-    // MARK: - C family
 
     private static let cKeywords = [
         "auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern",
@@ -333,8 +309,6 @@ enum LanguageDefinitions {
         hashDirectiveToken: .attribute
     )
 
-    // MARK: - Shell
-
     private static let bash = LanguageSpec(
         name: "bash",
         words: WordTable(foldsCase: false, [
@@ -360,10 +334,6 @@ enum LanguageDefinitions {
         variableSigils: [.of("$")]
     )
 
-    // MARK: - Data formats
-
-    // `//` and `/* */` are accepted because JSONC is what tooling and agents
-    // actually emit; strict JSON never contains them, so nothing is mis-coloured.
     private static let json = LanguageSpec(
         name: "json",
         words: WordTable(foldsCase: false, [(.constant, ["true", "false", "null"])]),
@@ -430,8 +400,6 @@ enum LanguageDefinitions {
         callsAreFunctions: true,
         lineComments: [Array("--".utf8)],
         blockComments: [BlockCommentSpec("/*", "*/")],
-        // `''` inside a literal reads as close-then-open; the two runs are
-        // adjacent and merge, so the doubled-quote escape needs no special case.
         strings: [StringSpec("'", escape: nil), StringSpec("\"", escape: nil)]
     )
 
@@ -450,7 +418,6 @@ enum LanguageDefinitions {
         identifierExtraStarts: [.of("-")],
         identifierExtraContinues: [.of("-")],
         attributeSigils: [.of("@")],
-        // `#fff` and `#main` are both literals in CSS, not directives.
         hashDirectiveToken: .constant,
         keyTerminators: [.of(":")],
         keysFromIdentifiers: true,

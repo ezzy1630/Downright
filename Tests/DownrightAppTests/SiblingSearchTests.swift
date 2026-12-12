@@ -60,8 +60,6 @@ struct SiblingSearchTests {
         #expect(await gate.waitUntilStarted())
 
         bar.setQueryText("new")
-        // The keystroke retires the visible old result immediately, before
-        // the debounced filesystem pass has a chance to begin.
         #expect(results.query == "new")
         #expect(results.hits.isEmpty)
         #expect(results.isSearching)
@@ -207,7 +205,7 @@ struct SiblingSearchTests {
 
         try fixture.write("The live needle moved here.\n", to: "ADDED.md")
         try fixture.write("No match remains in notes.\n", to: "NOTES.md")
-        controller.scanner?.scan(synchronously: true, computeChanges: false)
+        controller.scanner?.scan(synchronously: true)
         #expect(await eventually {
             !results.isSearching
                 && results.searchedFileCount == 3
@@ -215,7 +213,7 @@ struct SiblingSearchTests {
         })
 
         try fixture.delete("ADDED.md")
-        controller.scanner?.scan(synchronously: true, computeChanges: false)
+        controller.scanner?.scan(synchronously: true)
         #expect(await eventually {
             !results.isSearching
                 && results.searchedFileCount == 2
@@ -249,8 +247,6 @@ struct SiblingSearchTests {
         #expect(controller.inspectorHost?.selectedSection == .tasks)
         #expect(!controller.siblingSearchActive)
 
-        // Document edits eventually call this same Find refresh path. A hidden
-        // sibling panel must not turn that local refresh into filesystem work.
         controller.runFind(controller.currentFindQuery, scrollToMatch: false)
         await drainSiblingSearchSession(controller)
         #expect(counter.count == completedSearches)
@@ -352,7 +348,7 @@ struct SiblingSearchTests {
 
         try fixture.write("No match remains in notes.\n", to: "NOTES.md")
         try fixture.write("The returning needle moved here.\n", to: "ADDED.md")
-        controller.scanner?.scan(synchronously: true, computeChanges: false)
+        controller.scanner?.scan(synchronously: true)
 
         controller.dismissTrailing(context)
         #expect(controller.inspectorHost?.selectedSection == .search)
@@ -391,7 +387,6 @@ struct SiblingSearchTests {
         #expect(!reopened.isDismissing)
         #expect(controller.siblingSearchActive)
 
-        // Settling the retired surface must not tear down the replacement.
         first.settleForTesting()
         #expect(controller.floatingSurface === reopened)
     }
@@ -454,12 +449,10 @@ struct SiblingSearchTests {
         let hits = siblingSearch(FindQuery(text: "needle"), in: [fixture.url(named: "NOTES.md")])
 
         #expect(hits.count == 2)
-        // Paragraph hits carry the whole paragraph as context, not one line.
         #expect(hits.first?.contextText.contains("First para needle") == true)
         #expect(hits.first?.contextText.contains("continued line.") == true)
         #expect(hits.first?.heading == "Notes")
         #expect(hits.first?.line == 3)
-        // A list item's paragraph context is its content range, marker excluded.
         #expect(hits.last?.contextText == "list needle item")
         #expect(hits.last?.line == 6)
     }
@@ -517,8 +510,6 @@ struct SiblingSearchTests {
             FindQuery(text: "needle"), sources: sources, limits: .sibling, context: .line
         ).hits
 
-        // Ten 3 MB sources fit the 32 MB total; the eleventh is skipped
-        // before its text is ever loaded.
         #expect(hits.count == 10)
         #expect(counter.loaded == 10)
     }
@@ -566,14 +557,10 @@ struct SiblingSearchTests {
 
     @Test
     func timedOutFileContributesNoHitsInEitherContext() {
-        // Shorten the bound so the timeout is deterministic (see the
-        // Replace All outcome test); the suite is serialized and the
-        // duration is restored on exit.
         let saved = FindEngine.maximumSearchDuration
         FindEngine.maximumSearchDuration = 0.05
         defer { FindEngine.maximumSearchDuration = saved }
 
-        // Found at once, then stuck backtracking.
         let slowText = "foo " + String(repeating: "a", count: 30) + "!"
         func source(_ name: String, text: String) -> MultiFileSearch.Source {
             MultiFileSearch.Source(
@@ -586,10 +573,6 @@ struct SiblingSearchTests {
                 loadText: { text }
             )
         }
-        // Slow file first: its partial prefix must contribute nothing, and
-        // the scan must continue to the good file in both contexts (the
-        // sibling panel's block context and the workspace line context go
-        // through this same core).
         let sources = [source("slow", text: slowText), source("good", text: "foo foo")]
         for context in [MultiFileSearch.ContextStyle.blockOrLine, .line] {
             let outcome = MultiFileSearch.search(
@@ -662,9 +645,6 @@ struct SiblingSearchTests {
                 loadText: loadText
             )
         }
-        // The first search blocks inside its first file; its second file
-        // must never load once the restart cancels the first search's token
-        // (the detached search checks the token between files).
         let blocking = source("blocking") {
             gate.block()
             return "needle"
@@ -692,10 +672,6 @@ struct SiblingSearchTests {
 
         #expect(await eventually { published.hits.count == 1 })
         #expect(published.hits.first?.fileID == "quick")
-        // The superseded search was unblocked above; if its token were
-        // still live it would load `counting` within milliseconds. Wait
-        // for that observable load with a deadline (it exits as soon as a
-        // load happens) and assert it never came.
         let countingLoaded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let deadline = ContinuousClock.now + .seconds(2)
             let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -730,9 +706,6 @@ struct SiblingSearchTests {
         session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0) { applied in
             box.store(applied)
         }
-        // Superseding cancels the first search's token and retires its
-        // generation, so its completion reports not-applied and the newer
-        // result is the one that lands.
         session.updateAsync(query: FindQuery(text: "bar"), in: "bar bar", caret: 0)
         #expect(await eventually { box.applied == false })
         #expect(await eventually { session.query.text == "bar" && session.matches.count == 2 })
@@ -756,9 +729,6 @@ struct SiblingSearchTests {
         session.update(query: FindQuery(text: "foo"), in: appliedText, caret: 0)
         #expect(session.matches == appliedRanges)
 
-        // A pending search for a different snapshot must not apply after a
-        // cache-hit update for the already-applied snapshot: the cache hit
-        // retires the pending token and generation.
         let box = AppliedBox()
         let large = String(repeating: "foo ", count: 50_000)
         session.updateAsync(query: FindQuery(text: "foo"), in: large, caret: 0) { applied in
@@ -784,20 +754,15 @@ struct SiblingSearchTests {
         session.update(query: FindQuery(text: "foo"), in: text, caret: 0)
         #expect(session.matches.count == 2)
 
-        // Issuing the async search for a new query exposes the new query
-        // immediately; the old query's matches must already be gone, or a
-        // single Replace in this window reuses the cached "foo" hit.
         session.updateAsync(query: FindQuery(text: "bar"), in: text, caret: 0)
         #expect(session.query.text == "bar")
         #expect(session.matches.isEmpty)
 
-        // Replace re-derives from the live query instead of the stale cache.
         let edit = session.replacementEdit(in: text, template: "baz", caret: 0)
         #expect(edit?.range == NSRange(location: 4, length: 3))
         #expect(edit?.replacement == "baz")
         #expect(session.matches == [NSRange(location: 4, length: 3)])
 
-        // And the async path on its own applies the new query's matches.
         let fresh = FindSession()
         let large = String(repeating: "needle ", count: 20_000)
         fresh.updateAsync(query: FindQuery(text: "needle"), in: large, caret: 0)
@@ -813,10 +778,7 @@ struct SiblingSearchTests {
         case .timedOut:
             Issue.record("small search must not time out")
         }
-        #expect(FindEngine.replaceAllEdits(in: "foo foo", query: FindQuery(text: "foo"), template: "bar").count == 2)
 
-        // Shorten the bound so the timeout path is deterministic: 600k
-        // matches cannot enumerate within 50 ms on any machine.
         let saved = FindEngine.maximumSearchDuration
         FindEngine.maximumSearchDuration = 0.05
         defer { FindEngine.maximumSearchDuration = saved }
@@ -827,8 +789,6 @@ struct SiblingSearchTests {
         case .edits(let edits):
             Issue.record("timed-out search reported \(edits.count) edits")
         }
-        // The legacy wrapper still maps the timeout to no edits.
-        #expect(FindEngine.replaceAllEdits(in: text, query: FindQuery(text: "foo"), template: "bar").isEmpty)
     }
 
     @Test
@@ -913,8 +873,6 @@ private final class BlockingSearch: @unchecked Sendable {
             return true
         }
         if shouldBlock {
-            // The folder scan can finish late and repeat the query, so every
-            // pass waits; each one lets the next through.
             proceed.wait()
             proceed.signal()
         }
@@ -967,8 +925,6 @@ private final class CountingSearch: @unchecked Sendable {
     }
 }
 
-/// The production sibling wiring, shared by the tests above: sibling file
-/// sources through the one multi-file core with the sibling caps.
 private func siblingSearch(
     _ query: FindQuery,
     in urls: [URL],

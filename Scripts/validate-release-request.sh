@@ -1,5 +1,4 @@
 #!/bin/bash
-# Reject automatic events and non-main refs before production validation.
 set -euo pipefail
 
 if [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ] \

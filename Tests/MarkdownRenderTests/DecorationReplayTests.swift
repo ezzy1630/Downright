@@ -5,11 +5,19 @@ import Testing
 
 @testable import MarkdownRender
 
-/// Decorating the same text twice with one engine must give the same
-/// attributes: the second pass replays cached programs instead of decorating
-/// live, and the two paths must not diverge.
 @Suite("Decoration replay")
 struct DecorationReplayTests {
+    @Test func sourceAttributesReleaseTheirPayload() {
+        weak var retained: NSObject?
+        autoreleasepool {
+            let payload = NSObject()
+            retained = payload
+            let attributes = AttributeSet([.link: payload])
+            #expect(attributes.withoutTypography.values[.link] as? NSObject === payload)
+        }
+        #expect(retained == nil)
+    }
+
     static let text = """
     # Title
 

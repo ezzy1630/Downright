@@ -2,7 +2,6 @@ import Darwin
 import Dispatch
 import os
 
-/// Converts SIGTERM into a quit request and bounds time spent on a stalled main thread.
 final class TerminationSignal: Sendable {
     let watchdog: TerminationWatchdog
     private let source: DispatchSourceSignal
