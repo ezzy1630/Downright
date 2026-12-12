@@ -32,6 +32,7 @@ final class SnapshotStore: @unchecked Sendable {
         var date: Date
         var byteCount: Int
         var kind: SnapshotKind
+        var reviewOnly: Bool? = nil
 
         static func == (a: VersionRecord, b: VersionRecord) -> Bool {
             a.hash == b.hash && a.date == b.date
@@ -182,8 +183,28 @@ final class SnapshotStore: @unchecked Sendable {
 
     // MARK: - Reading
 
+    /// A partially accepted document may never have existed on disk. Retain
+    /// one comparison object under the normal history limits, before the
+    /// newest real version so it can never become the latest saved version.
+    func recordReviewBaseline(_ text: String, hash: String, for url: URL) {
+        queue.async { [self] in
+            guard case .loaded(var index) = loadIndexState(for: url),
+                  !index.versions.isEmpty,
+                  !index.versions.contains(where: { $0.hash == hash }) else { return }
+            let data = Data(text.utf8)
+            writeObjectIfNeeded(hash: hash, data: data)
+            index.versions.removeAll { $0.reviewOnly == true }
+            let record = VersionRecord(
+                hash: hash, date: Date(), byteCount: data.count, kind: .baseline, reviewOnly: true
+            )
+            index.versions.insert(record, at: max(0, index.versions.count - 1))
+            saveIndex(index, for: url)
+            pruneIfDue()
+        }
+    }
+
     func versions(for url: URL) -> [VersionRecord] {
-        if case .loaded(let index) = loadIndexState(for: url) { return index.versions }
+        if case .loaded(let index) = loadIndexState(for: url) { return index.versions.filter { $0.reviewOnly != true } }
         return []
     }
 

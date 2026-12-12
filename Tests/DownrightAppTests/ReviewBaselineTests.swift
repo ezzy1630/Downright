@@ -506,3 +506,146 @@ struct ReviewBaselineTests {
         #expect(document.undoManager.levelsOfUndo == 200)
     }
 }
+
+extension ReviewBaselineTests {
+    @Test @MainActor
+    func keepAndRestoreChangeOnlyOnePassageAndUndoIndependently() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        try Data(Self.original.utf8).write(to: url)
+        let document = Self.makeIsolatedDocument(in: root)
+        try document.open(url)
+        defer { document.close() }
+        try Data(Self.writes[2].utf8).write(to: url, options: .atomic)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+
+        let alpha = try #require(document.passage(at: 0))
+        #expect(alpha.before == "Alpha paragraph.\n")
+        #expect(document.decide(.keep, for: alpha))
+        #expect(document.reviewBaselineText == Self.writes[0])
+        #expect(!document.isDirty)
+        #expect(document.changes.count == 2)
+        #expect(!document.decide(.restore, for: alpha))
+        let bravo = try #require(document.passage(at: 0))
+        #expect(document.decide(.restore, for: bravo))
+        let expected = Self.writes[2].replacingOccurrences(of: "Bravo paragraph, revised.", with: "Bravo paragraph.")
+        #expect(document.text == expected)
+        #expect(document.isDirty)
+        #expect(document.changes.count == 1)
+        #expect(try Data(contentsOf: url) == Data(Self.writes[2].utf8))
+        document.undoManager.undo()
+        #expect(document.text == Self.writes[2])
+        #expect(!document.isDirty)
+        #expect(document.changes.count == 2)
+        document.undoManager.undo()
+        #expect(document.reviewBaselineText == Self.original)
+        #expect(document.changes.count == 3)
+        document.undoManager.redo()
+        document.undoManager.redo()
+        #expect(document.text == expected)
+        #expect(document.changes.count == 1)
+        try document.save()
+        #expect(try Data(contentsOf: url) == Data(expected.utf8))
+    }
+
+    @Test @MainActor
+    func keepSurvivesClosingWithoutInventingAFileVersion() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        let store = SnapshotStore(historyDirectory: root.appendingPathComponent("history"))
+        let states = DocumentStateStore(supportDirectory: root.appendingPathComponent("support"))
+        let document = MarkdownDocument(
+            parseWorker: MarkdownParseWorker(), snapshotStore: store, documentStateStore: states
+        )
+        try Data(Self.original.utf8).write(to: url)
+        try document.open(url)
+        try Data(Self.writes[1].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let preview = try #require(document.passage(at: 0))
+        #expect(document.decide(.keep, for: preview))
+        document.close()
+        await store.waitForPendingWrites()
+        #expect(!store.versions(for: url).contains { $0.hash == SnapshotStore.hash(Self.writes[0]) })
+        try document.open(url)
+        defer { document.close() }
+        #expect(document.reviewBaselineText == Self.writes[0])
+        #expect(document.changes.count == 1)
+        #expect(document.passage(at: 0)?.before == "Bravo paragraph.\n")
+    }
+
+    @Test @MainActor
+    func deletionAtEndRestoresAtTheGapAndInsertionRestoresToEmpty() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("end.md")
+        for (before, after) in [("🌍\nCafé\n", "🌍\n"), ("", "Only text"), ("Only text", "")] {
+            let file = root.appendingPathComponent(UUID().uuidString + url.lastPathComponent)
+            try Data(before.utf8).write(to: file)
+            let document = Self.makeIsolatedDocument(in: root)
+            try document.open(file)
+            defer { document.close() }
+            try Data(after.utf8).write(to: file)
+            try await completeExternalWrite(document) { document.handleExternalWrite() }
+            let preview = try #require(document.passage(at: 0))
+            #expect(document.decide(.restore, for: preview))
+            #expect(document.text.utf16.elementsEqual(before.utf16))
+            #expect(document.changes.isEmpty)
+            document.undoManager.undo()
+            #expect(document.text.utf16.elementsEqual(after.utf16))
+        }
+    }
+
+    @Test @MainActor
+    func previewCannotReplaceLocalEditsOrRaceTheWatcher() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        let document = Self.makeIsolatedDocument(in: root)
+        try Data(Self.original.utf8).write(to: url)
+        try document.open(url)
+        defer { document.close() }
+        try Data(Self.writes[0].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let preview = try #require(document.passage(at: 0))
+        document.replace(preview.hunk.newRange, with: "My text\n", actionName: "Edit")
+        #expect(!document.decide(.restore, for: preview))
+        #expect(document.text.contains("My text"))
+        document.undoManager.undo()
+        try Data(Self.writes[1].utf8).write(to: url, options: .atomic)
+        #expect(!document.decide(.keep, for: preview))
+        #expect(!document.decide(.restore, for: preview))
+        #expect(document.text == Self.writes[0])
+        #expect(document.reviewBaselineText == Self.original)
+        #expect(try Data(contentsOf: url) == Data(Self.writes[1].utf8))
+    }
+
+    @Test @MainActor
+    func reviewNavigationHighlightsOnlyTheChosenPassage() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        try Data(Self.original.utf8).write(to: url)
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(url, mode: .live)
+        let document = controller.markdownDocument
+        try Data(Self.writes[1].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let surface = controller.primaryContainer.textView
+        #expect(surface.changeMarks.isEmpty)
+        controller.perform(.reviewChanges)
+        let panel = try #require(controller.passagePanel)
+        #expect(panel.preview?.index == 0)
+        #expect(surface.changeMarks.count == 1)
+        controller.perform(.nextChange)
+        let second = try #require(panel.preview)
+        #expect(second.before == "Bravo paragraph.\n")
+        #expect(surface.changeMarks.first?.range == second.hunk.newRange)
+        controller.perform(.previousChange)
+        #expect(panel.preview?.index == 0)
+        controller.closeInspector()
+        #expect(surface.changeMarks.isEmpty)
+    }
+}

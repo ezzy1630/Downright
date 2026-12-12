@@ -152,6 +152,18 @@ the folder or **Backlinks** to see which files link to the current document.
 
 ### Review external edits when you need to
 
+Choose **Navigate → Review Changes** after a file changes on disk. The inspector
+shows the previous and current Markdown. The selected change is highlighted in
+the document while the inspector is open. Choose a passage by heading or use
+⌥⇧↑ and ⌥⇧↓ to step through changes. Adjacent edited lines form one passage.
+
+**Keep** accepts that passage without writing the file. **Restore** puts its
+previous wording into the editor as a normal edit, subject to your save settings.
+Both decisions support Undo. **Comment** attaches feedback to the passage,
+including the original wording of a deletion. **Copy Comments** copies open
+feedback as Markdown. If the text changes during review, check the latest file
+before making another decision.
+
 If another app or coding agent rewrites an open file, Downright can show the
 change in place, preserve dirty local edits, and let you review word-level
 differences. **Keep Mine** saves your current text over the external version

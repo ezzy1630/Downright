@@ -155,6 +155,7 @@ extension DocumentWindowController: CommandResponder {
         case .previousHeading: jumpHeading(forward: false)
         case .nextChange: jumpChange(forward: true)
         case .previousChange: jumpChange(forward: false)
+        case .reviewChanges: reviewChanges()
         case .markChangesReviewed: markChangesReviewed()
         case .followLinkAtCaret: return textView.activateLinkAtCaret()
         case .nextLink: return textView.moveToLink(forward: true)
@@ -298,6 +299,10 @@ extension DocumentWindowController: CommandResponder {
     }
 
     private func jumpChange(forward: Bool) {
+        if let panel = passagePanel, panel.preview != nil {
+            panel.move(forward ? 1 : -1)
+            return
+        }
         let offset = textView.topVisibleOffset
         let mark = forward
             ? markdownDocument.changes.next(after: offset)

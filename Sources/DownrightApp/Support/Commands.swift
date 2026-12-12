@@ -23,7 +23,7 @@ enum Command: String, CaseIterable, Codable {
     /// theirs bar, which is raised by a live external write and dismissed with
     /// it — so a reader who came back to a rewritten file later had no way at
     /// all to put the highlighting out.
-    case markChangesReviewed
+    case reviewChanges, markChangesReviewed
     case followLinkAtCaret, nextLink, previousLink
     case scrollDown, scrollUp, pageDown, pageUp, documentStart, documentEnd
     case goBack, goForward
@@ -107,6 +107,7 @@ enum Command: String, CaseIterable, Codable {
         case .previousHeading: return "Previous Heading"
         case .nextChange: return "Next Change"
         case .previousChange: return "Previous Change"
+        case .reviewChanges: return "Review Changes"
         case .markChangesReviewed: return "Mark Changes Reviewed"
         case .followLinkAtCaret: return "Open Link at Caret"
         case .nextLink: return "Next Link"
@@ -250,7 +251,7 @@ enum Command: String, CaseIterable, Codable {
              .reviewPanel, .workspace, .localAI:
             return .view
         case .nextHeading, .previousHeading, .nextChange, .previousChange,
-             .markChangesReviewed,
+             .reviewChanges, .markChangesReviewed,
              .followLinkAtCaret, .nextLink, .previousLink, .scrollDown, .scrollUp,
              .pageDown, .pageUp, .documentStart, .documentEnd, .goBack, .goForward:
             return .navigate
@@ -329,7 +330,7 @@ enum Command: String, CaseIterable, Codable {
             // to a real `.md` before the sheet opens, so AirDrop always carries
             // a file the receiver can open rather than a nameless text blob.
             return .document
-        case .nextChange, .previousChange, .markChangesReviewed:
+        case .nextChange, .previousChange, .reviewChanges, .markChangesReviewed:
             return .changeMarks
         default:
             return .document

@@ -1202,3 +1202,18 @@
 "windowSide::Right" = "右侧";
 "version update status check now what's new" = "版本 更新 状态 立即检查 更新内容";
 "↑ ↓ Move   Return Open   Esc Close" = "↑ ↓ 移动   Return 打开   Esc 关闭";
+
+"Review Changes" = "审阅更改";
+"Before" = "更改前";
+"After" = "更改后";
+"Before and after" = "更改前后对比";
+"Change %lld of %lld" = "第 %lld 处更改，共 %lld 处";
+"Comment added" = "已添加批注";
+"Keep" = "保留";
+"Keep Change" = "保留更改";
+"Restore Change" = "还原更改";
+"Keep this passage and move to the next change" = "保留此段并前往下一处更改";
+"Put the previous text back in the editor" = "在编辑器中还原原文";
+"No open comments" = "没有待处理的批注";
+"Review unavailable for this edit" = "暂时无法审阅此编辑";
+"The file changed. Review the latest version first." = "文件已更改。请先审阅最新版本。";

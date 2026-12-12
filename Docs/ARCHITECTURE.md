@@ -683,3 +683,17 @@ the `down` CLI, Spotlight importers, and exporters never localize.
   preview update when reopened. macOS system panels (`NSOpenPanel`,
   `NSSavePanel`, Print, Share) and Sparkle dialogs follow `AppleLanguages` and
   update on the next launch.
+
+## Reviewing individual external changes
+
+The review inspector pairs the original UTF-16 hunk ranges with a generation
+identifier. Highlights use display anchors only. Keep replaces one range of
+the review baseline, while Restore edits the corresponding source range through
+the document undo manager. Both require the current comparison, an unchanged
+editor snapshot, no conflict and a matching disk inspection. A changed buffer
+disables decisions. Existing save-time checks still protect the actual write.
+
+A partially accepted comparison can differ from every real file version.
+SnapshotStore retains one such object per document under its ordinary pruning
+limits, excluding it from the visible version list. The document state points
+to the baseline by hash as usual. Unavailable history disables selective edits.
