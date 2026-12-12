@@ -1,10 +1,6 @@
 import Foundation
 
-/// Where Downright keeps its state.  Unsandboxed (§3.4), so these are real
-/// paths in Application Support rather than a container.
 enum AppPaths {
-    static let bundleIdentifier = "com.ezzy.downright"
-
     static var supportDirectory: URL {
         if let override = ProcessInfo.processInfo.environment["DOWNRIGHT_SUPPORT_DIRECTORY"],
            !override.isEmpty
@@ -16,12 +12,10 @@ enum AppPaths {
         return base.appendingPathComponent("Downright", isDirectory: true)
     }
 
-    /// Content-addressed snapshot store for local time-travel (§8.3).
     static var historyDirectory: URL {
         supportDirectory.appendingPathComponent("history", isDirectory: true)
     }
 
-    /// Per-document reading state: scroll position, mode, zoom, folds (§8.2).
     static var stateDirectory: URL {
         supportDirectory.appendingPathComponent("state", isDirectory: true)
     }
@@ -42,9 +36,6 @@ enum AppPaths {
         supportDirectory.appendingPathComponent("session.json")
     }
 
-    /// What a support directory is for, in the words the user would use.  When
-    /// the directory cannot be created the warning has to name the feature that
-    /// stops working, not the path that failed.
     enum Purpose: CaseIterable {
         case support, history, state, themes
 
@@ -57,7 +48,6 @@ enum AppPaths {
             }
         }
 
-        /// Reads as the tail of "Downright can't save …".
         var featureDescription: String {
             switch self {
             case .support: return "your settings, keyboard shortcuts, or the last session"
@@ -68,7 +58,6 @@ enum AppPaths {
         }
     }
 
-    /// A directory Downright could not create, and what that costs the user.
     struct PreparationFailure {
         var purpose: Purpose
         var error: Error
@@ -78,18 +67,12 @@ enum AppPaths {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    /// Best-effort creation for call sites that are about to write anyway and
-    /// will report their own write failure.  Callers that need to know use
-    /// `create(_:)`.
     @discardableResult
     static func ensure(_ directory: URL) -> URL {
         try? create(directory)
         return directory
     }
 
-    /// Creates every directory the app needs and reports the ones it could not.
-    /// A failure here disables a whole feature for the rest of the session, so
-    /// the caller is expected to say so rather than let it fail silently.
     static func prepareAll() -> [PreparationFailure] {
         Purpose.allCases.compactMap { purpose in
             do {

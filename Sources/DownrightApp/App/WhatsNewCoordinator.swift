@@ -1,12 +1,11 @@
 import AppKit
 
-/// Says once, after an update, that there is something new to read.
 @MainActor
 final class WhatsNewCoordinator {
     private let window: () -> NSWindow?
     private let showChanges: (_ since: String) -> Void
     private let preferences: Preferences
-    private var timer: Timer?
+    private var timer: ForegroundTimer?
 
     init(
         preferences: Preferences,
@@ -21,12 +20,9 @@ final class WhatsNewCoordinator {
     func start() {
         guard timer == nil, let running = WhatsNew.runningVersion, let whatsNew = WhatsNew.bundled,
               let previous = pendingVersion(running: running, whatsNew: whatsNew) else { return }
-        // Default run-loop mode defers the notice during menus, mouse
-        // tracking, live resize, and modal interactions.
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.present(running: running, previous: previous) }
+        timer = ForegroundTimer(interval: 2) { [weak self] in
+            self?.present(running: running, previous: previous)
         }
-        timer?.tolerance = 1
     }
 
     func stop() {
@@ -34,9 +30,6 @@ final class WhatsNewCoordinator {
         timer = nil
     }
 
-    /// The version to show changes since.  A launch with nothing to announce
-    /// records the running version, so the next update has something to
-    /// compare with; an older app never rewrites a newer one's record.
     func pendingVersion(running: String, whatsNew: WhatsNew) -> String? {
         let recorded = preferences.values.lastSeenVersion
         let previous = WhatsNew.previousVersion(
@@ -47,8 +40,6 @@ final class WhatsNewCoordinator {
         return nil
     }
 
-    /// Recorded as the notice appears, so closing the window or quitting
-    /// without pressing anything still counts as having been told.
     func record(_ version: String) {
         preferences.update { $0.lastSeenVersion = version }
     }

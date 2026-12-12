@@ -17,32 +17,12 @@ public enum MathFont: String, CaseIterable, Identifiable {
     public var id: Self { self }  // Makes things simpler for SwiftUI
 
     case latinModernFont = "latinmodern-math"
-    case kpMathLightFont = "KpMath-Light"
-    case kpMathSansFont  = "KpMath-Sans"
-    case xitsFont        = "xits-math"
-    case termesFont      = "texgyretermes-math"
-    case asanaFont       = "Asana-Math"
-    case eulerFont       = "Euler-Math"
-    case firaFont        = "FiraMath-Regular"
-    case notoSansFont    = "NotoSansMath-Regular"
-    case libertinusFont  = "LibertinusMath-Regular"
-    case garamondFont    = "Garamond-Math"
-    case leteSansFont    = "LeteSansMath"
+    // Downright patch 8: only Latin Modern ships; see PATCHES.md.
     
     var fontFamilyName: String {
         switch self {
             case .latinModernFont:  "Latin Modern Math"
-            case .kpMathLightFont:  "KpMath"
-            case .kpMathSansFont:   "KpMath"
-            case .xitsFont:         "XITS Math"
-            case .termesFont:       "TeX Gyre Termes Math"
-            case .asanaFont:        "Asana Math"
-            case .eulerFont:        "Euler Math"
-            case .firaFont:         "Fira Math"
-            case .notoSansFont:     "Noto Sans Math"
-            case .libertinusFont:   "Libertinus Math"
-            case .garamondFont:     "Garamond Math"
-            case .leteSansFont:     "Lete Sans Math"
+
         }
     }
 	

@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import DownrightApp
 
-/// An unreadable settings/profiles file is not an absent one: both stores
-/// must move the original aside under a backup name and report the
-/// recovery, never silently start from defaults over the top of it.
 struct SettingsRecoveryTests {
     private func tempURL(_ name: String) -> URL {
         URL(fileURLWithPath: NSTemporaryDirectory())
@@ -48,9 +45,6 @@ struct SettingsRecoveryTests {
     }
 
     @Test func unreadablePreferencesFileIsRecoveredAsideNotAbsent() throws {
-        // A directory where the file belongs: reading it fails with
-        // something other than "no such file", which used to be treated
-        // as a first run and then overwritten by the next settings change.
         let url = tempURL("preferences.json")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -105,10 +99,6 @@ struct SettingsRecoveryTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
-    /// When the unreadable profiles file could not be moved aside it is
-    /// still the only copy, so a save must be held — not written over it —
-    /// even once the directory is writable again.  The hold reports through
-    /// the same edge-triggered persistence failure as a failed write.
     @Test @MainActor func saveIsHeldWhileTheUnmovedProfilesFileIsTheOnlyCopy() throws {
         let url = tempURL("reader-profiles.json")
         let directory = url.deletingLastPathComponent()
@@ -122,8 +112,6 @@ struct SettingsRecoveryTests {
         var failureReports = 0
         store.onPersistenceFailure = { _ in failureReports += 1 }
 
-        // A read-only directory makes the move-aside fail, leaving the
-        // original in place with no backup.
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
         #expect(store.loadCustomProfiles().isEmpty)
         guard case .recovered(let backup) = store.loadState else {
@@ -133,8 +121,6 @@ struct SettingsRecoveryTests {
         #expect(backup == nil)
         #expect(FileManager.default.fileExists(atPath: url.path))
 
-        // Restore writability so the save below *could* overwrite the file:
-        // only the hold should stop it.
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
         let profile = ReaderProfile.custom(name: "Keep Me")
         #expect(store.save(.upsert(profile)) == nil)

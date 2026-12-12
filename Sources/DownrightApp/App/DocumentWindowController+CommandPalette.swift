@@ -1,21 +1,14 @@
 import AppKit
 import ObjectiveC
 
-/// Retains the close handler on the panel itself: `NSPanel.delegate` is
-/// weak, so the handler must be owned by the panel it observes.  This is
-/// panel-scoped storage, not controller state (which is stored properties).
 private var commandPaletteCloseHandlerKey: UInt8 = 0
 
-/// Floating command palette presentation.  The palette asks this controller to
-/// run one `Command`; it never edits the document or dispatches actions itself.
 @MainActor
 extension DocumentWindowController: CommandPaletteViewDelegate {
     func setQuickOpenProviders(_ providers: [any QuickOpenProvider]) {
         quickOpenProviders = providers
     }
 
-    /// Show or focus the palette.  Add this method to the command switch and
-    /// keybinding table when the command is exposed as a first-class command.
     func showCommandPalette() {
         if let existing = commandPaletteWindow {
             existing.makeKeyAndOrderFront(nil)
@@ -25,10 +18,10 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
 
         let palette = CommandPaletteView(
             styleSheet: activeStyleSheet,
-            recentStore: UserDefaultsCommandPaletteRecentStore(),
+            recentStore: CommandPaletteRecentStore(),
             model: CommandPaletteModel(
                 commands: Command.allCases.filter { $0.isEnabled(in: commandContext) },
-                recentCommands: UserDefaultsCommandPaletteRecentStore().recentCommands(),
+                recentCommands: CommandPaletteRecentStore().recentCommands(),
                 providers: [
                     CurrentDocumentQuickOpenProvider(document: markdownDocument.currentParse()),
                     RecentFilesQuickOpenProvider(
@@ -93,10 +86,7 @@ extension DocumentWindowController: CommandPaletteViewDelegate {
         case .command(let command):
             perform(command)
         case .select(let range):
-            guard range.upperBound <= markdownDocument.storage.length else { return }
-            containerTextView.setSourceSelectedRanges([range])
-            containerTextView.scroll(toOffset: range.location, position: .visible, animated: true)
-            window?.makeFirstResponder(containerTextView)
+            selectSourceRange(range)
         case .open(let url):
             (NSApp.delegate as? AppDelegate)?.open(url, mode: mode)
         case .openAt(let url, let range):

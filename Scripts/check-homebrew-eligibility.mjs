@@ -11,10 +11,6 @@ if (process.argv.includes("--help")) {
   process.exit(0);
 }
 
-// Unauthenticated GitHub API calls share a 60 req/h budget per source IP, so
-// a shared CI runner can be rate-limited into a raw failure.  Use
-// GITHUB_TOKEN when the environment provides one (read-only public data; the
-// token only raises the limit and is never logged).
 const headers = { accept: "application/vnd.github+json", "user-agent": "downright-homebrew-readiness" };
 if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
 

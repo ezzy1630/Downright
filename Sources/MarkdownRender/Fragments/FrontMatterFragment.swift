@@ -1,14 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// YAML front matter as a compact metadata card, **not a code block** (§5.1).
-///
-/// Agents put the useful summary of a document in its front matter and every
-/// other viewer renders it as an undifferentiated grey slab of YAML.  Reading
-/// it as a key/value card is a two-line change in perception.
-///
-/// In Live mode with the caret inside, the provider hands back a plain
-/// fragment instead and the raw YAML shows through, highlighted (§6.2).
 final class FrontMatterFragment: DownrightFragment {
     private static let headerHeight: CGFloat = 25
     private static let horizontalInset: CGFloat = 10
@@ -27,7 +19,6 @@ final class FrontMatterFragment: DownrightFragment {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Interior YAML newlines become prose spaces in the presentation layer.
     private func singleLine(_ value: String) -> String {
         let collapsed = value.replacingOccurrences(of: "\n", with: " ")
         let squashed = collapsed.split(whereSeparator: \.isWhitespace).joined(separator: " ")

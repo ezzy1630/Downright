@@ -19,7 +19,7 @@ def require_artifact_path(path):
     try:
         relative = Path(path).resolve().relative_to(root)
     except ValueError:
-        return  # External artifacts do not enter the source fingerprint.
+        return
     if subprocess.run(["git", "check-ignore", "--quiet", str(relative) + "/"]).returncode:
         raise SystemExit(f"Artifact directory must be outside the repository or git-ignored: {path}")
 
@@ -46,8 +46,6 @@ def main():
     require_artifact_path(args.output)
     before = report.fingerprint()
     args.output.mkdir(parents=True, exist_ok=True)
-    # Bind --skip-build trials to fresh build products, not an older checkout
-    # that happened to use the caller's scratch directory.
     with (args.output / "build.log").open("w") as log:
         build = subprocess.run(["swift", "build", "--build-tests", "--scratch-path", scratch, *flags],
                                stdout=log, stderr=subprocess.STDOUT)
@@ -55,7 +53,6 @@ def main():
             raise SystemExit(f"swift build failed; see {args.output / 'build.log'}")
     trials = []
     for repeat in range(args.repeats):
-        # Alternate ordering to avoid consistently giving one mode warm caches.
         modes = ("serial", "parallel") if repeat % 2 == 0 else ("parallel", "serial")
         for mode in modes:
             command = ["swift", "test", "--skip-build", "--scratch-path", scratch,
@@ -80,8 +77,6 @@ def main():
                         path.write_text(log)
                         raise SystemExit(f"{mode} trial exceeded 600 seconds; see {path}")
                 except BaseException:
-                    # The trial owns a separate process group, so terminal
-                    # interruption and communication errors must retire it too.
                     with suppress(ProcessLookupError):
                         os.killpg(process.pid, signal.SIGKILL)
                     process.wait()

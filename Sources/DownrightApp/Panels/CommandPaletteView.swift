@@ -7,8 +7,6 @@ protocol CommandPaletteViewDelegate: AnyObject {
     func commandPaletteDidCancel(_ palette: CommandPaletteView)
 }
 
-/// A compact, keyboard-first command launcher.  It owns only search state;
-/// command execution stays with the window's single `perform(_:)` owner.
 @MainActor
 final class CommandPaletteView: NSView, PanelSurface {
     weak var delegate: CommandPaletteViewDelegate?
@@ -27,8 +25,6 @@ final class CommandPaletteView: NSView, PanelSurface {
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
     private let hintLabel = NSTextField(labelWithString: L10n.tr("↑ ↓ Move   Return Open   Esc Close"))
-    /// The prefixes exist and nothing said so.  A filter you cannot discover
-    /// is a filter nobody uses (§7.2).
     private let prefixLabel = NSTextField(
         labelWithString: L10n.tr("> commands   @ symbols   # headings   task: tasks   file:   link:   asset:")
     )
@@ -39,14 +35,13 @@ final class CommandPaletteView: NSView, PanelSurface {
     private var actions: [ButtonAction] = []
 
     convenience init() {
-        self.init(styleSheet: .current, recentStore: UserDefaultsCommandPaletteRecentStore())
+        self.init(styleSheet: .current, recentStore: CommandPaletteRecentStore())
     }
 
     init(
         styleSheet: StyleSheet,
         recentStore: CommandPaletteRecentStore,
-        model: CommandPaletteModel? = nil,
-        providers: [any QuickOpenProvider] = []
+        model: CommandPaletteModel? = nil
     ) {
         self.styleSheet = styleSheet
         self.backdrop = PanelBackdrop(
@@ -55,7 +50,7 @@ final class CommandPaletteView: NSView, PanelSurface {
             blendingMode: .withinWindow
         )
         self.recentStore = recentStore
-        self.model = model ?? CommandPaletteModel(recentCommands: recentStore.recentCommands(), providers: providers)
+        self.model = model ?? CommandPaletteModel(recentCommands: recentStore.recentCommands())
         super.init(frame: .zero)
         buildInterface()
         reloadResults()
@@ -238,8 +233,6 @@ final class CommandPaletteView: NSView, PanelSurface {
         updateEmptyState()
     }
 
-    /// A typo produced a blank rectangle.  Say what happened and how to get
-    /// out of it instead (§11.4).
     private func updateEmptyState() {
         guard model.quickResults.isEmpty else {
             emptyState.isHidden = true
@@ -309,19 +302,15 @@ final class CommandPaletteView: NSView, PanelSurface {
         delegate?.commandPalette(self, didChoose: result)
     }
 
-    /// Esc closes the palette even if the local key monitor is not installed —
-    /// the responder chain answers as well as the monitor does.
     override func cancelOperation(_ sender: Any?) {
         delegate?.commandPaletteDidCancel(self)
     }
 
     @objc private func rowClicked(_ sender: NSTableView) {
-        // The first click already ran it; a double-click must not run it twice.
         guard (NSApp.currentEvent?.clickCount ?? 1) < 2 else { return }
         choose(row: sender.clickedRow)
     }
 
-    /// Runs the result in `row`.  A click below the last row reports -1.
     func choose(row: Int) {
         guard model.quickResults.indices.contains(row) else { return }
         model.select(index: row)
@@ -354,7 +343,6 @@ extension CommandPaletteView: NSTableViewDataSource, NSTableViewDelegate {
     ) -> NSView? {
         guard model.quickResults.indices.contains(row) else { return nil }
         let result = model.quickResults[row]
-        // Reuse: this table reloads on every keystroke.
         let identifier = NSUserInterfaceItemIdentifier("commandPaletteRow")
         let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? CommandPaletteRowView
             ?? CommandPaletteRowView(identifier: identifier)
@@ -390,7 +378,6 @@ private final class CommandPaletteRowView: NSTableCellView {
         self.identifier = identifier
         titleLabel.font = PanelFont.rowEmphasised
         metadataLabel.font = PanelFont.secondary
-        // Long paths used to be cut off mid-glyph with no ellipsis.
         titleLabel.lineBreakMode = .byTruncatingTail
         metadataLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.translatesAutoresizingMaskIntoConstraints = false

@@ -42,9 +42,6 @@ struct NativeRenderInputTests {
         #expect(view.textStorage?.string == source)
     }
 
-    /// Issue #68 made a caret inside a block object reveal it immediately. A
-    /// plain click on an image still opens it without swapping it to source;
-    /// Option-click is the edit gesture and reveals the Markdown.
     @Test func imageClickOpensWithoutRevealAndOptionClickEdits() throws {
         _ = NSApplication.shared
         let source = "Before.\n\n![Pixel](pixel.png)\n\nAfter.\n"
@@ -69,7 +66,6 @@ struct NativeRenderInputTests {
         try #require(window.makeFirstResponder(view))
         try #require(try layoutFragment(at: image.location, in: view) is ImageFragment, "The image must start rendered")
 
-        // Inside the invisible source glyphs at the image's left edge.
         let glyph = try #require(view.rect(forOffset: image.location + 4))
         let point = view.convert(NSPoint(x: glyph.minX + 1, y: glyph.midY), to: nil)
 

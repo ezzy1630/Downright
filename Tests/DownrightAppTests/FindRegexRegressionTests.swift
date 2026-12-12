@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import MarkdownCore
 @testable import DownrightApp
 
 struct FindRegexRegressionTests {
@@ -30,45 +31,47 @@ struct FindRegexRegressionTests {
         }
     }
 
-    @Test func replacementPreservesLookaroundCaptures() throws {
+    @Test func replacementPreservesLookaroundCaptures() {
         let text = "foo bar foo baz"
         let query = FindQuery(text: #"(foo)(?= (bar|baz))"#, isRegex: true)
-        let matches = FindEngine.matches(in: text, query: query)
+        let matches = FindEngine.outcomeMatches(in: text, query: query).ranges
         #expect(matches.count == 2)
-        let first = try #require(matches.first)
-        #expect(FindEngine.replacement(for: first, in: text, query: query, template: "$2:$1") == "bar:foo")
-        let edits = FindEngine.replaceAllEdits(in: text, query: query, template: "$2:$1")
+        let edits = replaceAllEdits(in: text, query: query, template: "$2:$1")
         #expect(edits.map(\.replacement) == ["bar:foo", "baz:foo"])
         #expect(edits.map(\.range) == matches)
     }
 
-    @Test func replacementKeepsOriginalAnchorSemantics() throws {
+    @Test func replacementKeepsOriginalAnchorSemantics() {
         let text = "foo bar"
         let query = FindQuery(text: #"(foo$)|(foo)"#, isRegex: true)
-        let match = try #require(FindEngine.matches(in: text, query: query).first)
-        #expect(FindEngine.replacement(for: match, in: text, query: query, template: "$1/$2") == "/foo")
-        #expect(FindEngine.replaceAllEdits(in: text, query: query, template: "$1/$2").first?.replacement == "/foo")
+        #expect(replaceAllEdits(in: text, query: query, template: "$1/$2").first?.replacement == "/foo")
     }
 
-    @Test func replacementPreservesSelectionScope() throws {
+    @Test func replacementPreservesSelectionScope() {
         let text = "outside foo bar outside"
         let query = FindQuery(text: #"^(foo)(?= bar$)"#, isRegex: true, scope: NSRange(location: 8, length: 7))
-        let match = try #require(FindEngine.matches(in: text, query: query).first)
-        #expect(FindEngine.replacement(for: match, in: text, query: query, template: "$1!") == "foo!")
-        #expect(FindEngine.replaceAllEdits(in: text, query: query, template: "$1!").first?.replacement == "foo!")
+        #expect(replaceAllEdits(in: text, query: query, template: "$1!").first?.replacement == "foo!")
     }
 
     @Test func wholeWordAppliesToEveryAlternativeWithoutShiftingCaptures() {
         let text = "foobar foo bar"
         let query = FindQuery(text: #"(foo)|(bar)"#, isRegex: true, wholeWord: true)
-        #expect(FindEngine.matches(in: text, query: query) == [NSRange(location: 7, length: 3), NSRange(location: 11, length: 3)])
-        #expect(FindEngine.replaceAllEdits(in: text, query: query, template: "$1/$2").map(\.replacement) == ["foo/", "/bar"])
+        #expect(FindEngine.outcomeMatches(in: text, query: query).ranges == [NSRange(location: 7, length: 3), NSRange(location: 11, length: 3)])
+        #expect(replaceAllEdits(in: text, query: query, template: "$1/$2").map(\.replacement) == ["foo/", "/bar"])
     }
 
     @Test func literalReplacementLeavesDollarSignsAndBackslashesUntouched() {
         let query = FindQuery(text: "foo")
-        #expect(FindEngine.replaceAllEdits(in: "foo foo", query: query, template: #"$1\bar"#).map(\.replacement) == [#"$1\bar"#, #"$1\bar"#])
+        #expect(replaceAllEdits(in: "foo foo", query: query, template: #"$1\bar"#).map(\.replacement) == [#"$1\bar"#, #"$1\bar"#])
     }
+}
+
+private func replaceAllEdits(in text: String, query: FindQuery, template: String) -> [TextEdit] {
+    guard case .edits(let edits) = FindEngine.replaceAllOutcome(in: text, query: query, template: template) else {
+        Issue.record("the search timed out")
+        return []
+    }
+    return edits
 }
 
 struct FindSessionReplacementTests {
@@ -128,9 +131,13 @@ struct FindSessionReplacementTests {
         session.update(query: FindQuery(text: "foo"), in: "foo", caret: 0)
         #expect(session.replacementEdit(in: "bar", template: "new", caret: 0) == nil)
         #expect(session.matches.isEmpty)
-        session.update(query: FindQuery(text: "foo"), in: "foo", caret: 0)
+        let text = "foo foo"
+        session.update(query: FindQuery(text: "foo"), in: text, caret: 0)
+        #expect(session.matches.count == 2)
         session.clear()
-        #expect(session.replacementEdit(in: "foo", template: "new", caret: 0) == nil)
+        #expect(session.matches.isEmpty)
+        #expect(session.query.isEmpty)
+        #expect(session.replacementEdit(in: text, template: "new", caret: 0) == nil)
     }
 
     @Test func changingQueryReplacesCachedMatchesAndKeepsLiteralTemplate() throws {
@@ -143,8 +150,6 @@ struct FindSessionReplacementTests {
     }
 }
 
-/// Bounded and asynchronous searches: every match is found, a runaway pattern
-/// stops, and superseded session updates are discarded.
 @MainActor
 struct FindSessionAsyncTests {
     @Test func replacementDuringPendingSearchUsesTheSameMatchAsItsCompletion() async throws {
@@ -155,8 +160,6 @@ struct FindSessionAsyncTests {
         before.updateAsync(query: query, in: text, caret: 10)
         after.updateAsync(query: query, in: text, caret: 10)
 
-        // Async results can only publish on the main queue, so this Replace
-        // runs before either result can land.
         let early = try #require(before.replacementEdit(in: text, template: "bar", caret: 0))
         try #require(await waitForAppKitState("async find result") { after.currentMatch != nil })
         let settled = try #require(after.replacementEdit(in: text, template: "bar", caret: 0))
@@ -177,7 +180,7 @@ struct FindSessionAsyncTests {
     @Test func largeScopeSearchFindsEveryMatch() {
         let text = String(repeating: "foo ", count: 50_000)
         let query = FindQuery(text: "foo")
-        #expect(FindEngine.matches(in: text, query: query).count == 50_000)
+        #expect(FindEngine.outcomeMatches(in: text, query: query).ranges.count == 50_000)
         #expect(FindEngine.outcomeMatches(in: text, query: query, limit: 100).ranges.count == 100)
 
         let session = FindSession()
@@ -209,8 +212,6 @@ struct FindSessionAsyncTests {
         session.update(query: FindQuery(text: "bar"), in: "bar bar", caret: 0)
         #expect(session.matches.count == 2)
 
-        // The abandoned worker's completion must land (as discarded)
-        // without replacing the newer synchronous result.
         #expect(await waitForAppKitState("stale find completion") { box.applied == false })
         #expect(session.matches.count == 2)
         #expect(session.query.text == "bar")

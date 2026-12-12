@@ -43,8 +43,6 @@ last_status=
 while :; do
     if ! run_details="$(gh api --hostname github.com "repos/$repo/actions/runs/$run_id" \
         --jq '[.head_sha, .head_branch, .path, .event, .status, (.conclusion // "-")] | @tsv' 2>&1)"; then
-        # A new dispatch can return 404 before it is visible. Temporary server
-        # errors can also happen midway through a run.
         read_failures=$((read_failures + 1))
         if [[ ! "$run_details" =~ HTTP[[:space:]](404|5[0-9]{2}) || "$read_failures" -ge 12 ]]; then
             printf '%s\n' "$run_details" >&2

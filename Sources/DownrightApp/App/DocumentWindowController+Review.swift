@@ -17,8 +17,6 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         installTrailing(panel)
     }
 
-    /// Command-line review requests are idempotent: reopening an already
-    /// visible panel should leave it visible rather than toggling it closed.
     func ensureReviewPanelVisible(localOnly: Bool = false) {
         guard reviewPanel == nil else { return }
         showReviewPanel(localOnly: localOnly)
@@ -43,8 +41,6 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         configureReviewPanel(reviewPanel)
     }
 
-    /// Create a local review for the current source selection.  The caller
-    /// supplies the text shown to the reviewer; no network account is needed.
     @discardableResult
     func addReview(kind: ReviewKind, body: String, replacement: String? = nil) -> ReviewItem? {
         guard let url = markdownDocument.url else { return nil }
@@ -56,6 +52,10 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
             replacement: replacement
         )
         guard let review else { return nil }
+        return saveReview(review, for: url)
+    }
+
+    private func saveReview(_ review: ReviewItem, for url: URL) -> ReviewItem? {
         let loaded: ReviewSidecar
         do {
             loaded = try reviewStore.load(for: url)
@@ -77,11 +77,8 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
 
     func reviewPanel(_ panel: ReviewPanelView, didSelect review: ReviewItem) {
         let resolution = ReviewAnchorResolver.resolve(review.anchor, in: markdownDocument.text)
-        guard let range = resolution.range,
-              range.upperBound <= markdownDocument.storage.length else { return }
-        containerTextView.setSourceSelectedRanges([range])
-        containerTextView.scroll(toOffset: range.location, position: .visible, animated: true)
-        window?.makeFirstResponder(containerTextView)
+        guard let range = resolution.range else { return }
+        selectSourceRange(range)
     }
 
     func reviewPanel(_ panel: ReviewPanelView, didApply review: ReviewItem) {
@@ -125,13 +122,14 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         guard pasteboard.setString(text, forType: .string) else { return false }
         let count = reviews.filter { $0.state == .open }.count
         let status = count == 1 ? L10n.tr("Copied 1 comment") : L10n.tr("Copied %lld comments", count)
+        passagePanel?.report(status)
         reviewPanel?.report(status)
         announceTransientStatus(status)
         return true
     }
 
-    func presentAddReview(kind: ReviewKind) {
-        guard let window, containerTextView.sourceSelectedRange.length > 0 else {
+    func presentAddReview(kind: ReviewKind, passage: MarkdownDocument.Passage? = nil) {
+        guard let window, passage != nil || containerTextView.sourceSelectedRange.length > 0 else {
             NSSound.beep()
             return
         }
@@ -164,6 +162,24 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
             let reviewBody = body.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let passage, let self {
+                guard let url = markdownDocument.url,
+                      let passage = markdownDocument.validatedPassage(passage) else {
+                    reportPassageStatus(L10n.tr("The file changed. Review the latest version first."))
+                    return
+                }
+                // Quote removed text from its original location, never the
+                // surviving character that happens to carry the deletion mark.
+                let deleted = passage.hunk.newRange.length == 0
+                if let item = ReviewSidecarEngine.makeReview(
+                    kind: .comment,
+                    in: deleted ? markdownDocument.reviewBaselineText : markdownDocument.text,
+                    range: deleted ? passage.hunk.oldRange : passage.hunk.newRange, body: reviewBody
+                ), saveReview(item, for: url) != nil {
+                    reportPassageStatus(L10n.tr("Comment added"))
+                }
+                return
+            }
             _ = self?.addReview(
                 kind: kind,
                 body: reviewBody.isEmpty && kind == .suggestion ? "Suggested replacement" : reviewBody,

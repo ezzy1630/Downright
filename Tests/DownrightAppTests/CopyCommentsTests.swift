@@ -151,7 +151,6 @@ struct CopyCommentsTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("guide.md")
         try Data(source.utf8).write(to: file)
-        // Reading it would wait forever for something to write to it.
         try #require(mkfifo(LocalReviewSidecarStore.sidecarURL(for: file).path, 0o600) == 0)
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -170,9 +169,9 @@ struct CopyCommentsTests {
         #expect(edit.items.contains { MainMenu.command(for: $0) == .copyComments })
         var palette = CommandPaletteModel(bindings: { _ in [] })
         palette.updateQuery("Copy Comments")
-        #expect(palette.results.first?.command == .copyComments)
+        #expect(palette.listedCommands.first == .copyComments)
         palette.updateQuery("review")
-        #expect(palette.results.first?.command == .reviewPanel)
+        #expect(palette.listedCommands.first == .reviewPanel)
     }
 
     @Test(arguments: ["en", "zh-Hans"])

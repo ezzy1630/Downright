@@ -18,8 +18,6 @@ MESSAGES = {
     "missing-interpolation": "Write \\(…) so the value is interpolated; as written every run shares one literal path.",
 }
 
-# Mask comments and literals without changing offsets. Keep literal spans so
-# known-issue reasons can be inspected without treating fixture text as code.
 SWIFT_NON_CODE = re.compile(r'//[^\n]*|/\*|(?P<raw>\#*)(?P<quote>"""|")')
 SWIFT_WAIT = re.compile(
     r"\b(?:Thread|Task(?:\s*<[^;{}\n]+>)?|Darwin)\s*\.\s*(?:u?sleep)\s*\("
@@ -31,8 +29,6 @@ NESTED_COMMENT = re.compile(r"/\*|\*/")
 ISSUE_URL = re.compile(r"https?://[^\s\"<>/]+/[^\s\"<>]+")
 DOUBLE_NAME = r"(?:(?:Fake|Mock|Stub)[A-Z]\w*|\w+(?:Fake|Mock|Stub)|Fake|Mock|Stub)"
 SWIFT_DOUBLE = re.compile(rf"\b(?:class|struct|actor)\s+{DOUBLE_NAME}\s*:\s*[^{{]*?{{")
-# `"fixture-(UUID().uuidString)"` lost its backslash: every run then shares one
-# literal path and concurrent runs delete each other's fixtures.
 UNINTERPOLATED = re.compile(r"(?<![\\#])\((?:UUID|NSUUID|Date|ProcessInfo)\b")
 ASSERTION = re.compile(r"\b(?:XCTAssert\w*|XCTFail)\s*\(|#(?:expect|require)\s*\(|\bIssue\.record\s*\(")
 
@@ -100,8 +96,6 @@ def swift_violations(source):
         if not link or not re.search(r"\w", ISSUE_URL.sub("", reason)):
             yield source.count("\n", 0, match.start()) + 1, "known-issue"
 
-    # Flag swallowed requirements and explicit retry intent. Ordinary
-    # table-driven assertions and repeated edits are independent cases.
     for match in re.finditer(r"\b(?:for\s+[^{};\n]+?\s+in|while\s+|repeat\s*)[^{};]*{", code):
         body = code[match.end():closing_brace(code, match.end() - 1)]
         retry_loop = re.search(r"\b\w*(?:[Aa]ttempt|[Rr]etr)\w*\b", match[0])
@@ -112,9 +106,6 @@ def swift_violations(source):
         if swallowed or (retry_loop and abandons_attempt and ASSERTION.search(body)):
             yield source.count("\n", 0, match.start()) + 1, "assertion-retry"
 
-    # Names alone are insufficient: require a conforming/subclassed type with
-    # behavior-bearing methods. Void recording methods and overrides that
-    # call through to the superclass are allowed.
     for match in SWIFT_DOUBLE.finditer(code):
         body = code[match.end():closing_brace(code, match.end() - 1)]
         methods = re.finditer(r"\b(override\s+)?func\s+(\w+)\b([^{}]*){", body)
@@ -160,14 +151,10 @@ def python_violations(source):
             yield node.lineno, "fixed-wait"
         if isinstance(node, ast.ClassDef) and node.bases and re.fullmatch(DOUBLE_NAME, node.name):
             methods = (member for member in node.body if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)))
-            # A constructor setting up recordings or a method with an empty
-            # return is not sufficient evidence of substituted behavior.
             if any(isinstance(value, ast.Raise) or isinstance(value, ast.Return) and value.value is not None
                    for method in methods if method.name != "__init__" for value in ast.walk(method)):
                 yield node.lineno, "test-double"
         if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-            # A bare `except:` or a superclass handler swallows a failed
-            # assertion just as surely as `except AssertionError`.
             def catches(error):
                 return resolved(error).removeprefix("builtins.") in {"AssertionError", "Exception", "BaseException"}
 
@@ -215,9 +202,6 @@ def read_allowlist(path):
         for rule, entry in entries.items():
             if rule not in MESSAGES:
                 raise ValueError(f"{file}: {rule!r} must name a known rule")
-            # A bare count cannot say why the exception exists or when it
-            # ends, so every allowance carries both, and who approved it. Without an expiry a
-            # temporary exception quietly becomes permanent.
             if not isinstance(entry, dict) or set(entry) != {"count", "reason", "expires", "approved"}:
                 raise ValueError(
                     f"{file}: [{rule}] allowance must carry count, reason, expires (YYYY-MM-DD), "

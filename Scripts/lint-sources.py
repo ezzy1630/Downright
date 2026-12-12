@@ -10,8 +10,6 @@ import sys
 
 RULES = [
     {
-        # b95441c, 91d7017, 220aa88, caa890f, 17a7e15: an unreadable settings,
-        # recents or history file read as "missing", then overwritten.
         "name": "read-failure-as-missing",
         "pattern": re.compile(
             r"try\?.*\b(?:Data|String|NSString|NSDictionary)\(contentsOf"

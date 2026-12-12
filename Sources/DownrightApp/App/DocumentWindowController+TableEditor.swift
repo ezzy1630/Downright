@@ -2,9 +2,7 @@ import AppKit
 import MarkdownCore
 
 extension DocumentWindowController: TableEditorDelegate {
-    /// Menu validation asks this, so it must not force a reparse.
     var caretIsInTable: Bool { tableIndex(in: markdownDocument.lastParse, at: caretOffset()) != nil }
-    /// Opens the table at `offset`, or the one holding the caret.
     func presentTableEditor(at offset: Int? = nil) {
         guard let window, tableEditorWindow == nil else { return }
         let parsed = markdownDocument.currentParse()
@@ -69,9 +67,6 @@ extension DocumentWindowController: TableEditorDelegate {
                 editor.showSourceChanged()
                 return
             }
-            // Carry the proposal's expected text onto the edit so the
-            // validating apply path re-checks it against live storage,
-            // not only the guard above.
             var edit = draft.edit
             edit.expectedOriginal = draft.expected
             markdownDocument.apply([edit], actionName: draft.summary)
@@ -86,7 +81,6 @@ extension DocumentWindowController: TableEditorDelegate {
 
     private func tableEditorIsCurrent(_ editor: TableEditorView) -> Bool {
         guard tableEditorWindow?.contentView === editor else { return false }
-        // The storage delegate can report a character edit on a later turn.
         guard editor.sourceRevision == markdownDocument.revision,
               markdownDocument.lastParse.text.utf16.elementsEqual(markdownDocument.text.utf16) else {
             editor.showSourceChanged()

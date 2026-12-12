@@ -43,8 +43,6 @@ def main():
     pr = gh_json("pr", "view", str(args.pr), "--repo", repository,
                  "--json", "headRefOid,url")
     head = pr["headRefOid"]
-    # Manual workflow runs can be absent from the PR's statusCheckRollup even
-    # though their actual check runs are attached to this exact commit.
     pages = gh_json("api", f"repos/{repository}/commits/{head}/check-runs?per_page=100",
                     "--paginate", "--slurp")
     checks = [check for page in pages for check in page["check_runs"]]

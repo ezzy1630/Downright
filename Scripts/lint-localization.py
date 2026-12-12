@@ -33,11 +33,8 @@ _MOD = _load_check_localization()
 tokenize_swift = _MOD.tokenize_swift
 split_call_arguments = _MOD.split_call_arguments
 
-# Strings with at least one letter (Latin or CJK) are candidate user-visible copy.
-# Pure punctuation/symbols/digits/whitespace ("—", "×", "·", "0", "") are skipped.
 HAS_LETTER_RE = re.compile(r"[A-Za-z\u4E00-\u9FFF]")
 
-# Property assignments on UI views/controls/alerts/panels whose RHS is visible text.
 UI_ASSIGNMENT_PROPERTIES = {
     "stringValue",
     "title",
@@ -52,8 +49,6 @@ UI_ASSIGNMENT_PROPERTIES = {
     "metricsSummary",
 }
 
-# Call patterns: (callee_chain, set_of_arg_specs)
-# arg_spec is either an int (0-based positional argument) or a str (argument label).
 UI_CALL_SINKS: list[tuple[tuple[str, ...], set[int | str]]] = [
     (("setAccessibilityLabel",), {0}),
     (("setAccessibilityTitle",), {0}),
@@ -84,7 +79,6 @@ UI_CALL_SINKS: list[tuple[tuple[str, ...], set[int | str]]] = [
     (("PreferenceRow", "text"), {0, "help"}),
     (("PreferenceRow", "button"), {0}),
     (("PreferenceRow", "note"), {0}),
-    # Implicit-member enum cases inside `[PreferenceRow]` arrays: `.section(...)`, etc.
     (("section",), {0}),
     (("toggle",), {0, "help"}),
     (("stepper",), {0, "help"}),
@@ -93,9 +87,6 @@ UI_CALL_SINKS: list[tuple[tuple[str, ...], set[int | str]]] = [
     (("note",), {0}),
 ]
 
-# Non-UI calls whose `.section(...)` / `.text(...)` / `.choice(...)` could collide
-# if we weren't careful — only inspect implicit-member PreferenceRow cases inside
-# PreferencesWindowController.swift.
 PREF_ROW_ONLY_SINKS = {"section", "toggle", "stepper", "choice", "button", "note"}
 
 
@@ -135,15 +126,10 @@ def _extract_unwrapped_literals(expr_tokens: list[tuple]) -> list[tuple[str, int
     if n == 0:
         return results
 
-    # Split on top-level `?` / `:` (ternary) or `,` inside `[...]` array literals
-    # Walk token by token, skipping any parenthesized call arguments after an
-    # identifier (e.g. L10n.tr("..."), NSImage(systemSymbolName: "..."), etc.).
     i = 0
     while i < n:
         tok = expr_tokens[i]
-        # Skip `key: ...` labels inside non-array expressions? No, handled by caller.
         if tok[0] == "ident":
-            # Check if this identifier (possibly dotted) starts a function/method call
             j = i
             while (
                 j + 2 < n
@@ -157,13 +143,11 @@ def _extract_unwrapped_literals(expr_tokens: list[tuple]) -> list[tuple[str, int
                 i = end_idx + 1
                 continue
         if tok[0] == "punct" and tok[1] == ".":
-            # Implicit member call like `.font(...)` or `.tr(...)`
             if i + 2 < n and expr_tokens[i + 1][0] == "ident" and expr_tokens[i + 2][0] == "punct" and expr_tokens[i + 2][1] == "(":
                 _, end_idx = split_call_arguments(expr_tokens, i + 2)
                 i = end_idx + 1
                 continue
         if tok[0] == "punct" and tok[1] == "[":
-            # Inspect elements of an array literal `[...]`
             depth = 1
             k = i + 1
             elem: list[tuple] = []
@@ -187,7 +171,6 @@ def _extract_unwrapped_literals(expr_tokens: list[tuple]) -> list[tuple[str, int
             i = k + 1
             continue
         if tok[0] == "string":
-            # Skip condition strings in `foo == "bar" ? ... : ...`
             if i >= 1 and expr_tokens[i - 1][0] == "punct" and expr_tokens[i - 1][1] in ("=", "!"):
                 i += 1
                 continue
@@ -198,9 +181,6 @@ def _extract_unwrapped_literals(expr_tokens: list[tuple]) -> list[tuple[str, int
             if HAS_LETTER_RE.search(static_part):
                 results.append((val, line))
             elif has_interp:
-                # Inspect expressions inside `\(...)` for unwrapped ternary literals
-                # like `"\(flag ? "Completed" : "Incomplete")"` while ignoring
-                # `\(L10n.tr("..."))`.
                 for expr_src, expr_line in _MOD.extract_interpolation_sources(val, 0, line):
                     inner_tokens = tokenize_swift(expr_src, base_line=expr_line)
                     results.extend(_extract_unwrapped_literals(inner_tokens))
@@ -228,7 +208,6 @@ def _statement_end(tokens: list[tuple], start: int) -> int:
         elif depth == 0 and tok[0] == "punct" and tok[1] in (";", ","):
             return i
         elif depth == 0 and tok_line > start_line:
-            # Allow continuation lines starting with ternary `?` / `:` / `+` / `??`
             if tok[0] == "punct" and tok[1] in ("?", ":", "+"):
                 start_line = tok_line
             elif (
@@ -251,7 +230,6 @@ def scan_file(path: Path, root: Path) -> list[Finding]:
     n = len(tokens)
     is_pref_file = path.name == "PreferencesWindowController.swift"
 
-    # Build quick lookup from final callee name to sink specs
     sinks_by_last: dict[str, list[tuple[tuple[str, ...], set[int | str]]]] = {}
     for chain, arg_specs in UI_CALL_SINKS:
         sinks_by_last.setdefault(chain[-1], []).append((chain, arg_specs))
@@ -260,7 +238,6 @@ def scan_file(path: Path, root: Path) -> list[Finding]:
     while i < n:
         tok = tokens[i]
 
-        # 1. Property assignments: `<prop> = <expr>`
         if (
             tok[0] == "ident"
             and tok[1] in UI_ASSIGNMENT_PROPERTIES
@@ -269,23 +246,16 @@ def scan_file(path: Path, root: Path) -> list[Finding]:
             and tokens[i + 1][1] == "="
             and not (i + 2 < n and tokens[i + 2][0] == "punct" and tokens[i + 2][1] == "=")
         ):
-            # Ignore Swift property declarations (`var title = ...`, `let title = ...`, default params `title: String = ...`)
             prev_is_decl = (
                 i >= 1 and tokens[i - 1][0] == "ident" and tokens[i - 1][1] in ("var", "let", "case")
             )
-            # Ignore `title =` inside struct/class property declarations with type annotation handled by `:` not `=`,
-            # and ignore `guard let title =` or `if let title =`.
             if not prev_is_decl:
-                # For short generic names like `title`, `prompt`, `message`, require either `obj.prop =`
-                # or explicit known context so we don't flag unrelated local variables like `var prompt = ...`
-                # (Wait: `title =` inside NSViewController/NSWindowController subclasses IS valid UI text!).
                 rhs_start = i + 2
                 rhs_end = _statement_end(tokens, rhs_start)
                 rhs = tokens[rhs_start:rhs_end]
                 for lit, line in _extract_unwrapped_literals(rhs):
                     findings.append(Finding(rel_path=rel, line=line, sink=f".{tok[1]} =", literal=lit))
 
-        # 2. Method / initializer calls
         if (
             tok[0] == "ident"
             and tok[1] in sinks_by_last
@@ -293,23 +263,19 @@ def scan_file(path: Path, root: Path) -> list[Finding]:
             and tokens[i + 1][0] == "punct"
             and tokens[i + 1][1] == "("
         ):
-            # Skip function declarations (`func setLabel(...)`)
             if i >= 1 and tokens[i - 1][0] == "ident" and tokens[i - 1][1] == "func":
                 i += 1
                 continue
-            # Match longest chain backwards (e.g. `PanelButton.text` vs `text`)
             matched_chain: tuple[str, ...] | None = None
             matched_specs: set[int | str] | None = None
             for chain, specs in sorted(sinks_by_last[tok[1]], key=lambda pair: -len(pair[0])):
                 if len(chain) == 1:
                     if chain[0] in PREF_ROW_ONLY_SINKS:
-                        # Only implicit `.section(...)` etc. inside PreferencesWindowController
                         if not (is_pref_file and i >= 1 and tokens[i - 1][0] == "punct" and tokens[i - 1][1] == "."):
                             continue
                     matched_chain = chain
                     matched_specs = specs
                     break
-                # Check preceding `<prefix>.<name>`
                 ok = True
                 pos = i
                 for part in reversed(chain[:-1]):

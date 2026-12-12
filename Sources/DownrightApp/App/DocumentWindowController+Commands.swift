@@ -2,12 +2,7 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Command dispatch.  One switch over the `Command` table (§7.2) — the menu,
-/// the keyboard layer, and the toolbar all arrive here, so a command behaves
-/// identically however it was invoked.
 extension DocumentWindowController: NSMenuItemValidation {
-    /// Menu state comes from the command table's preconditions, never from a
-    /// second switch that can drift out of step with it.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let command = MainMenu.command(for: menuItem) {
             menuItem.state = commandState(command) ? .on : .off
@@ -22,7 +17,6 @@ extension DocumentWindowController: CommandResponder {
         perform(command)
     }
 
-    /// The facts this window contributes to command validation.
     var commandContext: CommandContext {
         CommandContext(
             hasDocument: true,
@@ -44,17 +38,11 @@ extension DocumentWindowController: CommandResponder {
         )
     }
 
-    /// Wires the text view's `keyDown` into the binding store — the one layer
-    /// that previously had zero call sites, leaving the bare 1–5 zoom keys,
-    /// the read-mode `space`/`n`/`p` keys, `⌥↓`/`⌥↑` change jumps, and the vim
-    /// layer unreachable.  The scope mirrors the surface's real state: an
-    /// editable surface has a caret, so bare single-letter read bindings defer
-    /// to typing there and only modified chords run; a read-only surface uses
-    /// `.read`, where those bare keys are exactly what §7.2 spends them on.
+    /// Wires the text view's `keyDown` into the binding store.  The scope mirrors the surface's real state: an
     @MainActor
     func wireKeyEventHandler(_ textView: MarkdownTextView) {
-        textView.keyEventHandler = { [weak self] event in
-            guard let self else { return false }
+        textView.keyEventHandler = { [weak self, weak textView] event in
+            guard let self, let textView else { return false }
             return self.dispatchKeyEvent(event, in: textView)
         }
     }
@@ -70,16 +58,6 @@ extension DocumentWindowController: CommandResponder {
         }
         guard let command = KeybindingStore.shared.command(for: event, scope: scope) else { return false }
 
-        // An editable surface has a caret, so an unmodified key is input, not a
-        // command (§7.2's whole premise).  Without this guard the read-layer
-        // extras that share the default scope — notably the `[`/`]` change
-        // navigation — would swallow literal typing.  Read mode has no caret,
-        // so bare keys (space, 1–5, n, p, j/k/g/G, `[`/`]`) fire there.
-        //
-        // Tab is the exception: it is bound to Indent/Outdent in `.live`, and
-        // those are the keys every editor uses for list nesting.  It stays
-        // safe because `indentSelection` reports failure when the caret is not
-        // in a list item, and the text view then inserts the literal tab.
         if scope != .read,
            event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
            KeyBinding.key(for: event) != "tab" {
@@ -108,7 +86,6 @@ extension DocumentWindowController: CommandResponder {
     func perform(_ command: Command) -> Bool {
         switch command {
 
-        // MARK: Modes
         case .sourceMode:
             if containerTextView.sourceFocus == .none {
                 containerTextView.focusEntireSource()
@@ -131,7 +108,6 @@ extension DocumentWindowController: CommandResponder {
             guard canCollapseVerticalTabs else { return false }
             Preferences.shared.update { $0.verticalTabs.isCollapsed.toggle() }
 
-        // MARK: Panels
         case .taskPanel: toggleTaskPanel()
         case .versionTimeline: showVersionTimeline()
         case .frontMatterEditor: showFrontMatterEditor()
@@ -150,11 +126,11 @@ extension DocumentWindowController: CommandResponder {
         case .workspace: toggleWorkspaceSidebar()
         case .localAI: showLocalAIPanel()
 
-        // MARK: Navigation
         case .nextHeading: jumpHeading(forward: true)
         case .previousHeading: jumpHeading(forward: false)
         case .nextChange: jumpChange(forward: true)
         case .previousChange: jumpChange(forward: false)
+        case .reviewChanges: reviewChanges()
         case .markChangesReviewed: markChangesReviewed()
         case .followLinkAtCaret: return textView.activateLinkAtCaret()
         case .nextLink: return textView.moveToLink(forward: true)
@@ -164,14 +140,11 @@ extension DocumentWindowController: CommandResponder {
         case .goBack: goBack()
         case .goForward: goForward()
         case .goToLine: goToLine()
-        // Scrolling is geometry the text view owns, but the Navigate menu items
-        // arrive here, so route them rather than dropping them on the floor.
         case .scrollDown: textView.scrollLineDown(nil)
         case .scrollUp: textView.scrollLineUp(nil)
         case .pageDown: textView.scrollPageDown(nil)
         case .pageUp: textView.scrollPageUp(nil)
 
-        // MARK: Structural zoom (§5.2)
         case .zoomLevel1: setZoom(.h1)
         case .zoomLevel2: setZoom(.h2)
         case .zoomLevel3: setZoom(.headings)
@@ -180,7 +153,6 @@ extension DocumentWindowController: CommandResponder {
         case .zoomIn: setZoom(ZoomLevel(rawValue: min(5, textView.zoomLevel.rawValue + 1)) ?? .everything)
         case .zoomOut: setZoom(ZoomLevel(rawValue: max(1, textView.zoomLevel.rawValue - 1)) ?? .h1)
 
-        // MARK: Find (§9.4)
         case .find: showFindBar(replace: false)
         case .findReplace: showFindBar(replace: true)
         case .findNext: advanceFind(forward: true)
@@ -188,7 +160,6 @@ extension DocumentWindowController: CommandResponder {
         case .findInSiblings: showSiblingSearch()
         case .useSelectionForFind: useSelectionForFind()
 
-        // MARK: Restructuring (§9.2)
         case .promoteHeading: restructureHeading(promote: true)
         case .demoteHeading: restructureHeading(promote: false)
         case .headingLevel1: setHeadingLevel(1)
@@ -214,19 +185,15 @@ extension DocumentWindowController: CommandResponder {
         case .insertTableOfContents: insertTableOfContents()
         case .tidyDocument: showTidySheet()
 
-        // MARK: Editing (§6.4)
         case .toggleBold: wrapSelection(with: "**", name: "Bold")
         case .toggleItalic: wrapSelection(with: "_", name: "Italic")
         case .toggleStrikethrough: wrapSelection(with: "~~", name: "Strikethrough")
         case .toggleInlineCode: wrapSelection(with: "`", name: "Inline Code")
         case .insertLink: insertLink()
-        // Report whether the caret was actually in a list item, so Tab can
-        // fall through to a literal tab when it was not.
         case .indentList: return indentSelection(outdent: false)
         case .outdentList: return indentSelection(outdent: true)
         case .toggleTaskAtCaret: toggleTaskAtCaret()
 
-        // MARK: Files
         case .save: _ = saveDocument()
         case .saveAs: saveAs()
         case .close: window?.performClose(nil)
@@ -237,9 +204,6 @@ extension DocumentWindowController: CommandResponder {
             authorizeLocalEffect(.launchPathOrEditor, target: url) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
-        // Reports whether anything was previewed, so a Quick Look aimed at
-        // nothing can fall back the way the caller expects rather than
-        // silently swallowing the key.
         case .quickLook: return quickLookAtSelection()
         case .openInEditor:
             guard let url = markdownDocument.url else { return true }
@@ -247,7 +211,6 @@ extension DocumentWindowController: CommandResponder {
                 Preferences.shared.values.externalEditor.open(url, line: nil)
             }
 
-        // MARK: Copy and export (§9.5)
         case .copyAsMarkdown: copy(flavour: .markdown)
         case .copyAsRichText: copy(flavour: .richText)
         case .copyAsPlainText: copy(flavour: .plain)
@@ -266,7 +229,6 @@ extension DocumentWindowController: CommandResponder {
         case .speakDocument: speakSelectionOrDocument()
         case .stopSpeaking: stopSpeaking()
 
-        // MARK: Application-level
         case .newDocument, .open, .preferences, .showKeybindings, .reloadTheme,
              .compareFiles, .checkForUpdates, .toggleLightDark, .whatsNew:
             return (NSApp.delegate as? AppDelegate)?.handleApplicationCommand(command) ?? false
@@ -276,16 +238,9 @@ extension DocumentWindowController: CommandResponder {
 
     private var textView: MarkdownTextView { containerTextView }
 
-    // MARK: - Zoom
-
     private func setZoom(_ level: ZoomLevel) {
-        // Headings hold their vertical position through the transition, so the
-        // reader never loses their place (§5.2) — the text view anchors on the
-        // nearest heading before relayout.
         setSharedZoom(level)
     }
-
-    // MARK: - Navigation helpers
 
     private func jumpHeading(forward: Bool) {
         let offset = textView.topVisibleOffset
@@ -298,15 +253,15 @@ extension DocumentWindowController: CommandResponder {
     }
 
     private func jumpChange(forward: Bool) {
+        if let panel = passagePanel, panel.preview != nil {
+            panel.move(forward ? 1 : -1)
+            return
+        }
         let offset = textView.topVisibleOffset
         let mark = forward
             ? markdownDocument.changes.next(after: offset)
             : markdownDocument.changes.previous(before: offset)
         guard let mark else { return }
-        // Arriving is not reviewing.  Marking visited here fired `onChange`,
-        // which rebuilt the decorations without this mark — so the highlight
-        // vanished at the exact moment the reader landed on it.  Departure and
-        // dwell are handled by `noteVisibleChangeMarks`.
         jump(to: mark.range.location, label: "Change")
     }
 
@@ -316,8 +271,6 @@ extension DocumentWindowController: CommandResponder {
         controller.showWindow(nil)
         retainTimeline(controller)
     }
-
-    // MARK: - Restructuring
 
     private func restructureHeading(promote: Bool) {
         guard let index = currentHeadingIndex() else { return }
@@ -348,12 +301,6 @@ extension DocumentWindowController: CommandResponder {
         applyInPlaceDocumentEdits(edits, actionName: "Body Text")
     }
 
-    /// Structural controls mutate storage outside
-    /// `MarkdownTextView.performSourceEdit`. Leaving the old display map alive
-    /// until the async parser runs makes TextKit briefly fall back to raw
-    /// paragraphs, which is the visible page teleport. Lock each pane's pixel
-    /// camera and publish the matching parse before this event can draw that
-    /// inconsistent state.
     func applyInPlaceDocumentEdits(
         _ edits: [TextEdit], actionName: String, anchorOffset: Int? = nil
     ) {
@@ -417,14 +364,10 @@ extension DocumentWindowController: CommandResponder {
         presentTidySheet(edits)
     }
 
-    // MARK: - Editing helpers
-
     private func wrapSelection(with marker: String, name: String) {
         let range = selectionRange()
         let text = markdownDocument.text as NSString
         let selected = range.length > 0 ? text.substring(with: range) : ""
-        // Toggling off is the same operation read backwards, which keeps ⌘B on
-        // already-bold text doing what everybody expects.
         let replacement: String
         if !selected.isEmpty,
            selected.hasPrefix(marker),
@@ -448,24 +391,17 @@ extension DocumentWindowController: CommandResponder {
     }
 
     private func insertLink() {
-        // Deliberately NOT `selectionRange()`.  That helper widens an empty
-        // selection to the caret's whole block, which is right for ⌘B and the
-        // convert commands and very wrong here: ⌘K with nothing selected
-        // swallowed the entire paragraph into `[…]()`.
         let range = containerTextView.sourceSelectedRange
         let selected = range.length > 0
             ? (markdownDocument.text as NSString).substring(with: range)
             : ""
         let clipboard = NSPasteboard.general.string(forType: .string) ?? ""
-        // A URL already on the clipboard is the common case and turns ⌘K into
-        // a one-keystroke operation (§6.4 smart paste, applied to ⌘K).
         let destination = clipboard.hasPrefix("http") ? clipboard : ""
         let replacement = "[\(selected)](\(destination))"
         applyInPlaceDocumentEdits(
             [TextEdit(range: range, replacement: replacement, summary: "Insert Link")],
             actionName: "Insert Link"
         )
-        // Land the caret on whichever half the user still has to fill in.
         let end = range.location + replacement.utf16.count
         let caret: Int
         if selected.isEmpty {
@@ -478,16 +414,11 @@ extension DocumentWindowController: CommandResponder {
         textView.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
     }
 
-    /// Returns false when the caret's line is not a list item, which is what
-    /// lets Tab reach the text view and type a literal tab instead.
     @discardableResult
     private func indentSelection(outdent: Bool) -> Bool {
         let line = (markdownDocument.text as NSString).lineRange(for: selectionRange())
         let edits = ListEditing.indent(markdownDocument.currentParse(), lineRange: line, outdent: outdent)
         guard !edits.isEmpty else { return false }
-        // §6.4: indent and outdent renumber ordered lists automatically. The
-        // rule only touches markers that genuinely disagree with their
-        // position in their own list.
         markdownDocument.apply(
             edits,
             actionName: outdent ? "Outdent" : "Indent",
@@ -504,8 +435,6 @@ extension DocumentWindowController: CommandResponder {
         markdownDocument.toggleTask(atMarkOffset: task.markRange.location)
     }
 
-    /// Shows a small dialog to jump to a line number.  The line number is
-    /// one-based, matching what a reader sees in a text editor status bar.
     private func goToLine() {
         let totalLines = markdownDocument.currentParse().lineStarts.count
         let alert = NSAlert()
@@ -538,8 +467,6 @@ extension DocumentWindowController: CommandResponder {
         query.text = (markdownDocument.text as NSString).substring(with: range)
         showFindBar(replace: false, queryAfterFocus: query)
     }
-
-    // MARK: - Text size
 
     func adjustTextSize(by delta: CGFloat) {
         Preferences.shared.update {

@@ -26,8 +26,6 @@ struct NativeLinkActivationTests {
         container.layoutSubtreeIfNeeded()
         view.prepareForDisplay()
         window.displayIfNeeded()
-        // The same native editor point used by activated-app acceptance: it
-        // lands on the visible first word while the Markdown stays hidden.
         let point = NSPoint(x: 60, y: 49)
         #expect(view.attribute(.drLink, at: point)?.value as? String == "sibling.md")
         if suffix.hasPrefix(" ") {
@@ -46,7 +44,6 @@ struct NativeLinkActivationTests {
         view.markdownDelegate = host
         view.update(document: MarkdownParser.parse(text), dirty: .wholesale)
         #expect(view.moveToLink(forward: true))
-        // The entry point NSTextView invokes during native link tracking.
         view.clicked(onLink: "notes.md", at: view.selectedRange().location)
         #expect(host.destinations == ["notes.md"])
         #expect(storage.string == text)

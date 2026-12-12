@@ -1,13 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// Find and replace (§9.4).
-///
-/// Search runs over the **source** text, always.  That is what makes a match
-/// inside a hidden marker, a collapsed section, or an elided structural-zoom
-/// range findable at all — the view's job is then to reveal whatever contains
-/// the hit, which it can only do if the engine reports hits it currently isn't
-/// showing.  A search over the rendered text would silently lose them.
 public struct FindQuery: Equatable, Sendable {
     static let unavailableScope = NSRange(location: 0, length: 0)
 
@@ -15,7 +8,6 @@ public struct FindQuery: Equatable, Sendable {
     var isRegex: Bool = false
     var caseSensitive: Bool = false
     var wholeWord: Bool = false
-    /// Restricts the search, for "in selection" mode.
     var scope: NSRange?
 
     public static func == (lhs: FindQuery, rhs: FindQuery) -> Bool {
@@ -53,26 +45,8 @@ public struct FindQuery: Equatable, Sendable {
 }
 
 enum FindEngine {
-    /// Longest a search may run before it stops and its partial result is
-    /// reported as timed out instead of exhaustive. Synchronous find paths
-    /// run on the main actor, so this also bounds how long a pathological
-    /// pattern can hold it. A var only so the serialized sibling-search suite
-    /// can shorten it; nothing in production mutates it.
     static var maximumSearchDuration: TimeInterval = 1.0
 
-    /// All matches, ascending.  Returns empty rather than throwing on a
-    /// half-typed regex — the user is still typing and an error dialog per
-    /// keystroke would be intolerable.
-    static func matches(
-        in text: String,
-        query: FindQuery,
-        shouldCancel: @escaping @Sendable () -> Bool = { false }
-    ) -> [NSRange] {
-        outcomeMatches(in: text, query: query, shouldCancel: shouldCancel).ranges
-    }
-
-    /// Matches plus whether the search stopped at its deadline or with an
-    /// internal regex error. The ranges from an incomplete search are partial.
     static func outcomeMatches(
         in text: String,
         query: FindQuery,
@@ -87,9 +61,6 @@ enum FindEngine {
         let text: String
         let regex: NSRegularExpression
         let results: [NSTextCheckingResult]
-        /// True when the deadline or an internal regex error stopped the search. `results` is
-        /// then partial: hit highlighting may show what was found, but
-        /// Replace All must not act on it as if it were exhaustive.
         var timedOut = false
     }
 
@@ -136,9 +107,6 @@ enum FindEngine {
         return SearchResult(text: text, regex: regex, results: results, timedOut: timedOut)
     }
 
-    /// Off-main search for callers that can adopt a result later instead of
-    /// blocking on it.  The completion always fires on the main queue.
-    /// `shouldCancel` lets a superseded search stop before its deadline.
     fileprivate static func searchAsync(
         in text: String,
         query: FindQuery,
@@ -151,29 +119,11 @@ enum FindEngine {
         }
     }
 
-    /// Whether a partially typed regex is currently valid, for the field's
-    /// error affordance.
     static func isValid(_ query: FindQuery) -> Bool {
         guard let pattern = query.pattern else { return true }
         return (try? NSRegularExpression(pattern: pattern, options: query.options)) != nil
     }
 
-    /// Expands `$1`-style references when the query is a regex; otherwise the
-    /// template is literal, which is what a non-regex user expects of a `$`.
-    static func replacement(for match: NSRange, in text: String, query: FindQuery, template: String) -> String {
-        guard query.isRegex,
-              let search = search(in: text, query: query),
-              let result = search.results.first(where: { $0.range == match })
-        else { return template }
-        // Preserve the original search scope: narrowing it to the matched text
-        // changes lookarounds, anchors, and captures that depend on surrounding text.
-        return search.regex.replacementString(for: result, in: text, offset: 0, template: template)
-    }
-
-    /// Outcome of a Replace All pass. A timed-out search found only part of
-    /// the document, so its partial set must never act as exhaustive — and
-    /// it must not look like "no matches" either, or the UI reports a
-    /// successful "Replaced 0" for a search that never finished.
     enum ReplaceAllOutcome {
         case edits([TextEdit])
         case timedOut
@@ -192,36 +142,17 @@ enum FindEngine {
             )
         })
     }
-
-    static func replaceAllEdits(in text: String, query: FindQuery, template: String) -> [TextEdit] {
-        switch replaceAllOutcome(in: text, query: query, template: template) {
-        case .edits(let edits): return edits
-        case .timedOut: return []
-        }
-    }
 }
 
-/// Tracks the current match across edits so `⌘G` means "the next one after
-/// where I am", not "the next one after the last one I happened to visit".
 final class FindSession {
     private(set) var query = FindQuery()
     private(set) var matches: [NSRange] = []
     private(set) var currentIndex: Int?
-    /// Monotonic token for asynchronous updates: every new search (and
-    /// every cancellation) bumps it, so a slow completion from an older
-    /// query is discarded instead of replacing newer results.
     private(set) var generation = 0
-    /// True when the last search stopped at the deadline or with an internal
-    /// regex error. The next update retries instead of trusting partial matches.
     private(set) var isSearchTimedOut = false
     private var searchResult: FindEngine.SearchResult?
-    /// Cancellation for the in-flight async search, if any. Superseding or
-    /// cancelling a search cancels this token so the bounded regex stops at
-    /// its next match check instead of running to the deadline; the
-    /// generation guard still decides whether a result may be applied.
     private var pendingSearch: (token: SiblingSearchCancellationToken, text: String, caret: Int)?
 
-    var isEmpty: Bool { matches.isEmpty }
     var count: Int { matches.count }
 
     var statusText: String {
@@ -249,9 +180,6 @@ final class FindSession {
         apply(FindEngine.search(in: text, query: query), caret: caret)
     }
 
-    /// Searches off the calling thread and applies the result on the main
-    /// queue only if no newer search (or cancellation) has superseded it.
-    /// `completion` receives whether this result was the one applied.
     func updateAsync(
         query: FindQuery,
         in text: String,
@@ -272,13 +200,6 @@ final class FindSession {
         pendingSearch = (token, text, caret)
         self.query = query
         isSearchTimedOut = false
-        // The new query is already observable (callers read it to stage and
-        // publish sibling results), so the previous query's cached result
-        // must not remain observable beside it: single Replace trusts
-        // `searchResult` whenever its text still matches, which would reuse
-        // the old query's match ranges. Clearing here keeps the invariant
-        // that query, matches, and searchResult always describe the same
-        // search; readers that need a result re-search synchronously.
         searchResult = nil
         matches = []
         currentIndex = nil
@@ -296,17 +217,10 @@ final class FindSession {
         }
     }
 
-    /// Invalidates any in-flight asynchronous search; its completion, when
-    /// it eventually lands, is discarded as stale.
     func cancelPendingSearch() {
         retirePendingSearch()
     }
 
-    /// Stops the in-flight async search's background work and bumps the
-    /// generation so its completion is discarded even if a partial result
-    /// comes back. Every path that supersedes a search — a newer update,
-    /// a cache hit that makes the pending snapshot irrelevant, an explicit
-    /// cancellation — goes through here so token and generation never drift.
     private func retirePendingSearch() {
         pendingSearch?.token.cancel()
         pendingSearch = nil
@@ -320,11 +234,6 @@ final class FindSession {
         currentIndex = matches.firstIndex { $0.location >= caret } ?? (matches.isEmpty ? nil : 0)
     }
 
-    /// Uses the captures from the search that selected this hit, without running
-    /// the regex again. Edits may precede the debounced find refresh, so check
-    /// the exact UTF-16 snapshot before trusting any cached source range. A
-    /// pending search of the same snapshot uses its original starting point.
-    /// After an edit, fall back to the live caret.
     func replacementEdit(in text: String, template: String, caret: Int) -> TextEdit? {
         if searchResult?.text.utf16.elementsEqual(text.utf16) != true {
             let start = pendingSearch.flatMap {
@@ -362,48 +271,31 @@ final class FindSession {
     }
 }
 
-// MARK: - Cross-file search (§9.4, ⌘⇧F)
-
-/// One hit from a multi-file search, carrying enough context to render it in
-/// either the sibling-results panel or the workspace sidebar.
 public struct SearchHit: Sendable, Hashable, Identifiable {
     public var id: String { "\(fileID):\(range.location):\(range.length)" }
     public let fileID: String
     public let url: URL
     public let relativePath: String
     public let displayName: String
-    /// Range within that file's text.
     public let range: NSRange
-    /// The containing paragraph/heading (sibling search) or line (workspace
-    /// search), for rendered context.
     public let contextRange: NSRange
     public let contextText: String
     public let line: Int
     public let heading: String?
 }
 
-/// The one multi-file search.  Both cross-file surfaces build `Source`s —
-/// sibling files read on demand with byte caps, workspace entries carry
-/// indexed headings and re-read within their indexed bound — and this core
-/// owns matching, cap accounting, cancellation, and context derivation, so
-/// the surfaces cannot drift apart again.  Still no vault (§2): sources are
-/// exactly the files the caller already has.
 enum MultiFileSearch {
     struct Limits: Sendable {
         var maximumFileBytes: Int64
         var maximumTotalBytes: Int64
         var limitPerFile: Int
 
-        /// Sibling search (§9.4): shallow, on-demand reads of nearby files.
         static let sibling = Limits(
             maximumFileBytes: 4 * 1_024 * 1_024,
             maximumTotalBytes: 32 * 1_024 * 1_024,
             limitPerFile: 20
         )
 
-        /// Workspace search: the index already enforced its own file and
-        /// total bounds at scan time (10 MB / 100 MB by default), so the
-        /// search itself is unbounded apart from the per-file hit cap.
         static func workspace(limitPerFile: Int = 100) -> Limits {
             Limits(
                 maximumFileBytes: Int64.max,
@@ -414,11 +306,7 @@ enum MultiFileSearch {
     }
 
     enum ContextStyle: Sendable {
-        /// Paragraph/heading block context from a fresh parse, falling back
-        /// to the containing line (the sibling-results panel).
         case blockOrLine
-        /// Containing-line context from line-start offsets, with headings
-        /// supplied by the caller's indexed entry (the workspace sidebar).
         case line
     }
 
@@ -427,20 +315,11 @@ enum MultiFileSearch {
         let fileID: String
         let relativePath: String
         let displayName: String
-        /// Expected size for cap accounting: `nil` (unknown) or negative
-        /// skips the source, as does a size over either cap.  The size counts
-        /// toward the total before the text is loaded, even if loading then
-        /// fails — the previous sibling behavior.
         let byteCount: Int64?
-        /// Headings from an index, used by `.line` context; `nil` derives
-        /// headings from the parsed text instead.
         let indexedHeadings: [WorkspaceHeading]?
         let loadText: @Sendable () -> String?
     }
 
-    /// A file whose search hit the deadline or an internal regex error
-    /// contributes no hits. The scan still searches other files and tells
-    /// both panels that the results are partial.
     struct SearchOutcome: Sendable {
         let hits: [SearchHit]
         let timedOutFileCount: Int
@@ -522,8 +401,6 @@ enum MultiFileSearch {
         return SearchOutcome(hits: hits, timedOutFileCount: timedOutFileCount)
     }
 
-    /// A sibling file: size from the filesystem for cap accounting, text
-    /// decoded with the editor's decoder on demand.
     static func siblingSource(for url: URL) -> Source {
         let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
         return Source(
@@ -545,7 +422,6 @@ enum MultiFileSearch {
         guard let block = document.root.block(at: range.location) else {
             return document.range(ofLine: document.line(at: range.location))
         }
-        // A whole code block or table as context is too much; a line is enough.
         switch block.content {
         case .paragraph, .heading:
             return block.range
@@ -601,18 +477,10 @@ enum MultiFileSearch {
     }
 }
 
-/// Async multi-file search coordinator: a new search cancels the old one
-/// and only the latest generation may call `onUpdate`.  Both the workspace
-/// sidebar and the sibling panel run through this session; callers keep only
-/// their presentation adapters (the sibling panel's immediate staging and
-/// scanner/query publish guards live in the window controller).
 @MainActor
 final class MultiFileSearchSession {
     var onUpdate: ((MultiFileSearch.SearchOutcome) -> Void)?
 
-    /// Test seam replacing the whole search; generation and cancellation
-    /// handling stay here.  `nil` (production) runs `MultiFileSearch.search`
-    /// with the limits and context passed to `start`.
     var searchOverride: (@Sendable (FindQuery, [MultiFileSearch.Source], @escaping @Sendable () -> Bool) -> [SearchHit])?
 
     private var task: Task<Void, Never>?
@@ -633,17 +501,12 @@ final class MultiFileSearchSession {
         generation &+= 1
         let issuedGeneration = generation
         task?.cancel()
-        // The detached search reads only its token, never the Task, so
-        // cancelling the task alone leaves it loading and matching files
-        // until it finishes. Cancel its token before replacing it.
         cancellationToken.cancel()
         let token = SiblingSearchCancellationToken()
         cancellationToken = token
         let searchOverride = searchOverride
         task = Task { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {
-                // Building sources reads file sizes, so it belongs out here
-                // with the file reads rather than on the keystroke.
                 let sources = sources()
                 let shouldCancel: @Sendable () -> Bool = { token.isCancelled }
                 if let searchOverride {
@@ -669,7 +532,6 @@ final class MultiFileSearchSession {
         task = nil
     }
 
-    /// Lets tests wait until the in-flight task's completion (or discard) ran.
     func waitForIdleForTesting() async {
         guard let task else { return }
         await task.value

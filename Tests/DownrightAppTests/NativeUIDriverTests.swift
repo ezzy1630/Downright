@@ -9,6 +9,40 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct NativeUIDriverTests {
+    @Test func undoKeepMaintainsLayoutInBothEditors() async throws {
+        let original = "# Field notes\n\nMeet at **noon**.\n\nBring a map.\n"
+        let incoming = "# Field notes\n\nMeet at **one**.\n\nBring a compass.\n"
+        try await UIDriver.withDocument(original) { ui in
+            let controller = ui.controller
+            let document = controller.markdownDocument
+            try await completeExternalWrite(document) {
+                try Data(incoming.utf8).write(to: ui.fixture, options: .atomic)
+            }
+            let passage = try #require(document.passage(at: 0))
+            try #require(document.decide(.keep, for: passage))
+            try #require(document.reviewableHunks.count == 1)
+            controller.setSplitView(true)
+            let second = try #require(controller.splitContainer?.textView)
+            let panes = [controller.primaryContainer.textView, second]
+            @MainActor func checkParagraphs() throws {
+                for pane in panes {
+                    let content = try #require(pane.textLayoutManager?.textContentManager as? MarkdownContentStorage)
+                    let paragraphs = try #require(content.makeTextElementEnumerator(from: nil))
+                    #expect(paragraphs.nextObject() != nil)
+                }
+            }
+            try checkParagraphs()
+            try ui.input.sendAction(Selector(("undo:")), to: ui.window)
+            #expect(document.reviewableHunks.count == 2)
+            try checkParagraphs()
+            try ui.input.sendAction(Selector(("redo:")), to: ui.window)
+            #expect(document.reviewableHunks.count == 1)
+            try checkParagraphs()
+            #expect(ui.source == incoming)
+            #expect(try Data(contentsOf: ui.fixture) == Data(incoming.utf8))
+        }
+    }
+
     @Test func headingDoubleClickAndRenderedEmphasisDrag() async throws {
         try await UIDriver.withDocument("# Title\n\nBefore **bold words** after.\n") { ui in
             try ui.doubleClick(onText: "Title")
@@ -176,9 +210,6 @@ struct NativeUIDriverTests {
     }
 
     @Test func taskPanelEditsLeaveExistingUnsavedEditsInMemory() async throws {
-        // Same policy as the checkbox: after "Discard" during a cancelled
-        // Quit, the refused text is still on screen and must not reach disk
-        // through the Task panel.
         let original = "- [ ] First task\n\nOriginal prose.\n"
         try await UIDriver.withDocument(original) { ui in
             defer { ui.controller.markdownDocument.discardUnsavedChanges() }
@@ -415,7 +446,7 @@ struct NativeUIDriverTests {
             let width = try #require(popups.first { $0.accessibilityLabel() == "Line width" })
             let oldMeasure = ui.textView.styleSheet.measureWidth
             let characterCount: CGFloat = previous.typography.measureCharacters == 60 ? 120 : 60
-            width.selectItem(withTitle: TypographyConfig.measureTitle(characterCount))
+            width.selectItem(withTitle: L10n.measureTitle(characterCount))
             let widthAction = try #require(width.action)
             try #require(width.sendAction(widthAction, to: width.target))
             ui.check(Preferences.shared.values.typography.measureCharacters == characterCount &&
@@ -612,15 +643,6 @@ struct NativeUIDriverTests {
             ui.check(!(revealed is MathFragment), "Selecting the formula should keep its LaTeX visible. \(trace)")
             ui.check(ui.source == source && !ui.isDirty, "Selecting the formula changed its source")
         }
-    }
-
-    private func layoutFragment(at sourceOffset: Int, in textView: MarkdownTextView) throws -> NSTextLayoutFragment {
-        let layout = try #require(textView.textLayoutManager)
-        let storage = try #require(layout.textContentManager)
-        let offset = textView.currentDisplayMap.textKitOffset(forSource: sourceOffset)
-        let location = try #require(storage.location(storage.documentRange.location, offsetBy: offset))
-        layout.ensureLayout(for: NSTextRange(location: location))
-        return try #require(layout.textLayoutFragment(for: location))
     }
 
     private func controls<T: NSView>(of type: T.Type, in view: NSView) -> [T] {

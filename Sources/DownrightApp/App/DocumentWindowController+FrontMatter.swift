@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// Front matter editing is a source-preserving panel.  The controller owns
-/// the document mutation, so each field change is one normal undo step.
 @MainActor
 extension DocumentWindowController: FrontMatterEditorDelegate {
     func showFrontMatterEditor(focus: String? = nil) {
@@ -24,9 +22,6 @@ extension DocumentWindowController: FrontMatterEditorDelegate {
             viewportRepairs.forEach { $0() }
             editor?.prepareForPresentation(focus: focus)
         }
-        // The trailing host performs its own key-loop handoff after layout.
-        // Reassert the semantic field on the first settled layout turn, or
-        // AX/keyboard users can land on the window itself.
         DispatchQueue.main.async { [weak self, weak editor] in
             guard let self, let editor, self.frontMatterEditor === editor else { return }
             self.window?.contentView?.layoutSubtreeIfNeeded()
@@ -46,8 +41,6 @@ extension DocumentWindowController: FrontMatterEditorDelegate {
             return
         }
 
-        // `apply` groups the replacement and registers the inverse with the
-        // document undo manager.  The editor never writes NSTextStorage itself.
         markdownDocument.apply([proposal.edit], actionName: proposal.summary)
         markdownDocument.reparseNow()
         editor.document = markdownDocument.currentParse()

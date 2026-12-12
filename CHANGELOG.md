@@ -12,6 +12,28 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
+### Added
+
+- **Navigate → Review Changes** shows what changed in each passage when another app edits your file. Keep the new wording, restore the old text, or leave a comment. Copy Comments collects your feedback. Undo works for both Keep and Restore.
+
+### Changed
+
+- The new app icon has light and dark versions and supports clear and tinted styles on macOS 26 and later.
+- Long documents open faster. Downright does less work in the background while local files sit open.
+- The app and Quick Look share more of their code, so Downright takes up less space on disk.
+
+### Fixed
+
+- Closing a window frees the memory its document used. Switching to Source also releases formatting data that used to accumulate.
+- If another app replaces a file while Downright opens it, the editor shows the latest text. If macOS can’t start sending file changes, Downright checks the file periodically.
+- HTML exported from the app or `down export` stays safe to open when a document hides a quotation mark behind an accent character. A crafted link title or image description could run code in your browser.
+- Document Health checks the address in a link definition (`[name]: address`) wherever it sits in the file. It used to read the wrong text unless the definition was on the first line, so it missed bad addresses.
+- If a version can't be saved to a file's history, such as when the disk is full, the timeline no longer lists a version it can't open, and Downright tries again the next time.
+- `down check` stops as soon as piped text passes its 10 MB limit, instead of reading everything first.
+- Quick Look preserves a leading zero-width character after a file’s encoding marker.
+
 ## [1.0.31] - 2026-12-10
 
 ### Added

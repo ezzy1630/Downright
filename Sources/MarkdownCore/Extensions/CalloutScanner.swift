@@ -1,25 +1,12 @@
 import Foundation
 
-// MARK: - Callouts (§4.1)
-//
-// `> [!NOTE]`, `> [!WARNING] Optional title`.  Agents emit these constantly, so
-// a blockquote that opens with one becomes a `.callout` rather than a
-// `.blockQuote` and the marker line is lifted out of the body text.
-//
-// Matching is case-insensitive and tolerates the Obsidian fold suffixes
-// (`[!NOTE]+` / `[!NOTE]-`) because they appear in the wild and dropping the
-// document to a plain quote over one character would be a poor trade.
-
 struct CalloutMatch {
     var kind: CalloutKind
     var title: String?
-    /// `> [!NOTE] Title` including the trailing space, if any — the gutter
-    /// marker for §6.1a.
     var markerRange: NSRange
 }
 
 enum CalloutScanner {
-    /// Inspects the first line of a blockquote whose range starts at `start`.
     static func scan(_ map: SourceMap, quoteRange: NSRange) -> CalloutMatch? {
         let text = map.text
         let lineIndex = map.line(containing: quoteRange.location)
@@ -31,8 +18,6 @@ enum CalloutScanner {
         func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
         while i < end, isSpace(text.character(at: i)) { i += 1 }
 
-        // Consume the quote markers themselves; a nested `> >` callout is still
-        // a callout for the innermost quote.
         var sawMarker = false
         while i < end {
             while i < end, isSpace(text.character(at: i)) { i += 1 }
@@ -56,8 +41,6 @@ enum CalloutScanner {
         let rawTitle = text.substring(with: NSRange(location: titleStart, length: end - titleStart))
             .trimmingCharacters(in: .whitespaces)
 
-        // The marker owns everything up to the body, which for a titled callout
-        // means the title too — it renders in the panel header, not the body.
         let markerLength = rawTitle.isEmpty ? j - start : end - start
         return CalloutMatch(
             kind: kind,

@@ -2,12 +2,9 @@ import AppKit
 import Testing
 @testable import DownrightApp
 
-/// The suite runs on a Mac someone is working on, so nothing it opens may
-/// appear there. These read WindowServer's own record, not AppKit's.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["DOWNRIGHT_SHOW_ON_SCREEN"] != "1"))
 @MainActor
 struct OffScreenTests {
-    /// The opacity on screen, once WindowServer has actually placed the window.
     private func serverAlpha(of window: NSWindow) async throws -> Double {
         func placed() -> Double? {
             let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]

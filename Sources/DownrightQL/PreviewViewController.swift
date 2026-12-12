@@ -3,8 +3,6 @@ import MarkdownCore
 import MarkdownRender
 import QuickLookUI
 
-/// The Quick Look preview extension (§10).
-///
 /// Not a reduced-fidelity fallback: it imports the same `MarkdownRender`
 /// package the app draws with, so it *cannot* drift from the app's rendering.
 /// That is the entire reason §3.3 forbids a WebView — a `WKWebView` carrying
@@ -13,8 +11,7 @@ import QuickLookUI
 @available(macOS 14.0, *)
 final class PreviewViewController: NSViewController, QLPreviewingController {
     private enum LoadResult: Sendable {
-        case full(String)
-        case prefix(String)
+        case loaded(text: String, document: ParsedDocument, isPartial: Bool)
         case failure
     }
     private let storage = NSTextStorage()
@@ -31,15 +28,12 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     private var currentHeadingIndex: Int?
     private var previewAppearance: PreviewAppearance { PreviewAppearanceStore.appearance }
 
-    /// Well under the ~120MB kill threshold, per §10's non-negotiable budget.
     private let memoryCeiling = QuickLookPolicy.memoryCeilingBytes
     /// Quick Look's host process already owns AppKit, TextKit, and extension
     /// infrastructure before our document is presented. Budget the preview's
     /// incremental footprint, not the host's unrelated baseline, or every
     /// normal preview falls back to raw source a moment after rendering.
     private var memoryBaselineBytes = 0
-    /// Number of top-level blocks rendered for an oversized file.
-    private let prefixBlockCount = QuickLookPolicy.prefixBlockCount
 
     private var memoryTimer: Timer?
     private var previewTask: Task<Void, Never>?
@@ -49,8 +43,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         let surface = PreviewSurface(frame: NSRect(x: 0, y: 0, width: 720, height: 800))
         surface.onAppearanceChange = { [weak self] in self?.refreshAppearance() }
         view = surface
-        // nil preserves the host's native macOS appearance. An explicit user
-        // choice is applied only to this preview surface, never globally.
         view.appearance = previewAppearance.nsAppearance
     }
 
@@ -72,8 +64,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         focusPreviewIfNeeded()
     }
 
-    // MARK: - QLPreviewingController
-
     func preparePreviewOfFile(
         at url: URL,
         completionHandler handler: @escaping (Error?) -> Void
@@ -88,22 +78,20 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 return
             }
 
-            // Finder owns the main thread that presents this controller. File
-            // coordination and decoding must not occupy it, especially for the
-            // multi-megabyte prefix path. The load runs detached (off the main
-            // actor), and cancellation is forwarded to it: a superseded or
-            // dismissed preview stops paying for bytes nobody will present.
+            // coordination, decoding, and parsing must not occupy it, especially
+            // for the multi-megabyte prefix path. The load runs detached (off the main
             let load = Task.detached(priority: .userInitiated) { () -> LoadResult in
                 if Task.isCancelled { return LoadResult.failure }
                 let byteCount =
                     (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                switch QuickLookLoader.load(contentsOf: url, hintedByteCount: byteCount) {
-                case .prefix(let text):
-                    return Task.isCancelled ? LoadResult.failure : LoadResult.prefix(text)
+                let loaded = QuickLookLoader.load(contentsOf: url, hintedByteCount: byteCount)
+                guard let loaded, !Task.isCancelled else { return LoadResult.failure }
+                switch loaded {
                 case .full(let text):
-                    return Task.isCancelled ? LoadResult.failure : LoadResult.full(text)
-                case nil:
-                    return LoadResult.failure
+                    return .loaded(text: text, document: MarkdownParser.parse(text), isPartial: false)
+                case .prefix(let head):
+                    let text = Self.renderedPrefix(of: head)
+                    return .loaded(text: text, document: MarkdownParser.parse(text), isPartial: true)
                 }
             }
             let loadResult = await withTaskCancellationHandler {
@@ -130,8 +118,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
                 self.view.appearance = self.previewAppearance.nsAppearance
                 self.resetPreview()
                 switch loadResult {
-                case .prefix(let head): self.presentTruncated(head, url: url)
-                case .full(let text): self.present(text, url: url)
+                case .loaded(let text, let document, let isPartial):
+                    self.present(text, document: document, url: url)
+                    if isPartial {
+                        self.installOpenInAppBar(for: url, note: QLL10n.tr("Showing part of this large file"))
+                    }
                 case .failure:
                     handler(CocoaError(.fileReadCorruptFile))
                     return
@@ -146,12 +137,9 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         previewTask = task
     }
 
-    // MARK: - Rendering
-
     @MainActor
-    private func present(_ text: String, url: URL) {
+    private func present(_ text: String, document: ParsedDocument, url: URL) {
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
-        let document = MarkdownParser.parse(text)
         parsedDocument = document
         sourceURL = url
 
@@ -161,8 +149,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         container.textView.documentURL = url
         container.textView.mode = .read
         container.textView.update(document: document, dirty: .wholesale)
-        // Selectable and copyable — most Quick Look previews are dead surfaces,
-        // and this one isn't (§10).
         container.textView.isSelectable = true
 
         let gutter = makeDensityGutter(for: document, styleSheet: container.textView.styleSheet)
@@ -176,25 +162,19 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         DispatchQueue.main.async { [weak self] in self?.updateDensityGutterState() }
     }
 
-    @MainActor
-    private func presentTruncated(_ text: String, url: URL) {
+    /// How much of an oversized file is rendered: its first top-level blocks.
+    nonisolated private static func renderedPrefix(of text: String) -> String {
         let document = MarkdownParser.parse(text, options: .structureOnly)
-        let cutoff = document.root.children.prefix(prefixBlockCount).last?.range.upperBound
+        let cutoff = document.root.children.prefix(QuickLookPolicy.prefixBlockCount).last?.range.upperBound
             ?? text.utf16.count
-        let prefix = Self.boundedPrefix(
+        return boundedPrefix(
             text,
             utf16Limit: min(cutoff, QuickLookPolicy.prefixRenderLimitUTF16),
             byteLimit: QuickLookPolicy.prefixRenderLimitBytes
         )
-
-        present(prefix, url: url)
-        installOpenInAppBar(for: url, note: QLL10n.tr("Showing part of this large file"))
     }
 
-    /// Keep the rendered prefix bounded in both Foundation's UTF-16 coordinate
-    /// space and its UTF-8 storage size.  Walking character boundaries avoids
-    /// returning a string with a split surrogate when a limit lands mid-scalar.
-    static func boundedPrefix(_ text: String, utf16Limit: Int, byteLimit: Int) -> String {
+    nonisolated static func boundedPrefix(_ text: String, utf16Limit: Int, byteLimit: Int) -> String {
         guard utf16Limit > 0, byteLimit > 0 else { return "" }
         var utf16Count = 0
         var byteCount = 0
@@ -213,8 +193,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         return String(text[..<end])
     }
 
-    /// Plain text is the floor, not a failure: a preview that renders nothing
-    /// is worse than a preview that renders the source (§10).
     @MainActor
     private func fallBackToPlainText() {
         guard fallbackTextView == nil else { return }
@@ -259,9 +237,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         window.makeFirstResponder(textView)
     }
 
-    /// Quick Look has its own bundle and defaults domain. Resolve the palette
-    /// from the shared setting, falling back to the bundled System theme so a
-    /// dark macOS desktop can never inherit the app's old Paper Light default.
     @MainActor
     private func makeStyleSheet() -> StyleSheet {
         let appearance = view.effectiveAppearance
@@ -382,9 +357,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     ) -> DensityGutterView {
         let gutter = DensityGutterView(styleSheet: styleSheet)
         gutter.delegate = self
-        // Finder's compact Quick Look panel leaves no usable side margin for a
-        // 320pt card. Opt into the rail's compact, translucent overlay fallback
-        // so hover still communicates the target section instead of vanishing.
         gutter.bands = DensityGutterView.bands(for: document, changes: [], searchHits: [])
 
         let wordCount = Metrics.documentWordCount(document)
@@ -486,8 +458,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     }
 
     private static var urlKey: UInt8 = 0
-
-    // MARK: - Memory discipline (§10, non-negotiable)
 
     private func startMemoryWatch() {
         memoryTimer?.invalidate()
@@ -595,8 +565,6 @@ extension PreviewViewController: DensityGutterDelegate {
     }
 
     private static func sourceOffset(at fraction: CGFloat, length: Int) -> Int {
-        // Fractions are built from UTF-16 offsets. Rounding recovers an exact
-        // heading offset when the division and multiplication lose precision.
         Int((min(1, max(0, fraction)) * CGFloat(length)).rounded())
     }
 }

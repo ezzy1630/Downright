@@ -33,8 +33,6 @@ class ParallelismCleanupTests(unittest.TestCase):
             environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ.get("PATH", ""),
                                TRIAL_PID_FILE=str(worker_pid), PYTHONDONTWRITEBYTECODE="1")
             environment.pop("TEST_SCRATCH", None)
-            # Keep the reader open before starting the subprocess. Its PID
-            # write is the readiness signal, so send SIGINT only after that.
             ready = os.open(worker_pid, os.O_RDWR | os.O_NONBLOCK)
             process = subprocess.Popen(
                 [sys.executable, "-B", str(ROOT / "Scripts/compare-test-parallelism.py"),

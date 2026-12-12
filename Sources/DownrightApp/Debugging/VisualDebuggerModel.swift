@@ -2,9 +2,6 @@ import Foundation
 import MarkdownCore
 import MarkdownRender
 
-/// A small, value-only snapshot of the style at the selected source offset.
-/// The debugger never keeps AppKit objects or a text view.  The host resolves
-/// fonts and attributes once, then injects these display-safe values.
 struct VisualDebuggerStyleFacts: Sendable, Equatable {
     var fontFamily: String
     var pointSize: Double
@@ -239,8 +236,6 @@ struct VisualDebuggerModel: Sendable {
     private static func inlineSpan(in spans: [InlineSpan], at offset: Int) -> InlineSpan? {
         for span in spans {
             if let child = inlineSpan(in: span.children, at: offset) {
-                // Text leaves carry no useful syntax label.  Report their
-                // nearest semantic parent instead (strong, link, image, ...).
                 if case .text = child.kind {
                     if case .text = span.kind {
                         return child

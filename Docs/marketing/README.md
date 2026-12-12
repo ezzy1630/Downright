@@ -1,12 +1,10 @@
 # Release and distribution drafts
 
 `Scripts/generate-release-marketing.mjs` turns the current changelog and
-canonical version source into a reviewable `release_marketing.json` draft.
-It is deliberately local and source-backed: it never posts to GitHub, social
-networks, directories, or email services, and it does not add telemetry.
+canonical version source into a JSON draft and prints it to standard output.
 
 ```bash
-node Scripts/generate-release-marketing.mjs --output Docs/marketing/release_marketing.json
+node Scripts/generate-release-marketing.mjs
 ```
 
 Review the generated highlights against the exact signed app before using any
@@ -16,11 +14,12 @@ human/account gates.
 ## GitHub social preview
 
 `github-social-preview.png` is the repository link card. `Scripts/make-social-preview.swift`
-renders it from `Resources/AppIcon.png`, the same brand master that feeds the app
-icon and the README hero. Regenerate the checked-in card after master changes
-to keep these assets aligned.
+renders it from `Resources/AppIcon.png`, the picture the README hero and start
+window use. After changing the master, `Resources/AppIcon.icon`, run both to keep
+the app icon, the hero and the card aligned.
 
 ```bash
+Scripts/make-icon.sh
 swift Scripts/make-social-preview.swift
 ```
 

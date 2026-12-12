@@ -10,37 +10,16 @@ protocol FindBarDelegate: AnyObject {
     func findBarDidRequestClose(_ bar: FindBarView)
 }
 
-/// Find bar (§9.4).
-///
-/// Find-as-you-type: every keystroke emits a query, because a live match count
-/// and live gutter ticks are the whole point of searching a document you are
-/// looking at.  A half-typed regex is not an error — the field warns quietly
-/// and the document keeps its previous highlighting rather than throwing a
-/// dialog per character.
-
-/// The find bar's typographic span. The document stack compresses this with a
-/// high-priority cap so a narrow window shrinks the pill instead of clipping it.
 enum FindBarDensity {
     static let barWidth: CGFloat = 480
     static let barHeight: CGFloat = 42
     static let replaceHeight: CGFloat = 80
 }
 
-// MARK: - Focus ring
-
-/// The find bar's fields draw their own focus ring (§9.4).  The platform ring
-/// is a heavy blurred halo that floats outside the bezel; on a bar this
-/// compact it reads as a thick bubble, and at `.small` control size the glow
-/// never quite centres on the field.  A single crisp stroke tight on the
-/// bezel is thinner, and concentric with the bezel by construction.
 private enum FindFieldRing {
-    /// Inset from the field's edge, so the stroke lands just inside the bezel
-    /// outline instead of reaching over the chrome outside it.
     static let inset: CGFloat = 1
     static let lineWidth: CGFloat = 1.5
 
-    /// The platform ring's visibility rule, kept: the field owns the key
-    /// window's first responder.
     static func isVisible(in field: NSTextField) -> Bool {
         guard let window = field.window, window.isKeyWindow else { return false }
         return window.firstResponder === field.currentEditor() || window.firstResponder === field
@@ -56,8 +35,6 @@ private enum FindFieldRing {
 
     /// With the system ring retired, AppKit no longer drives ring repaints, so
     /// the field repaints itself when its window's key status flips.
-    /// Observers from a previous window are retired first; leaving the window
-    /// (or `deinit`) clears them again.
     static func reinstallKeyStatusRedraw(
         on field: NSTextField,
         replacing old: [NSObjectProtocol]
@@ -72,13 +49,8 @@ private enum FindFieldRing {
     }
 }
 
-/// The find field itself.  Its bezel is a capsule, so the ring's radius comes
-/// from the ring rect's own height — the stroke and the bezel can never
-/// drift apart.
 private final class FindBarSearchField: NSSearchField {}
 
-/// The replace row's field draws the same ring so the two rows never
-/// disagree; its bezel is the standard rounded rect rather than a capsule.
 private final class FindBarReplaceField: NSTextField {
     var ringColor: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
     private var keyObservers: [NSObjectProtocol] = []
@@ -120,24 +92,7 @@ final class FindBarView: NSView {
         }
     }
 
-    /// Animates the replace row into and out of the bar.
-    ///
-    /// The row is a stack member, so its height collapse is the stack's own
-    /// business; what this owns is that the *content* never snaps like the old
-    /// bare `isHidden` flip did.  It fades and slides up on its way in and
-    /// slips down and fades on the way out, then only leaves the stack once it
-    /// is invisible — the same retire-after-material has gone that the floating
-    /// pill uses on dismissal.  The pill's own height rides alongside as a
-    /// glide (`glideBarHeight`), so the bar grows around the arriving row
-    /// instead of jumping to its new size and filling in afterwards.  Outside
-    /// a window (measurement during tests) and under Reduce Motion the row
-    /// simply appears or disappears, so no timing code ever runs on a surface
-    /// nobody is looking at.
     private func setReplaceRowVisible(_ visible: Bool) {
-        // A two-row bar needs the denser native control material. The old
-        // clear pill let document copy read as a third row, especially behind
-        // disabled Replace controls. This remains refracting glass; only its
-        // semantic density changes while the surface is taller.
         glass?.tint = visible ? .control : .panel
 
         replaceTransitionGeneration &+= 1
@@ -177,11 +132,6 @@ final class FindBarView: NSView {
         }
     }
 
-    /// The pill's height follows its rows with a glide, not a jump.  The
-    /// intrinsic size answers immediately — it is the layout pass that
-    /// animates — so the bar and the document below it resize as one surface.
-    /// The inspector presentation carries no intrinsic height; its host owns
-    /// the equivalent animation (`SearchInspectorView.showsReplace`).
     private func glideBarHeight() {
         invalidateIntrinsicContentSize()
         guard presentation == .bar, let content = window?.contentView else { return }
@@ -203,17 +153,10 @@ final class FindBarView: NSView {
         }
     }
 
-    /// The count crossfades rather than swapping mid-read, and the tray it
-    /// lives in glides open and closed through the stack's own member
-    /// animation: a hidden stack member takes no width, so the field
-    /// stretches to fill the row instead of leaving a measured gap of dead
-    /// air — but it *stretches*, it never snaps sideways.
     private func setStatusLabelText(_ text: String) {
         let becomingHidden = text.isEmpty
         let live = window != nil && !styleSheet.reduceMotion
         guard live, becomingHidden != statusLabel.isHidden else {
-            // A count arriving while its own fade-out is still running wins:
-            // the fade is retired before it can park the label at alpha 0.
             if live {
                 statusLabel.layer?.removeAllAnimations()
                 if !becomingHidden, statusLabel.stringValue != text {
@@ -265,16 +208,12 @@ final class FindBarView: NSView {
         }
     }
 
-    /// Source selection supplied by the host. If the range is lost while
-    /// scoped Find is on, the same menu item can still turn it off.
     var selectionScope: NSRange? {
         didSet {
             scopeToggle.isEnabled = selectionScope != nil || scopeToggle.state == .on
         }
     }
     private(set) var queryRevision = 0
-
-    // MARK: - Views
 
     private let backdrop: PanelBackdrop
     private var glass: ChromeGlass?
@@ -291,12 +230,8 @@ final class FindBarView: NSView {
     private let wordToggle: NSButton
     private let scopeToggle: NSButton
     private let optionsButton: NSButton
-    /// Assigned in `buildFindRow()` so `applyStyle()` can keep every chrome
-    /// glyph on the same quiet tint instead of AppKit's default white.
     private var previousButton: NSButton!
     private var nextButton: NSButton!
-    /// Assigned in `buildReplaceRow()` so `updateControlEnablement()` can park
-    /// them when there is nothing to replace.
     private var replaceButton: NSButton!
     private var replaceAllButton: NSButton!
     private var closeButton: NSButton?
@@ -310,10 +245,6 @@ final class FindBarView: NSView {
     private var optionsAction: ButtonAction?
     private let presentation: Presentation
 
-    // MARK: - Init
-
-    /// Hosts build panels before they have a theme in hand and assign
-    /// `styleSheet` immediately afterwards.
     convenience init() { self.init(styleSheet: .current, presentation: .bar) }
 
     init(styleSheet: StyleSheet, presentation: Presentation = .bar) {
@@ -321,8 +252,6 @@ final class FindBarView: NSView {
         self.presentation = presentation
         self.backdrop = PanelBackdrop(styleSheet: styleSheet, material: .headerView, blendingMode: .withinWindow)
 
-        // Targets are rebound below; the toggles have to exist before
-        // `super.init`, and their real handler needs `self`.
         let placeholder = ButtonAction {}
         self.regexToggle = PanelButton.toggle(".*", label: L10n.tr("Regular expression"), action: placeholder)
         self.caseToggle = PanelButton.toggle("Aa", label: L10n.tr("Match case"), action: placeholder)
@@ -388,8 +317,6 @@ final class FindBarView: NSView {
             ])
         }
 
-        // The toggles all mean "recompute the query", so they share one handler
-        // rather than four near-identical ones.
         for toggle in [regexToggle, caseToggle, wordToggle, scopeToggle] {
             let action = ButtonAction { [weak self] in self?.emitQuery() }
             actions.append(action)
@@ -448,21 +375,14 @@ final class FindBarView: NSView {
         )
         warningImage.toolTip = L10n.tr("Invalid regular expression")
         warningImage.isHidden = true
-        // Layer-backed so the invalid-pattern glyph can pop in rather than
-        // appear (`setWarningVisible`).
         warningImage.wantsLayer = true
 
         statusLabel.font = PanelFont.secondary
         statusLabel.alignment = .right
-        // Layer-backed so a changing count can crossfade (`setStatusLabelText`).
         statusLabel.wantsLayer = true
-        // Starts hidden: no count is pinned until a session reports one, and
-        // a hidden stack member leaves no gap in the tray.
         statusLabel.isHidden = true
         statusLabel.setContentHuggingPriority(.required, for: .horizontal)
         statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // A settled slot for the count so "1 of 1" and "12 of 12" never nudge
-        // the surrounding buttons (§9.4).
         statusLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
 
         let previous = ButtonAction { [weak self] in
@@ -489,12 +409,6 @@ final class FindBarView: NSView {
         findRow.wantsLayer = true
         findRow.setHuggingPriority(.defaultLow, for: .horizontal)
 
-        // One row for both presentations: the field stretches; the count and
-        // the walk chevrons sit as one tray split off by a hairline, so the
-        // row reads as a single control; options (and, for the floating bar,
-        // the close key) trail after (§9.4).  The inspector used to stack a
-        // second navigation row under the field — a whole row of chrome for
-        // three small glyphs.
         findRow.orientation = .horizontal
         findRow.spacing = 6
         findRow.alignment = .centerY
@@ -633,8 +547,6 @@ final class FindBarView: NSView {
         replaceRow.addArrangedSubview(replaceAllButton)
     }
 
-    // MARK: - API
-
     override var intrinsicContentSize: NSSize {
         switch presentation {
         case .bar:
@@ -654,10 +566,6 @@ final class FindBarView: NSView {
         }
     }
 
-    /// Keep labels and glyphs out of the material's topology change. The
-    /// glass can stretch like one body; readable content arrives only once
-    /// that body is close to its final width, avoiding the rubber-type look
-    /// produced by scaling a populated search field from the toolbar lens.
     func prepareForLiquidEntrance() {
         entranceGeneration &+= 1
         layer?.removeAnimation(forKey: "find-liquid-presence")
@@ -668,9 +576,6 @@ final class FindBarView: NSView {
         rows.layer?.setAffineTransform(CGAffineTransform(translationX: 0, y: -2))
     }
 
-    /// Reveals the real glass body from a compact lens near the toolbar's Find
-    /// control. This changes the surface topology instead of scaling a finished
-    /// search field, so the opening reads as liquid while text stays crisp.
     func playLiquidEntrance(fromWindowPoint source: NSPoint?) {
         layoutSubtreeIfNeeded()
         guard !styleSheet.reduceMotion, window != nil, bounds.width > 1, bounds.height > 1,
@@ -787,29 +692,12 @@ final class FindBarView: NSView {
         CATransaction.commit()
     }
 
-    func cancelLiquidEntrance() {
-        entranceGeneration &+= 1
-        layer?.removeAnimation(forKey: "find-liquid-presence")
-        layer?.mask = nil
-        rows.layer?.removeAnimation(forKey: "find-content-arrival")
-        rows.alphaValue = 1
-        rows.layer?.setAffineTransform(.identity)
-    }
-
-    /// Stop an in-flight entrance without snapping the pill back to its
-    /// identity transform. The controller uses this handoff for dismissal:
-    /// the current presentation frame becomes the first frame of the exit,
-    /// so closing never flashes a fully expanded bar before it folds away.
     func prepareForLiquidExit() {
         entranceGeneration &+= 1
         if let layer {
             if let presentation = layer.presentation() {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                // Use the same 3-D key path the exit animation drives. Mixing
-                // `setAffineTransform` with a `transform` animation leaves a
-                // stale model transform behind and makes the document appear
-                // to shift when the bar is removed.
                 layer.transform = presentation.transform
                 layer.opacity = presentation.opacity
                 CATransaction.commit()
@@ -829,8 +717,6 @@ final class FindBarView: NSView {
         }
     }
 
-    /// Used by "Use Selection for Find" (§7.2) — the host pushes text in and
-    /// the bar behaves exactly as if it had been typed.
     func setQueryText(_ text: String, notify: Bool = true) {
         searchField.stringValue = text
         updateControlEnablement()
@@ -847,12 +733,6 @@ final class FindBarView: NSView {
         setQueryText(query.text, notify: false)
     }
 
-    /// Buttons that walk or rewrite matches only mean something while there is
-    /// a query to walk.  An empty field parks them, and a settled "No matches"
-    /// keeps them parked — a button that cannot act must say so with its state,
-    /// not with a click that lands nowhere.  Editing the text re-arms them
-    /// immediately, so the find-as-you-type debounce never locks the reader
-    /// out of the walk.
     private func updateControlEnablement() {
         let noMatches = statusText == "No matches" || statusText == L10n.tr("No matches")
         let canNavigate = !searchField.stringValue.isEmpty && !noMatches
@@ -868,9 +748,6 @@ final class FindBarView: NSView {
         query.isRegex = regexToggle.state == .on
         query.caseSensitive = caseToggle.state == .on
         query.wholeWord = wordToggle.state == .on
-        // A lost selection must yield zero hits until the user clears the
-        // option or supplies a new selection. In particular, Replace All
-        // must never silently expand to the whole file.
         query.scope = scopeToggle.state == .on ? selectionScope ?? FindQuery.unavailableScope : nil
         return query
     }
@@ -879,8 +756,6 @@ final class FindBarView: NSView {
         queryRevision &+= 1
         delegate?.findBar(self, didChange: currentQuery)
     }
-
-    // MARK: - Style
 
     private func applyStyle() {
         trailerDivider.layer?.backgroundColor = styleSheet.rule.cgColor
@@ -898,13 +773,9 @@ final class FindBarView: NSView {
         inspectorWell.layer?.borderColor = styleSheet.rule
             .panelAlpha(0.9, increaseContrast: styleSheet.increaseContrast).cgColor
         inspectorWell.layer?.borderWidth = PanelMetrics.hairline
-        // Chrome glyphs share the quiet text tint; AppKit's default is a
-        // full-strength white that shouts over a dark themed surface.
         for button in [optionsButton, previousButton, nextButton, closeButton].compactMap({ $0 }) {
             button.contentTintColor = styleSheet.textSecondary
         }
-        // The focus ring echoes the theme's accent — the same "here" as the
-        // pinned match count below.
         replaceField.ringColor = styleSheet.accent
         applyStatusColor()
         warningImage.contentTintColor = styleSheet.changeColor(.deleted)
@@ -912,10 +783,6 @@ final class FindBarView: NSView {
         needsDisplay = true
     }
 
-    /// The count echoes the theme's accent once a match is pinned (reads as
-    /// the same "here" as the current-hit highlight); a failure stays in the
-    /// delete tone; a bare total stays secondary. Replace confirmations read as
-    /// success, so they share the accent (§9.4).
     private func applyStatusColor() {
         if statusText == "No matches" || statusText == L10n.tr("No matches") {
             statusLabel.textColor = styleSheet.changeColor(.deleted)
@@ -927,10 +794,6 @@ final class FindBarView: NSView {
         }
     }
 
-    /// Subtle by design: an invalid pattern while you are still typing one is
-    /// the normal case, not a failure state.  The glyph's entrance is a small
-    /// springy pop rather than a hard appear, and it fades out just as
-    /// quietly; the row glides to make room for it.
     private func applyValidity() {
         let show = !isQueryValid
         if show == warningImage.isHidden { setWarningVisible(show) }
@@ -999,8 +862,6 @@ final class FindBarView: NSView {
     }
 }
 
-// MARK: - Field editing
-
 extension FindBarView: NSSearchFieldDelegate {
     func controlTextDidChange(_ notification: Notification) {
         guard (notification.object as? NSSearchField) === searchField else { return }
@@ -1012,8 +873,6 @@ extension FindBarView: NSSearchFieldDelegate {
         emitQuery()
     }
 
-    /// With the system ring retired, the fields repaint their own ring as the
-    /// field editor comes and goes.
     func controlTextDidBeginEditing(_ notification: Notification) {
         (notification.object as? NSControl)?.needsDisplay = true
         if (notification.object as? NSSearchField) === searchField {
@@ -1035,7 +894,6 @@ extension FindBarView: NSSearchFieldDelegate {
             if control === replaceField {
                 delegate?.findBar(self, didRequestReplace: replaceField.stringValue, all: false)
             } else {
-                // ⏎ advances, ⇧⏎ goes back — the platform's find-bar idiom.
                 let backwards = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
                 delegate?.findBar(self, didRequestAdvance: !backwards)
             }

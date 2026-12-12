@@ -28,8 +28,6 @@ struct MarkdownCLITests {
     @Test func openRequestFromAnythingButTheCLIIsIgnored() throws {
         let directory = try handoffDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        // A web page or another app can form any URL but cannot create the
-        // owner-only handoff file: path-carrying and unknown IDs do nothing.
         for forged in [
             "downright-cli://open?file=/etc/hosts&edit=1",
             "downright-cli://open?request=\(UUID().uuidString)",
@@ -39,7 +37,6 @@ struct MarkdownCLITests {
             #expect(CommandLineOpenRequest.receive(try #require(URL(string: forged)), directory: directory) == nil)
         }
 
-        // A handoff readable by others, or one left over from long ago, is refused and consumed.
         let request = CommandLineOpenRequest(urls: [URL(fileURLWithPath: "/tmp/a.md")], options: .init())
         let exposed = try request.handoffURL(directory: directory)
         let exposedFile = try #require(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
@@ -53,8 +50,6 @@ struct MarkdownCLITests {
     @Test func oversizedOpenRequestFailsWithoutWritingHandoff() throws {
         let directory = try handoffDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        // Percent encoding expands these paths beyond 256 KiB even though
-        // their unencoded UTF-8 fits comfortably in an argument list.
         let path = "/tmp/" + String(repeating: "é", count: 110) + ".md"
         let urls = Array(repeating: URL(fileURLWithPath: path), count: 400)
         let request = CommandLineOpenRequest(urls: urls, options: .init())
@@ -99,8 +94,6 @@ struct MarkdownCLITests {
     @Test func cliExitsNonzeroForOversizedOpenRequest() throws {
         let directory = try handoffDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        // The CLI derives the host from an embedded path. Use an isolated
-        // bundle path so this test can never target the installed application.
         let macOS = directory.appendingPathComponent("Isolated.app/Contents/MacOS", isDirectory: true)
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
         let embedded = macOS.appendingPathComponent("down")
@@ -127,8 +120,6 @@ struct MarkdownCLITests {
     }
 
     @Test func sandboxedCallerHandoffIsFoundOnlyInItsOwnContainer() throws {
-        // A `down` spawned by a sandboxed app (the XCUITest runner, a
-        // sandboxed agent) writes into ~/Library/Containers/<id>/Data/tmp.
         let root = try handoffDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let containers = root.appendingPathComponent("Containers", isDirectory: true)
@@ -223,10 +214,6 @@ struct MarkdownCLITests {
         #expect(!html.contains("http://") && !html.contains("https://"))
     }
 
-    /// Regression: the writer joined paragraphs, code lines, and body blocks
-    /// with the two characters `\` + `n` instead of a newline, so every
-    /// multi-line paragraph and every code block exported as one line of text
-    /// with visible `\n` garbage in it.
     @Test func htmlExportUsesRealNewlines() {
         let html = MarkdownCLI.html(for: "line one\nline two\n\n```swift\nlet a = 1\nlet b = 2\n```\n")
         #expect(html.contains("<p>line one<br>\nline two</p>"))
@@ -249,15 +236,20 @@ struct MarkdownCLITests {
         #expect(!html.lowercased().contains("href=\"vscode:"))
     }
 
+    /// Swift sees a quote followed by a combining mark as one character that is
+    /// not a quote. A browser sees the quote.
+    @Test func aQuoteWithACombiningMarkCannotEndAnAttribute() {
+        let html = MarkdownCLI.html(for: "![a\"\u{301} onerror=alert(1)](x.png)")
+        #expect(html.range(of: "&quot;\u{301}", options: .literal) != nil)
+        #expect(html.range(of: "\"\u{301}", options: .literal) == nil)
+    }
+
     @Test func htmlExportRejectsObfuscatedSchemes() {
         let html = MarkdownCLI.html(for: "[bad](javascript/foo:alert(1))")
         #expect(!html.contains("href=\"javascript/foo:alert(1)\""))
     }
 
     @Test func htmlExportNeutralizesLineBreakObfuscatedSchemes() {
-        // Browsers strip tab, LF, and CR from anywhere inside a URL before
-        // parsing it, so every destination below would reach the browser as a
-        // live scheme unless the exporter normalizes before analyzing.
         let html = MarkdownCLI.html(for: """
         [tab](java\tscript:alert(1)) [newline](ja\nscript:alert(1)) [cr](j\rascript:alert(2))
         ![pixel](http\t://tracking.example/x.png)
@@ -478,6 +470,34 @@ struct MarkdownCLITests {
             withIntermediateDirectories: true
         )
         return root
+    }
+
+    /// `yes | down check` has to stop on its own: the writer never finishes.
+    @Test func checkStopsReadingInputThatIsTooLarge() throws {
+        let process = Process()
+        let input = Pipe()
+        process.executableURL = try downExecutable()
+        process.arguments = ["check"]
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        try process.run()
+        try input.fileHandleForReading.close()
+        // The CLI closes its end as soon as it gives up. That write failing is
+        // the point, so it must not raise SIGPIPE here.
+        let writer = input.fileHandleForWriting
+        _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+        defer { try? writer.close() }
+        DispatchQueue.global().async {
+            try? writer.write(contentsOf: Data(repeating: 0x61, count: 12 * 1_024 * 1_024))
+        }
+        // Standard input is still open here.
+        let stopped = exited.wait(timeout: .now() + 20) == .success
+        if !stopped { process.terminate() }
+        try #require(stopped)
+        #expect(process.terminationStatus == 65)
     }
 
     private func runHookInstall(in directory: URL) throws -> Int32 {

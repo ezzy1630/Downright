@@ -1,18 +1,6 @@
 import Foundation
 import Markdown
 
-// MARK: - Parsing (§4)
-//
-// `file bytes → NSTextStorage → swift-markdown parse → extension pass →
-// extended AST`.  This file owns the middle three arrows.
-//
-// Two decisions are worth stating up front because everything else follows
-// from them:
-//
-//  * Front matter is stripped *before* cmark runs.  `---` on line 1 followed by
-//    `title: X` parses as a thematic break plus a setext H2 — see the fixtures
-//    in `ParserTests` — which is both wrong and would poison every range after
-//    it.  The body is parsed on its own and line numbers are shifted back.
 //  * `.disableSmartOpts` is mandatory, not a preference.  cmark's smart
 //    punctuation rewrites quotes and dashes *in the AST*, and §3.1 says the
 //    bytes are the truth.  §6.4 independently wants typographic substitution
@@ -45,9 +33,6 @@ public enum MarkdownParser {
             footnoteIdentifiers: Set(scan.footnoteDefinitions.map(\.identifier))
         )
 
-        // Consume each intermediate Swift subtree before converting the next.
-        // cmark still resolves the complete CommonMark document, including
-        // references; only the duplicate Swift AST has a bounded lifetime.
         var children: [MDBlock] = []
         Document.forEachParsedBlock(in: body, options: [.disableSmartOpts]) { child in
             autoreleasepool {
@@ -87,11 +72,6 @@ public enum MarkdownParser {
     }
 }
 
-// MARK: - Block construction
-
-/// The vendor converts and releases its tree iteratively. Bound the recursive
-/// builders on the actual parsed structure, leaving deeper subtrees as literal
-/// source. These limits keep recursion shallow on parser worker stacks.
 enum ParserDepthLimit {
     static let maximumBlockDepth = 32
     static let maximumInlineDepth = 32
@@ -123,11 +103,6 @@ struct BlockBuilder {
 
     private var text: NSString { map.text }
 
-    /// Source-addressed HTML annotations for `range`, or nil when the range
-    /// cannot hold any.  The document-wide flag short-circuits the common case
-    /// (no `<` anywhere) without searching each block, and the search that does
-    /// run takes the NSString the parser already holds rather than bridging and
-    /// allocating a substring per block.
     private func safeHTML(in range: NSRange) -> SafeHTMLDocument? {
         guard map.mayContainHTML else { return nil }
         return SafeHTMLParser.parse(text, range: range)
@@ -137,11 +112,6 @@ struct BlockBuilder {
         guard var range = map.range(markup.range, lineOffset: lineOffset) else { return nil }
 
         if depth > ParserDepthLimit.maximumBlockDepth {
-            // Capped subtree: keep every character as one literal text
-            // paragraph (markers included) rather than recursing deeper
-            // or dropping the words. `depth` is stored as passed, so the
-            // deepest block a parse can produce sits at most one past
-            // the cap; every walk over the result stays shallow.
             return MDBlock(
                 content: .paragraph, range: range, contentRange: range,
                 inlines: [InlineSpan(kind: .text, range: range, contentRange: range)],
@@ -192,8 +162,6 @@ struct BlockBuilder {
             )
 
         default:
-            // Block directives, doxygen commands and custom blocks: keep their
-            // characters covered by *something* rather than dropping them.
             let children = markup.children.compactMap {
                 block(for: $0, depth: depth + 1, quoteDepth: quoteDepth)
             }
@@ -210,8 +178,6 @@ struct BlockBuilder {
             )
         }
     }
-
-    // MARK: Leaf text blocks
 
     private mutating func headingBlock(
         _ heading: Heading, range: inout NSRange, depth: Int, quoteDepth: Int
@@ -271,8 +237,6 @@ struct BlockBuilder {
     private mutating func paragraphBlock(
         _ markup: Markup, range: NSRange, depth: Int, quoteDepth: Int
     ) -> MDBlock {
-        // A paragraph that is nothing but `$$…$$` or `\[…\]` is a display
-        // formula, not prose (§4.1).
         if runExtensions, options.detectMath,
            let block = MathScanner.wholeBlock(in: text, range: range) {
             return MDBlock(
@@ -294,14 +258,9 @@ struct BlockBuilder {
             inlines: inlines.spans(for: markup, bounds: range),
             depth: depth, quoteDepth: quoteDepth
         )
-        // A paragraph may contain a complete inline HTML element tree (for
-        // example `<p><strong>README</strong></p>`). Keep one source-addressed
-        // annotation set so the renderer can style it without rewriting text.
         block.safeHTML = safeHTML(in: range)
         return block
     }
-
-    // MARK: Containers
 
     private mutating func quoteBlock(
         _ quote: BlockQuote, range: NSRange, depth: Int, quoteDepth: Int
@@ -333,7 +292,6 @@ struct BlockBuilder {
         )
     }
 
-    /// Moves the first child past an opening marker owned by its parent.
     private func trimLeading(_ children: inout [MDBlock], to offset: Int) {
         guard let first = children.first, first.range.location < offset else { return }
         if first.range.upperBound <= offset {
@@ -383,8 +341,6 @@ struct BlockBuilder {
             }
             trimLeading(&children, to: contentStart)
         }
-        // The marker is everything between the item's start and its content:
-        // `- `, `1. `, `- [ ] ` all fall out of the same rule (§6.1a).
         let contentStart = children.first?.range.location ?? range.upperBound
         let marker = NSRange(location: range.location, length: max(0, contentStart - range.location))
 
@@ -427,9 +383,6 @@ struct BlockBuilder {
         for index in children.indices.dropFirst() {
             let start = children[index - 1].range.location
             let span = NSRange(location: start, length: max(0, children[index].range.location - start))
-            // A blank line means two terminators back to back; `\r\n` counts
-            // as one, so recognize terminators by width rather than assuming
-            // LF units.
             var end = span.upperBound
             var terminators = 0
             while terminators < 2 {
@@ -446,8 +399,6 @@ struct BlockBuilder {
             }
             if terminators >= 2 { return false }
         }
-        // CommonMark: a list is loose when any item directly contains two
-        // block-level elements, not only when a single item happens to.
         if children.contains(where: { $0.children.count > 1 }) { return false }
         return true
     }
@@ -490,8 +441,6 @@ struct BlockBuilder {
         return sawDigit ? value : nil
     }
 
-    /// Range of the single character between the brackets of `- [x] `, so a
-    /// toggle stays a one-character replacement (`Checkbox.markRange`).
     private func checkboxMarkRange(in marker: NSRange) -> NSRange? {
         var i = marker.location
         while i + 2 < marker.upperBound {
@@ -503,14 +452,10 @@ struct BlockBuilder {
         return nil
     }
 
-    // MARK: Code, math and diagrams
-
     private func codeBlock(
         _ code: CodeBlock, range: NSRange, depth: Int, quoteDepth: Int
     ) -> MDBlock {
         let startLine = map.line(containing: range.location)
-        // The parser's range starts at the fence itself, even when a list
-        // item opens on the same line.
         let fenceCharacters = text.substring(with: NSRange(
             location: range.location,
             length: max(0, map.contentRange(ofLine: startLine).upperBound - range.location)
@@ -521,7 +466,6 @@ struct BlockBuilder {
         var marker: NSRange?
         var trailing: NSRange?
         if isFenced {
-            // A bare opener at EOF can end before its line terminator.
             let openEnd = min(range.upperBound, map.fullRange(ofLine: startLine).upperBound)
             marker = NSRange(location: range.location, length: max(0, openEnd - range.location))
             let endLine = map.line(containing: max(range.location, range.upperBound - 1))
@@ -575,12 +519,6 @@ struct BlockBuilder {
         }
     }
 
-    /// The fence-visible portion of a code line: leading whitespace and any
-    /// blockquote `>` markers stripped.  A fence nested inside a quote
-    /// (`> ````) otherwise reads as an indented block — the raw line begins
-    /// with `>`, so plain whitespace trimming can never reach the fence, and
-    /// the block loses its marker ranges and is marked `isFenced: false` even
-    /// though cmark parsed a real fence with a language.
     private static func fencePrefix(of line: String) -> String {
         var index = line.startIndex
         while index < line.endIndex {
@@ -593,8 +531,6 @@ struct BlockBuilder {
         }
         return String(line[index...])
     }
-
-    // MARK: Tables
 
     private mutating func tableBlock(
         _ table: Markdown.Table, range: NSRange, depth: Int, quoteDepth: Int
@@ -681,8 +617,6 @@ struct BlockBuilder {
         character == 0x7C || character == 0x20 || character == 0x09
     }
 
-    // MARK: Synthetic blocks
-
     func frontMatterBlock(_ front: FrontMatter) -> MDBlock {
         MDBlock(
             content: .frontMatter(front),
@@ -728,8 +662,6 @@ struct BlockBuilder {
                 trimLeading(&remainder, to: endOfDefinitionLine)
                 children.replaceSubrange(index...index, with: remainder)
             } else if children.contains(where: { $0.range.contains(offset: definition.range.location) }) {
-                // The scan can encounter a definition-looking line inside a
-                // different block, such as a raw HTML block. Leave it literal.
                 continue
             }
             let synthesized = clampedSynthesisRange(definition.range, in: children)
@@ -763,21 +695,12 @@ struct BlockBuilder {
     }
 }
 
-// MARK: - Identity and hashing
-
 enum BlockIdentifier {
-    /// `BlockIdentity` is (kind, ordinal-among-same-kind-siblings), which keeps
-    /// fold state attached to "the third code block in this section" rather
-    /// than to a byte offset that an agent rewrite invalidates.
     static func assign(_ root: MDBlock) {
         assign(children: root.children)
     }
 
     private static func assign(children: [MDBlock]) {
-        // Iterative pre-order: sibling ordinals are seeded when a sibling
-        // group is pushed, so visitation order (and therefore every
-        // identity) matches the recursive walk this replaces, without
-        // spending stack proportional to nesting depth.
         var stack: [(block: MDBlock, kind: Int, ordinal: Int)] = []
         func push(_ siblings: [MDBlock]) {
             var counters: [Int: Int] = [:]
@@ -819,13 +742,7 @@ enum BlockIdentifier {
 }
 
 enum SubtreeHasher {
-    /// Hashes kind, source bytes and children (§3.5).  Leaf blocks hash their
-    /// own text; containers hash their marker plus their children's hashes, so
-    /// an unchanged subtree keeps its hash even when it moves in the document.
     static func hash(_ block: MDBlock, in text: NSString) {
-        // Iterative post-order (children hashed before their parent, in
-        // order) so the combine sequence — and every resulting hash —
-        // matches the recursive walk this replaces.
         var stack: [(block: MDBlock, expanded: Bool)] = [(block: block, expanded: false)]
         while let (block, expanded) = stack.popLast() {
             if !expanded {
@@ -844,11 +761,6 @@ enum SubtreeHasher {
         if block.children.isEmpty {
             h = FNV.combine(h, text, range: clamp(block.range, to: text.length))
         } else {
-            // A container's own source is not just its first line: blockquote,
-            // list and callout markers on continuation lines sit *between* the
-            // children, and blank quote lines (a lone `>`) carry no child at
-            // all.  Hash every gap plus the trailing gap so an edit there is
-            // visible to the diff instead of being skipped as "no child".
             let full = clamp(block.range, to: text.length)
             var scan = full.location
             for child in block.children {
@@ -874,8 +786,6 @@ enum SubtreeHasher {
         block.subtreeHash = h
     }
 
-    /// Identical source bytes can acquire different links, images, or
-    /// footnotes when a definition elsewhere in the document changes.
     private static func hashResolvedInlines(_ spans: [InlineSpan], blockStart: Int, into hash: inout UInt64) {
         for span in spans {
             switch span.kind {
@@ -907,10 +817,6 @@ enum SubtreeHasher {
         hash = FNV.combine(FNV.combine(hash, UInt64(value.utf8.count)), value)
     }
 
-    /// Hashes only a container's own bytes (kind + gaps between children),
-    /// ignoring the children's hashes.  Used by the diff to detect a marker-only
-    /// edit — e.g. a blank `>` quote line being added or removed — that leaves
-    /// every child's subtree unchanged.
     static func frameworkHash(_ block: MDBlock, in text: NSString) -> UInt64 {
         var h = FNV.combine(FNV.offsetBasis, UInt64(BlockIdentifier.discriminator(block.content)))
         let full = clamp(block.range, to: text.length)

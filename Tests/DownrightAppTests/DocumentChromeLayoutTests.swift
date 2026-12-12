@@ -5,9 +5,6 @@ import Testing
 @testable import DownrightApp
 @testable import MarkdownRender
 
-/// Chrome the window floats over the document has to coexist with chrome the
-/// document container reserves space for.  These are the collisions that only
-/// appear at a window size nobody happened to test at.
 @Suite(.serialized)
 @MainActor
 struct DocumentChromeLayoutTests {
@@ -75,7 +72,6 @@ struct DocumentChromeLayoutTests {
         let barRect = bar.convert(bar.bounds, to: root)
 
         #expect(abs(barRect.maxX - (root.bounds.maxX - 16)) < 0.5)
-        // Below the toolbar, whose buttons would otherwise cover it.
         #expect(root.safeAreaInsets.top > 0)
         #expect(abs(barRect.maxY - (root.bounds.maxY - root.safeAreaInsets.top - 14)) < 0.5)
     }
@@ -121,8 +117,6 @@ struct DocumentChromeLayoutTests {
         #expect(withoutLane == 14)
     }
 
-    /// One formula for the lane, shared by the container that reserves it and
-    /// the chrome that has to clear it.
     @Test("An overlaying accessory reserves no lane")
     func overlayingAccessoryReservesNothing() {
         let container = MarkdownContainerView(storage: NSTextStorage(), styleSheet: .current)
@@ -146,11 +140,6 @@ struct DocumentChromeLayoutTests {
         #expect(container.topLaneHeight == 0)
     }
 
-    /// The document map is pinned to the window's leading wall.  It used to
-    /// ride `textOrigin - gutter - width - gap`, so anything that recentred
-    /// the measure — opening Tasks, closing it, a resize — slid the map
-    /// sideways and left it there.  Pin it at the window level, through the
-    /// actions that used to move it.
     @Test("The document map never leaves the leading wall",
           arguments: [1400.0, 1020.0, 760.0])
     func documentMapStaysOnLeadingWall(_ width: Double) throws {
@@ -187,8 +176,6 @@ struct DocumentChromeLayoutTests {
         #expect(abs(railLeadingEdge()) < 0.5)
     }
 
-    /// A panel that opens to a sliver is indistinguishable from one that failed
-    /// to load, so the surface it arrives at is worth holding.
     @Test("The task panel opens as a usable floating surface with its rows in place")
     func taskPanelOpensUsable() throws {
         let (file, cleanup) = try makeDocument()
@@ -213,8 +200,6 @@ struct DocumentChromeLayoutTests {
         let panel = try #require(controller.taskPanel)
         #expect(panel.window != nil)
         #expect(panel.frame.width >= PanelMetrics.listWidth)
-        // Two open tasks and a pile for the finished one — the document's own
-        // three tasks, reaching the panel.
         #expect(panel.visibleTaskCountForTesting == 2)
         #expect(panel.pileRowCountForTesting == 1)
     }
@@ -288,10 +273,6 @@ struct DocumentChromeLayoutTests {
     }
 }
 
-/// The floating Tasks panel (§8.5's floating clause): it pours out of the
-/// toolbar edge and hangs over the document instead of docking in the split,
-/// so its geometry — fit-to-content height with a window-relative ceiling,
-/// one-axis descent, and dismissal — is the contract these tests hold.
 @Suite(.serialized)
 @MainActor
 struct FloatingTaskPanelTests {
@@ -310,10 +291,6 @@ struct FloatingTaskPanelTests {
 
         let controller = DocumentWindowController()
         try controller.open(file, mode: .live)
-        // These assertions cover the animated arrival path. The explicit
-        // false override keeps a runner's global Reduce Motion preference from
-        // replacing that path; the dedicated Reduce Motion test below covers
-        // the accessibility branch independently.
         controller.activeStyleSheet = StyleSheet(
             theme: ThemeStore.shared.current,
             appearance: NSApp.effectiveAppearance,
@@ -630,9 +607,6 @@ struct FloatingTaskPanelTests {
         #expect(!(surface.superview is NSSplitView))
     }
 
-    /// The surface fits its height to the measured content, so the last row
-    /// must land inside the body — never below its bottom edge. This is the
-    /// guarantee the row-sum measurement exists for.
     @Test("The fitted surface leaves its last row fully inside", arguments: [1, 3, 5])
     func fittedSurfaceNeverCutsItsLastRow(_ taskCount: Int) throws {
         let (_, cleanup, controller) = try makeDocument(tasks: taskCount)
@@ -651,8 +625,6 @@ struct FloatingTaskPanelTests {
         #expect(last >= 0)
         let rect = table.rect(ofRow: last)
         let bottom = table.convert(NSPoint(x: 0, y: rect.maxY), to: surface).y
-        // Surface coordinates are bottom-up: the bottom edge is y == 0, so a
-        // negative landing y means the row is cut off below the body.
         #expect(bottom >= -0.5)
         #expect(bottom <= surface.bounds.height + 0.5)
     }
@@ -779,7 +751,6 @@ struct FloatingTaskPanelTests {
 
     @Test("A plan taller than the ceiling scrolls instead of overflowing")
     func surfaceCapsItsHeightRelativeToTheWindow() throws {
-        // Sixteen rows must not push the surface past the window's ceiling.
         let (_, cleanup, controller) = try makeDocument(tasks: 30, windowHeight: 360)
         defer { cleanup(); controller.close() }
 
@@ -847,17 +818,14 @@ struct FloatingTaskPanelTests {
         let resting = surface.restingWindowFrameForMorph
         #expect(resting.width > 1)
 
-        // Simulate a close racing the deferred opening callback. The stale
-        // start must not retarget the outbound spring back to the card.
         surface.dismissToAnchor(
             NSRect(x: resting.maxX - 22, y: resting.maxY - 22, width: 22, height: 22),
             animated: false
         )
         let outbound = surface.currentWindowFrameForTesting
-        surface.startAnchorPresentation(animated: true)
+        surface.startAnchorPresentation()
         #expect(surface.currentWindowFrameForTesting == outbound)
 
-        // A transient zero frame from a disappearing window must be ignored.
         surface.retargetFrame(.zero, animated: true)
         #expect(surface.currentWindowFrameForTesting == outbound)
     }
@@ -907,10 +875,6 @@ struct FloatingTaskPanelTests {
         #expect(controller.floatingSurface == nil)
     }
 
-    /// Issue #56: two faults made the prompt's buttons unclickable. The
-    /// floating surface treated AppKit's superview-space hit point as local,
-    /// shifting every click by the shadow margin; and in a short window the
-    /// height cap compressed the decision buttons into one overlapping strip.
     @Test("Trust prompt buttons keep their own clickable space",
           arguments: [false, true], [800.0, 460.0, 400.0])
     func trustPromptButtonsStayClickable(sharesInspectorWithTasks: Bool, windowHeight: Double) throws {
@@ -939,8 +903,6 @@ struct FloatingTaskPanelTests {
         #expect(buttons.count == 5)
         let body = surface.visibleBodyBoundsForHitTesting
         let frames = buttons.map { surface.convert($0.bounds, from: $0) }
-        // AppKit's own walk: the panel window's root view receives the click
-        // in window coordinates.
         let panelContent = try #require(surface.window?.contentView)
         for (button, frame) in zip(buttons, frames) {
             #expect(frame.height >= button.intrinsicContentSize.height - 0.5, "\(button.title) is crushed")
@@ -956,8 +918,6 @@ struct FloatingTaskPanelTests {
     }
 }
 
-/// The toolbar ring is a button in every state, including the state where the
-/// document has no tasks — so it has to say what it is in every state too.
 @Suite(.serialized)
 @MainActor
 struct TaskProgressRingAccessibilityTests {
@@ -1004,8 +964,6 @@ struct TaskProgressRingAccessibilityTests {
         #expect(ring.toolTip?.contains("all done") == true)
     }
 
-    /// A long plan truncates the drawn numeral to "99+", so the exact figure has
-    /// to survive somewhere.
     @Test("A very long plan keeps its exact figure in words")
     func longPlanKeepsExactFigure() {
         let ring = TaskProgressRing()

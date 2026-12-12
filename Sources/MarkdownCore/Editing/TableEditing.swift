@@ -9,10 +9,6 @@ public enum TableEditOperation: Sendable {
     case insertColumn(index: Int, header: String, cells: [String])
     case deleteColumn(index: Int)
     case moveColumn(from: Int, to: Int)
-
-    public static func align(column: Int, to alignment: TableAlignment) -> Self {
-        .setAlignment(column: column, alignment: alignment)
-    }
 }
 
 public enum TableSourceFallback: String, Error, Equatable, Sendable {
@@ -27,36 +23,11 @@ public enum TableSourceFallback: String, Error, Equatable, Sendable {
     case cannotDeleteLastColumn
 }
 
-public struct TableEditProposal: Sendable {
-    public let range: NSRange
-    public let replacement: String
-    public let summary: String
-    public let expected: String
-
-    public init(range: NSRange, replacement: String, summary: String, expected: String) {
-        self.range = range
-        self.replacement = replacement
-        self.summary = summary
-        self.expected = expected
-    }
-
-    public var edit: TextEdit { TextEdit(range: range, replacement: replacement, summary: summary) }
-
-    public func applying(to source: String) -> String? {
-        let ns = source as NSString
-        guard range.location >= 0, range.upperBound <= ns.length,
-              ns.substring(with: range) == expected else { return nil }
-        let output = NSMutableString(string: source)
-        output.replaceCharacters(in: range, with: replacement)
-        return output as String
-    }
-}
-
 public struct TableEditResult: Sendable {
-    public let proposal: TableEditProposal?
+    public let proposal: SourceEditProposal?
     public let fallback: TableSourceFallback?
 
-    public init(proposal: TableEditProposal?, fallback: TableSourceFallback? = nil) {
+    public init(proposal: SourceEditProposal?, fallback: TableSourceFallback? = nil) {
         self.proposal = proposal
         self.fallback = fallback
     }
@@ -75,22 +46,11 @@ public enum TableEditing {
         return propose(document, block: tables[tableIndex].block, data: tables[tableIndex].data, operation: operation)
     }
 
-    public static func propose(
-        _ document: ParsedDocument,
-        table: TableData,
-        operation: TableEditOperation
-    ) -> TableEditResult {
-        guard let found = tableBlocks(in: document).first(where: { sameTable($0.data, table) }) else {
-            return TableEditResult(proposal: nil, fallback: .tableNotFound)
-        }
-        return propose(document, block: found.block, data: found.data, operation: operation)
-    }
-
     public static func proposal(
         _ document: ParsedDocument,
         tableIndex: Int = 0,
         operation: TableEditOperation
-    ) -> TableEditProposal? {
+    ) -> SourceEditProposal? {
         propose(document, tableIndex: tableIndex, operation: operation).proposal
     }
 
@@ -112,7 +72,6 @@ public enum TableEditing {
             return TableEditResult(proposal: nil, fallback: .invalidSourceRange)
         }
         let tableRange = NSRange(location: start, length: end - start)
-        let expected = source.substring(with: tableRange)
         let records = lineRecords(source: source, range: tableRange)
         guard let delimiter = records.firstIndex(where: { NSIntersectionRange($0.contentRange, data.delimiterRange).length > 0 }) else {
             return TableEditResult(proposal: nil, fallback: .malformedTable)
@@ -129,20 +88,15 @@ public enum TableEditing {
             guard let segment = cellSegments(line.text).element(at: column) else {
                 return fail(.invalidColumn)
             }
-            guard let replacement = replaceSegment(line.text, segment: segment, content: text) else {
-                return fail(.malformedTable)
-            }
-            let range = line.contentRange
-            return make(document, range: range, replacement: replacement, summary: "Edit table cell", expected: source.substring(with: range))
+            let replacement = replaceSegment(line.text, segment: segment, content: text)
+            return make(document, range: line.contentRange, replacement: replacement, summary: "Edit table cell")
         case let .setAlignment(column, alignment):
             let line = records[delimiter]
             let segments = cellSegments(line.text)
             guard let segment = segments.element(at: column) else { return fail(.invalidColumn) }
             let lineSource = line.text as NSString
-            guard let replacement = replaceSegment(line.text, segment: segment, content: delimiterToken(for: alignment, old: lineSource.substring(with: segment))) else {
-                return fail(.malformedTable)
-            }
-            return make(document, range: line.contentRange, replacement: replacement, summary: "Set table alignment", expected: source.substring(with: line.contentRange))
+            let replacement = replaceSegment(line.text, segment: segment, content: delimiterToken(for: alignment, old: lineSource.substring(with: segment)))
+            return make(document, range: line.contentRange, replacement: replacement, summary: "Set table alignment")
         case let .insertRow(index, cells):
             guard index >= 1, index <= data.rows.count else { return fail(.invalidRow) }
             guard cells.count <= data.columnCount else { return fail(.unsupportedOperation) }
@@ -157,37 +111,31 @@ public enum TableEditing {
                 repeating: "", count: data.columnCount - cells.count
             )
             let line = renderRow(cells: paddedCells, indent: indent)
-            return makeWhole(document, range: tableRange, records: records, replacementAt: insertionOffset, inserted: [line], summary: "Insert table row", expected: expected)
+            return insertRow(line, at: insertionOffset, in: records, document: document, range: tableRange)
         case let .deleteRow(index):
             guard index > 0, index < rowIndices.count else { return fail(index == 0 ? .cannotDeleteHeader : .invalidRow) }
-            return makeWhole(document, range: records[rowIndices[index]].fullRange, directReplacement: "", summary: "Delete table row", expected: source.substring(with: records[rowIndices[index]].fullRange))
+            return make(document, range: records[rowIndices[index]].fullRange, replacement: "", summary: "Delete table row")
         case let .moveRow(from, to):
             guard from > 0, to > 0, from < rowIndices.count, to < rowIndices.count else { return fail(.invalidRow) }
             let ending = records.first?.terminator ?? "\n"
-            // `rawWithTerminator` has no trailing terminator for the last record
-            // of a file that does not end in a newline.  A move can place that
-            // record in the middle, which would glue it onto its new neighbour
-            // — normalise every record to a terminator first (§3.6 editor; a
-            // missing final newline is `DocumentIO`'s fidelity concern at save
-            // time).
             var output = records.map { hasTerminator($0.rawWithTerminator) ? $0.rawWithTerminator : $0.rawWithTerminator + ending }
             let moved = output.remove(at: rowIndices[from])
             output.insert(moved, at: rowIndices[to])
-            return make(document, range: tableRange, replacement: output.joined(), summary: "Move table row", expected: expected)
+            return make(document, range: tableRange, replacement: output.joined(), summary: "Move table row")
         case let .insertColumn(index, header, cells):
             let count = data.columnCount
             guard index >= 0, index <= count else { return fail(.invalidColumn) }
             guard cells.count <= max(0, data.rows.count - 1) else {
                 return fail(.unsupportedOperation)
             }
-            return columnMutation(document, tableRange: tableRange, records: records, delimiter: delimiter, rowIndices: rowIndices, column: index, mode: .insert(header: header, cells: cells), summary: "Insert table column", expected: expected)
+            return columnMutation(document, tableRange: tableRange, records: records, delimiter: delimiter, rowIndices: rowIndices, column: index, mode: .insert(header: header, cells: cells), summary: "Insert table column")
         case let .deleteColumn(index):
             guard index >= 0, index < data.columnCount else { return fail(.invalidColumn) }
             guard data.columnCount > 1 else { return fail(.cannotDeleteLastColumn) }
-            return columnMutation(document, tableRange: tableRange, records: records, delimiter: delimiter, rowIndices: rowIndices, column: index, mode: .delete, summary: "Delete table column", expected: expected)
+            return columnMutation(document, tableRange: tableRange, records: records, delimiter: delimiter, rowIndices: rowIndices, column: index, mode: .delete, summary: "Delete table column")
         case let .moveColumn(from, to):
             guard from >= 0, to >= 0, from < data.columnCount, to < data.columnCount else { return fail(.invalidColumn) }
-            return columnMutation(document, tableRange: tableRange, records: records, delimiter: delimiter, rowIndices: rowIndices, column: from, mode: .move(to: to), summary: "Move table column", expected: expected)
+            return columnMutation(document, tableRange: tableRange, records: records, delimiter: delimiter, rowIndices: rowIndices, column: from, mode: .move(to: to), summary: "Move table column")
         }
 
         func fail(_ reason: TableSourceFallback) -> TableEditResult {
@@ -203,7 +151,7 @@ public enum TableEditing {
 
     private static func columnMutation(
         _ document: ParsedDocument, tableRange: NSRange, records: [LineRecord], delimiter: Int,
-        rowIndices: [Int], column: Int, mode: ColumnMode, summary: String, expected: String
+        rowIndices: [Int], column: Int, mode: ColumnMode, summary: String
     ) -> TableEditResult {
         var output = records.map(\.rawWithTerminator)
         for (row, recordIndex) in rowIndices.enumerated() {
@@ -240,25 +188,19 @@ public enum TableEditing {
         }
         let delimiterRecord = records[delimiter]
         output[delimiter] = renderRawRow(parts: delimiterValues, template: delimiterRecord.text) + delimiterRecord.terminator
-        return make(document, range: tableRange, replacement: output.joined(), summary: summary, expected: expected)
+        return make(document, range: tableRange, replacement: output.joined(), summary: summary)
     }
 
-    private static func makeWhole(
-        _ document: ParsedDocument, range: NSRange, records: [LineRecord], replacementAt: Int,
-        inserted: [String], summary: String, expected: String
+    private static func insertRow(
+        _ row: String, at index: Int, in records: [LineRecord], document: ParsedDocument, range: NSRange
     ) -> TableEditResult {
         let ending = records.first?.terminator ?? "\n"
         var output = records.map(\.rawWithTerminator)
-        // The last record of a file that does not end in a newline has an empty
-        // terminator.  Inserting after it would glue the new line straight onto
-        // its content (`| one | two || x | y |`), so give the record preceding
-        // the insertion a terminator first.  A missing final newline is a
-        // byte-fidelity concern handled by `DocumentIO` at save time, not here.
-        if replacementAt > 0, replacementAt <= output.count, !hasTerminator(output[replacementAt - 1]) {
-            output[replacementAt - 1] += ending
+        if index > 0, index <= output.count, !hasTerminator(output[index - 1]) {
+            output[index - 1] += ending
         }
-        output.insert(contentsOf: inserted.map { $0 + ending }, at: replacementAt)
-        return make(document, range: range, replacement: output.joined(), summary: summary, expected: expected)
+        output.insert(row + ending, at: index)
+        return make(document, range: range, replacement: output.joined(), summary: "Insert table row")
     }
 
     /// True when the last *code unit* of the line is a line terminator.
@@ -271,22 +213,12 @@ public enum TableEditing {
         return last == "\n" || last == "\r"
     }
 
-    private static func makeWhole(
-        _ document: ParsedDocument, range: NSRange, directReplacement: String,
-        summary: String, expected: String
-    ) -> TableEditResult {
-        make(document, range: range, replacement: directReplacement, summary: summary, expected: expected)
-    }
-
     private static func make(
-        _ document: ParsedDocument, range: NSRange, replacement: String,
-        summary: String, expected: String
+        _ document: ParsedDocument, range: NSRange, replacement: String, summary: String
     ) -> TableEditResult {
-        guard range.location >= 0, range.upperBound <= (document.text as NSString).length,
-              (document.text as NSString).substring(with: range) == expected else {
-            return TableEditResult(proposal: nil, fallback: .sourceChanged)
-        }
-        return TableEditResult(proposal: TableEditProposal(range: range, replacement: replacement, summary: summary, expected: expected))
+        TableEditResult(proposal: SourceEditProposal(
+            range: range, replacement: replacement, summary: summary, expected: document.substring(range)
+        ))
     }
 
     private struct LineRecord {
@@ -324,10 +256,6 @@ public enum TableEditing {
         return found
     }
 
-    private static func sameTable(_ lhs: TableData, _ rhs: TableData) -> Bool {
-        lhs.delimiterRange == rhs.delimiterRange && lhs.rows.map(\.range) == rhs.rows.map(\.range)
-    }
-
     private static func cellSegments(_ line: String) -> [NSRange] {
         let ns = line as NSString
         var pipes: [Int] = []
@@ -353,15 +281,10 @@ public enum TableEditing {
         return segments
     }
 
-    private static func replaceSegment(_ line: String, segment: NSRange, content: String) -> String? {
+    private static func replaceSegment(_ line: String, segment: NSRange, content: String) -> String {
         let raw = line as NSString
-        let old = raw.substring(with: segment)
-        let left = old.prefix { $0.isWhitespace }
-        let right = old.reversed().prefix { $0.isWhitespace }.reversed()
-        let replacement = String(left) + escapeCell(content) + String(right)
-        let output = NSMutableString(string: line)
-        output.replaceCharacters(in: segment, with: replacement)
-        return output as String
+        return raw.replacingCharacters(
+            in: segment, with: preservedCell(content, like: raw.substring(with: segment)))
     }
 
     private static func preservedCell(_ value: String, like old: String) -> String {
@@ -383,9 +306,6 @@ public enum TableEditing {
             + source.substring(from: last.upperBound)
     }
 
-    /// A single inserted row has no column-width context, so alignment is not
-    /// padded here — the exit-time §6.3 realign applies it to the whole table.
-    /// Emits a structurally valid row.
     private static func renderRow(cells: [String], indent: String) -> String {
         indent + "|" + cells.map { " " + escapeCell($0) + " |" }.joined()
     }

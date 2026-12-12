@@ -5,13 +5,10 @@ import MarkdownRender
 @MainActor
 protocol DocumentHealthViewDelegate: AnyObject {
     func documentHealthView(_ view: DocumentHealthView, didSelect diagnostic: DocumentHealthDiagnostic)
-    /// Applies the fixes through the validating path; returns how many landed.
     func documentHealthView(_ view: DocumentHealthView, didApply fixes: [TextEdit]) -> Int
     func documentHealthViewWantsSourceMode(_ view: DocumentHealthView)
 }
 
-/// A source-first health report.  The panel owns only presentation state.
-/// The document controller owns parsing, selection, and edits.
 @MainActor
 final class DocumentHealthView: NSView, PanelSurface {
     weak var delegate: DocumentHealthViewDelegate?
@@ -55,12 +52,8 @@ final class DocumentHealthView: NSView, PanelSurface {
     private var ignoredIDs: Set<String> = []
     private var rows: [Row] = []
     private var selectedIndex: Int?
-    /// Selection is remembered by finding id, not row: the host reparses on
-    /// every keystroke and a row number does not survive that.
     private var selectedDiagnosticID: String?
     private var lineIndex = SourceLineIndex(text: "")
-    /// What the last action did, shown where the preview normally is.  Cleared
-    /// by the first reload that is not the one the action itself caused.
     private var actionStatus: String?
     private var isApplyingFixes = false
     private var previewConstraints: [NSLayoutConstraint] = []
@@ -132,9 +125,6 @@ final class DocumentHealthView: NSView, PanelSurface {
         sourceButton.action = #selector(ButtonAction.fire(_:))
         sourceButton.setAccessibilityLabel(L10n.tr("Edit in Source"))
 
-        // Two short rows rather than one 305pt row: the inspector can be
-        // narrower than three buttons side by side, and a control that runs off
-        // the panel is worse than one that wraps.
         let primaryRow = NSStackView(views: [applyButton, ignoreButton])
         primaryRow.orientation = .horizontal
         primaryRow.alignment = .centerY
@@ -173,7 +163,6 @@ final class DocumentHealthView: NSView, PanelSurface {
             actions.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])
 
-        // The diff box only exists while there is a change to show in it.
         previewConstraints = [preview.heightAnchor.constraint(equalToConstant: 74)]
         NSLayoutConstraint.activate(previewConstraints)
 
@@ -184,11 +173,6 @@ final class DocumentHealthView: NSView, PanelSurface {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    func resetIgnoredFindings() {
-        ignoredIDs.removeAll()
-        reload()
-    }
 
     func selectFindingForTesting(at row: Int) {
         guard row >= 0, row < rows.count, case .diagnostic = rows[row] else { return }
@@ -228,8 +212,6 @@ final class DocumentHealthView: NSView, PanelSurface {
         updateActionState()
     }
 
-    /// Reselect the same finding after a reparse rather than dropping the
-    /// user's selection — and its preview — on every keystroke.
     private func restoreSelection() {
         guard let selectedDiagnosticID,
               let index = diagnostics.firstIndex(where: { $0.id == selectedDiagnosticID }),
@@ -249,12 +231,8 @@ final class DocumentHealthView: NSView, PanelSurface {
     }
 
     private func updateEmptyState() {
-        guard rows.isEmpty else {
-            emptyState.isHidden = true
-            scroll.isHidden = false
-            return
-        }
-        emptyState.configure(
+        emptyState.show(
+            rows.isEmpty, insteadOf: scroll,
             symbol: "checkmark.seal",
             title: L10n.tr("No findings"),
             subtitle: diagnostics.isEmpty
@@ -262,8 +240,6 @@ final class DocumentHealthView: NSView, PanelSurface {
                 : L10n.tr("Every finding in this document\nhas been ignored."),
             styleSheet: styleSheet
         )
-        emptyState.isHidden = false
-        scroll.isHidden = true
     }
 
     private func severityOrder(_ lhs: DocumentHealthSeverity, _ rhs: DocumentHealthSeverity) -> Bool {
@@ -291,24 +267,13 @@ final class DocumentHealthView: NSView, PanelSurface {
         delegate?.documentHealthView(self, didSelect: diagnostics[index])
     }
 
-    /// Every fix this button would apply, in the order they will be written.
     private var safeFixes: [TextEdit] {
-        let length = (sourceText as NSString).length
-        let fixes = visibleDiagnostics.compactMap { index -> TextEdit? in
-            guard let fix = diagnostics[index].fix,
-                  fix.range.location >= 0, fix.range.upperBound <= length else { return nil }
-            return fix
-        }
-        return nonOverlapping(fixes)
+        visibleDiagnostics.compactMap { diagnostics[$0].fix }.accepted(in: sourceText)
     }
 
     private func applySafeFixes() {
         let fixes = safeFixes
         guard !fixes.isEmpty else { return }
-        // Say what happened.  Rows vanishing is not feedback (§11.4).  The
-        // count is what the validating apply accepted, not the count captured:
-        // fixes whose expected text no longer matches are refused there, and
-        // announcing them as applied would overclaim an all-stale batch.
         isApplyingFixes = true
         defer { isApplyingFixes = false }
         let applied = delegate?.documentHealthView(self, didApply: fixes) ?? 0
@@ -316,15 +281,6 @@ final class DocumentHealthView: NSView, PanelSurface {
             ? L10n.tr("Applied 1 safe fix.")
             : L10n.tr("Applied %lld safe fixes.", applied)
         reloadPreview()
-    }
-
-    private func nonOverlapping(_ edits: [TextEdit]) -> [TextEdit] {
-        var lastStart = Int.max
-        return edits.sorted { $0.range.location > $1.range.location }.filter {
-            guard $0.range.upperBound <= lastStart else { return false }
-            lastStart = $0.range.location
-            return true
-        }
     }
 
     private func ignoreSelection() {
@@ -338,8 +294,6 @@ final class DocumentHealthView: NSView, PanelSurface {
         reload()
     }
 
-    /// Shows the diff box only when there is a diff.  Offering to "select a
-    /// finding" over an empty list is an instruction the panel cannot honour.
     private func reloadPreview() {
         if let actionStatus {
             previewLabel.stringValue = actionStatus
@@ -375,7 +329,6 @@ final class DocumentHealthView: NSView, PanelSurface {
 
     private func updateActionState() {
         let count = safeFixes.count
-        // The button says how much it will do before it does it (§11.4).
         applyButton.title = count == 1 ? L10n.tr("Apply 1 Safe Fix") : L10n.tr("Apply %lld Safe Fixes", count)
         applyButton.isEnabled = count > 0
         applyButton.setAccessibilityLabel(applyButton.title)
@@ -404,9 +357,7 @@ extension DocumentHealthView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard row < rows.count else { return PanelMetrics.wideRowHeight }
-        if case .group = rows[row] { return PanelMetrics.groupRowHeight }
-        return PanelMetrics.wideRowHeight
+        self.tableView(tableView, isGroupRow: row) ? PanelMetrics.groupRowHeight : PanelMetrics.wideRowHeight
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -420,9 +371,7 @@ extension DocumentHealthView: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        guard row < rows.count else { return false }
-        if case .group = rows[row] { return false }
-        return true
+        !self.tableView(tableView, isGroupRow: row)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -432,74 +381,32 @@ extension DocumentHealthView: NSTableViewDataSource, NSTableViewDelegate {
             let id = NSUserInterfaceItemIdentifier("documentHealthGroup")
             let cell = tableView.makeView(withIdentifier: id, owner: self) as? PanelGroupRowView
                 ?? PanelGroupRowView(identifier: id)
-            cell.configure(text: "\(category.rawValue.uppercased())  ·  \(count)", color: color(for: severity))
+            cell.configure(text: "\(category.rawValue.uppercased())  ·  \(count)", color: color(for: severity, info: styleSheet.textFaint))
             return cell
         case .diagnostic(let index):
             guard index < diagnostics.count else { return nil }
             let id = NSUserInterfaceItemIdentifier("documentHealthRow")
-            let cell = tableView.makeView(withIdentifier: id, owner: self) as? HealthDiagnosticRowView
-                ?? HealthDiagnosticRowView(identifier: id)
+            let cell = tableView.makeView(withIdentifier: id, owner: self) as? DiagnosticRowView
+                ?? DiagnosticRowView(identifier: id)
+            let diagnostic = diagnostics[index]
             cell.configure(
-                diagnostic: diagnostics[index],
-                lineCaption: lineIndex.caption(for: diagnostics[index].range),
+                title: "\(diagnostic.severity.rawValue.capitalized): \(diagnostic.message)",
+                detail: diagnostic.explanation,
+                color: color(for: diagnostic.severity, info: styleSheet.textSecondary),
+                toolTip: "\(diagnostic.message)\n\(diagnostic.explanation)",
+                range: diagnostic.range,
+                lineCaption: lineIndex.caption(for: diagnostic.range),
                 styleSheet: styleSheet
             )
             return cell
         }
     }
 
-    private func color(for severity: DocumentHealthSeverity) -> NSColor {
-        switch severity { case .error: styleSheet.calloutColor(.danger); case .warning: styleSheet.calloutColor(.warning); case .info: styleSheet.textFaint }
-    }
-}
-
-private final class HealthDiagnosticRowView: NSView {
-    private let messageLabel = NSTextField(labelWithString: "")
-    private let reasonLabel = NSTextField(labelWithString: "")
-    private let rangeLabel = NSTextField(labelWithString: "")
-
-    init(identifier: NSUserInterfaceItemIdentifier) {
-        super.init(frame: .zero)
-        self.identifier = identifier
-        for label in [messageLabel, reasonLabel, rangeLabel] {
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            addSubview(label)
+    private func color(for severity: DocumentHealthSeverity, info: NSColor) -> NSColor {
+        switch severity {
+        case .error: styleSheet.calloutColor(.danger)
+        case .warning: styleSheet.calloutColor(.warning)
+        case .info: info
         }
-        messageLabel.font = PanelFont.rowEmphasised
-        reasonLabel.font = PanelFont.secondary
-        rangeLabel.font = PanelFont.secondary
-        NSLayoutConstraint.activate([
-            messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PanelMetrics.inset),
-            messageLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PanelMetrics.inset),
-            messageLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            reasonLabel.leadingAnchor.constraint(equalTo: messageLabel.leadingAnchor),
-            reasonLabel.trailingAnchor.constraint(equalTo: messageLabel.trailingAnchor),
-            reasonLabel.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: 2),
-            rangeLabel.leadingAnchor.constraint(equalTo: messageLabel.leadingAnchor),
-            rangeLabel.trailingAnchor.constraint(equalTo: messageLabel.trailingAnchor),
-            rangeLabel.topAnchor.constraint(equalTo: reasonLabel.bottomAnchor, constant: 2),
-        ])
-        setAccessibilityRole(.button)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    func configure(diagnostic: DocumentHealthDiagnostic, lineCaption: String, styleSheet: StyleSheet) {
-        messageLabel.stringValue = "\(diagnostic.severity.rawValue.capitalized): \(diagnostic.message)"
-        reasonLabel.stringValue = diagnostic.explanation
-        // A reader locates a finding by line.  VoiceOver keeps the exact source
-        // range, which is the one place the byte offsets are still useful.
-        rangeLabel.stringValue = lineCaption
-        messageLabel.textColor = color(for: diagnostic.severity, styleSheet: styleSheet)
-        reasonLabel.textColor = styleSheet.textSecondary
-        rangeLabel.textColor = styleSheet.textFaint
-        toolTip = "\(diagnostic.message)\n\(diagnostic.explanation)"
-        let range = "Source range \(diagnostic.range.location)–\(diagnostic.range.upperBound)"
-        setAccessibilityLabel("\(messageLabel.stringValue). \(reasonLabel.stringValue). \(lineCaption). \(range)")
-    }
-
-    private func color(for severity: DocumentHealthSeverity, styleSheet: StyleSheet) -> NSColor {
-        switch severity { case .error: styleSheet.calloutColor(.danger); case .warning: styleSheet.calloutColor(.warning); case .info: styleSheet.textSecondary }
     }
 }

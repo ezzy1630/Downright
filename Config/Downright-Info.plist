@@ -8,6 +8,8 @@
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -43,12 +45,6 @@
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<!-- Sparkle 2.10.1 updater configuration (spec §3.4).
-	     SUPublicEDKey is a committed placeholder: the real Ed25519 public key
-	     is injected at release build time from the SPARKLE_ED25519_PUBLIC_KEY
-	     secret (see .github/workflows/release.yml).  Dev bundles built by
-	     Scripts/bundle-app.sh omit the whole Sparkle block, which disables the
-	     updater. -->
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUAutomaticallyUpdate</key>

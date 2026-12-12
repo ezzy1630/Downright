@@ -19,8 +19,6 @@ FEED = '''<?xml version="1.0"?>
 '''
 SIGNATURE = '<!-- sparkle-signatures: edSignature: YWJjZA== -->\n'
 
-# Mock only HTTP; the production script still runs Bash, xmllint, grep and
-# Python. The request log proves failed prerequisites never reach the asset.
 CURL = '''#!/bin/sh
 set -eu
 while [ "$#" -gt 0 ] && [ "$1" != "-o" ]; do shift; done

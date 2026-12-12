@@ -1,9 +1,4 @@
 #!/bin/bash
-# Universal hosts must not ship host-only CLI/importer/framework binaries.
-# Development and production updater smoke builds may intentionally be thin.
-#
-# Diagnostics go to stderr and the verdict is the exit status: callers branch on
-# the status, so nothing here may print to stdout.
 set -euo pipefail
 APP="${1:?usage: verify-bundle-architectures.sh Downright.app}"
 
@@ -18,13 +13,6 @@ LIST="$(mktemp)"
 ERRORS="$(mktemp)"
 trap 'rm -f "$LIST" "$ERRORS"' EXIT
 
-# Symlinks are matched (`-type l`) but not descended through: a nested binary
-# reachable only as a symlink — a framework's Versions/Current/… — must still be
-# verified, while following symlinked *directories* would let the gate wander
-# outside the bundle (making the verdict depend on external state) or spin on a
-# symlink loop. `file` and `lipo` both dereference, so a symlinked Mach-O is
-# still read, and a dangling one is simply not Mach-O.
-#
 # The enumeration must also be able to fail loudly. Inside a
 # `while … done < <(find)` the exit status of `find` is discarded, so an
 # unreadable subtree would leave the gate reporting success having checked

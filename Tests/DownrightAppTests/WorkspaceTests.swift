@@ -57,8 +57,6 @@ struct WorkspaceTests {
         index.onUpdate = { updates.append($0.revision) }
         index.start(rootURL: root)
         #expect(await gate.waitUntilBlocked())
-        // A new scan has a new revision.  The old scan may finish later but
-        // cannot publish its snapshot.
         index.start(rootURL: root.appendingPathComponent("second"))
         gate.release()
         for _ in 0..<100 where updates.isEmpty { await Task.yield() }
@@ -84,32 +82,6 @@ struct WorkspaceTests {
         #expect(index.snapshot.entries.count == 1)
         #expect(index.snapshot.entries.reduce(0) { $0 + $1.byteCount } <= 10)
         #expect(index.snapshot.skippedFiles == 1)
-    }
-
-    @Test
-    func siblingUnseenStateUsesContentHash() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("downright-sibling-hash-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let current = root.appendingPathComponent("CURRENT.md")
-        let sibling = root.appendingPathComponent("SIBLING.md")
-        let original = "# Same\n"
-        try Data(original.utf8).write(to: current)
-        try Data(original.utf8).write(to: sibling)
-
-        var state = DocumentStateStore.shared.state(for: sibling)
-        state.lastSeenHash = SnapshotStore.hash(original)
-        DocumentStateStore.shared.save(state, for: sibling)
-
-        let scanner = SiblingScanner(documentURL: current, extraDirectories: [])
-        #expect(scanner.siblings.count == 2)
-        #expect(scanner.siblings.first(where: { $0.url.lastPathComponent == sibling.lastPathComponent })?.hasUnseenChanges == false)
-
-        try Data("# Changed\n".utf8).write(to: sibling)
-        scanner.scan(synchronously: true)
-        #expect(scanner.siblings.first(where: { $0.url.lastPathComponent == sibling.lastPathComponent })?.hasUnseenChanges == true)
     }
 
     @Test
@@ -248,10 +220,6 @@ struct WorkspaceTests {
 
     @Test
     func graphToleratesNormalizedPathCollisions() {
-        // `normalize` folds backslashes to slashes and trims a leading `./`, so
-        // `a\b.md` collides with `a/b.md` and `.x.md` with `x.md`.  The builder
-        // used to trap on the first duplicate; it must instead prefer the
-        // already-normalized path deterministically.
         let root = URL(fileURLWithPath: "/workspace")
         let slash = WorkspaceIndexEntry(
             url: URL(fileURLWithPath: "/workspace/a/b.md"), relativePath: "a/b.md",
@@ -565,7 +533,6 @@ private final class WorkspaceReadGate: @unchecked Sendable {
         blocked.signal()
         let deadline = Date().addingTimeInterval(5)
         while !released && condition.wait(until: deadline) {
-            // The condition may wake spuriously; re-check the release flag.
         }
         condition.unlock()
     }

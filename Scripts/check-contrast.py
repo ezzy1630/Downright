@@ -142,7 +142,6 @@ def check_theme(name, data, results):
         ok = ratio >= threshold
         rows.append((label, color_label(fg_raw), f"{ratio:.2f}", f"{threshold:.1f}", "PASS" if ok else "FAIL"))
 
-    # Search/speech highlights choose black or white text at render time.
     for key in ("searchHit", "searchHitCurrent"):
         raw = palette.get(key)
         parsed = parse_hex(raw)

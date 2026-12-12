@@ -1,19 +1,10 @@
 import AppKit
 
-/// The default binding table, transcribed from §7.2, plus the bindings the
-/// commands added by §9 need.
-///
-/// Read mode's single-letter bindings are only reachable in `.read` scope
-/// because there is no caret there to swallow them — that is the whole reason
-/// §7.2 can spend the bare letter keys at all.
-///
 /// Chords are chosen so nothing shadows a macOS convention: ⌘0 is Actual Size,
 /// ⌘⇧P is Page Setup, ⌘⇧V is Paste and Match Style, ⌃⌘F is Enter Full Screen,
 /// and ⌘T / ⌘⇧T stay free for the tab chords users reach for reflexively.
 enum KeybindingDefaults {
-    /// A command may carry more than one binding: `↓` and `j` both scroll.
     static let table: [Command: [KeyBinding]] = [
-        // Global (§7.2)
         .sourceMode:          [KeyBinding("e", [.command, .shift])],
         .useSelectionForFind: [KeyBinding("e", .command)],
         .versionTimeline:     [KeyBinding("v", [.command, .option])],
@@ -42,19 +33,11 @@ enum KeybindingDefaults {
         .copySection:         [KeyBinding("c", [.command, .option])],
         .printDocument:       [KeyBinding("p", .command)],
         .exportHTML:          [KeyBinding("e", [.command, .control])],
-        // Share joins Export HTML's ⌃⌘ family — "the same document, sent
-        // somewhere else".  macOS defines no system chord for Share, and ⌘S /
-        // ⇧⌘S are already Save and Save As, so ⌃⌘S is the chord that reads as
-        // a sibling of both without shadowing either.  Share as PDF stays
-        // unbound: it is the rarer half, and spending a fourth modifier on it
-        // would buy a chord nobody can remember.
         .share:               [KeyBinding("s", [.command, .control])],
 
-        // Panels share one ⌥⌘-number family, the way a navigator normally does.
         .documentLens:        [KeyBinding("2", [.command, .option, .shift])],
         .taskPanel:           [KeyBinding("3", [.command, .option, .shift])],
 
-        // Structural zoom shares one ⌃⌘ family, reachable while editing (§5.2).
         .zoomLevel1:          [KeyBinding("1", [.command, .control, .option])],
         .zoomLevel2:          [KeyBinding("2", [.command, .control, .option])],
         .zoomLevel3:          [KeyBinding("3", [.command, .control, .option])],
@@ -68,8 +51,6 @@ enum KeybindingDefaults {
         .nextLink:            [KeyBinding("]", [.command, .option])],
         .previousLink:        [KeyBinding("[", [.command, .option])],
 
-        // Navigation chords survive an editable text view. AppKit still owns
-        // the unmodified arrows, Space and Page Up/Down.
         .pageDown:            [KeyBinding("space", .option)],
         .pageUp:              [KeyBinding("space", [.option, .shift])],
         .scrollDown:          [KeyBinding("down", [.control, .option])],
@@ -77,29 +58,16 @@ enum KeybindingDefaults {
         .documentStart:       [KeyBinding("up", .command)],
         .documentEnd:         [KeyBinding("down", .command)],
 
-        // Files and editing
         .newDocument:         [KeyBinding("n", .command)],
         .open:                [KeyBinding("o", .command)],
         .save:                [KeyBinding("s", .command)],
         .saveAs:              [KeyBinding("s", [.command, .shift])],
         .close:               [KeyBinding("w", .command)],
-        // ⌘Y is Quick Look everywhere else on the system — Finder, Mail,
-        // Photos — and nothing in Downright had claimed it.  Deliberately a
-        // chord and not the bare Space that Finder also accepts: the document
-        // surface is editable in both of the modes a reader can reach
-        // (`RenderMode.userFacingModes`), so a bare-Space binding in this table
-        // would be a key that types a space today and stops typing one the
-        // first time some future change makes a surface read-only.  Space is
-        // still honoured, but by `MarkdownTextView`, gated on the one fact that
-        // settles it — `isEditable` — read microseconds before the decision.
         .quickLook:           [KeyBinding("y", .command)],
         .toggleBold:          [KeyBinding("b", .command)],
         .toggleItalic:        [KeyBinding("i", .command)],
         .insertLink:          [KeyBinding("k", [.command, .option])],
-        // Ticking a box is a headline action, so it gets a one-modifier chord.
         .toggleTaskAtCaret:   [KeyBinding("l", .command)],
-        // Tab in a list item; the text view decides whether the caret is in one
-        // and otherwise types a tab.
         .indentList:          [KeyBinding("tab")],
         .outdentList:         [KeyBinding("tab", .shift)],
         // ⌘⇧= reports "+" on a US layout, so the second chord needs ⇧ to match.
@@ -118,16 +86,11 @@ enum KeybindingDefaults {
 
 }
 
-/// The outcome of reading the keybindings file.  "Absent" and "corrupt" are
-/// different events and must not share a code path: the first is the normal
-/// first-run case, the second is a file the user may have hand-edited and must
-/// never be overwritten behind their back.
 enum KeybindingLoad {
     case absent
     case loaded(vimKeysEnabled: Bool, overrides: [Command: [KeyBinding]])
     case unreadable(Error)
 
-    /// Wire format.  Hand-editable by design (§7.2).
     struct Stored: Codable {
         var vimKeysEnabled: Bool
         var overrides: [String: [KeyBinding]]
@@ -146,8 +109,6 @@ enum KeybindingLoad {
             let stored = try JSONDecoder().decode(Stored.self, from: data)
             var overrides: [Command: [KeyBinding]] = [:]
             for (name, bindings) in stored.overrides {
-                // A command that no longer exists is not corruption: it is an
-                // older file naming a command this build removed.
                 guard let command = Command(rawValue: name) else { continue }
                 overrides[command] = bindings
             }
@@ -158,25 +119,16 @@ enum KeybindingLoad {
     }
 }
 
-/// Loads, resolves, and persists key bindings.  One table in, one lookup out.
 final class KeybindingStore {
     static let shared = KeybindingStore()
 
     private(set) var bindings: [Command: [KeyBinding]] = [:]
-    /// Reverse index, rebuilt whenever bindings change.
     private var lookup: [CommandScope: [KeyBinding: Command]] = [:]
     private var overrides: [Command: [KeyBinding]] = [:]
 
-    /// Set when the keybindings file exists but could not be read.  While this
-    /// is non-nil the store refuses to write, so a file the user can still
-    /// repair by hand is never replaced by defaults.
     private(set) var loadFailure: Error?
-    /// Last write failure, if any.  Bindings stay correct in memory.
     private(set) var lastPersistenceError: Error?
 
-    /// Installed by the app so the failure reaches the user.  Assigning it
-    /// after a failure has already been recorded reports it immediately, which
-    /// it must, because loading happens during `shared`'s initialiser.
     var onLoadFailure: ((Error) -> Void)? {
         didSet {
             if let loadFailure { onLoadFailure?(loadFailure) }
@@ -187,9 +139,6 @@ final class KeybindingStore {
         didSet { guard vimKeysEnabled != oldValue else { return }; rebuild(); persist() }
     }
 
-    /// Reading the file assigns the same properties the user's edits do.  The
-    /// hold stops that round-tripping straight back to disk — and stops the
-    /// vim flag's `didSet` writing the file before the overrides are in place.
     private var isLoading = false
 
     private init() {
@@ -199,8 +148,6 @@ final class KeybindingStore {
         rebuild()
     }
 
-    // MARK: Lookup
-
     func bindings(for command: Command) -> [KeyBinding] {
         bindings[command] ?? []
     }
@@ -209,14 +156,11 @@ final class KeybindingStore {
         bindings[command]?.first
     }
 
-    /// Resolves a key event to a command within a mode.
     func command(for event: NSEvent, scope: CommandScope) -> Command? {
         guard let key = KeyBinding.key(for: event) else { return nil }
         let binding = KeyBinding(key, event.modifierFlags.intersection(.deviceIndependentFlagsMask))
         return lookup[scope]?[binding]
     }
-
-    // MARK: Editing
 
     func setBinding(_ binding: KeyBinding?, for command: Command) {
         if let binding {
@@ -225,8 +169,6 @@ final class KeybindingStore {
             overrides[command] = []
         }
         rebuild()
-        // Recording a shortcut is an explicit instruction to write the file,
-        // so it also clears a stale "do not touch this file" hold.
         loadFailure = nil
         persist()
     }
@@ -240,7 +182,6 @@ final class KeybindingStore {
 
     func isOverridden(_ command: Command) -> Bool { overrides[command] != nil }
 
-    /// Commands whose binding collides with `binding` in any shared scope.
     func conflicts(for binding: KeyBinding, excluding command: Command) -> [Command] {
         Command.allCases.filter { other in
             other != command
@@ -249,8 +190,6 @@ final class KeybindingStore {
         }
     }
 
-    // MARK: Building
-
     private func rebuild() {
         var resolved = KeybindingDefaults.table
         for (command, override) in overrides {
@@ -258,8 +197,6 @@ final class KeybindingStore {
         }
         bindings = resolved
 
-        // A later command must not silently steal an earlier one's binding, so
-        // build the reverse index in a defined order and keep the first claim.
         var built: [CommandScope: [KeyBinding: Command]] = [:]
         for scope in CommandScope.allCases { built[scope] = [:] }
         for command in Command.allCases {
@@ -271,8 +208,6 @@ final class KeybindingStore {
         }
         lookup = built
     }
-
-    // MARK: Persistence
 
     private func load() {
         switch KeybindingLoad.read(contentsOf: AppPaths.keybindingsFile) {

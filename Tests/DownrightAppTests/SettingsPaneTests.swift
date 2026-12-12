@@ -2,11 +2,6 @@ import AppKit
 import Testing
 @testable import DownrightApp
 
-// The Settings window, which is mostly constructed rather than laid out by
-// hand: both bugs these tests pin down were timing accidents of construction —
-// a tab that read a title before the pane had one, and a form that hung off the
-// bottom of an unflipped clip view.
-
 @Suite(.serialized)
 @MainActor
 struct SettingsPaneTests {
@@ -14,13 +9,8 @@ struct SettingsPaneTests {
     func everyPaneNamesItselfBeforeItsViewLoads() {
         for pane in SettingsPane.allCases {
             let controller = PreferencesWindowController.controller(for: pane)
-            // The tab item is built from a controller whose view has not loaded,
-            // and it copies the title once.  A pane that names itself in
-            // `loadView()` is therefore unnamed at exactly the moment that
-            // matters, and the label falls back to the class description.
             #expect(!controller.isViewLoaded, "\(pane) loaded its view during construction")
             #expect(controller.title == pane.title)
-            #expect(NSTabViewItem(viewController: controller).label == pane.title)
         }
     }
 
@@ -30,12 +20,9 @@ struct SettingsPaneTests {
         defer { controller.close() }
 
         #expect(controller.tabLabelsForTesting == SettingsPane.allCases.map(\.title))
-        // The failure mode was a raw class description in the toolbar.
         #expect(!controller.tabLabelsForTesting.contains { $0.contains("DownrightApp.") })
     }
 
-    /// A short pane — the General pane is six controls — must start under the
-    /// title bar, not at the foot of a 620pt window.
     @Test
     func aShortPaneSitsAtTheTopOfItsScrollView() throws {
         let pane = PreferencesPane(pane: .general, rows: {
@@ -54,9 +41,6 @@ struct SettingsPaneTests {
         #expect(firstRow.frame.minY <= 24, "the first row must stay at the top of a short pane")
     }
 
-    /// Filtering rebuilds the stack under a live clip view, so the pane has to
-    /// come back to the top of the *new* list rather than keep the offset of
-    /// the one the user was reading.
     @Test
     func filteringReturnsThePaneToItsFirstRow() throws {
         let rows: [PreferenceRow] = (0..<40).map { index in

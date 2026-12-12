@@ -1,8 +1,6 @@
 import AppKit
 import MarkdownCore
 
-/// Presentation-only sidenotes anchored to their in-flow references. The
-/// source definitions remain untouched for Source mode and export.
 final class FootnoteMarginView: NSView {
     weak var textView: MarkdownTextView?
     var styleSheet: StyleSheet { textView?.styleSheet ?? .current }

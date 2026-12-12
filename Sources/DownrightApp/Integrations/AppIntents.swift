@@ -3,8 +3,6 @@ import Foundation
 #if canImport(AppIntents)
 import AppIntents
 
-/// Opens one user-selected Markdown file in the running app.  App Intents are
-/// deliberately thin: all file policy and routing lives in the registry.
 @available(macOS 14.0, *)
 public struct OpenMarkdownIntent: AppIntent {
     public static let title: LocalizedStringResource = "Open Markdown in Downright"

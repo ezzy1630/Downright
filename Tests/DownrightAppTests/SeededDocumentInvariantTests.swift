@@ -5,7 +5,6 @@ import MarkdownRender
 import Testing
 @testable import DownrightApp
 
-/// Fixed seeds are replayable regressions, not probabilistic CI outcomes.
 @MainActor
 @Suite("Seeded source and presentation invariants", .serialized)
 struct SeededDocumentInvariantTests {
@@ -56,8 +55,6 @@ struct SeededDocumentInvariantTests {
             document.ensureParsedCurrent()
             #expect(document.lastParse.length == document.storage.length, "\(context)")
 
-            // Both panes must adopt the current presentation before either
-            // decorates their shared storage, just like the window controller.
             primary.update(document: document.lastParse, dirty: .wholesale)
             secondary.adoptSharedPresentation(from: primary)
             primary.mode = .source

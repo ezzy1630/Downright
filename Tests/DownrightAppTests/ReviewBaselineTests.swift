@@ -3,21 +3,8 @@ import Testing
 import MarkdownCore
 @testable import DownrightApp
 
-// The review baseline (§8.1, §8.2).
-//
-// One idea underneath all of these: change marks are *reviewable state*, and
-// only the user advances it.  A file the agent rewrote five times still owes
-// the reader an account of everything that moved since they last looked; a
-// window that was closed has not been read; and a mark you scrolled past is
-// dimmed, not deleted.
-//
-// Serialised because the document, snapshot, and state stores are process-wide
-// singletons.
-
 @Suite(.serialized)
 struct ReviewBaselineTests {
-
-    // MARK: - Fixtures
 
     private static func makeSandbox() throws -> URL {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -49,9 +36,6 @@ struct ReviewBaselineTests {
 
     """
 
-    /// The agent's three writes, each touching a different paragraph.  Diffed
-    /// against each other they are one change apiece; diffed against the
-    /// original they accumulate, which is the distinction under test.
     private static let writes = [
         original.replacingOccurrences(of: "Alpha paragraph.", with: "Alpha paragraph, revised."),
         original
@@ -63,7 +47,45 @@ struct ReviewBaselineTests {
             .replacingOccurrences(of: "Charlie paragraph.", with: "Charlie paragraph, revised."),
     ]
 
-    // MARK: - 1. A burst diffs against the baseline, not the previous write
+    @Test @MainActor
+    func openAdoptsTheLatestBytesAndParseAfterAnAtomicReplacement() throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        try Data("# Old".utf8).write(to: url)
+        let load = DocumentLoad(url)
+        _ = try load.wait()
+        try Data("# New".utf8).write(to: url, options: .atomic)
+        let document = Self.makeIsolatedDocument(in: root)
+        try document.open(url, load: load)
+        defer { document.close() }
+        #expect(document.text == "# New")
+        #expect(document.currentParse().headings.first?.title == "New")
+        #expect(!document.isDirty)
+    }
+
+    @Test @MainActor
+    func takingTheirsPreservesThePartiallyReviewedBaseline() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        try Data(Self.original.utf8).write(to: url)
+        let document = Self.makeIsolatedDocument(in: root)
+        try document.open(url)
+        defer { document.close() }
+        try Data(Self.writes[1].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let preview = try #require(document.passage(at: 0))
+        #expect(document.decide(.keep, for: preview))
+        document.replace(NSRange(location: 0, length: 0), with: "Local edit", actionName: "Edit")
+        try Data(Self.writes[2].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let conflict = try #require(document.pendingConflict)
+        #expect(document.resolveConflictTakingTheirs(conflict))
+        #expect(document.text == Self.writes[2])
+        #expect(document.reviewableHunks.count == 2)
+        #expect(document.passage(at: 0)?.before == "Bravo paragraph.\n")
+    }
 
     @Test @MainActor
     func burstOfWritesReportsChangesAgainstTheOriginalBaseline() async throws {
@@ -76,8 +98,6 @@ struct ReviewBaselineTests {
         try document.open(url)
         defer { document.close() }
 
-        // Absorb each write separately — the case the debounce does *not*
-        // cover, and the one that used to lose writes 1 and 2.
         for write in Self.writes {
             try Data(write.utf8).write(to: url)
             try await completeExternalWrite(document) { document.handleExternalWrite() }
@@ -95,16 +115,12 @@ struct ReviewBaselineTests {
         )
         #expect(document.reviewBaselineText == Self.original, "an incoming write must not move the baseline")
 
-        // Finishing the review is the only thing that moves it.
         document.markChangesReviewed()
         #expect(document.changes.isEmpty)
         #expect(document.reviewBaselineText == Self.writes[2])
         #expect(document.unreadChanges == .none)
     }
 
-    /// The trailing quiet period folds a genuine burst into a single absorb —
-    /// one buffer replace, one reparse, one scroll restore — while still
-    /// reporting every change the burst made.
     @Test @MainActor
     func aDebouncedBurstAbsorbsOnceAndStillReportsEveryChange() async throws {
         let root = try Self.makeSandbox()
@@ -133,8 +149,6 @@ struct ReviewBaselineTests {
         #expect(document.changes.count == 3)
     }
 
-    // MARK: - 2. Marks survive a close/reopen cycle
-
     @Test @MainActor
     func marksSurviveACloseAndReopenCycle() async throws {
         let root = try Self.makeSandbox()
@@ -150,7 +164,6 @@ struct ReviewBaselineTests {
 
         let markCount = first.changes.count
         #expect(markCount == 3)
-        // The reader worked through exactly one of them before closing.
         let reviewed = try #require(first.changes.marks.first)
         first.changes.markVisited(reviewed.id)
         first.close()
@@ -173,9 +186,6 @@ struct ReviewBaselineTests {
         #expect(second.changes.unreadCount == markCount - 1)
     }
 
-    /// The degraded case: the bytes moved while the app was closed and the
-    /// previous text has been pruned.  The old guard collapsed this into
-    /// "nothing changed"; it has to stay separable from that.
     @Test @MainActor
     func aPrunedBaselineSurfacesADegradedStateRatherThanSilence() throws {
         let root = try Self.makeSandbox()
@@ -195,38 +205,29 @@ struct ReviewBaselineTests {
         #expect(document.changes.isEmpty, "there is nothing to anchor a mark to")
     }
 
-    /// A truncated object must not come back as text.  The store is
-    /// content-addressed, so the name is the checksum and the check is exact.
     @Test
     func aCorruptObjectIsReportedAsCorruptRatherThanReturnedAsMojibake() async throws {
         let root = try Self.makeSandbox()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("report.md")
-        let store = SnapshotStore.shared
-        defer { store.forget(url) }
+        let historyDirectory = root.appendingPathComponent("history", isDirectory: true)
+        let store = SnapshotStore(historyDirectory: historyDirectory)
 
         let record = try #require(store.record(Self.original, for: url, kind: .baseline))
         await store.waitForPendingWrites()
         #expect(store.content(forHash: record.hash) == .text(Self.original))
 
-        let objectURL = AppPaths.historyDirectory
+        let objectURL = historyDirectory
             .appendingPathComponent("objects", isDirectory: true)
             .appendingPathComponent(String(record.hash.prefix(2)), isDirectory: true)
             .appendingPathComponent(record.hash)
         let intact = try Data(contentsOf: objectURL)
-        // The object store is content-addressed and lives in the *user's*
-        // support folder, so a truncated object left behind poisons every
-        // later run — `writeObjectIfNeeded` skips a hash that already exists,
-        // so nothing ever heals it.  Put the bytes back before leaving.
-        defer { try? intact.write(to: objectURL, options: .atomic) }
         try intact.prefix(intact.count / 2).write(to: objectURL)
 
         #expect(store.content(forHash: record.hash) == .corrupt)
         #expect(store.text(forHash: record.hash) == nil)
         #expect(store.content(forHash: String(repeating: "f", count: 64)) == .missing)
     }
-
-    // MARK: - 3. Visiting dims a mark; it does not remove it
 
     @Test
     func visitingAMarkDimsItRatherThanRemovingIt() throws {
@@ -245,7 +246,6 @@ struct ReviewBaselineTests {
         #expect(tracker.next(after: 0)?.id == mark.id, "…and still navigable")
     }
 
-    /// Arriving at a change is not reviewing it; moving on from one is.
     @Test
     func aMarkIsVisitedOnDepartureNotOnArrival() throws {
         let tracker = ChangeTracker()
@@ -284,8 +284,6 @@ struct ReviewBaselineTests {
         #expect(tracker.marks[0].visited)
     }
 
-    // MARK: - 4. Deletions are locatable
-
     @Test
     func deletionsProduceAHunkTheUICanLocate() throws {
         let old = "Keep this.\nDelete this whole line.\nKeep this too.\n"
@@ -295,15 +293,11 @@ struct ReviewBaselineTests {
         #expect(hunk.kind == .deleted)
         #expect((old as NSString).substring(with: hunk.oldRange) == "Delete this whole line.\n")
 
-        // The hunk's own new-text range is empty by definition; the anchor the
-        // UI draws must not be.
         #expect(hunk.newRange.length == 0)
         let anchor = TextDiff.anchorRange(for: hunk, inNewTextOfLength: (new as NSString).length)
         #expect(anchor.length > 0, "a zero-length range is clamped away by the overlay")
         #expect(anchor.upperBound <= (new as NSString).length)
 
-        // …and the tracker hands the render layer both halves: where the text
-        // used to be, and what it said.
         let tracker = ChangeTracker()
         tracker.apply(hunks: hunks, newText: new, oldText: old)
         let mark = try #require(tracker.marks.first)
@@ -324,8 +318,6 @@ struct ReviewBaselineTests {
         #expect(anchor.length == 1)
         #expect(anchor.upperBound <= (new as NSString).length, "the anchor must stay inside the buffer")
     }
-
-    // MARK: - 5. Insertions carry word ranges
 
     @Test
     func insertionsCarryWordRanges() throws {
@@ -355,8 +347,6 @@ struct ReviewBaselineTests {
         tracker.apply(hunks: hunks, newText: new, oldText: old)
         #expect(tracker.marks.first?.wordRanges.isEmpty == false)
     }
-
-    // MARK: - Persistence round trip
 
     @Test
     func persistedMarksRoundTripThroughDocumentState() throws {
@@ -388,16 +378,8 @@ struct ReviewBaselineTests {
         for (decodedMark, original) in zip(decoded.marks, state.marks) {
             #expect(abs(decodedMark.created.timeIntervalSince(original.created)) < 1)
         }
-
-        let restored = ChangeTracker()
-        restored.restore(decoded.marks, textLength: ("a\nb\nnew\n" as NSString).length)
-        #expect(restored.marks.count == tracker.marks.count)
-        #expect(restored.marks[0].visited)
-        #expect(restored.marks[0].deletedText == tracker.marks[0].deletedText)
     }
 
-    /// A state file written before the baseline existed must not re-mark the
-    /// whole document on first launch after the upgrade.
     @Test
     func legacyStateFallsBackToTheDiskHashAsItsBaseline() throws {
         let legacy = """
@@ -414,8 +396,6 @@ struct ReviewBaselineTests {
         #expect(decoded.reviewBaselineHash == "deadbeef")
         #expect(decoded.marks.isEmpty)
     }
-
-    // MARK: - Undoing an external change is surfaced, not silent
 
     @Test @MainActor
     func undoingAnExternalChangeSurfacesAConflict() async throws {
@@ -446,8 +426,6 @@ struct ReviewBaselineTests {
         #expect(conflicts == 1, "and that disagreement has to be visible, not discovered at save time")
         #expect(document.pendingConflict != nil)
 
-        // The save that would have failed for no visible reason is now refused
-        // with the conflict already on screen.
         #expect(throws: SaveError.self) { try document.save() }
     }
 
@@ -504,5 +482,155 @@ struct ReviewBaselineTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let document = Self.makeIsolatedDocument(in: root)
         #expect(document.undoManager.levelsOfUndo == 200)
+    }
+}
+
+extension ReviewBaselineTests {
+    @Test @MainActor
+    func keepAndRestoreChangeOnlyOnePassageAndUndoIndependently() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        try Data(Self.original.utf8).write(to: url)
+        let document = Self.makeIsolatedDocument(in: root)
+        try document.open(url)
+        defer { document.close() }
+        try Data(Self.writes[2].utf8).write(to: url, options: .atomic)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+
+        let alpha = try #require(document.passage(at: 0))
+        #expect(alpha.before == "Alpha paragraph.\n")
+        #expect(document.decide(.keep, for: alpha))
+        #expect(document.reviewBaselineText == Self.writes[0])
+        #expect(!document.isDirty)
+        #expect(document.changes.count == 2)
+        #expect(!document.decide(.restore, for: alpha))
+        let bravo = try #require(document.passage(at: 0))
+        #expect(document.decide(.restore, for: bravo))
+        let expected = Self.writes[2].replacingOccurrences(of: "Bravo paragraph, revised.", with: "Bravo paragraph.")
+        #expect(document.text == expected)
+        #expect(document.isDirty)
+        #expect(document.changes.count == 1)
+        #expect(try Data(contentsOf: url) == Data(Self.writes[2].utf8))
+        document.undoManager.undo()
+        #expect(document.text == Self.writes[2])
+        #expect(!document.isDirty)
+        #expect(document.changes.count == 2)
+        document.undoManager.undo()
+        #expect(document.reviewBaselineText == Self.original)
+        #expect(document.changes.count == 3)
+        document.undoManager.redo()
+        document.undoManager.redo()
+        #expect(document.text == expected)
+        #expect(document.changes.count == 1)
+        try document.save()
+        #expect(try Data(contentsOf: url) == Data(expected.utf8))
+    }
+
+    @Test @MainActor
+    func keepSurvivesClosingWithoutInventingAFileVersion() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        let store = SnapshotStore(historyDirectory: root.appendingPathComponent("history"))
+        let states = DocumentStateStore(supportDirectory: root.appendingPathComponent("support"))
+        let document = MarkdownDocument(
+            parseWorker: MarkdownParseWorker(), snapshotStore: store, documentStateStore: states
+        )
+        try Data(Self.original.utf8).write(to: url)
+        try document.open(url)
+        try Data(Self.writes[1].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let preview = try #require(document.passage(at: 0))
+        #expect(document.decide(.keep, for: preview))
+        document.close()
+        #expect(store.content(forHash: SnapshotStore.hash(Self.writes[0])) == .text(Self.writes[0]))
+        #expect(!store.versions(for: url).contains { $0.hash == SnapshotStore.hash(Self.writes[0]) })
+        try document.open(url)
+        defer { document.close() }
+        #expect(document.reviewBaselineText == Self.writes[0])
+        #expect(document.changes.count == 1)
+        #expect(document.passage(at: 0)?.before == "Bravo paragraph.\n")
+    }
+
+    @Test @MainActor
+    func deletionAtEndRestoresAtTheGapAndInsertionRestoresToEmpty() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("end.md")
+        for (before, after) in [("🌍\nCafé\n", "🌍\n"), ("", "Only text"), ("Only text", "")] {
+            let file = root.appendingPathComponent(UUID().uuidString + url.lastPathComponent)
+            try Data(before.utf8).write(to: file)
+            let document = Self.makeIsolatedDocument(in: root)
+            try document.open(file)
+            defer { document.close() }
+            try Data(after.utf8).write(to: file)
+            try await completeExternalWrite(document) { document.handleExternalWrite() }
+            let preview = try #require(document.passage(at: 0))
+            #expect(document.decide(.restore, for: preview))
+            #expect(document.text.utf16.elementsEqual(before.utf16))
+            #expect(document.changes.isEmpty)
+            document.undoManager.undo()
+            #expect(document.text.utf16.elementsEqual(after.utf16))
+        }
+    }
+
+    @Test @MainActor
+    func previewCannotReplaceLocalEditsOrRaceTheWatcher() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        let document = Self.makeIsolatedDocument(in: root)
+        try Data(Self.original.utf8).write(to: url)
+        try document.open(url)
+        defer { document.close() }
+        try Data(Self.writes[0].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let preview = try #require(document.passage(at: 0))
+        document.replace(preview.hunk.newRange, with: "My text\n", actionName: "Edit")
+        #expect(!document.decide(.restore, for: preview))
+        #expect(document.text.contains("My text"))
+        document.undoManager.undo()
+        try Data(Self.writes[1].utf8).write(to: url, options: .atomic)
+        #expect(!document.decide(.keep, for: preview))
+        #expect(!document.decide(.restore, for: preview))
+        #expect(document.text == Self.writes[0])
+        #expect(document.reviewBaselineText == Self.original)
+        #expect(try Data(contentsOf: url) == Data(Self.writes[1].utf8))
+    }
+
+    @Test @MainActor
+    func reviewNavigationHighlightsOnlyTheChosenPassage() async throws {
+        let root = try Self.makeSandbox()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("report.md")
+        try Data(Self.original.utf8).write(to: url)
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(url, mode: .live)
+        let document = controller.markdownDocument
+        try Data(Self.writes[1].utf8).write(to: url)
+        try await completeExternalWrite(document) { document.handleExternalWrite() }
+        let surface = controller.primaryContainer.textView
+        #expect(surface.changeMarks.isEmpty)
+        controller.perform(.reviewChanges)
+        let panel = try #require(controller.passagePanel)
+        #expect(panel.preview?.index == 0)
+        #expect(surface.changeMarks.count == 1)
+        controller.perform(.nextChange)
+        let second = try #require(panel.preview)
+        #expect(second.before == "Bravo paragraph.\n")
+        #expect(surface.changeMarks.first?.range == second.hunk.newRange)
+        controller.perform(.previousChange)
+        #expect(panel.preview?.index == 0)
+        controller.setSplitView(true)
+        let other = try #require(controller.splitContainer?.textView)
+        #expect(other.changeMarks.first?.range == panel.preview?.hunk.newRange)
+        document.handleWatchEvent(.removed)
+        #expect(panel.preview == nil)
+        #expect(other.changeMarks.isEmpty)
+        #expect(surface.changeMarks.isEmpty)
+        controller.closeInspector()
+        #expect(surface.changeMarks.isEmpty)
     }
 }

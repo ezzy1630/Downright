@@ -52,8 +52,6 @@ def main():
                                       seconds=seconds(step.get("started_at"), step.get("completed_at")))
                                  for step in job["steps"]])
             records.append(record)
-            # Failed and cancelled runs have truncated durations; never mix
-            # those into a claimed successful-run speed improvement.
             if job["conclusion"] == "success":
                 groups.setdefault(job["name"], []).append(record)
     summary = {name: dict(duration=distribution(row["duration_seconds"] for row in rows),

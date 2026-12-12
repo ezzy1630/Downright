@@ -1,12 +1,6 @@
 import AppKit
 import ImageIO
 
-/// Small, cost-bounded image cache for rendered fragments.
-///
-/// Count limits alone are not enough here: one Mermaid diagram or formula can
-/// be much larger than another.  Entries are evicted by least-recent use until
-/// both the count and estimated decoded-pixel budgets hold.  A value too large
-/// for the budget is returned to the caller but never retained.
 final class BoundedImageCache<Key: Hashable> {
     private struct Entry {
         var image: NSImage?
@@ -26,15 +20,6 @@ final class BoundedImageCache<Key: Hashable> {
         self.totalCostLimit = max(1, totalCostLimit)
     }
 
-    /// - Parameter cachesNilResult: retain a nil render as a rejection
-    ///   entry under `key`, so a later lookup returns nil without re-running
-    ///   `create`.  For most callers a nil render (malformed formula,
-    ///   unparseable diagram) is cheap to reproduce and must not be cached:
-    ///   it would pin the failure in memory while the document scrolls past
-    ///   it.  A caller whose nil is a deterministic, expensive rejection —
-    ///   a Mermaid diagram over the pixel limit, where reproducing it means
-    ///   a full parse and layout — opts in, and the rejection then competes
-    ///   for the same bounded LRU room as any image.
     func image(for key: Key, keyCost: Int = 0, cachesNilResult: Bool = false, create: () -> NSImage?) -> NSImage? {
         lock.lock()
         if var hit = entries[key] {
@@ -78,10 +63,6 @@ final class BoundedImageCache<Key: Hashable> {
         return image
     }
 
-    /// Pure lookup that never runs the `create` closure.  The draw path must
-    /// only ever see this: `image(for:keyCost:create:)` may perform I/O in
-    /// `create`, and doing that on the main thread is what stalled the app
-    /// when an uncached image scrolled into view.
     func cached(_ key: Key) -> NSImage? {
         lock.lock()
         defer { lock.unlock() }
@@ -92,9 +73,6 @@ final class BoundedImageCache<Key: Hashable> {
         return hit.image
     }
 
-    /// Records a value produced off the main thread (e.g. a background
-    /// decode).  Mirrors the admission rules of `image(for:keyCost:create:)`:
-    /// a value too large for the budget is not retained.
     func store(_ image: NSImage, for key: Key, keyCost: Int = 0) {
         let cost = Self.cost(of: image) + max(1, keyCost)
         guard cost <= totalCostLimit else { return }
@@ -106,13 +84,6 @@ final class BoundedImageCache<Key: Hashable> {
         }
         totalCost += cost
         trimLocked()
-        lock.unlock()
-    }
-
-    func removeAll() {
-        lock.lock()
-        entries.removeAll(keepingCapacity: true)
-        totalCost = 0
         lock.unlock()
     }
 
@@ -145,9 +116,6 @@ final class BoundedImageCache<Key: Hashable> {
     }
 }
 
-/// Identity of a typeset formula in the shared math cache.  `padding` is part
-/// of the identity: a block formula padded with 8pt of air is a different
-/// bitmap from the same formula typeset inline without padding.
 struct MathRendererCacheKey: Hashable {
     let source: String
     let display: Bool
@@ -156,9 +124,6 @@ struct MathRendererCacheKey: Hashable {
     let padding: CGFloat
 }
 
-/// Identity of a rendered diagram.  `scale` is the backing pixel scale the
-/// diagram was rasterised at, so the same source on a 1x and a 2x display
-/// does not serve the wrong-density image.
 struct MermaidCacheKey: Hashable {
     let source: String
     let styleToken: Int
@@ -173,26 +138,12 @@ enum MarkdownFragmentImageCaches {
         countLimit: 48, totalCostLimit: 24 * 1024 * 1024)
 }
 
-/// Loads only the pixels needed by the image viewport.  The returned image
-/// uses the full oriented source dimensions as its point size so layout remains
-/// stable even though its decoded representation is downsampled.
-///
-/// Decoding is a background job.  The draw path may only call `cachedImage`,
-/// which is a pure in-memory lookup: the old sync loader ran
-/// `CGImageSourceCreateWithURL` — a full disk read and decode — on the main
-/// thread inside `drawObject`, so the first time an uncached image scrolled
-/// into view the whole app blocked for however long the read took.  On a
-/// large image, a network volume, or an iCloud placeholder that read is
-/// seconds, which is the intermittent beachball.
 final class ImageRenderCache {
     private struct Key: Hashable {
         let url: URL
         let maxPixelDimension: Int
     }
 
-    /// Disk identity of a cached decode, so a file that changed on disk is
-    /// re-decoded rather than served stale.  Only read by the background
-    /// loader, which is the one place a stat is allowed.
     private struct Freshness: Hashable {
         let fileSize: Int64?
         let modified: Date?
@@ -200,14 +151,8 @@ final class ImageRenderCache {
 
     private let cache: BoundedImageCache<Key>
     private var freshness: [URL: Freshness] = [:]
-    // Geometry survives pixel eviction: measuring an offscreen image must not
-    // decode it again or collapse its height when the bitmap budget fills.
     private var sourceSizes: [URL: CGSize] = [:]
     private var failedLoads: Set<Key> = []
-    /// Decodes in flight, keyed by the same identity `cachedImage` looks up,
-    /// so a page of repeated images (or a split view showing one document
-    /// twice) starts one decode instead of one per fragment.  Every caller's
-    /// completion fires when the shared decode lands.
     private var inFlight: [Key: [(@Sendable @MainActor (NSImage?) -> Void)]] = [:]
     private let lock = NSLock()
 
@@ -219,9 +164,6 @@ final class ImageRenderCache {
         Key(url: url.standardizedFileURL, maxPixelDimension: max(1, maxPixelDimension))
     }
 
-    /// Pure cache lookup — never touches the filesystem, so it can never
-    /// stall layout or drawing.  This is the only image access the draw path
-    /// uses; a miss means "schedule an async load", never "read it now".
     func cachedImage(for url: URL, maxPixelDimension: Int) -> NSImage? {
         cache.cached(key(for: url, maxPixelDimension: maxPixelDimension))
     }
@@ -238,10 +180,6 @@ final class ImageRenderCache {
         return failedLoads.contains(key(for: url, maxPixelDimension: maxPixelDimension))
     }
 
-    /// Decodes `url` off the main thread, records it in the cache, then calls
-    /// `completion` on the main actor with the result (nil when the file is
-    /// missing or unreadable).  Concurrent requests for the same image share
-    /// one decode.
     func loadImageAsync(
         for url: URL,
         maxPixelDimension: Int,
@@ -272,9 +210,6 @@ final class ImageRenderCache {
         }
     }
 
-    /// Runs on the background queue.  Re-decodes when the file is not cached
-    /// yet or changed on disk since it was cached; otherwise returns the
-    /// cached decode (re-decoding only if eviction dropped it).
     private func decodeIfNeeded(for key: Key) -> NSImage? {
         let url = key.url
         let current = Self.freshness(of: url)
@@ -283,8 +218,6 @@ final class ImageRenderCache {
         let changed = freshness[url] != current
         if changed {
             freshness[url] = current
-            // A repaired file invalidates failures at every render size,
-            // including another pane or a lightbox's larger decode.
             failedLoads = failedLoads.filter { $0.url != url }
             sourceSizes.removeValue(forKey: url)
         }
@@ -334,7 +267,6 @@ final class ImageRenderCache {
         let naturalSize: CGSize
         if let sourceWidth, let sourceHeight,
            sourceWidth.isFinite, sourceHeight.isFinite, sourceWidth > 0, sourceHeight > 0 {
-            // EXIF orientations 5–8 swap axes when ImageIO transforms the thumbnail.
             let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
             naturalSize = (5...8).contains(orientation)
                 ? CGSize(width: sourceHeight, height: sourceWidth)
@@ -349,15 +281,9 @@ final class ImageRenderCache {
         representation.size = naturalSize
         let image = NSImage(size: naturalSize)
         image.addRepresentation(representation)
-        // The *source* is the authority on transparency: a thumbnail can be
-        // handed back in a format that no longer advertises it.  Fragments
-        // matte a transparent image rather than letting the page colour show
-        // through the artwork, so the flag has to survive the downsample.
         if let declared = properties?[kCGImagePropertyHasAlpha] as? Bool {
             image.representations.first?.hasAlpha = declared
         }
-        // Keep one still frame and metadata; playback decodes subsequent
-        // frames on demand instead of retaining the entire animation.
         image.animatedSource = AnimatedImageSource(url: url)
         return image
     }

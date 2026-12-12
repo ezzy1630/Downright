@@ -97,11 +97,19 @@ struct QuickLookPolicyTests {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("torn.md")
-        // A partially written file: the BOM declares UTF-8 and the last
-        // scalar (the first two bytes of 🌊) is incomplete at EOF.
         let data = Data([0xEF, 0xBB, 0xBF]) + Data("# Café\n".utf8) + Data([0xF0, 0x9F])
         try data.write(to: url)
         #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count) == .full("# Café\n"))
+    }
+
+    @Test("A U+FEFF after the byte-order mark stays in the text, as it does in the app")
+    func secondByteOrderMarkIsText() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("bom.md")
+        let data = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]) + Data("text\n".utf8)
+        try data.write(to: url)
+        #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count) == .full("\u{FEFF}text\n"))
     }
 
     @Test("Bounded loader normalizes a pure CRLF document")

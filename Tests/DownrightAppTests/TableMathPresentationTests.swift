@@ -1,18 +1,12 @@
 import AppKit
-import NativeUITestSupport
 import Testing
 
 @testable import DownrightApp
 @testable import MarkdownRender
 
-/// Reddit report: math inside table cells drew as raw LaTeX. Prose typesets
-/// `$…$` through the display map; a table row instead draws whatever
-/// `TableCellPresentation` hands it, in both the column and stacked layouts,
-/// and sizes its columns and rows from the same content.
 @Suite(.serialized)
 @MainActor
 struct TableMathPresentationTests {
-    /// A label too long for any column forces the stacked layout.
     static let stackingLabel = String(repeating: "Supercalifragilisticexpialidocious", count: 5)
 
     @Test(arguments: [false, true])
@@ -41,7 +35,6 @@ struct TableMathPresentationTests {
             try #require(layout.isStacked == stacked,
                          "Fixture expects stacked \(stacked), but the table laid out stacked \(layout.isStacked)")
 
-            // What both row draw paths render: the cell content with the live style sheet.
             let presented = TableCellPresentation.attributedContent(for: cell, in: storage, styleSheet: context.styleSheet)
             var formula: NSTextAttachment?
             presented.enumerateAttribute(.attachment, in: NSRange(location: 0, length: presented.length), options: []) { value, _, _ in
@@ -53,8 +46,6 @@ struct TableMathPresentationTests {
                      "The table cell presents no typeset formula: \(presented.string.debugDescription)")
 
             if let formula {
-                // The drawn cell rect is the row minus its top padding; the
-                // formula has to fit inside it rather than clip.
                 let rowHeight = fragment.layoutFragmentFrame.height
                 ui.check(rowHeight >= formula.bounds.height + RenderMetrics.tableRowPadding,
                          "A \(rowHeight)pt row clips a \(formula.bounds.height)pt formula")
@@ -70,12 +61,4 @@ struct TableMathPresentationTests {
         }
     }
 
-    private func layoutFragment(at sourceOffset: Int, in textView: MarkdownTextView) throws -> NSTextLayoutFragment {
-        let layout = try #require(textView.textLayoutManager)
-        let storage = try #require(layout.textContentManager)
-        let offset = textView.currentDisplayMap.textKitOffset(forSource: sourceOffset)
-        let location = try #require(storage.location(storage.documentRange.location, offsetBy: offset))
-        layout.ensureLayout(for: NSTextRange(location: location))
-        return try #require(layout.textLayoutFragment(for: location))
-    }
 }

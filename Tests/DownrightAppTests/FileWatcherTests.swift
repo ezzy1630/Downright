@@ -89,6 +89,37 @@ struct FileWatcherTests {
         #expect(events.isChanged(at: 0))
     }
 
+    @Test("a local file is not polled, and an outside write still arrives")
+    func localFileIsNotPolled() async throws {
+        let fixture = try Fixture(contents: "before")
+        defer { fixture.remove() }
+        let events = EventCollector()
+        let watcher = FileWatcher(url: fixture.url) { events.append($0) }
+        defer { watcher.stop() }
+
+        #expect(!watcher.isPollingForTesting)
+        try fixture.atomicReplace(Data("after".utf8))
+        try await expectEventCount(events, 1)
+        #expect(events.isChanged(at: 0))
+    }
+
+    @Test("a file opened under a different letter case still reports writes")
+    func differentLetterCaseStillReports() async throws {
+        let fixture = try Fixture(contents: "before")
+        defer { fixture.remove() }
+        let typed = fixture.url.deletingLastPathComponent()
+            .appendingPathComponent(fixture.url.lastPathComponent.uppercased())
+        // A case-sensitive disk has no such file, and nothing to check.
+        guard FileManager.default.fileExists(atPath: typed.path) else { return }
+        let events = EventCollector()
+        let watcher = FileWatcher(url: typed) { events.append($0) }
+        defer { watcher.stop() }
+
+        try fixture.atomicReplace(Data("after".utf8))
+        try await expectEventCount(events, 1)
+        #expect(events.isChanged(at: 0))
+    }
+
     @Test("same-size, same-metadata rewrites are detected by content")
     func sameMetadataRewriteIsDetected() async throws {
         let fixture = try Fixture(contents: "aaaa")
@@ -125,9 +156,6 @@ struct FileWatcherTests {
         let watcher = FileWatcher(url: fixture.url) { events.append($0) }
         defer { watcher.stop() }
 
-        // Leave the initial metadata baseline untouched, then rewrite in
-        // place while preserving size and mtime. The production poll path
-        // hashes at a bounded cadence rather than every ordinary poll.
         watcher.pollNowForTesting()
         let handle = try FileHandle(forWritingTo: fixture.url)
         try handle.seek(toOffset: 0)
@@ -172,10 +200,6 @@ struct FileWatcherTests {
         #expect(events.isRestored(at: 2))
     }
 
-    /// Regression: an external atomic save observed inside its unlink→rename
-    /// gap used to be delivered as `.removed` — the sibling scan looks for
-    /// the *old* inode, which the replacement does not have. A tentative
-    /// removal now waits out one bounded re-probe.
     @Test("an external atomic replacement observed mid-gap is a change, not a removal")
     func atomicReplacementObservedMidGapIsNotARemoval() async throws {
         let fixture = try Fixture(contents: "document")
@@ -186,14 +210,10 @@ struct FileWatcherTests {
 
         watcher.checkNowForTesting()
 
-        // The unlink phase of an external atomic save: the watched path is
-        // missing and the old inode is gone (a parked sibling would make
-        // this an ordinary rename, which follows immediately).
         try FileManager.default.removeItem(at: fixture.url)
         watcher.checkNowForTesting()
         #expect(events.count == 0, "the transient gap must not be reported")
 
-        // The rename phase lands new content at the path before the probe.
         try Data("rewritten".utf8).write(to: fixture.url)
         watcher.resolveRemovalProbeForTesting()
 
@@ -219,11 +239,6 @@ struct FileWatcherTests {
         #expect(events.isRemoved(at: 0))
     }
 
-    /// A save on a slow volume can stay in flight far longer than any fixed
-    /// suppression window. Suppression is a state now, so the observation
-    /// made while the write is still unacknowledged — and the acknowledged
-    /// bytes themselves — must both stay silent, and only genuine later
-    /// external activity may deliver.
     @Test("a write still unacknowledged past the old clock window stays suppressed")
     func slowVolumeSaveIsNotAPhantomExternalChange() async throws {
         let fixture = try Fixture(contents: "before")
@@ -236,7 +251,6 @@ struct FileWatcherTests {
         watcher.suppressOwnWrite(for: 0.05)
         try fixture.atomicReplace(own)
 
-        // Check both during and after the legacy 0.6 s suppression window.
         watcher.checkNowForTesting()
         try #require(await !events.waitForEvent(after: 0, timeout: .milliseconds(700)),
                      "the watcher reported an own write before it was acknowledged")
@@ -258,8 +272,6 @@ struct FileWatcherTests {
         #expect(events.isChanged(at: 0))
     }
 
-    /// If an acknowledgement is somehow lost, the watchdog fails open instead
-    /// of leaving the watcher deaf forever.
     @Test("a lost acknowledgement trips the watchdog back to detection")
     func lostAcknowledgementFailsOpen() async throws {
         let fixture = try Fixture(contents: "before")
@@ -277,15 +289,11 @@ struct FileWatcherTests {
         try await expectEventCount(events, 1)
         #expect(events.isChanged(at: 0), "fail-open surfaces the unacknowledged write as change")
 
-        // And the watcher keeps detecting afterwards.
         try fixture.atomicReplace(Data("later".utf8))
         watcher.checkNowForTesting()
         try await expectEventCount(events, 2)
     }
 
-    /// Directory watches honor the same own-write suppression: the owner
-    /// writing sidecars into the watched folder must not wake an idempotent
-    /// rescan, and detection resumes once suppression ends.
     @Test("directory watch skips deliveries while own-write suppression is open")
     func directoryWatchRespectsOwnWriteSuppression() async throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())

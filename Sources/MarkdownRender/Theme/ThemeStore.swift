@@ -1,24 +1,11 @@
 import AppKit
 import Foundation
 
-/// Themes: the six bundled ones, plus anything the user drops in
-/// `~/Library/Application Support/Downright/Themes`, hot-reloading while it is
-/// being edited (§11.2).
-///
-/// Mutation is main-thread confined — the directory watcher hops to main before
-/// touching state, and observers are always called there.  The decoration
-/// engine should snapshot a `StyleSheet` on main and pass *that* to background
-/// work rather than reading the store off-thread.
 public final class ThemeStore {
     public static let shared = ThemeStore()
 
-    /// Bundled first, then user-only themes; both alphabetical.  A user theme
-    /// whose `name` matches a bundled one replaces it in place, which is how
-    /// "edit a copy of Paper Light" works without a second entry appearing.
     public private(set) var themes: [Theme] = []
 
-    /// Monotonic token bumped on every theme change; fragment caches compare
-    /// against it (§11.2, `FragmentPayload.cachedThemeToken`).
     public private(set) var revision: Int = 1
 
     public var current: Theme {
@@ -35,9 +22,6 @@ public final class ThemeStore {
 
     private let defaults: UserDefaults
 
-    /// `defaults` exists so a test (or an alternate host) can isolate theme
-    /// selection from the user's real preferences; the default keeps the
-    /// long-standing standard-defaults behaviour.
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         selectedName = defaults.string(forKey: ThemeStore.selectionDefaultsKey) ?? "Paper Light"
@@ -46,8 +30,6 @@ public final class ThemeStore {
         reloadUserThemes()
     }
 
-    // MARK: - Selection
-
     public func select(named name: String) {
         guard themes.contains(where: { $0.name == name }), name != selectedName else { return }
         selectedName = name
@@ -55,9 +37,6 @@ public final class ThemeStore {
         bumpAndNotify()
     }
 
-    // MARK: - Loading
-
-    /// User themes live in ~/Library/Application Support/Downright/Themes.
     public func reloadUserThemes() {
         guard let directory = ThemeStore.userThemesDirectory else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -94,7 +73,7 @@ public final class ThemeStore {
         let name = "Downright_MarkdownRender.bundle"
         let token = Bundle(for: BundleToken.self)
         let roots = [
-            Bundle.main.resourceURL,       // Downright.app, DownrightQL.appex
+            Bundle.main.resourceURL,
             token.resourceURL,
             token.bundleURL.deletingLastPathComponent(),
             Bundle.main.bundleURL,
@@ -121,15 +100,8 @@ public final class ThemeStore {
         return decode(contents.filter { $0.pathExtension.lowercased() == "json" })
     }
 
-    /// A theme is a palette, not a data set. Bound every read so a runaway
-    /// file in the hot-reloaded user folder cannot turn each reload event —
-    /// one per editor save burst in that directory — into an unbounded
-    /// allocation on the watch queue.
     private static let maximumThemeFileBytes = 8 * 1024 * 1024
 
-    /// A theme that fails to decode is skipped rather than surfaced: with hot
-    /// reload the file is very often half-written, and the next event brings
-    /// the good version a moment later.
     private static func decode(_ urls: [URL]) -> [Theme] {
         let decoder = JSONDecoder()
         return urls
@@ -149,9 +121,6 @@ public final class ThemeStore {
             }
     }
 
-    /// Honors `DOWNRIGHT_SUPPORT_DIRECTORY` exactly like the app's `AppPaths`,
-    /// so isolated launches and the test gate never read or write the user's
-    /// real themes (a running Downright hot-reloads that folder).
     public static var userThemesDirectory: URL? {
         if let override = ProcessInfo.processInfo.environment["DOWNRIGHT_SUPPORT_DIRECTORY"],
            !override.isEmpty
@@ -164,12 +133,7 @@ public final class ThemeStore {
             .appendingPathComponent("Downright/Themes", isDirectory: true)
     }
 
-    // MARK: - Hot reload (§11.2)
-
     private func startWatching(_ directory: URL) {
-        // A watcher whose failed start left it with no live source must
-        // not block a fresh attempt on the next reload: holding on to the
-        // dead instance is what made one failed restart permanent.
         if let watcher, watcher.isRunning { return }
         self.watcher = DirectoryWatcher(url: directory) { [weak self] in
             guard let self, let directory = ThemeStore.userThemesDirectory else { return }
@@ -179,7 +143,6 @@ public final class ThemeStore {
         }
     }
 
-    /// Hot-reload: fires whenever the selected theme's file changes on disk (§11.2).
     public func observe(_ handler: @escaping (Theme) -> Void) -> ThemeObservation {
         let observation = ThemeObservation(store: self)
         observers[ObjectIdentifier(observation)] = handler
@@ -196,10 +159,6 @@ public final class ThemeStore {
         for handler in observers.values { handler(theme) }
     }
 
-    // MARK: - Import / export
-
-    /// Imports a VS Code / Shiki theme and installs it as a user theme, so code
-    /// blocks and mermaid diagrams end up sharing one palette (§11.2).
     @discardableResult
     public func importVSCodeTheme(at url: URL) throws -> Theme {
         // unreadable-ok: thrown to the caller.
@@ -231,10 +190,6 @@ public final class ThemeStore {
 }
 
 extension Theme {
-    /// The theme to draw with when nothing else is available — a broken install
-    /// rather than a supported state, but the app must still render something
-    /// legible.  Built entirely from system colours so it is correct in both
-    /// appearances without a file behind it.
     public static let fallback = Theme(
         name: "System",
         appearance: .auto,
@@ -275,8 +230,6 @@ public final class ThemeObservation {
 
     fileprivate init(store: ThemeStore) { self.store = store }
 
-    /// Dropping the token cancels the observation, so a caller that forgets to
-    /// retain it leaks nothing.
     deinit { cancel() }
 
     public func cancel() {
@@ -299,11 +252,6 @@ public enum ThemeStoreError: LocalizedError, Equatable {
     }
 }
 
-// MARK: - Directory watching
-
-/// A coarse vnode watch on the user themes directory.  Coarse on purpose: the
-/// reload re-reads every file anyway, so per-file watches would cost descriptors
-/// for no benefit, and an editor that saves by rename would defeat them.
 final class DirectoryWatcher {
     private let url: URL
     private let onChange: () -> Void
@@ -317,8 +265,6 @@ final class DirectoryWatcher {
     private var source: DispatchSourceFileSystemObject?
     private var descriptor: CInt = -1
     private var pending: DispatchWorkItem?
-    /// Delay before the next retry after a failed `start()`, doubled on
-    /// each failure up to a cap and reset by the first success.
     private var retryDelay: TimeInterval = 0.5
 
     init(url: URL, onChange: @escaping () -> Void) {
@@ -329,8 +275,6 @@ final class DirectoryWatcher {
 
     deinit { stop() }
 
-    /// Whether a live dispatch source is currently watching.  Exposed so
-    /// `ThemeStore` can tell a merely-idle watcher from a dead one.
     var isRunning: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -348,9 +292,6 @@ final class DirectoryWatcher {
 
         let opened = open(url.path, O_EVTONLY)
         guard opened >= 0 else {
-            // Clear watcher state so a later restart retries from nothing
-            // instead of trusting a source/descriptor pairing that never
-            // existed — and so `isRunning` honestly reports the failure.
             stateLock.lock()
             source = nil
             descriptor = -1
@@ -375,8 +316,6 @@ final class DirectoryWatcher {
         source.setCancelHandler { [opened] in close(opened) }
         stateLock.lock()
         if self.source != nil {
-            // A racing start won; cancel ours rather than overwriting
-            // (and leaking) its live source.
             stateLock.unlock()
             source.cancel()
             return true
@@ -396,9 +335,6 @@ final class DirectoryWatcher {
         }
     }
 
-    /// Schedules another start attempt after a failure — the directory may
-    /// only be momentarily gone while an editor replaces it.  Retries back
-    /// off to a 10-second cadence and stop with the watcher (`weak self`).
     private func scheduleStartRetry() {
         stateLock.lock()
         let delay = retryDelay
@@ -422,15 +358,10 @@ final class DirectoryWatcher {
         let source = self.source
         self.source = nil
         descriptor = -1
-        // Cancelling inside the lock keeps stop atomic against a racing
-        // start(): the cancel handler closes exactly the descriptor that was
-        // current when the decision to stop was made.
         source?.cancel()
         stateLock.unlock()
     }
 
-    /// One save produces a burst of events; coalescing keeps the reload — and
-    /// therefore the full redecorate it triggers — to one per burst.
     private func scheduleReload() {
         stateLock.lock()
         pending?.cancel()
@@ -441,5 +372,4 @@ final class DirectoryWatcher {
     }
 }
 
-/// Anchors `Bundle(for:)` to whichever bundle this module was loaded from.
 private final class BundleToken {}

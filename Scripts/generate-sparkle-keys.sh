@@ -1,29 +1,7 @@
 #!/bin/bash
-# Generate the Downright Sparkle Ed25519 key pair — run this OFFLINE, once.
-#
-# The private key must never be committed, pasted into chat, or left on disk.
-# It exists in exactly two places after this script finishes:
-#   1. your login keychain (generate_keys stores it there),
-#   2. the encrypted offline backup you create below.
-# The public key goes into two places: the GitHub `release` environment secret
-# SPARKLE_ED25519_PUBLIC_KEY, and (via the release workflow) every production
-# Info.plist as SUPublicEDKey.
-#
-# Usage:
-#   Scripts/generate-sparkle-keys.sh [--to-file DIR]
-#
-# With --to-file DIR the private key is also exported to
-#   DIR/downright-sparkle-ed25519.key  (chmod 600)
-# so it can be copied into a password manager / encrypted vault.  The workflow
-# secrets are printed as shell `gh secret set` commands.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# The tool that mints the update-signing key pair must not be discovered by
-# globbing /tmp: anyone on a shared machine can plant a directory that sorts
-# ahead of the real one and substitute their own binary during the one
-# ceremony that establishes the whole update chain's trust.  Accept an
-# explicit path, or the root-owned Homebrew/legacy locations only.
 GEN_KEYS="${SPARKLE_KEYS_TOOL:-}"
 if [ -z "$GEN_KEYS" ]; then
     for candidate in /opt/homebrew/bin/generate_keys /usr/local/bin/generate_keys; do

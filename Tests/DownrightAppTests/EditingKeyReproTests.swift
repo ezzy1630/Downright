@@ -176,9 +176,6 @@ struct EditingKeyReproTests {
         try "# Second\n\nnew body\n".write(to: secondURL, atomically: true, encoding: .utf8)
         try controller.open(secondURL, mode: .live)
 
-        // The open path clears AppKit's stale native selection synchronously,
-        // then restores the new document's saved position on the next frame.
-        // Include the persisted state so this cannot pass before that restore.
         #expect(pumpMainRunLoop {
             view.selectedRange().length == 0
                 && controller.markdownDocument.state.selectionLength == 0
@@ -240,8 +237,6 @@ struct EditingKeyReproTests {
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         controller.window?.makeFirstResponder(controller.primaryContainer.textView)
-        // Document mode hides the heading marker; a caret at the visible start
-        // of `# Title` resolves after `# `, so seed the caret in the body.
         let body = (controller.markdownDocument.text as NSString).range(of: "Body text.")
         controller.primaryContainer.textView.setSourceSelectedRanges([
             NSRange(location: body.location, length: 0)
@@ -372,9 +367,6 @@ struct EditingKeyReproTests {
         let source = "Plain paragraph.\n\n" + String(repeating: "**Bold** and *italic* with `code`.\n\n", count: 4_000)
         let caret = NSRange(location: "Plain paragraph.".utf16.count, length: 0)
 
-        // Measure both paths with pending edits on the main thread. Subtract
-        // normal storage/layout work and calibrate against this machine's cost
-        // of a full parse of the same fixture.
         func newlineCPUTime(usingReturn: Bool) throws -> UInt64 {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("return-large-\(UUID()).md")
             defer { try? FileManager.default.removeItem(at: url) }
@@ -432,7 +424,6 @@ struct EditingKeyReproTests {
         if continuesList {
             view.insertNewline(nil)
         } else {
-            // Exercise the original bare-newline journey independently of the list fix.
             try #require(view.performSourceEdit(range: view.sourceSelectedRange, replacement: "\n"))
         }
         let edited = document.text
@@ -471,7 +462,6 @@ struct EditingKeyReproTests {
         type("y", into: controller.primaryContainer.textView)
         #expect(pumpMainRunLoop { controller.markdownDocument.text.hasPrefix("# xyTitle") })
 
-        // Hidden `# ` stays put; typing lands in the visible title.
         #expect(controller.markdownDocument.text.hasPrefix("# xyTitle"))
     }
 
@@ -514,9 +504,6 @@ struct EditingKeyReproTests {
         controller.window?.makeKeyAndOrderFront(nil)
         let view = controller.primaryContainer.textView
         controller.window?.makeFirstResponder(view)
-        // A zero-length caret is intentionally a visibility probe for
-        // structural zoom. Use a non-empty selection here so the projection
-        // can remain fully elided while this test exercises Select All.
         view.setSourceSelectedRanges([NSRange(location: 0, length: 1)])
         view.zoomLevel = .h1
         #expect(view.textStorage?.attribute(.drElided, at: 0, effectiveRange: nil) != nil)
@@ -578,7 +565,6 @@ struct EditingKeyReproTests {
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         controller.window?.makeFirstResponder(controller.primaryContainer.textView)
-        // Put the caret at the end so delete-backward removes a real character.
         let end = (controller.markdownDocument.text as NSString).length
         controller.primaryContainer.textView.setSourceSelectedRanges([
             NSRange(location: end, length: 0)
@@ -650,8 +636,6 @@ struct EditingKeyReproTests {
             view.pendingResizeRequestForTesting == nil
         })
         let clip = controller.primaryContainer.scrollView.contentView
-        // Deep lazy layout can refine its estimate after the first reveal.
-        // Establish a visible editing caret before measuring deletion.
         for _ in 0..<4 {
             view.scroll(toOffset: caret, position: .center, animated: false)
             view.prepareForDisplay()
@@ -788,8 +772,6 @@ struct EditingKeyReproTests {
         #expect(positions.offset(caret) == (after as NSString).range(of: "Keep").location)
     }
 
-    // Opening the split queues a width rebuild. One that runs right after the
-    // commit must keep the reading line the commit restored.
     @Test("external insertion preserves each pane's selected occurrence and caret", arguments: [false, true])
     func externalInsertionPreservesBothPanes(rebuildsWidthAfterCommit: Bool) async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ReloadPanes-\(UUID()).md")
@@ -861,8 +843,6 @@ struct EditingKeyReproTests {
         let split = try #require(controller.splitContainer?.textView)
         split.resizeToFitContent()
 
-        // The half-width pane can resolve the same rendered heading to either
-        // side of its hidden Markdown marker. Both offsets are the same line.
         #expect(abs(split.topVisibleOffset - expected) < 8)
     }
 

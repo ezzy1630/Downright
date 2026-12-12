@@ -1,10 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// The revision attached to one immutable source snapshot.
-///
-/// A value type makes it difficult to accidentally compare a parse result from
-/// one source edit with the revision of another edit.
 struct MarkdownParseRevision: RawRepresentable, Comparable, Sendable {
     let rawValue: UInt64
 
@@ -30,15 +26,12 @@ struct MarkdownParseResult: Sendable {
     let dirty: DirtySet
 }
 
-/// One immutable source snapshot waiting for the parse lane.
 struct MarkdownParseRequest: Sendable {
     let text: String
     let previous: ParsedDocument
     let revision: MarkdownParseRevision
 }
 
-/// Serial, latest-wins parse coordinator.
-///
 /// cmark does not provide a cancellation point for a parse already in flight.
 /// A cancelled `Task` therefore cannot be used as a concurrency limit: a fast
 /// typing burst would start one cmark parse per keystroke.  This actor keeps
@@ -53,17 +46,12 @@ actor MarkdownParseCoordinator {
     private var isShutdown = false
     private var inFlight = false
     private var lastPublishedBusy = false
-    /// Published on transitions of the busy state — a snapshot queued or a
-    /// parse running.  Fired from the actor; the owner hops to the main actor.
-    /// `nonisolated(unsafe)` because it is written exactly once by the owning
-    /// document before any snapshot can be submitted, then only read here.
     nonisolated(unsafe) var onBusyChange: (@Sendable (Bool) -> Void)?
 
     init(worker: MarkdownParseWorker) {
         self.worker = worker
     }
 
-    /// `true` while a snapshot is queued or a parse is in flight.
     private var isBusy: Bool { pending != nil || inFlight }
 
     private func publishBusy() {
@@ -84,15 +72,6 @@ actor MarkdownParseCoordinator {
         wake = nil
     }
 
-    /// Runs a correctness-critical snapshot without waiting behind an obsolete
-    /// non-cancellable cmark parse. Actor reentrancy permits the Sendable worker
-    /// operation to overlap the stale request; the document revision gate still
-    /// decides which result may commit.
-    ///
-    /// A coordinator that is suspended or shut down must not spend a parse on
-    /// this request. The returned placeholder carries the request's own text,
-    /// so the document's `document.text == text` gate rejects it — same
-    /// contract as a result that raced a newer edit.
     func runImmediately(_ request: MarkdownParseRequest) async -> MarkdownParseResult {
         guard !isSuspended, !isShutdown else {
             return MarkdownParseResult(
@@ -109,9 +88,6 @@ actor MarkdownParseCoordinator {
         )
     }
 
-    /// Drops a snapshot that has not started running.  A synchronous reparse
-    /// has already produced a newer tree, so keeping this request would only
-    /// spend parse time on a result that the document revision gate rejects.
     func discardPending() {
         pending = nil
         publishBusy()
@@ -141,8 +117,6 @@ actor MarkdownParseCoordinator {
         wake = nil
     }
 
-    /// Waits for and runs the next snapshot.  The caller owns the long-lived
-    /// loop. Returning `nil` means that the owning document shut down.
     func nextResult() async -> MarkdownParseResult? {
         while true {
             if let request = pending {
@@ -166,8 +140,6 @@ actor MarkdownParseCoordinator {
     }
 }
 
-/// Pure parse work.  The app runs the worker in a detached user-initiated task;
-/// tests can inject a deterministic async closure without sleeping.
 struct MarkdownParseWorker: Sendable {
     typealias Operation = @Sendable (
         _ text: String,
@@ -191,8 +163,6 @@ struct MarkdownParseWorker: Sendable {
 
     private static let defaultOperation: Operation = { text, previous, revision in
         let document = MarkdownParser.parse(text)
-        // An empty previous tree means first paint / open — never try to
-        // reconcile block-by-block against nothing.
         let dirty = previous.length == 0
             ? DirtySet.wholesale
             : ASTDiff.dirtySet(old: previous, new: document)

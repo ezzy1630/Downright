@@ -1,31 +1,16 @@
 import AppKit
 import BeautifulMermaid
 
-/// Mermaid → image, native (§3.3), themed from the active `StyleSheet`.
-///
-/// §11.2 wants code blocks and diagrams to share one palette; that consistency
-/// is rare and immediately noticeable, and it comes for free by deriving the
-/// `DiagramTheme` from the same stylesheet the code fragments read.
-///
-/// The single cached path — fragments and export both come through here.
 public enum MermaidRendererBridge {
 
-    /// Largest bitmap dimension, in pixels, a diagram may allocate.  Every
-    /// neighbouring image path caps at the same bound — `InlineImageDisplay`
-    /// and `ImageFragment` clamp `maximumPixelDimension` to 2048, the SVG
-    /// decoder refuses a larger raster, and PlantUML goes through it at
-    /// 2048 — so a diagram follows the same rule instead of asking
-    /// `CGContext` for an unbounded bitmap.
     static let maximumPixelDimension = 2048
 
-    /// Fits the padded drawing into the bitmap budget at a uniform scale.
     static func rasterScale(width: CGFloat, height: CGFloat, requested: CGFloat) -> CGFloat? {
         guard width.isFinite, height.isFinite, requested.isFinite,
               width > 0, height > 0, requested > 0 else { return nil }
         return min(requested, CGFloat(maximumPixelDimension) / max(width, height))
     }
 
-    /// Render mermaid source, themed from the active `StyleSheet`.
     public static func image(source: String, styleSheet: StyleSheet) -> NSImage? {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -35,13 +20,6 @@ public enum MermaidRendererBridge {
             styleToken: StyleToken.of(styleSheet),
             scale: Int((scale * 2).rounded()))
 
-        // `cachesNilResult` matters here: an oversized (or otherwise
-        // rejected) diagram returns nil, and the fragment asks again on
-        // every height query and draw.  Without retaining the rejection
-        // each ask would re-run the full parse and layout in `prepare`
-        // only to land at the same pixel limit.  The key — source, style,
-        // scale — fully determines the rejection, so caching it under the
-        // key until the bounded cache evicts it is safe.
         return MarkdownFragmentImageCaches.mermaid.image(
             for: key, keyCost: key.source.utf8.count, cachesNilResult: true) {
             // Render via `prepare(from:)` into our own bitmap context rather than
@@ -58,11 +36,6 @@ public enum MermaidRendererBridge {
         }
     }
 
-    /// Draws a prepared diagram into a bitmap context that has been flipped to
-    /// y=0-at-top, matching `MermaidLayer.renderImage`'s AppKit transform
-    /// sequence, then crops the result to the pixels the diagram actually
-    /// inked.
-    ///
     /// The crop is the point of this function.  `prepared.bounds` is the
     /// layout's own idea of its extent, and for several diagram kinds — a
     /// sequence diagram above all — that is materially taller and wider than
@@ -73,14 +46,9 @@ public enum MermaidRendererBridge {
     /// *inside the image*.  Rendering with slack and then measuring the alpha
     /// channel makes the returned size mean "this is how big the drawing is",
     /// which is the only size the fragment can lay out honestly.
-    ///
-    /// Air around the diagram is deliberately *not* baked in here — the
-    /// fragment adds it, so one place decides the spacing.
     static func render(_ prepared: PreparedDiagram, scale requestedScale: CGFloat) -> NSImage? {
         let bounds = prepared.bounds
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        // Slack only so a stroke, shadow, or overshooting label near the edge
-        // is not clipped before it can be measured; the crop takes it back.
         let slack: CGFloat = 32
         let padded = bounds.insetBy(dx: -slack, dy: -slack)
         guard padded.minX.isFinite, padded.minY.isFinite,
@@ -112,14 +80,6 @@ public enum MermaidRendererBridge {
                                     height: CGFloat(cropped.height) / scale))
     }
 
-    /// The smallest pixel rect containing every non-transparent pixel, in the
-    /// image coordinates `CGImage.cropping(to:)` expects, or nil if the bitmap
-    /// is entirely empty.
-    ///
-    /// The theme renders `transparent: true`, so "inked" is exactly "alpha
-    /// above the noise floor".  The threshold is not zero: antialiasing leaves
-    /// a halo one or two units above nothing at all, and treating that as ink
-    /// would grow the crop back toward the untrimmed bounds.
     private static func inkBounds(of ctx: CGContext) -> CGRect? {
         guard let base = ctx.data, ctx.bitsPerComponent == 8 else { return nil }
         let width = ctx.width
@@ -147,9 +107,6 @@ public enum MermaidRendererBridge {
         return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
-    /// The stylesheet's palette expressed as a diagram theme.  Exposed so the
-    /// HTML/PDF export path can render diagrams identically without
-    /// reconstructing the mapping.
     public static func theme(from styleSheet: StyleSheet) -> DiagramTheme {
         DiagramTheme(
             background: styleSheet.background,
@@ -162,9 +119,6 @@ public enum MermaidRendererBridge {
             font: styleSheet.bodyFont(),
             lineWidth: styleSheet.increaseContrast ? 2.25 : 1.75,
             cornerRadius: 8,
-            // Composited over the document background, which the fragment
-            // already fills; an opaque diagram card would read as a bordered
-            // box, and §11.3 wants restraint.
             transparent: true)
     }
 

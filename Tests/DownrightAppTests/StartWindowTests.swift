@@ -13,8 +13,6 @@ struct StartWindowTests {
         let window = try #require(controller.window)
         window.contentView?.layoutSubtreeIfNeeded()
 
-        // Fixed size, and fixed to the layout's own constant — the assertion is
-        // "this window does not resize", not "this window is 576pt tall".
         #expect(window.minSize == StartLayout.windowSize)
         #expect(window.maxSize == StartLayout.windowSize)
         #expect(!window.styleMask.contains(.resizable))
@@ -56,8 +54,6 @@ struct StartWindowTests {
 
         #expect(abs(openCenter.y - createCenter.y) < 0.5)
         #expect(createCenter.x > openCenter.x)
-        // Open and New are peer entry points. Keep their wells equal so the
-        // longer title does not accidentally become the visual primary.
         #expect(abs(open.frame.width - StartLayout.actionButtonWidth) < 1)
         #expect(abs(create.frame.width - StartLayout.actionButtonWidth) < 1)
         #expect(abs(open.frame.width - create.frame.width) < 1)
@@ -79,17 +75,9 @@ struct StartWindowTests {
         )
         let labels = textFields(in: open)
         let title = try #require(labels.first { $0.stringValue == "Open File" })
-        // Structural, not content-based: the only other text field in the
-        // button is the shortcut, whatever the user has bound it to.
         let shortcut = try #require(labels.first { $0 !== title })
 
-        // The label and the shortcut share the button's shell as a superview,
-        // so a frame comparison in that space is the real rendered gap.
-        // Matching the two buttons' widths used to stretch this from the
-        // 12pt design constant to ~48pt of dead air.
         let gap = shortcut.frame.minX - title.frame.maxX
-        // The compact keycap group keeps a deliberate 8pt optical gap after
-        // the title without making the shortcut feel detached from its label.
         #expect(gap >= 8)
         #expect(gap <= 22)
         #expect(shortcut.frame.width >= 30)
@@ -100,9 +88,6 @@ struct StartWindowTests {
 
     @Test
     func tourButtonSizesToItsOwnLabel() throws {
-        // The tour carries no shortcut, so its button must close up around its
-        // label — the same content-hugging intrinsic the two action buttons
-        // use, exercised through the no-shortcut path.
         let controller = StartWindowController(recents: [], guide: .secondary)
         defer { controller.close() }
 
@@ -301,16 +286,12 @@ struct StartWindowTests {
         let link = directory.appendingPathComponent("alias.md")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
 
-        // A file reached through a symlink must be the same recent identity as
-        // the file itself — this is the contract `AppDelegate.open` uses to
-        // keep one window per file (§9.3).
         let viaTarget = DocumentStateStore.canonicalPath(target.path)
         let viaLink = DocumentStateStore.canonicalPath(link.path)
         #expect(viaTarget == viaLink)
         #expect(viaTarget == DocumentStateStore.canonicalPath(viaTarget))
         #expect(viaLink == DocumentStateStore.canonicalPath(viaLink))
 
-        // Distinct files must stay distinct even when they share a folder.
         let other = directory.appendingPathComponent("other.md")
         try Data("# Other\n".utf8).write(to: other)
         #expect(DocumentStateStore.canonicalPath(other.path) != viaTarget)
@@ -478,19 +459,15 @@ struct StartWindowTests {
             (window.firstResponder as? NSView)?.accessibilityLabel()
         }
 
-        // Down lands on the first recent row.
         content.keyDown(with: key(125))
         #expect(focusedLabel() == "Open note")
 
-        // Down again moves to the second row.
         content.keyDown(with: key(125))
         #expect(focusedLabel() == "Open other")
 
-        // Up returns to the first.
         content.keyDown(with: key(126))
         #expect(focusedLabel() == "Open note")
 
-        // Return opens the focused row.
         content.keyDown(with: key(36))
         #expect(openedURL?.path == first.path)
     }
@@ -522,7 +499,6 @@ struct StartWindowTests {
         )
         let singleOpenFrame = singleOpen.convert(singleOpen.bounds, to: nil)
 
-        // The top position of the hero actions must remain fixed and sticky regardless of recent file count.
         #expect(abs(emptyOpenFrame.minY - singleOpenFrame.minY) < 1.0)
     }
 
@@ -548,9 +524,6 @@ struct StartWindowTests {
         let window = try #require(controller.window)
         window.contentView?.layoutSubtreeIfNeeded()
 
-        // The assertion is that a row's menu is about *that file* and keeps the
-        // list-wide clear last, behind a separator — not that it holds three
-        // particular verbs.
         let rowMenu = try #require(
             menus(in: window.contentView)
                 .first { $0.items.contains { $0.title == "Remove from Recents" } }
@@ -594,12 +567,6 @@ struct StartWindowTests {
     }
 }
 
-// MARK: - Recent row content scent
-
-/// The second line of a recent row is the app's argument in miniature: a folder
-/// of agent output is a column of interchangeable names until something says
-/// what each document is actually about.  These pin the cases where saying it
-/// would be noise instead.
 @Suite("Recent row subtitles")
 @MainActor
 struct RecentRowSubtitleTests {
@@ -655,8 +622,6 @@ struct RecentRowSubtitleTests {
         #expect(olderLabel.contains("ago") == false)
     }
 
-    /// `README` in `Downright/` whose first heading is "Downright" would read
-    /// "Downright · Downright".
     @Test("A heading that matches the folder is said once")
     func headingMatchingFolderIsNotRepeated() {
         let row = recent(path: "/w/Downright/README.md", name: "README", heading: "Downright")
@@ -681,8 +646,6 @@ struct RecentRowSubtitleTests {
         #expect(RecentRowCopy.subtitle(for: row, title: "notes") == "")
     }
 
-    /// Case and punctuation must not make two spellings of one phrase look like
-    /// two different facts.
     @Test("Echo detection folds case and punctuation")
     func echoFolding() {
         #expect(RecentRowCopy.echoes("Release Plan", of: "release-plan"))

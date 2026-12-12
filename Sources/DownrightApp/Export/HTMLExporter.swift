@@ -2,37 +2,16 @@ import AppKit
 import MarkdownCore
 import MarkdownRender
 
-/// Self-contained HTML export (§9.5).
-///
-/// "Self-contained" is the whole requirement: styles inlined, images embedded
-/// as data URIs, and — because the app has no WebView and therefore no KaTeX or
-/// Mermaid.js to lean on (§3.3) — math and diagrams embedded as rendered PNGs
-/// produced by the same native renderers the app draws with.  The exported file
-/// looks like the app because it *is* the app's output, and it opens anywhere
-/// with nothing to fetch.
-/// Supplies rendered bitmaps for fragments a browser can't draw itself.
-/// Injected rather than imported so the exporter stays testable and still works
-/// (minus pictures) with no renderer attached.
-protocol FragmentImageProvider {
-    func image(forMath latex: String, display: Bool, pointSize: CGFloat, color: NSColor) -> NSImage?
-    func image(forMermaid source: String, theme: Theme) -> NSImage?
-}
-
 struct HTMLExporter {
     var document: ParsedDocument
     var theme: Theme
     var title: String
     var baseDirectory: URL?
-    var imageProvider: FragmentImageProvider?
-    /// Render a single source newline as `<br>` instead of HTML's space.
+    /// Draws the math and diagrams a browser can't; without one they stay source.
+    var imageProvider: NativeFragmentImageProvider?
     var preserveSoftLineBreaks: Bool = false
-    /// Print-oriented stylesheet: a document set for paper, not a screenshot of
-    /// the screen theme (§9.5).
     var forPrint: Bool = false
 
-    /// Largest local asset inlined as a data URI.  Beyond this the exporter
-    /// renders the source path instead of embedding, so a hostile (or merely
-    /// enormous) document cannot bloat the export or slurp a file wholesale.
     static let maxEmbeddedAssetBytes = 5 * 1024 * 1024
 
     func html() -> String {
@@ -59,8 +38,6 @@ struct HTMLExporter {
         </html>
         """
     }
-
-    // MARK: - Blocks
 
     private func render(block: MDBlock) -> String {
         switch block.content {
@@ -111,7 +88,7 @@ struct HTMLExporter {
 
         case .mermaid(let sourceRange):
             let source = document.substring(sourceRange)
-            if let image = imageProvider?.image(forMermaid: source, theme: theme),
+            if let image = imageProvider?.image(forMermaid: source),
                let uri = dataURI(for: image) {
                 return "<figure class=\"diagram\"><img src=\"\(uri)\" alt=\"Diagram\"></figure>\n"
             }
@@ -159,8 +136,6 @@ struct HTMLExporter {
         }
     }
 
-    /// A tight list item wraps its text in `<p>`, which browsers render with
-    /// list-item margins the source never asked for.
     private func unwrapTightParagraph(_ html: String) -> String {
         let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("<p>"), trimmed.hasSuffix("</p>"),
@@ -199,8 +174,6 @@ struct HTMLExporter {
         }
     }
 
-    // MARK: - Inlines
-
     private func renderInlines(_ spans: [InlineSpan], in range: NSRange) -> String {
         guard !spans.isEmpty else { return escape(document.substring(range)) }
         var out = ""
@@ -232,14 +205,8 @@ struct HTMLExporter {
         case .inlineCode:
             return "<code>\(escape(document.substring(span.contentRange)))</code>"
         case .link(let destination, let linkTitle):
-            // A link with a scheme missing from the allowlist — `javascript:`,
-            // `data:`, `vbscript:`, or an editor scheme — must never become an
-            // active `href` in an exported file the reader then opens in a
-            // browser.  Render it as inert text: no anchor, destination shown.
             let titleAttribute = linkTitle.map { " title=\"\(escape($0))\"" } ?? ""
             guard linkIsSafe(destination) else {
-                // No `href`: the destination survives only as inert tooltip text,
-                // so the reader can see what the (blocked) link pointed at.
                 return "<span title=\"\(escape(destination))\">\(inner())</span>"
             }
             return "<a href=\"\(escape(resolveHref(destination)))\"\(titleAttribute)>\(inner())</a>"
@@ -278,83 +245,51 @@ struct HTMLExporter {
             return "<br>\n"
         case .inlineHTML:
             let tag = document.substring(span.range)
-            // Recreate recognized breaks with fixed markup. Escape all other
-            // inline HTML so exported documents cannot inject active content.
             return MathScanner.isLineBreakTag(tag) ? "<br>" : escape(tag)
         }
     }
 
     private func resolveHref(_ destination: String) -> String {
-        // A relative link to another markdown file points at that file's
-        // exported sibling, so a folder of exports stays navigable.
-        guard !hasURLScheme(destination), !destination.hasPrefix("//") else { return destination }
+        guard !HTMLText.hasURLScheme(destination), !destination.hasPrefix("//") else { return destination }
         let suffixStart = destination.firstIndex(where: { $0 == "?" || $0 == "#" }) ?? destination.endIndex
         let path = destination[..<suffixStart]
         guard path.hasSuffix(".md") else { return destination }
         return String(path.dropLast(3)) + ".html" + destination[suffixStart...]
     }
 
-    /// Schemes a Markdown document may legitimately hand to a browser as an
-    /// active link.  Anything else (`javascript:`, `data:`, `vbscript:`, an
-    /// editor's `vscode://`, …) is rendered as inert text, never as `href`.
     private static let linkSchemeAllowlist: Set<String> = ["http", "https", "mailto"]
 
-    /// True when `destination` is safe to emit as a live `href`: either it has
-    /// no scheme at all (a relative path or in-document `#anchor`), or its
-    /// scheme is one a reader could legitimately follow.
     private func linkIsSafe(_ destination: String) -> Bool {
         let lower = destination.lowercased()
-        guard let colon = lower.firstIndex(of: ":") else { return true }
-        let before = lower[..<colon]
-        // A colon inside a *path* (rare) is preceded by a `/`, so this still
-        // parses such destinations as path content, not as a scheme.
+        let before = lower.unicodeScalars.prefix { $0 != ":" }
+        guard before.endIndex < lower.unicodeScalars.endIndex else { return true }
         guard !before.isEmpty,
-              before.rangeOfCharacter(from: CharacterSet(charactersIn: "/?#\\")) == nil
+              !before.contains(where: { "/?#\\".unicodeScalars.contains($0) })
         else { return true }
         return Self.linkSchemeAllowlist.contains(String(before))
     }
 
     private func renderImage(source: String, alt: String) -> String {
         let caption = alt.isEmpty ? "" : "<figcaption>\(escape(alt))</figcaption>"
-        // A self-contained export must never retain a network, data, custom-
-        // scheme, or file URL. Besides violating the format contract, a
-        // remote `src` turns opening an exported review into a tracking
-        // request, while `file://` can expose a local path outside the
-        // document folder. Only confined relative assets may become live
-        // image sources below.
-        guard !hasURLScheme(source), !source.hasPrefix("//") else {
-            return missingImage(source: source, alt: alt, caption: caption)
+        guard !HTMLText.hasURLScheme(source), !source.hasPrefix("//") else {
+            return missingImage(source: source, caption: caption)
         }
         guard let base = baseDirectory else {
-            // An unsaved document has no asset root. Do not let the browser
-            // resolve an unverified path relative to the eventual export.
-            return missingImage(source: source, alt: alt, caption: caption)
+            return missingImage(source: source, caption: caption)
         }
-        // Confined to `baseDirectory`.  No containment check here and a source
-        // of `../../.ssh/id_rsa` would resolve (and be base64-inlined) into the
-        // export — exporting a hostile document is a silent local-file leak.
-        // Resolve with symlinks followed so a link inside the folder that
-        // points out of it is treated as outside too, never embedded.
         guard let url = confinedURL(for: source, relativeTo: base) else {
-            return missingImage(source: source, alt: alt, caption: caption)
+            return missingImage(source: source, caption: caption)
         }
-        // Cap the embed size: a data URI must not balloon to hundreds of
-        // megabytes for one (or many) assets.  Oversized files stay referenced
-        // by path rather than inlined.
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
         // unreadable-ok: the export shows the missing-image placeholder.
         guard size > 0, size <= Self.maxEmbeddedAssetBytes, let data = try? Data(contentsOf: url) else {
-            return missingImage(source: source, alt: alt, caption: caption)
+            return missingImage(source: source, caption: caption)
         }
         let mime = HTMLExporter.mimeType(forExtension: url.pathExtension)
         let uri = "data:\(mime);base64,\(data.base64EncodedString())"
         return "<figure><img src=\"\(uri)\" alt=\"\(escape(alt))\">\(caption)</figure>"
     }
 
-    /// Resolves a relative image source against `baseDirectory` only if the
-    /// result stays inside it.  Returns `nil` for absolute paths, traversal
-    /// that escapes the folder, and symlink hops that land outside it — none of
-    /// which may be lifted into a self-contained export.
     private func confinedURL(for source: String, relativeTo base: URL) -> URL? {
         guard !source.hasPrefix("/") else { return nil }
         let candidate = base
@@ -367,15 +302,7 @@ struct HTMLExporter {
         return candidate.path.hasPrefix(prefix) ? candidate : nil
     }
 
-    private func hasURLScheme(_ source: String) -> Bool {
-        guard let colon = source.firstIndex(of: ":") else { return false }
-        let prefix = source[..<colon]
-        guard !prefix.isEmpty else { return false }
-        let scheme = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-."))
-        return prefix.unicodeScalars.allSatisfy { scheme.contains($0) }
-    }
-
-    private func missingImage(source: String, alt: String, caption: String) -> String {
+    private func missingImage(source: String, caption: String) -> String {
         "<figure class=\"missing\"><span>\(escape(source))</span>\(caption)</figure>"
     }
 
@@ -400,25 +327,8 @@ struct HTMLExporter {
         }
     }
 
-    private func escape(_ text: String) -> String {
-        var out = ""
-        out.reserveCapacity(text.count)
-        for character in text {
-            switch character {
-            case "&": out += "&amp;"
-            case "<": out += "&lt;"
-            case ">": out += "&gt;"
-            case "\"": out += "&quot;"
-            default: out.append(character)
-            }
-        }
-        return out
-    }
+    private func escape(_ text: String) -> String { HTMLText.escaped(text) }
 
-    // MARK: - Stylesheet
-
-    /// A quoted CSS string.  Font family names come from the user's machine,
-    /// so a quote, backslash or line break must not end the declaration.
     private func cssString(_ value: String) -> String {
         var out = "'"
         for scalar in value.unicodeScalars {
@@ -439,8 +349,6 @@ struct HTMLExporter {
         let presetFamily = typography.preset == .reading
             ? "'New York', 'Iowan Old Style', Georgia, serif"
             : "-apple-system, 'SF Pro Text', system-ui, sans-serif"
-        // A chosen family leads, with the preset's stack behind it for readers
-        // who do not have that family installed.
         let bodyFamily = typography.customBodyFamily.map { "\(cssString($0)), \(presetFamily)" } ?? presetFamily
         let scale = typography.scaleRatio
 
@@ -611,8 +519,6 @@ struct HTMLExporter {
     }
 }
 
-/// GitHub-compatible heading slugs, shared by export and by
-/// "copy link to section" (§7.1).
 enum Slugs {
     static func make(_ title: String) -> String {
         var out = ""

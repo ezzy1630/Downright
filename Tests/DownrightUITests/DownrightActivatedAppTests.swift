@@ -5,8 +5,6 @@ import MarkdownCore
 import UniformTypeIdentifiers
 import Vision
 
-/// Acceptance coverage for the surface that SwiftPM's AppKit test runner
-/// cannot provide: an actual Downright.app with a running display cycle.
 final class DownrightActivatedAppTests: XCTestCase {
     private var app: XCUIApplication!
     private var root: URL!
@@ -21,8 +19,6 @@ final class DownrightActivatedAppTests: XCTestCase {
             .appendingPathComponent("downright-activated-app-\(UUID().uuidString)", isDirectory: true)
         let support = root.appendingPathComponent("support", isDirectory: true)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        // Keep first-run registration UI out of this acceptance case. The app
-        // still launches normally; only its state is isolated to this fixture.
         let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":false,"defaultMode":"live"}"#
         try Data(preferences.utf8).write(
             to: support.appendingPathComponent("preferences.json"),
@@ -57,9 +53,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         // fixture launch and does not depend on whichever Downright ran before it.
         app.launchArguments = [fixture.path, "-ApplePersistenceIgnoreState", "YES"]
         if isProductionUpdaterSmoke {
-            // The release smoke intentionally drives the manual menu check;
-            // automatic checks must not race that interaction on a fresh CI
-            // machine and make the result nondeterministic.
             app.launchArguments += [
                 "-SUEnableAutomaticChecks", "NO",
                 "-SUAutomaticallyUpdate", "NO",
@@ -88,8 +81,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         try png.write(to: root.appendingPathComponent("badge.png"))
         let gif = NSMutableData()
         let destination = try XCTUnwrap(CGImageDestinationCreateWithData(gif, UTType.gif.identifier as CFString, 2, nil))
-        // Pause must remain observable while XCTest snapshots the control;
-        // ImageIO otherwise writes this short fixture as a one-shot animation.
         CGImageDestinationSetProperties(destination, [
             kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]
         ] as CFDictionary)
@@ -223,8 +214,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         let editor = window.textViews["Document editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         add(XCTAttachment(screenshot: window.screenshot()))
-        // The fixture is one body-text line. Aim inside its first word after
-        // the 44pt reveal slack and 36pt top inset, using native pointer input.
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: 60, dy: 49)).click()
         // macOS windows expose their caption as title, independently of label.
@@ -284,7 +273,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         let support = root.appendingPathComponent("support", isDirectory: true)
         try Data(preferences.utf8).write(to: support.appendingPathComponent("preferences.json"), options: .atomic)
         app.launchArguments.insert(contentsOf: files.dropFirst().map(\.path), at: 0)
-        // The layout dump raises background tabs, masking the session's selected tab.
         app.launchEnvironment["DOWNRIGHT_DEBUG_LAYOUT"] = nil
         app.launchEnvironment["DOWNRIGHT_LANGUAGE"] = "en"
         app.launch()
@@ -306,7 +294,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         for name in names {
             XCTAssertFalse(nativeTab(name, in: window).isHittable, "AppKit's tab is still visible: \(name)")
         }
-        retainVerticalTabScreenshot(window, "Expanded vertical tabs")
+        retainScreenshot(window, "Expanded vertical tabs")
 
         app.menuBars.menuBarItems["Window"].click()
         let showTabBar = app.menuItems.matching(NSPredicate(format: "title IN %@", ["Show Tab Bar", "Hide Tab Bar"])).firstMatch
@@ -318,10 +306,9 @@ final class DownrightActivatedAppTests: XCTestCase {
         let next = try XCTUnwrap(order.dropLast().first { $0 != initial })
         verticalTabCenter(next, in: list).click()
         assertVerticalTab(next, order: order, list: list, editor: editor)
-        retainVerticalTabScreenshot(window, "Another tab selected")
+        retainScreenshot(window, "Another tab selected")
 
         let expandedWidth = list.frame.width
-        // Accessibility reports the centered text column, not the scroll view's edge.
         let expandedPageLeft = page.frame.minX
         let collapse = window.buttons["Collapse Vertical Tabs"].firstMatch
         let expand = window.buttons["Expand Vertical Tabs"].firstMatch
@@ -332,7 +319,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(list.frame.maxX, page.frame.minX + 1)
         XCTAssertEqual(verticalTabRows(in: list).map(\.label), order)
-        retainVerticalTabScreenshot(window, "Collapsed icon rail")
+        retainScreenshot(window, "Collapsed icon rail")
         verticalTabCenter(initial, in: list).click()
         assertVerticalTab(initial, order: order, list: list, editor: editor)
         expand.click()
@@ -340,8 +327,6 @@ final class DownrightActivatedAppTests: XCTestCase {
             collapse.isHittable && abs(list.frame.width - expandedWidth) <= 1
         }
 
-        // Restore opens the saved rows in order. Selecting an earlier row
-        // makes this fail if restore simply leaves the last one active.
         verticalTabCenter(next, in: list).click()
         assertVerticalTab(next, order: order, list: list, editor: editor)
         app.typeKey("q", modifierFlags: .command)
@@ -351,9 +336,8 @@ final class DownrightActivatedAppTests: XCTestCase {
         app.launch()
         app.activate()
         assertVerticalTab(next, order: order, list: list, editor: editor)
-        retainVerticalTabScreenshot(window, "Restored vertical tabs and selected document")
+        retainScreenshot(window, "Restored vertical tabs and selected document")
 
-        // Type without refocusing the editor after switching tabs.
         verticalTabCenter(initial, in: list).click()
         assertVerticalTab(initial, order: order, list: list, editor: editor)
         app.typeText("!")
@@ -366,8 +350,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         let editedRow = list.buttons[initial].firstMatch
         XCTAssertEqual(editedRow.value as? String, "Edited")
 
-        // The close glyph is a hover-only pointer target. Assistive technology
-        // has a separate Close Tab action that would bypass this gesture.
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
         let clean = try XCTUnwrap(order.first { $0 != next && $0 != initial })
         let cleanClose = verticalTabCloseTarget(row: list.buttons[clean].firstMatch, list: list, window: window)
@@ -378,7 +360,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         }
         let close = verticalTabCloseTarget(row: editedRow, list: list, window: window)
         close.hover()
-        retainVerticalTabScreenshot(window, "Hovered background tab with its close button")
+        retainScreenshot(window, "Hovered background tab with its close button")
         close.click()
         let alert = app.dialogs.firstMatch
         let cancel = alert.buttons["Cancel"]
@@ -401,11 +383,10 @@ final class DownrightActivatedAppTests: XCTestCase {
         waitForVerticalTabs("the page to take back the list's space") {
             page.frame.minX <= expandedPageLeft - expandedWidth / 2 + 1
         }
-        retainVerticalTabScreenshot(window, "Native tab bar after turning off vertical tabs")
+        retainScreenshot(window, "Native tab bar after turning off vertical tabs")
 
         toggleVerticalTabSetting()
         assertVerticalTab(initial, order: order, list: list, editor: editor)
-        // Drag the selected bottom row to the upper edge of the first row.
         let last = try XCTUnwrap(order.last)
         let dragged = verticalTabCenter(last, in: list)
         dragged.click()
@@ -413,7 +394,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         let destination = list.buttons[order[0]].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
         dragged.click(forDuration: 0.1, thenDragTo: destination)
         assertVerticalTab(last, order: [last] + order.dropLast(), list: list, editor: editor)
-        retainVerticalTabScreenshot(window, "Reordered vertical tabs")
+        retainScreenshot(window, "Reordered vertical tabs")
     }
 
     private func verticalTabSource(_ name: String) -> String {
@@ -457,7 +438,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         app.menuItems["Vertical Tabs"].click()
     }
 
-    private func retainVerticalTabScreenshot(_ window: XCUIElement, _ name: String) {
+    private func retainScreenshot(_ window: XCUIElement, _ name: String) {
         let capture = XCTAttachment(screenshot: window.screenshot())
         capture.name = name
         capture.lifetime = .keepAlways
@@ -465,7 +446,6 @@ final class DownrightActivatedAppTests: XCTestCase {
     }
 
     private func verticalTabCloseTarget(row: XCUIElement, list: XCUIElement, window: XCUIElement) -> XCUICoordinate {
-        // The button is centered 24 points from the list's trailing edge.
         window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: list.frame.maxX - window.frame.minX - 24, dy: row.frame.midY - window.frame.minY
         ))
@@ -554,8 +534,6 @@ final class DownrightActivatedAppTests: XCTestCase {
     }
 
     private func writeCLIReviewFixture(to url: URL) throws {
-        // Put the target at EOF, far below the initial viewport. The blank
-        // lines keep it scrollable even with Document reflow enabled.
         let body = (1...49).map { "CLI paragraph \($0).\n\n" }.joined()
         try Data((body + "\n# CLI destination on line 100").utf8).write(to: url)
     }
@@ -574,7 +552,6 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     private func assertCLIReview(in window: XCUIElement) throws {
         XCTAssertTrue(window.textViews["Document editor"].waitForExistence(timeout: 10))
-        // Review is a floating child window and appears separately in the AX tree.
         let reviewStatus = app.staticTexts.matching(NSPredicate(
             format: "label == %@ OR value == %@", "No open reviews", "No open reviews"
         )).firstMatch
@@ -612,8 +589,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         let target = root.appendingPathComponent("my notes.md")
         let paragraphs = (1...100).map { "Paragraph \($0) keeps the destination tall." }.joined(separator: "\n\n")
         try Data(("# Sibling\n\n" + paragraphs + "\n\n## Target\n\nDestination.\n\n" + paragraphs).utf8).write(to: target)
-        // Keep the original scrollable too, so both returns expose a native
-        // scroll position rather than relying on a missing/hidden scroller.
         let originalBody = (1...40).map { "Original paragraph \($0)." }.joined(separator: "\n\n")
         try Data(("[Open encoded heading](my%20notes.md#target)\n\n" + originalBody).utf8).write(to: fixture)
         app.launch()
@@ -698,6 +673,39 @@ final class DownrightActivatedAppTests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    func testReviewKeepsOneExternalPassageAndRestoresAnother() throws {
+        let original = "First.\n\nSecond.\n"
+        let incoming = "New first.\n\nNew second.\n"
+        try Data(original.utf8).write(to: fixture, options: .atomic)
+        app.launch()
+        app.activate()
+        let editor = app.windows.firstMatch.textViews["Document editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        try Data(incoming.utf8).write(to: fixture, options: .atomic)
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            editor.value as? String == incoming
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed)
+        app.menuBars.menuBarItems["Navigate"].click()
+        app.menuItems["Review Changes"].click()
+        let keep = app.buttons["Keep"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        app.typeKey(.downArrow, modifierFlags: [.option, .shift])
+        XCTAssertTrue(app.staticTexts["Change 2 of 2"].waitForExistence(timeout: 5))
+        retainScreenshot(app, "Review Changes before Keep")
+        keep.click()
+        XCTAssertTrue(app.staticTexts["Change 1 of 1"].waitForExistence(timeout: 5))
+        XCTAssertEqual(try Data(contentsOf: fixture), Data(incoming.utf8))
+        app.buttons["Restore"].click()
+        XCTAssertEqual(editor.value as? String, "First.\n\nNew second.\n")
+        app.menuBars.menuBarItems["Navigate"].click()
+        app.menuItems["Review Changes"].click()
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 5))
+        editor.click()
+        editor.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(editor.value as? String, incoming)
     }
 
     func testKeepMineAfterUndoSavesTheVisibleVersion() throws {
@@ -849,7 +857,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         let proxy = app.windows.firstMatch.buttons["Document path"]
         XCTAssertTrue(proxy.waitForExistence(timeout: 15))
 
-        // Click into the first line of the document title, beyond the proxy button.
         proxy.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: 20, dy: -5)).click()
         XCTAssertTrue(app.menuItems["Copy File Path"].waitForExistence(timeout: 10))
@@ -866,7 +873,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":true,"defaultMode":"live","autosaveEnabled":false}"#
         try Data(preferences.utf8).write(to: support.appendingPathComponent("preferences.json"), options: .atomic)
         app.launchArguments.insert(sibling.path, at: 0)
-        // The layout dump raises every window it opens, which hides the restored tab selection.
         app.launchEnvironment["DOWNRIGHT_DEBUG_LAYOUT"] = nil
         app.launch()
         app.activate()
@@ -995,7 +1001,6 @@ final class DownrightActivatedAppTests: XCTestCase {
             app.menuBars.menuBarItems["Navigate"].click()
             app.menuItems["Top of Document"].click()
             _ = try waitForScrollPosition(in: window) { $0 < 0.2 }
-            // Place the caret in the visible paragraph before typing.
             pane.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).click()
             app.typeText(text)
             XCTAssertTrue((editor.value as? String)?.contains(text) == true)
@@ -1069,7 +1074,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         let folder = root.appendingPathComponent("New documents", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let destination = folder.appendingPathComponent("Test.md")
-        app.launchArguments.removeFirst() // Start with the welcome window, without an open file.
+        app.launchArguments.removeFirst()
         app.launch()
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
@@ -1122,9 +1127,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         editor.typeText(edited)
         XCTAssertEqual(editor.value as? String, edited)
 
-        // Exercise the actual command and NSSavePanel, including its enabled
-        // Save action. A disabled panel must fail this test rather than being
-        // bypassed through the exporter or a direct write.
         app.typeKey("e", modifierFlags: [.command, .control])
         let savePanel = app.dialogs["save-panel"]
         let save = savePanel.buttons["OKButton"]
@@ -1145,9 +1147,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(html.contains("href=\"sibling.html#details\""))
         XCTAssertEqual(editor.value as? String, edited, "export changed the source buffer")
 
-        // Occlusion autosave may legitimately persist the edit while the panel
-        // is open. Both generations remain Markdown; export must never write
-        // HTML or its rewritten sibling link back to the source document.
         let sourceBytes = try Data(contentsOf: fixture)
         XCTAssertTrue(sourceBytes == original || sourceBytes == Data(edited.utf8),
                       "export rewrote the source file beyond the user's edit")
@@ -1194,10 +1193,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(survivingValue?.contains("!") == true)
     }
 
-    /// Reddit report: with Find open and Tasks mounted, the Front Matter
-    /// panel drew its new-field type popup over its Add Field button. The
-    /// SwiftPM geometry test cannot capture native controls over glass, so this
-    /// drives the packaged app with real input and keeps a screen capture.
     func testFrontMatterAddFormStaysUsableOverTasksAndFind() throws {
         let original = Data("---\nkind: notes\nupdated: 2026-01-01\n---\n\n# Notes\n\n- [ ] First task\n- [ ] Second task\n".utf8)
         try original.write(to: fixture)
@@ -1216,7 +1211,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(frontMatter.waitForExistence(timeout: 10), "the Front Matter command is missing")
         frontMatter.click()
 
-        // The floating panel is its own child window in the AX tree.
         let type = app.popUpButtons["New field type"]
         let addField = app.buttons["Add front matter field"]
         XCTAssertTrue(type.waitForExistence(timeout: 10), app.windows.debugDescription)
@@ -1236,7 +1230,6 @@ final class DownrightActivatedAppTests: XCTestCase {
                       "type \(typeFrame) and Add Field \(addFrame) share a row")
         XCTAssertTrue(type.isHittable, "the type popup is covered: \(typeFrame)")
         XCTAssertTrue(addField.isHittable, "Add Field is covered: \(addFrame)")
-        // Real pointer input reaches each control on its own.
         type.click()
         let menu = app.menuItems["Boolean"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5), "clicking the type popup did not open its menu")
@@ -1246,10 +1239,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture), original)
     }
 
-    /// Release-only smoke coverage for the path that previously crashed:
-    /// launch a production-configured app built as an older version, invoke
-    /// the real menu command, let Sparkle drive the custom panel through its
-    /// result transition, then dismiss without installing anything.
     func testProductionUpdaterCheckDoesNotCrash() throws {
         guard isProductionUpdaterSmoke else {
             throw XCTSkip("production updater smoke requires the production host bundle")
@@ -1272,10 +1261,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(updatesWindow.waitForExistence(timeout: 30), "the updater panel never appeared")
         add(XCTAttachment(screenshot: updatesWindow.screenshot()))
 
-        // The public feed should offer an update because this smoke bundle is
-        // deliberately built with a lower version. Accept a no-update result
-        // too: it still exercises the same footer rebuild and proves the app
-        // survives a healthy, already-current channel.
         guard let dismissButton = waitForButton(
             in: updatesWindow,
             titles: ["Later", "OK", "Cancel", "Cancel Download"],
@@ -1299,8 +1284,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         let dismiss = app.buttons["Dismiss GitHub star suggestion"].firstMatch
         editor.click()
-        // Cross a sampling deadline with real keyboard input. The notification
-        // must wait for idle rather than appearing during an editing gesture.
         for _ in 0..<8 {
             app.typeText("x")
             RunLoop.current.run(until: Date().addingTimeInterval(0.75))
@@ -1333,8 +1316,6 @@ final class DownrightActivatedAppTests: XCTestCase {
     }
 
     func testStarSuggestionFitsNarrowWindowAndEscapeInDarkAppearance() throws {
-        // Leave time to resize before eligibility, while keeping the first
-        // observation and the next five-second tick inside the 20-second wait.
         try seedStarSuggestion(theme: "Warm Dark", foregroundSeconds: 590)
         app.launch()
         app.activate()
@@ -1383,8 +1364,6 @@ final class DownrightActivatedAppTests: XCTestCase {
         preferences["appearancePreferenceVersion"] = 1
         preferences["followsSystemAppearance"] = false
         preferences["themeName"] = theme
-        // The fixture's real successful open supplies the fifth open. No
-        // runtime switch bypasses production eligibility or input-idle rules.
         let usage: [String: Any] = [
             "documentOpens": 4, "foregroundSeconds": foregroundSeconds, "hasBeenOffered": false,
         ]
@@ -1412,9 +1391,6 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     private func assertVisibleHeading(_ heading: String, in pane: XCUIElement,
                                       file: StaticString = #filePath, line: UInt = #line) {
-        // Read the actual line under a native pointer at the navigation's
-        // 36pt top inset. A source value or estimated scrollbar fraction
-        // cannot establish which heading occupies this screen position.
         let pasteboard = NSPasteboard.general
         var savedItems: [NSPasteboardItem] = []
         for original in pasteboard.pasteboardItems ?? [] {
@@ -1457,7 +1433,6 @@ final class DownrightActivatedAppTests: XCTestCase {
                                     file: StaticString = #filePath, line: UInt = #line) {
         // WindowServer pixels are the acceptance surface. A nonempty source
         // accessibility value or cacheDisplay PNG also passes for a blank pane.
-        // Exclude the margin controls, toolbar, scrollbar and bottom chrome.
         var lastScreenshot: XCUIScreenshot?
         var edgeCount = 0
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -1494,8 +1469,6 @@ final class DownrightActivatedAppTests: XCTestCase {
                     if contrast > 40 { edgeCount += 1 }
                 }
             }
-            // Several visible lines yield thousands of edges. An empty pane,
-            // insertion caret or a single gutter badge cannot satisfy this.
             return edgeCount > 150
         }, object: nil)
         let result: XCTWaiter.Result = XCTWaiter.wait(for: [expected], timeout: 10)
@@ -1517,8 +1490,6 @@ final class DownrightActivatedAppTests: XCTestCase {
     private func waitForScrollPosition(
         in window: XCUIElement, matching predicate: @escaping (Double) -> Bool
     ) throws -> Double {
-        // The document map is a sibling of the scroll view. Querying within
-        // the scroll view observes AppKit's actual vertical viewport control.
         let scroller = window.scrollViews.firstMatch.scrollBars.firstMatch
         var position: Double?
         var lastValue = "No vertical scroller"

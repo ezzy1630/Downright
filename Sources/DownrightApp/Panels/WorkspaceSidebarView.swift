@@ -35,13 +35,9 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
     }
 
     var searchResults: [SearchHit] = [] {
-        // Results arriving is what ends a search.  Until they do the panel must
-        // not claim there are none (§11.4).
         didSet { isSearching = false; reload() }
     }
 
-    /// True when a slow file was skipped, so the results are not the whole
-    /// answer. Set before `searchResults`, which triggers the reload.
     var isSearchPartial = false
 
     var backlinks: [WorkspaceBacklink] = [] { didSet { reload() } }
@@ -125,8 +121,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         spinner.translatesAutoresizingMaskIntoConstraints = false
         addSubview(spinner)
 
-        // Sized from its labels and free to compress, so the tab strip cannot
-        // out-measure a narrow inspector the way three 76pt segments did.
         tabControl.onChange = { [weak self] index in
             guard let tab = WorkspaceSidebarTab.allCases.element(at: index) else { return }
             self?.selectedTab = tab
@@ -213,8 +207,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         if selectedTab == .files { syncOutlineSelection() }
     }
 
-    /// True while the tab on screen is still waiting for its content.  Nothing
-    /// may say "none" until this is false.
     private var isBusy: Bool {
         switch selectedTab {
         case .files: return isScanning
@@ -300,7 +292,6 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         delegate?.workspaceSidebar(self, didSearch: query)
     }
 
-    /// Runs the current query again after the files it covers change.
     func refreshSearch() {
         guard !searchField.stringValue.isEmpty else {
             isSearchPartial = false
@@ -496,8 +487,6 @@ extension WorkspaceSidebarView: NSTableViewDataSource, NSTableViewDelegate {
         return L10n.tr("Markdown file")
     }
 
-    /// Reuse rather than a fresh cell per `viewFor`: this table reloads on every
-    /// keystroke in the search field.
     private func makeRow(
         in tableView: NSTableView, id: String, title: String, detail: String?, color: NSColor
     ) -> NSView {

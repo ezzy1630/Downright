@@ -1,24 +1,12 @@
 import AppKit
 import MarkdownCore
 
-/// Fenced code (§11.3): a subtle tint plus a left rule, **never** a heavy
-/// bordered card.  Language chip top-right, copy button on hover (§7.1),
-/// ```diff fences coloured by the engine's diff tokens.
-///
-/// The fence lines are not hidden — they become the band's chrome.  That keeps
-/// the display string closer to the storage, keeps ⌘C yielding a complete
-/// fenced block, and means the top and bottom padding is a real paragraph with
-/// real geometry rather than an offset applied to somebody's glyph run.
 final class CodeBlockFragment: DownrightFragment {
 
     enum Role {
-        /// Opening fence line: top padding, language chip, copy button.
         case openChrome
-        /// A line of code.
         case body
-        /// Closing fence line: bottom padding.
         case closeChrome
-        /// Read-mode one-line chip for a block over 20 lines (§5.1).
         case collapsedChip
     }
 
@@ -49,10 +37,6 @@ final class CodeBlockFragment: DownrightFragment {
         }
     }
 
-    /// The chrome rows claim their band *plus* `codeBlockGap` of page
-    /// background on the block's outer edge, which `bandRect` then leaves
-    /// unpainted.  Two adjacent fences therefore have real page between them
-    /// instead of butting tint against tint.
     override var overrideHeight: CGFloat? {
         switch role {
         case .openChrome: return RenderMetrics.codeHeaderHeight + RenderMetrics.codeBlockGap
@@ -62,7 +46,6 @@ final class CodeBlockFragment: DownrightFragment {
         }
     }
 
-    /// Untinted page background this fragment reserves, and where it sits.
     private var outerGap: (top: CGFloat, bottom: CGFloat) {
         switch role {
         case .openChrome: return (RenderMetrics.codeBlockGap, 0)
@@ -85,8 +68,6 @@ final class CodeBlockFragment: DownrightFragment {
         case .collapsedChip:
             drawCollapsedChip(band, style: style, in: cg)
         case .openChrome:
-            // The top edge carries the rounded corners; the bottom is square so
-            // it butts flush against the first code line with no overlap.
             cg.fillRect(band, color: style.codeBackground,
                         radius: RenderMetrics.codeCornerRadius,
                         corners: [.topLeft, .topRight])
@@ -94,8 +75,6 @@ final class CodeBlockFragment: DownrightFragment {
             drawRule(band, style: style, in: cg)
             drawLanguageChip(band, style: style, in: cg)
         case .closeChrome:
-            // Mirror image: square top against the last code line, rounded
-            // bottom edge. The fill never leaves the frame.
             cg.fillRect(band, color: style.codeBackground,
                         radius: RenderMetrics.codeCornerRadius,
                         corners: [.bottomLeft, .bottomRight])
@@ -142,9 +121,6 @@ final class CodeBlockFragment: DownrightFragment {
         return rects
     }
 
-    /// A one-pixel optical edge gives the tinted band depth against both paper
-    /// and dark canvas. Only the outer fragments draw it, so lazy TextKit
-    /// surfaces never produce seams between code rows.
     private func drawHorizontalEdge(
         _ band: CGRect,
         atTop: Bool,
@@ -235,20 +211,10 @@ final class CodeBlockFragment: DownrightFragment {
         }
     }
 
-    /// The tinted band, inset to the block's own indentation so a code block
-    /// inside a list stays inside the list.
     func bandRect(at point: CGPoint) -> CGRect {
-        // `firstLineHeadIndent`, not `headIndent`: wrapped code rows hang by a
-        // continuation indent, and measuring the band from that would pull its
-        // right edge in by two columns on any block containing a long line.
         let indent = max(0, (paragraphStyle?.firstLineHeadIndent ?? 0) - RenderMetrics.codeInsetX)
         let gap = outerGap
         let frame = layoutFragmentFrame
-        // TextKit draws into a rendering surface widened by `revealSlack`.
-        // That local draw point already includes one code inset, while the
-        // paragraph fragment carries the other. Back both out, then restore
-        // only the block's structural indent. Otherwise top-level bands land
-        // 22pt right of prose and nested bands lose their list edge.
         return CGRect(x: point.x + indent - RenderMetrics.codeInsetX * 2,
                       y: point.y + gap.top,
                       width: max(1, contentWidth - indent),
@@ -256,8 +222,6 @@ final class CodeBlockFragment: DownrightFragment {
     }
 
     var bandInTextContainer: CGRect { bandRect(at: layoutFragmentFrame.origin) }
-
-    // MARK: Hit-test geometry, shared with the view (§7.1)
 
     static func chipText(_ string: String, style: StyleSheet) -> NSAttributedString {
         NSAttributedString(string: string, attributes: [
@@ -268,14 +232,10 @@ final class CodeBlockFragment: DownrightFragment {
 
     static func chipRect(in band: CGRect, style: StyleSheet, language: String) -> CGRect {
         let width = chipText(language, style: style).size().width + 12
-        // Vertically centred in the header row so the badge never touches the
-        // band's top edge (§11.3).
         let y = band.minY + max(0, (band.height - 17) / 2)
         return CGRect(x: band.maxX - width - RenderMetrics.codeInsetX, y: y, width: width, height: 17)
     }
 
-    /// A 28pt square: the smallest pointer target that does not need aiming.
-    /// The old 24x17 was a decoration you had to hunt for.
     static let copyControlSide: CGFloat = 28
 
     var copyButtonInTextContainer: CGRect? {
@@ -284,9 +244,6 @@ final class CodeBlockFragment: DownrightFragment {
     }
 
     static func copyButtonRect(in band: CGRect, style: StyleSheet, language: String) -> CGRect {
-        // Clamp to the band: the header's 36pt row keeps the full 28pt target,
-        // but the 14pt closing fence collapses the button to fit so the control
-        // (like the fill around it) never paints outside the fragment's frame.
         let side = min(copyControlSide, max(0, band.height))
         let trailing = band.maxX - RenderMetrics.codeInsetX
         return CGRect(x: trailing - side, y: band.midY - side / 2, width: side, height: side)

@@ -49,8 +49,6 @@ struct PreviewViewControllerTests {
 
     @Test("Hovering a heading mark identifies that heading")
     func headingFractionRoundTripsToItsOwnSection() async throws {
-        // This places the second heading at UTF-16 offset 47 of 82. The
-        // normalized mark times document length is just under 47 in Double.
         let source = "# First\n\n" + String(repeating: "a", count: 36) + "\n\n## Second\n\n"
             + String(repeating: "b", count: 24)
         try await withPreview(source) { controller, container, _ in

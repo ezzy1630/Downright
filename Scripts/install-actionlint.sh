@@ -1,5 +1,4 @@
 #!/bin/bash
-# Checksummed tooling, installed only in a task/cache-owned directory.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DESTINATION="${1:-$ROOT/.build-tools}"

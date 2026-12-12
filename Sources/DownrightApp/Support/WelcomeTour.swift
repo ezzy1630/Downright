@@ -1,17 +1,11 @@
 import Foundation
 
-/// The bundled tour is written with command tokens instead of copied shortcut
-/// glyphs. A tour opened after a remap must teach the current command.
 enum WelcomeTour {
     enum Error: Swift.Error, Equatable {
         case malformedToken(String)
         case unknownCommand(String)
-        case missingBinding(Command)
     }
 
-    /// Renders `{{shortcut:commandName}}` and `{{command:commandName}}` tokens.
-    /// A deliberately cleared binding is rendered as `Unassigned` so the
-    /// bundled tour remains openable and truthful after a remap.
     static func render(
         _ source: String,
         binding: (Command) -> KeyBinding? = { KeybindingStore.shared.primaryBinding(for: $0) }
@@ -31,8 +25,6 @@ enum WelcomeTour {
         return output
     }
 
-    /// Finds every instructional token so resource tests can validate the
-    /// tour against the command table without starting an app window.
     static func tokens(in source: String) -> [String] {
         var values: [String] = []
         var cursor = source.startIndex
