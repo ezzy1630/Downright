@@ -96,6 +96,8 @@ class BundleArchitectureTests(unittest.TestCase):
             architectures = subprocess.check_output(["lipo", "-archs", str(frameworks / engine)],
                                                      text=True, timeout=TIMEOUT)
             self.assertEqual(set(architectures.split()), {"arm64", "x86_64"})
+            self.assertFalse((products / "PackageFrameworks" / engine).exists(),
+                             "XCTest searches PackageFrameworks before the embedded engine and its resources")
 
     def test_a_symlinked_helper_is_still_verified(self):
         """A nested binary reachable only as a symlink must not escape the gate.
