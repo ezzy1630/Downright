@@ -73,14 +73,21 @@ else
     check 0 "PrivacyInfo.xcprivacy present"
 fi
 
-# and then beside their own code.  An Xcode bundle keeps that code, and so the
-# one copy of both bundles, in DownrightEngine.framework; a SwiftPM bundle links
-# it into the host.  Assert the exact files they open rather than the bundles
-# around them: a truncated copy is the failure that shows up as "no math"
-# months later.
+engine_client() {
+    local binary
+    for binary in "$1" "$1.debug.dylib"; do
+        [ -f "$binary" ] || continue
+        if otool -L "$binary" | grep -F '@rpath/DownrightEngine.framework/' >/dev/null; then
+            echo "$binary"
+            return 0
+        fi
+    done
+    return 1
+}
+
 ENGINE="$CONTENTS/Frameworks/DownrightEngine.framework"
 ENGINE_RESOURCES="$CONTENTS/Resources"
-if otool -L "$BIN" 2>/dev/null | grep -q '@rpath/DownrightEngine.framework'; then
+if engine_client "$BIN" >/dev/null; then
     check "$([ -x "$ENGINE/Versions/Current/DownrightEngine" ] && echo 1 || echo 0)" "DownrightEngine.framework embedded"
     ENGINE_RESOURCES="$ENGINE/Versions/Current/Resources"
 fi
@@ -156,8 +163,8 @@ if [ -d "$CONTENTS/PlugIns" ]; then
             # Bundle.main, so nothing in the host's Contents/Resources is
             # reachable and it needs both bundles itself.
             EXT_BIN="$appex/Contents/MacOS/DownrightQL"
-            if [ -x "$EXT_BIN" ] && otool -L "$EXT_BIN" | grep -q '@rpath/DownrightEngine.framework'; then
-                check "$(otool -l "$EXT_BIN" | grep -q '@executable_path/../../../../Frameworks' && [ -d "$ENGINE" ] && echo 1 || echo 0)" \
+            if EXT_CLIENT="$(engine_client "$EXT_BIN")"; then
+                check "$(otool -l "$EXT_CLIENT" | grep -F '@executable_path/../../../../Frameworks' >/dev/null && [ -x "$ENGINE/Versions/Current/DownrightEngine" ] && echo 1 || echo 0)" \
                       "$NAME finds the embedded DownrightEngine.framework"
             else
                 check "$([ -n "$(appex_resource "$appex" Downright_MarkdownRender.bundle/Themes/paper-light.json)" ] && echo 1 || echo 0)" \

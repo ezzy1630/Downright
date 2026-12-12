@@ -87,6 +87,9 @@ and waits for hosted CI. Use `--fast` for local lint only.
   takes over the screen, so it runs on hosted CI and refuses
   locally unless `DOWNRIGHT_SHOW_ON_SCREEN=1` is set for a run the owner asked for.
   `--build-only` builds and verifies the bundle without driving it.
+  Debug and Release both embed and sign the shared engine before verifying
+  the host. The verifier checks Xcode's debug libraries as well as the main
+  executables for the app and Quick Look preview.
   Main native acceptance runs the complete existing suite.
 
 ## Writing tests
