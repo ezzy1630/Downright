@@ -62,6 +62,21 @@ class BundleArchitectureTests(unittest.TestCase):
         result = self.verify("arm64-host", "arm64-helper")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_repackaging_replaces_the_cached_engine_with_the_built_product(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            products = pathlib.Path(temporary) / "Build Products"
+            app = products / "Downright.app"
+            frameworks = app / "Contents/Frameworks"
+            engine = pathlib.Path("DownrightEngine.framework/Versions/Current/DownrightEngine")
+            for root, source in ((frameworks, "arm64-helper"), (products / "PackageFrameworks", "universal-helper")):
+                (root / engine).parent.mkdir(parents=True)
+                shutil.copy2(self.root / source, root / engine)
+            subprocess.run([str(ROOT / "Scripts/embed-engine.sh"), str(app), str(products)],
+                           check=True, capture_output=True, timeout=TIMEOUT)
+            architectures = subprocess.check_output(["lipo", "-archs", str(frameworks / engine)],
+                                                     text=True, timeout=TIMEOUT)
+            self.assertEqual(set(architectures.split()), {"arm64", "x86_64"})
+
     def test_a_symlinked_helper_is_still_verified(self):
         """A nested binary reachable only as a symlink must not escape the gate.
 
