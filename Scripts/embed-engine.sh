@@ -13,7 +13,7 @@ NAME=DownrightEngine.framework
 DESTINATION="$APP/Contents/Frameworks/$NAME"
 
 SOURCE=""
-for candidate in "$APP/Contents/Frameworks" "$@"; do
+for candidate in "$@" "$APP/Contents/Frameworks"; do
     for directory in "$candidate" "$candidate/PackageFrameworks"; do
         if [ -d "$directory/$NAME" ]; then
             SOURCE="$directory/$NAME"
@@ -25,7 +25,7 @@ done
     echo "error: $NAME was not built" >&2
     exit 1
 }
-if [ "$SOURCE" != "$DESTINATION" ]; then
+if ! [ "$SOURCE" -ef "$DESTINATION" ]; then
     mkdir -p "$APP/Contents/Frameworks"
     rm -rf "$DESTINATION"
     ditto "$SOURCE" "$DESTINATION"

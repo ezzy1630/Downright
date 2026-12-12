@@ -180,6 +180,7 @@ jobs:
             cp -R "$FW" "$APP/Contents/Frameworks/"
           fi
           Scripts/embed-engine.sh "$APP" \
+            "$APP/Contents/Frameworks" \
             .build-release/Build/Intermediates.noindex/ArchiveIntermediates/Downright/BuildProductsPath/Release \
             .build-release/Build/Products/Release
           Scripts/flatten-resource-bundles.sh "$APP"
