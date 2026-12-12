@@ -215,6 +215,10 @@ final class MarkdownDocument: NSObject {
     private(set) var unreadChanges: UnreadChanges = .none
 
     let changes = ChangeTracker()
+    private var reviewGeneration: UUID?
+    private var reviewSource: String?
+    private var reviewHunks: [ChangeHunk] = []
+    private var refreshReviewAfterUndo = false
     var state: DocumentState
     let undoManager = MarkdownUndoManager()
     private var undoRedoEditedRanges: [NSRange] = []
@@ -392,6 +396,7 @@ final class MarkdownDocument: NSObject {
         // In-place hops reuse this document; change marks from the previous
         // file must not decorate the next one.  `reset`, not `clear`: dropping
         // a document is not the user reviewing it.
+        invalidateReview()
         changes.reset()
         self.url = canonical
         self.fidelity = fidelity
@@ -475,7 +480,7 @@ final class MarkdownDocument: NSObject {
             unreadChanges = .none
             return
         }
-        changes.apply(hunks: hunks, newText: currentText, oldText: previous)
+        installReview(hunks, source: currentText, baseline: previous)
         // Re-anchor the persisted set over the freshly computed one so review
         // progress survives reopening. Legacy marks lack a source hash, so
         // only restore their progress when the full disk generation matches.
@@ -484,6 +489,7 @@ final class MarkdownDocument: NSObject {
     }
 
     private func adoptBaseline(text: String, hash: String) {
+        invalidateReview()
         reviewBaselineText = text
         reviewBaselineHash = hash
     }
@@ -818,6 +824,7 @@ final class MarkdownDocument: NSObject {
         persistState()
         // Discard change marks owned by a torn-down document so they cannot
         // leak across to the next file opened in the same window.
+        invalidateReview()
         changes.reset()
         // Undo registrations target `self`, so every entry retains the whole
         // document (storage, parsed tree, watcher reference). A closed
@@ -1130,6 +1137,10 @@ final class MarkdownDocument: NSObject {
 
     private func finishUndoRedo() {
         refreshDirtyState()
+        if refreshReviewAfterUndo {
+            refreshReviewAfterUndo = false
+            rebuildReview()
+        }
         guard !undoRedoEditedRanges.isEmpty || !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
         // A grouped undo/redo can invoke several inverse closures. Keep the
         // renderer suspended for the whole transaction, then publish exactly
@@ -1456,6 +1467,10 @@ final class MarkdownDocument: NSObject {
 
     private func finishExternalPreparation(generation: UInt64, prepared: PreparedExternalWrite) {
         guard !isClosed, url == prepared.url, generation == externalPreparationGeneration else { return }
+        if !prepared.baseline.utf16.elementsEqual(effectiveBaselineText(fallback: prepared.capturedText).utf16) {
+            handleExternalWrite()
+            return
+        }
         if reconcileMatchingExternalText(prepared) {
             publishExternalReadFailure(nil)
             endBurstIfNeeded()
@@ -1591,7 +1606,8 @@ final class MarkdownDocument: NSObject {
     /// when the baseline text is unavailable (pruned history), which degrades
     /// to the old behaviour rather than to no marks at all.
     private func effectiveBaselineText(fallback: String) -> String {
-        reviewBaselineText.isEmpty ? fallback : reviewBaselineText
+        if reviewBaselineText.isEmpty && reviewBaselineHash != SnapshotStore.hash("") { return fallback }
+        return reviewBaselineText
     }
 
     /// Each pane projects its own selection and reading position through the buffer edit.
@@ -1619,7 +1635,7 @@ final class MarkdownDocument: NSObject {
         adoptExternalBuffer(incoming, hunks: applicationHunks)
         setDirty(false)
 
-        changes.apply(hunks: hunks, newText: incoming, oldText: baseline ?? previousText)
+        installReview(hunks, source: incoming, baseline: baseline ?? previousText)
         nextExternalDirtyOverride = DirtySet(
             ranges: applicationHunks.map {
                 TextDiff.anchorRange(for: $0, inNewTextOfLength: (incoming as NSString).length)
@@ -1897,5 +1913,118 @@ extension MarkdownDocument: NSTextStorageDelegate {
             return
         }
         scheduleReparse()
+    }
+}
+
+// MARK: - Selective review
+
+extension MarkdownDocument {
+    struct Passage {
+        let generation: UUID
+        let index: Int
+        let hunk: ChangeHunk
+        let before: String
+        let after: String
+    }
+
+    private func invalidateReview() {
+        reviewGeneration = nil
+        reviewSource = nil
+        reviewHunks = []
+    }
+
+    private func installReview(_ hunks: [ChangeHunk], source: String, baseline: String) {
+        invalidateReview()
+        if !hunks.isEmpty, baseline.utf16.elementsEqual(reviewBaselineText.utf16),
+           !baseline.isEmpty || reviewBaselineHash == SnapshotStore.hash("") {
+            reviewGeneration = UUID()
+            reviewSource = source
+            reviewHunks = hunks
+        }
+        unreadChanges = hunks.isEmpty ? .none : .marked(count: hunks.count)
+        changes.apply(hunks: hunks, newText: source, oldText: baseline)
+    }
+
+    private func rebuildReview() {
+        let source = text
+        let hunks = TextDiff.hunks(old: reviewBaselineText, new: source)
+        installReview(hunks, source: source, baseline: reviewBaselineText)
+    }
+
+    /// A deletion's painted anchor can point at the final character. Only
+    /// the diff's zero-length source range is a valid insertion point.
+    var reviewableHunks: [ChangeHunk] {
+        guard pendingConflict == nil, !isClosed, let reviewSource,
+              reviewSource.utf16.elementsEqual(text.utf16) else { return [] }
+        return reviewHunks
+    }
+
+    func passage(at index: Int) -> Passage? {
+        guard let reviewGeneration, reviewableHunks.indices.contains(index) else { return nil }
+        let hunk = reviewHunks[index]
+        let baseline = reviewBaselineText as NSString
+        guard hunk.oldRange.upperBound <= baseline.length, hunk.newRange.upperBound <= storage.length else { return nil }
+        return Passage(
+            generation: reviewGeneration, index: index, hunk: hunk,
+            before: baseline.substring(with: hunk.oldRange),
+            after: (text as NSString).substring(with: hunk.newRange)
+        )
+    }
+
+    enum PassageDecision { case keep, restore }
+
+    @discardableResult
+    func decide(_ decision: PassageDecision, for preview: Passage) -> Bool {
+        guard preview.generation == reviewGeneration, !isAbsorbingBurst,
+              let current = passage(at: preview.index),
+              case .unchanged = inspectDiskState() else { return false }
+        switch decision {
+        case .keep:
+            let name = L10n.tr("Keep Change")
+            undoManager.beginUndoGrouping()
+            replaceReviewBaseline(current.hunk.oldRange, with: current.after)
+            undoManager.setActionName(name)
+            undoManager.endUndoGrouping()
+        case .restore:
+            let name = L10n.tr("Restore Change")
+            undoManager.beginUndoGrouping()
+            registerReviewRefresh(baselineHash: reviewBaselineHash)
+            apply([TextEdit(
+                range: current.hunk.newRange, replacement: current.before,
+                summary: name, expectedOriginal: current.after
+            )], actionName: name)
+            undoManager.setActionName(name)
+            undoManager.endUndoGrouping()
+        }
+        rebuildReview()
+        return true
+    }
+
+    private func replaceReviewBaseline(_ range: NSRange, with replacement: String) {
+        let old = reviewBaselineText as NSString
+        let removed = old.substring(with: range)
+        let updated = old.replacingCharacters(in: range, with: replacement)
+        let hash = SnapshotStore.hash(updated)
+        let inverse = NSRange(location: range.location, length: replacement.utf16.count)
+        undoManager.registerUndo(withTarget: self) { document in
+            MainActor.assumeIsolated {
+                guard document.reviewBaselineHash == hash else { return }
+                document.replaceReviewBaseline(inverse, with: removed)
+                document.refreshReviewAfterUndo = true
+            }
+        }
+        adoptBaseline(text: updated, hash: hash)
+        if let url { snapshotStore.recordReviewBaseline(updated, hash: hash, for: url) }
+    }
+
+    /// Run after the complete group, since redo reverses registration order.
+    private func registerReviewRefresh(baselineHash: String) {
+        undoManager.registerUndo(withTarget: self) { document in
+            MainActor.assumeIsolated {
+                guard document.reviewBaselineHash == baselineHash else { return }
+                document.refreshReviewAfterUndo = true
+                document.registerReviewRefresh(baselineHash: baselineHash)
+            }
+        }
     }
 }

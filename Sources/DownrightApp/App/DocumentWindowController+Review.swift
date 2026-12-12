@@ -56,6 +56,10 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
             replacement: replacement
         )
         guard let review else { return nil }
+        return saveReview(review, for: url)
+    }
+
+    private func saveReview(_ review: ReviewItem, for url: URL) -> ReviewItem? {
         let loaded: ReviewSidecar
         do {
             loaded = try reviewStore.load(for: url)
@@ -130,8 +134,8 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         return true
     }
 
-    func presentAddReview(kind: ReviewKind) {
-        guard let window, containerTextView.sourceSelectedRange.length > 0 else {
+    func presentAddReview(kind: ReviewKind, passage: MarkdownDocument.Passage? = nil) {
+        guard let window, passage != nil || containerTextView.sourceSelectedRange.length > 0 else {
             NSSound.beep()
             return
         }
@@ -164,6 +168,25 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
             let reviewBody = body.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let passage, let self {
+                guard let url = markdownDocument.url,
+                      let current = markdownDocument.passage(at: passage.index),
+                      current.generation == passage.generation else {
+                    announceTransientStatus(L10n.tr("The file changed. Review the latest version first."))
+                    return
+                }
+                // Quote removed text from its original location, never the
+                // surviving character that happens to carry the deletion mark.
+                let deleted = passage.hunk.newRange.length == 0
+                if let item = ReviewSidecarEngine.makeReview(
+                    kind: .comment,
+                    in: deleted ? markdownDocument.reviewBaselineText : markdownDocument.text,
+                    range: deleted ? passage.hunk.oldRange : passage.hunk.newRange, body: reviewBody
+                ), saveReview(item, for: url) != nil {
+                    announceTransientStatus(L10n.tr("Comment added"))
+                }
+                return
+            }
             _ = self?.addReview(
                 kind: kind,
                 body: reviewBody.isEmpty && kind == .suggestion ? "Suggested replacement" : reviewBody,

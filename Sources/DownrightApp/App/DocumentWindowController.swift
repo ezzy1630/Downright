@@ -1156,6 +1156,7 @@ final class DocumentWindowController: NSWindowController {
         historyInspector?.styleSheet = activeStyleSheet
         conflictBar?.styleSheet = activeStyleSheet
         changeSummaryBar?.styleSheet = activeStyleSheet
+        passagePanel?.styleSheet = activeStyleSheet
         searchResults?.styleSheet = activeStyleSheet
         frontMatterEditor?.styleSheet = activeStyleSheet
         assetDoctorPanel?.styleSheet = activeStyleSheet
@@ -1395,6 +1396,7 @@ final class DocumentWindowController: NSWindowController {
         refreshDiagnosticsPanels()
         refreshVisualDebuggerIfVisible()
         refreshReviewPanelIfVisible()
+        refreshPassageReview()
         let completedTasks = parsed.tasks.reduce(into: 0) { count, task in
             if task.isChecked { count += 1 }
         }
@@ -1510,11 +1512,8 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func refreshChangeDecorations() {
-        // Change tracking still powers summaries, navigation, persistence, and
-        // accessibility.  The coloured document marks and density-rail dots
-        // are intentionally absent from the calm reading surface.
-        primaryContainer.textView.changeMarks = []
-        splitContainer?.textView.changeMarks = []
+        // Highlights belong to the active review, never to casual reading.
+        if passagePanel == nil || markdownDocument.changes.isEmpty { clearPassageHighlight() }
         // Change tracking can be published from the external-write commit.
         // Rebuilding every density/outline band in that same main-actor turn
         // turns a tiny source insertion into a visible scroll hitch; the normal
@@ -2249,6 +2248,7 @@ final class DocumentWindowController: NSWindowController {
         if section == .context, let workspaceSidebar, workspaceSidebar !== view {
             removeWorkspaceSidebar()
         }
+        if passagePanel != nil, !(view is PassageReviewView) { clearPassageHighlight() }
         host.setContent(view, section: section, title: title)
         if !selectionChanged { refreshInspectorContent(for: section) }
 
@@ -2291,6 +2291,8 @@ final class DocumentWindowController: NSWindowController {
     }
 
     private func inspectorSelectionDidChange(_ section: InspectorSection?) {
+        if section != .context { clearPassageHighlight() }
+        else if let panel = passagePanel { refreshPassageReview(index: panel.preview?.index, navigate: false) }
         refreshInspectorContent(for: section)
         progressRing.isActive = isTaskPanelFloating
         refreshToolbarSelectionState()
@@ -2309,6 +2311,7 @@ final class DocumentWindowController: NSWindowController {
     /// vanish and the text jump in the same frame, which is the snap this
     /// replaces.
     func closeInspector(restoringFocus: Bool = true) {
+        if passagePanel != nil { clearPassageHighlight() }
         cancelSiblingSearch()
         guard floatingSurface != nil else {
             refreshToolbarSelectionState()

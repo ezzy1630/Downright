@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Added
+
+- **Navigate → Review Changes** shows what changed in each passage when another app edits your file. Keep the new wording, restore the old text, or leave a comment. Copy Comments collects your feedback. Undo works for both Keep and Restore.
+
 ## [1.0.31] - 2026-12-10
 
 ### Added
