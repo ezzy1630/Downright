@@ -700,6 +700,35 @@ final class DownrightActivatedAppTests: XCTestCase {
         }
     }
 
+    func testReviewKeepsOneExternalPassageAndRestoresAnother() throws {
+        let original = "First.\n\nSecond.\n"
+        let incoming = "New first.\n\nNew second.\n"
+        try Data(original.utf8).write(to: fixture, options: .atomic)
+        app.launch()
+        app.activate()
+        let editor = app.windows.firstMatch.textViews["Document editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        try Data(incoming.utf8).write(to: fixture, options: .atomic)
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            editor.value as? String == incoming
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed)
+        app.menuBars.menuBarItems["Navigate"].click()
+        app.menuItems["Review Changes"].click()
+        let keep = app.buttons["Keep"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        app.typeKey(.downArrow, modifierFlags: [.option, .shift])
+        XCTAssertTrue(app.staticTexts["Change 2 of 2"].waitForExistence(timeout: 5))
+        keep.click()
+        XCTAssertTrue(app.staticTexts["Change 1 of 1"].waitForExistence(timeout: 5))
+        XCTAssertEqual(try Data(contentsOf: fixture), Data(incoming.utf8))
+        app.buttons["Restore"].click()
+        XCTAssertEqual(editor.value as? String, "First.\n\nNew second.\n")
+        editor.click()
+        editor.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(editor.value as? String, incoming)
+    }
+
     func testKeepMineAfterUndoSavesTheVisibleVersion() throws {
         let original = Data("Original paragraph.\n".utf8)
         try original.write(to: fixture, options: .atomic)

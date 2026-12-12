@@ -129,6 +129,7 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
         guard pasteboard.setString(text, forType: .string) else { return false }
         let count = reviews.filter { $0.state == .open }.count
         let status = count == 1 ? L10n.tr("Copied 1 comment") : L10n.tr("Copied %lld comments", count)
+        passagePanel?.report(status)
         reviewPanel?.report(status)
         announceTransientStatus(status)
         return true
@@ -172,7 +173,7 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
                 guard let url = markdownDocument.url,
                       let current = markdownDocument.passage(at: passage.index),
                       current.generation == passage.generation else {
-                    announceTransientStatus(L10n.tr("The file changed. Review the latest version first."))
+                    reportPassageStatus(L10n.tr("The file changed. Review the latest version first."))
                     return
                 }
                 // Quote removed text from its original location, never the
@@ -183,7 +184,7 @@ extension DocumentWindowController: ReviewPanelViewDelegate {
                     in: deleted ? markdownDocument.reviewBaselineText : markdownDocument.text,
                     range: deleted ? passage.hunk.oldRange : passage.hunk.newRange, body: reviewBody
                 ), saveReview(item, for: url) != nil {
-                    announceTransientStatus(L10n.tr("Comment added"))
+                    reportPassageStatus(L10n.tr("Comment added"))
                 }
                 return
             }
