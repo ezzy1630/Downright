@@ -265,8 +265,10 @@ private final class StartView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let window else { return super.hitTest(point) }
         let inWindow = superview.map { $0.convert(point, to: nil) } ?? point
-        guard inWindow.y < window.contentLayoutRect.maxY else { return nil }
-        return super.hitTest(point)
+        let hit = super.hitTest(point)
+        guard inWindow.y >= window.contentLayoutRect.maxY else { return hit }
+        // The update pill sits at the other end of the strip and reaches into it.
+        return hit.flatMap { $0.isDescendant(of: updatePill) ? $0 : nil }
     }
 
     init(recents: [RecentDocument], guide: StartGuideOffer, owner: StartWindowController) {

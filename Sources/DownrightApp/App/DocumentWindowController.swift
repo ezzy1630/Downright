@@ -28,6 +28,7 @@ final class DocumentWindowController: NSWindowController {
     var onClose: (() -> Void)?
     var onDocumentOpen: (() -> Void)?
     var onRestoreFailure: ((Error, URL) -> Void)?
+    var onRestoreBuilt: ((URL) -> Void)?
 
     /// A document restored from the session that has not been shown yet. Its
     /// window holds a place in its tab group with the document's name and
@@ -316,6 +317,14 @@ final class DocumentWindowController: NSWindowController {
         return window
     }
 
+    private static func cascade(_ window: NSWindow) {
+        if let screen = window.screen ?? NSScreen.main {
+            _ = window.cascadeTopLeft(from: NSPoint(x: screen.visibleFrame.minX + 80, y: screen.visibleFrame.maxY - 60))
+        } else {
+            window.center()
+        }
+    }
+
     convenience init() {
         let window = Self.makeWindow()
         self.init(window: window)
@@ -328,11 +337,7 @@ final class DocumentWindowController: NSWindowController {
         window.setContentSize(Self.initialContentSize)
         buildInterface()
         window.setContentSize(Self.initialContentSize)
-        if let screen = window.screen ?? NSScreen.main {
-            _ = window.cascadeTopLeft(from: NSPoint(x: screen.visibleFrame.minX + 80, y: screen.visibleFrame.maxY - 60))
-        } else {
-            window.center()
-        }
+        Self.cascade(window)
         wireDocument()
         observeTheme()
         installVerticalTabs()
@@ -348,6 +353,7 @@ final class DocumentWindowController: NSWindowController {
         window.applyThemeAppearance(for: ThemeStore.shared.current)
         window.backgroundColor = activeStyleSheet.background
         window.setContentSize(Self.initialContentSize)
+        Self.cascade(window)
         window.title = url.lastPathComponent
         window.subtitle = url.deletingLastPathComponent().lastPathComponent
         window.representedURL = url
@@ -373,6 +379,7 @@ final class DocumentWindowController: NSWindowController {
         installVerticalTabs()
         do {
             try open(url, mode: mode)
+            onRestoreBuilt?(url)
             return true
         } catch {
             onRestoreFailure?(error, url)
@@ -929,7 +936,8 @@ final class DocumentWindowController: NSWindowController {
             self, selector: #selector(preferencesDidChange),
             name: Preferences.didChange, object: nil
         )
-        NotificationCenter.default.addObserver(
+        // NSWorkspace posts this on its own centre, not the default one.
+        NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(accessibilityDisplayOptionsDidChange),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
         )
@@ -1061,6 +1069,7 @@ final class DocumentWindowController: NSWindowController {
         (inspectorHost?.content(for: .context) as? DocumentLensView)?.styleSheet = activeStyleSheet
         (rootView as? DocumentRootView)?.backgroundColor = activeStyleSheet.background
         toolbarGlassBand?.styleSheet = activeStyleSheet
+        toolbarPresentationControl?.styleSheet = activeStyleSheet
         window?.backgroundColor = activeStyleSheet.background
         applyRenderConfiguration()
     }

@@ -45,4 +45,26 @@ struct StartWindowCloseTests {
             #expect(window.contentView?.hitTest(buttonPoint) == nil)
         }
     }
+
+    @Test func theUpdatePillIsHitWhereItReachesIntoTheStrip() throws {
+        let controller = StartWindowController(recents: [])
+        let window = try #require(controller.window)
+        window.orderBack(nil)
+        let pill = try #require(descendants(of: window.contentView).first { $0 is UpdateStatusPill })
+        // Shown as it is when an update is ready or a check failed.
+        pill.isHidden = false
+        window.layoutIfNeeded()
+        let topInset: CGFloat = 3
+        let local = NSPoint(x: pill.bounds.midX, y: pill.isFlipped ? topInset : pill.bounds.maxY - topInset)
+        let point = pill.convert(local, to: nil)
+        try #require(point.y >= window.contentLayoutRect.maxY, "the pill reaches into the titlebar strip")
+
+        let hit = window.contentView?.hitTest(point)
+        #expect(hit.map { $0.isDescendant(of: pill) } == true, "the whole pill takes clicks")
+    }
+
+    private func descendants(of view: NSView?) -> [NSView] {
+        guard let view else { return [] }
+        return view.subviews + view.subviews.flatMap { descendants(of: $0) }
+    }
 }

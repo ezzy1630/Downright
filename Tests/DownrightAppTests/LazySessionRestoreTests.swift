@@ -16,7 +16,10 @@ struct LazySessionRestoreTests {
         let urls: [URL]
         let previous: Data?
 
-        init(names: [String], selected: Int) throws {
+        init(
+            names: [String], selected: Int,
+            frame: String = NSStringFromRect(NSRect(x: 120, y: 120, width: 900, height: 600))
+        ) throws {
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("session-\(UUID().uuidString)", isDirectory: true)
             self.directory = directory
@@ -27,7 +30,6 @@ struct LazySessionRestoreTests {
                 try Data("# \(url.lastPathComponent)\n\nBody.\n".utf8).write(to: url)
             }
             previous = try? Data(contentsOf: AppPaths.sessionFile)
-            let frame = NSStringFromRect(NSRect(x: 120, y: 120, width: 900, height: 600))
             let entries = urls.enumerated().map { index, url -> [String: Any] in
                 ["path": url.path, "frame": frame, "mode": "live",
                  "tabGroup": 0, "tabOrder": index, "selectedTab": index == selected]
@@ -120,5 +122,32 @@ struct LazySessionRestoreTests {
         #expect(reported?.standardizedFileURL == session.urls[1].standardizedFileURL)
         #expect(!window.isVisible, "the tab closes instead of showing an empty document")
         #expect(!FileManager.default.fileExists(atPath: session.urls[1].path), "nothing recreates the file")
+    }
+
+    @Test func openingADocumentWhoseTabWasNeverShownBuildsIt() throws {
+        let session = try Session(names: ["a.md", "b.md", "c.md"], selected: 0)
+        defer { session.close() }
+        let app = AppDelegate()
+        #expect(app.restoreSession())
+        let hidden = try #require(session.controller(session.urls[2]))
+        try #require(hidden.primaryContainer == nil)
+
+        let opened = app.open(session.urls[2])
+
+        #expect(opened === hidden, "the existing tab is reused")
+        #expect(hidden.primaryContainer != nil, "a caller never gets a tab without its document")
+        #expect(hidden.markdownDocument.url?.standardizedFileURL == session.urls[2].standardizedFileURL)
+    }
+
+    @Test func aSavedFrameThatCannotBeUsedStillOpensNearTheTop() throws {
+        let session = try Session(names: ["a.md"], selected: 0, frame: "")
+        defer { session.close() }
+        let app = AppDelegate()
+        #expect(app.restoreSession())
+        let window = try #require(session.controller(session.urls[0])?.window)
+        let screen = try #require(window.screen ?? NSScreen.main)
+
+        #expect(window.frame.maxY > screen.visibleFrame.maxY - 120,
+                "the window cascades from the top like a new one instead of sitting at the screen's corner")
     }
 }

@@ -44,6 +44,27 @@ struct PresentationControlLabelTests {
         }
     }
 
+    @Test func aThemeChangeRedrawsTheLabels() throws {
+        let controller = sizedSwipeController(reduceMotion: true)
+        defer { controller.close() }
+        let rail = try #require(controller.toolbarPresentationControl)
+        func titleColors() throws -> [NSColor] {
+            try buttons(in: rail).map { button in
+                try #require(button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+            }
+        }
+        let light = try #require(ThemeStore.shared.themes.first { $0.name == "Solarized Light" })
+        let dark = try #require(ThemeStore.shared.themes.first { $0.name == "Nord" })
+
+        controller.rebuildStyleSheet(theme: light)
+        let before = try titleColors()
+        controller.rebuildStyleSheet(theme: dark)
+        let after = try titleColors()
+
+        try #require(before.count == 2 && after.count == 2)
+        #expect(before != after, "the labels take the new theme's colours")
+    }
+
     private func buttons(in view: NSView) -> [NSButton] {
         view.subviews.flatMap { subview -> [NSButton] in
             if let button = subview as? NSButton { return [button] }

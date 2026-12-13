@@ -387,12 +387,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return nil
         }
         adopt(controller)
-        let parsed = controller.markdownDocument.currentParse()
         let openedURL = controller.markdownDocument.url ?? url
-        let byteCount = try? openedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        let canReuse = SpotlightMetadataImporter.accepts(url)
-            && byteCount.map { $0 <= 2 * 1024 * 1024 } == true
-        SpotlightIndexer.indexOpenedDocument(at: url, document: canReuse ? parsed : nil)
+        indexOpenedDocument(controller, at: url)
         dismissStartWindow()
         controller.showWindow(nil)
         if let tabHost, let window = controller.window, tabHost !== window {
@@ -404,11 +400,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return controller
     }
 
+    private func indexOpenedDocument(_ controller: DocumentWindowController, at url: URL) {
+        let parsed = controller.markdownDocument.currentParse()
+        let openedURL = controller.markdownDocument.url ?? url
+        let byteCount = try? openedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        let canReuse = SpotlightMetadataImporter.accepts(url)
+            && byteCount.map { $0 <= 2 * 1024 * 1024 } == true
+        SpotlightIndexer.indexOpenedDocument(at: url, document: canReuse ? parsed : nil)
+    }
+
     private func focusOpenDocument(at url: URL) -> DocumentWindowController? {
         guard let existing = windowControllers.first(where: {
             guard let open = $0.documentURL else { return false }
             return FileIdentity.sameFile(open, url)
         }) else { return nil }
+        // An unreadable file closes its tab and is reported once; the caller
+        // gets the closed controller rather than opening the file again.
+        guard existing.buildRestoredDocumentIfNeeded() else { return existing }
         existing.showWindow(nil)
         if let window = existing.window {
             window.tabGroup?.selectedWindow = window
@@ -706,6 +714,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Report after the tab has closed, so the alert never sits
                 // over an empty document.
                 DispatchQueue.main.async { [weak self] in self?.presentOpenFailure(error, url: url) }
+            }
+            controller.onRestoreBuilt = { [weak self, weak controller] url in
+                guard let self, let controller else { return }
+                self.indexOpenedDocument(controller, at: url)
             }
             if let frame = AppDelegate.reachableFrame(NSRectFromString(entry.frame)) {
                 window.setFrame(frame, display: false)
