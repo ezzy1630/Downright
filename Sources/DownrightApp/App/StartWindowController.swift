@@ -257,6 +257,18 @@ private final class StartView: NSView {
 
     var preferredFirstResponder: NSView { hero.leadButton }
 
+    /// The window uses `.fullSizeContentView`, and AppKit adds this view above
+    /// the titlebar container: without this override a click on the close,
+    /// minimise or zoom button lands here and the traffic lights look dead.
+    /// The strip belongs to the window, where the buttons and the background
+    /// drag live.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let window else { return super.hitTest(point) }
+        let inWindow = superview.map { $0.convert(point, to: nil) } ?? point
+        guard inWindow.y < window.contentLayoutRect.maxY else { return nil }
+        return super.hitTest(point)
+    }
+
     init(recents: [RecentDocument], guide: StartGuideOffer, owner: StartWindowController) {
         self.owner = owner
         self.sheet = StartView.makeSheet()
