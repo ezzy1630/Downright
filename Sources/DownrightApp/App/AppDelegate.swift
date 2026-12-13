@@ -703,7 +703,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.scheduleSessionSave()
                     if self.windowControllers.isEmpty { self.showStartWindow() }
                 }
-                self.presentOpenFailure(error, url: url)
+                // Report after the tab has closed, so the alert never sits
+                // over an empty document.
+                DispatchQueue.main.async { [weak self] in self?.presentOpenFailure(error, url: url) }
             }
             if let frame = AppDelegate.reachableFrame(NSRectFromString(entry.frame)) {
                 window.setFrame(frame, display: false)
