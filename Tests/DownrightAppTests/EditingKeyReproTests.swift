@@ -772,8 +772,12 @@ struct EditingKeyReproTests {
         #expect(positions.offset(caret) == (after as NSString).range(of: "Keep").location)
     }
 
-    @Test("external insertion preserves each pane's selected occurrence and caret", arguments: [false, true])
-    func externalInsertionPreservesBothPanes(rebuildsWidthAfterCommit: Bool) async throws {
+    /// The deferred-width case raced on 1x runners: layout settling moved the
+    /// clip a point, and the width flush took that for a reader scroll. It
+    /// lost about 4 runs in 10, so the journey repeats to catch it reliably.
+    @Test("external insertion preserves each pane's selected occurrence and caret",
+          arguments: [false, true], 0..<8)
+    func externalInsertionPreservesBothPanes(rebuildsWidthAfterCommit: Bool, repetition: Int) async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ReloadPanes-\(UUID()).md")
         defer { try? FileManager.default.removeItem(at: url) }
         let text = (0..<45).map { "## Part \($0)\n\nRepeated text here.\n" }.joined(separator: "\n")

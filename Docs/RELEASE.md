@@ -197,7 +197,10 @@ Node.js 18 or newer; the curl installer has no Node.js dependency.
 
 For acceptance of an exact local artifact, use
 `APP_SOURCE=/path/to/Downright.app Scripts/install.sh`. The installer verifies
-the candidate (and rejects a missing explicit path), stages it on the destination filesystem, and keeps the previous
+the candidate against its own kind (a build with an update feed gets
+`verify-bundle.sh --production`, so a downloaded release DMG installs; a
+development build gets the development checks) and rejects a missing explicit
+path. It stages it on the destination filesystem, and keeps the previous
 app as a rollback copy until the swap succeeds. Staged-signature or swap failures
 must report failure and preserve the installed app. A running installed app must
 be closed before replacement.

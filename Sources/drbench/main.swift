@@ -12,30 +12,49 @@ func percentile(_ ascending: [Double], _ p: Double) -> Double {
     return ascending[min(ascending.count - 1, max(0, rank - 1))]
 }
 
+/// What a budget is held to. Wall time is what a reader waits on an idle
+/// Mac; on a shared machine it also counts every moment another process held
+/// the CPU, so a budget for single-threaded work that must hold on loaded CI
+/// runners uses the CPU time this thread spent on the work instead.
+enum BudgetClock { case wall, threadCPU }
+
+func threadCPUNanoseconds() -> UInt64 { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
+
 @discardableResult
-func measure(_ label: String, budget: Double? = nil, runs: Int = 25, _ body: () -> Void) -> Double {
+func measure(
+    _ label: String, budget: Double? = nil, clock: BudgetClock = .wall, runs: Int = 25, _ body: () -> Void
+) -> Double {
     body()
     var samples: [Double] = []
+    var cpuSamples: [Double] = []
     samples.reserveCapacity(runs)
+    cpuSamples.reserveCapacity(runs)
     for _ in 0..<runs {
         let start = DispatchTime.now().uptimeNanoseconds
+        let cpuStart = threadCPUNanoseconds()
         body()
+        cpuSamples.append(Double(threadCPUNanoseconds() - cpuStart) / 1_000_000)
         samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
     }
     samples.sort()
+    cpuSamples.sort()
     let p50 = percentile(samples, 0.50)
     let p95 = percentile(samples, 0.95)
+    let cpuP95 = percentile(cpuSamples, 0.95)
+    let budgeted = clock == .wall ? p95 : cpuP95
 
     var line = String(format: "  %-44@  p50 %8.3f ms   p95 %8.3f ms", label as NSString, p50, p95)
     line += String(format: "   max %8.3f ms (n=%d)", samples.last!, samples.count)
+    if clock == .threadCPU { line += String(format: "   cpu p95 %8.3f ms", cpuP95) }
     if let budget {
-        line += p95 <= budget
-            ? String(format: "   ✓ under %.0f ms", budget)
-            : String(format: "   ✗ BUDGET %.0f ms", budget)
-        if p95 > budget { budgetViolated = true }
+        let unit = clock == .wall ? "" : " CPU"
+        line += budgeted <= budget
+            ? String(format: "   ✓ under %.0f ms%@", budget, unit as NSString)
+            : String(format: "   ✗ BUDGET %.0f ms%@", budget, unit as NSString)
+        if budgeted > budget { budgetViolated = true }
     }
     print(line)
-    return p95
+    return budgeted
 }
 
 func renderToPNG(input: URL, output: URL, mode: RenderMode, size: NSSize) throws {
@@ -223,7 +242,7 @@ let typingP95 = measure("edit + paragraph map", budget: 8, runs: 100) {
 
 print("\nSemantic convergence (end to end; outside the typing budget)")
 let convergenceStorage = NSTextStorage(string: editedText)
-let convergenceP95 = measure("worker pipeline", budget: 100, runs: 60) {
+let convergenceP95 = measure("worker pipeline", budget: 100, clock: .threadCPU, runs: 60) {
     let fresh = MarkdownParser.parse(editedText)
     let set = ASTDiff.dirtySet(old: baseline, new: fresh)
     engine.decorate(convergenceStorage, document: fresh, dirty: set)
@@ -253,7 +272,7 @@ measure("syntax highlight 10 KB Swift", runs: 20) {
 print("""
 
 Typing response p95: \(String(format: "%.2f", typingP95)) ms against an 8 ms budget.
-End-to-end semantic convergence p95: \(String(format: "%.2f", convergenceP95)) ms against a 100 ms budget.
+End-to-end semantic convergence p95: \(String(format: "%.2f", convergenceP95)) ms of CPU time against a 100 ms budget.
 """)
 
 if budgetViolated && !isDebugBuild {

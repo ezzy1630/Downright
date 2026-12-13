@@ -365,7 +365,12 @@ public final class MarkdownTextView: NSTextView {
     private var inlineRefreshPending = false
     private var inlineRefreshWorkItem: DispatchWorkItem?
     private var pendingResponsiveAnchor: ViewportAnchor?
-    private var pendingResponsiveClipY: CGFloat?
+    /// Set when keyboard or pointer input moves the camera while a responsive
+    /// rebuild is pending. The flush then keeps the reader's new position
+    /// instead of the held anchor. Scrolling, navigation and edits re-target
+    /// or retire the anchor themselves; comparing clip positions instead read
+    /// a point of layout settling as the reader scrolling.
+    private var pendingResponsiveReaderMoved = false
     private var responsiveMeasureWorkItem: DispatchWorkItem?
     var responsiveMeasurePendingForTesting: Bool { responsiveMeasureWorkItem != nil }
 
@@ -933,7 +938,7 @@ public final class MarkdownTextView: NSTextView {
         nextDocumentUpdateViewportY = nil
         if responsiveMeasureWorkItem != nil {
             pendingResponsiveAnchor = anchor
-            pendingResponsiveClipY = enclosingScrollView?.contentView.bounds.origin.y
+            pendingResponsiveReaderMoved = false
         }
         let followsLocalEdit = shouldFollowCaretAfterLocalEdit
         let followsCaret = followsLocalEdit && configuration.typewriterScrolling
@@ -1296,9 +1301,6 @@ public final class MarkdownTextView: NSTextView {
         let clip = scrollView.contentView
         defer {
             if modeSwitchAnchor?.anchor == anchor { modeSwitchAnchor?.clipY = clip.bounds.origin.y }
-            if pendingResponsiveAnchor == anchor, pendingResponsiveClipY != nil {
-                pendingResponsiveClipY = clip.bounds.origin.y
-            }
         }
         let fallbackHeight = max(frame.maxY, clip.bounds.maxY)
         // Anchors use document coordinates; scrolling uses clip coordinates.
@@ -3087,14 +3089,14 @@ public final class MarkdownTextView: NSTextView {
         pendingResizeAnchor = nil
         pendingResizeViewportY = nil
         pendingResponsiveAnchor = nil
-        pendingResponsiveClipY = nil
+        pendingResponsiveReaderMoved = false
     }
 
     private func carryNavigationDestination(_ anchor: ViewportAnchor) {
         if pendingResizeRequest != nil { pendingResizeAnchor = anchor }
         if responsiveMeasureWorkItem != nil {
             pendingResponsiveAnchor = anchor
-            pendingResponsiveClipY = nil
+            pendingResponsiveReaderMoved = false
         }
     }
 
@@ -3329,11 +3331,11 @@ public final class MarkdownTextView: NSTextView {
         let previousWidth = textContainer?.size.width ?? 0
         let widthChanged = abs(previousWidth - width) > 0.5
         if widthChanged, responsiveMeasureWorkItem == nil {
+            pendingResponsiveReaderMoved = false
             if let destination = inFlightScrollDestinationAnchor() {
                 pendingResponsiveAnchor = destination
             } else {
                 pendingResponsiveAnchor = captureViewportAnchor()
-                pendingResponsiveClipY = enclosingScrollView?.contentView.bounds.origin.y
             }
         }
         textContainer?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
@@ -3364,13 +3366,9 @@ public final class MarkdownTextView: NSTextView {
         responsiveMeasureWorkItem = nil
         let pendingAnchor = pendingResponsiveAnchor
         pendingResponsiveAnchor = nil
-        let capturedClipY = pendingResponsiveClipY
-        pendingResponsiveClipY = nil
+        let cameraMoved = pendingResponsiveReaderMoved
+        pendingResponsiveReaderMoved = false
         let anchor: ViewportAnchor
-        let cameraMoved = capturedClipY.map { capturedY in
-            guard let clipY = enclosingScrollView?.contentView.bounds.origin.y else { return false }
-            return abs(clipY - capturedY) > 0.5
-        } ?? false
         if let pendingAnchor, !cameraMoved {
             anchor = pendingAnchor
         } else {
@@ -3532,6 +3530,7 @@ public final class MarkdownTextView: NSTextView {
                        [.keyDown, .leftMouseDown, .leftMouseDragged]
                         .contains(event.type) {
                         self.viewportRepairGeneration &+= 1
+                        self.pendingResponsiveReaderMoved = true
                     }
                     self.scrollCoalesceGeneration &+= 1
                     let generation = self.scrollCoalesceGeneration

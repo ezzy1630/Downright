@@ -355,6 +355,17 @@ signed release on unchanged code. Budgeted cases therefore take enough runs for
 the 95th percentile to be a percentile; do not lower the run count of a case
 that gates a release.
 
+The convergence budget is held to the CPU time the measuring thread spends on
+parse, diff, and decoration, not wall time. The benchmark runs those phases in
+sequence on one thread, so its CPU time is their whole cost; wall time also
+counts every moment another process holds the CPU, and on loaded CI runners
+that alone swung the p95 from about 40 ms to over 100 ms on unchanged code. In
+the app, parse and diff run off the main actor and decoration runs on it, and
+the reader waits wall time. A passing CPU-time gate therefore bounds the work,
+not the wait; read the wall-time columns for that. The row still prints
+wall-time p50/p95/max first, with the budgeted `cpu p95` after them. The
+keystroke and parse budgets stay on wall time.
+
 The convergence case always prints its parse, diff, and decoration phases, so a
 miss is diagnosable from the log the failing run already wrote rather than
 needing a rerun on a machine that is no longer stalling. Full release benchmark
