@@ -3539,11 +3539,20 @@ public final class MarkdownTextView: NSTextView {
                     self.scrollCoalesceWorkItem = DispatchWorkItem { [weak self] in
                         guard let self, self.scrollCoalesceGeneration == generation else { return }
                         self.scrollCoalesceWorkItem = nil
+                        let heldClipY = self.enclosingScrollView?.contentView.bounds.origin.y
                         let anchor = self.laidOutViewportAnchor()
                         self.synchronizeVisibleLayout()
                         self.markdownDelegate?.markdownTextViewDidScroll(self)
                         self.handleScroll()
                         if let anchor { self.restoreViewport(to: anchor) }
+                        // This hold only keeps the line in place while layout
+                        // settles. Sampled mid-rewrap it can land a point off,
+                        // and the responsive flush would read that as the
+                        // reader moving the camera and keep the drift. Only a
+                        // move that happened before the hold counts.
+                        if let heldClipY, self.pendingResponsiveClipY == heldClipY {
+                            self.pendingResponsiveClipY = self.enclosingScrollView?.contentView.bounds.origin.y
+                        }
                     }
                     existing?.cancel()
                     if let item = self.scrollCoalesceWorkItem {
