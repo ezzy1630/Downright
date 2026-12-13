@@ -612,8 +612,9 @@ laid-out document end (one bounded range at EOF) and extends the clamp to it.
 A responsive measure change takes effect in the container immediately but
 coalesces its wholesale rebuild to the end of the live resize (with a short
 idle debounce for divider drags). The flush restores the anchor held for that
-burst unless the camera moved meanwhile; the scroll-settle hold that keeps the
-line in place during layout is not a move, even when it lands a point off.
+burst unless keyboard or pointer input moved the camera meanwhile. Scrolling,
+navigation and edits re-target or retire that anchor themselves, so a point of
+clip movement while layout settles never counts as the reader moving.
 Inline image arrivals debounce into one rebuild per burst. Block-image arrivals coalesce into one height repair that can
 shrink a placeholder's scroll range. Large documents retain viewport-scoped
 layout. Explicit navigation and document replacement retire the scroll-settle
