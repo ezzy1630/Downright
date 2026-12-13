@@ -74,6 +74,9 @@ levels, code, tables, tasks, search hits, changed regions, and progress.
 - Use subtle code tint and a left rule, open tables, coloured quote rules, and
   restrained image shadows. Avoid heavy cards and decoration.
 - Check body text for WCAG AA contrast. Respect Increase Contrast.
+- Draw toolbar labels on chrome glass in the theme's text colour, made opaque
+  over the pill. Keep at least 4.5:1, 3:1 for an unselected label in a
+  background window, and 7:1 with Increase Contrast.
 
 ## Motion and feedback
 
