@@ -12,6 +12,8 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-12
+
 ### Fixed
 
 - The close, minimize and zoom buttons on the start window respond to clicks.
