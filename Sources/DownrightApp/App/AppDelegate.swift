@@ -716,7 +716,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return frame }
         let titleBar = NSRect(x: frame.minX, y: frame.maxY - 24, width: frame.width, height: 24)
-        if screens.contains(where: { $0.visibleFrame.intersects(titleBar) }) { return frame }
+        if let home = screens.first(where: { $0.visibleFrame.intersects(titleBar) })?.visibleFrame {
+            // A window wider or taller than its screen cannot be dragged back
+            // into shape once its edges are off every display, so it comes back
+            // within the screen its title bar is on. A window that fits keeps
+            // the place it was given, even partly off-screen.
+            guard frame.width > home.width || frame.height > home.height else { return frame }
+            let size = NSSize(width: min(frame.width, home.width), height: min(frame.height, home.height))
+            let top = min(max(frame.maxY, home.minY + size.height), home.maxY)
+            return NSRect(
+                x: min(max(frame.minX, home.minX), home.maxX - size.width),
+                y: top - size.height,
+                width: size.width,
+                height: size.height
+            )
+        }
 
         let target = (NSScreen.main ?? screens[0]).visibleFrame
         let size = NSSize(
