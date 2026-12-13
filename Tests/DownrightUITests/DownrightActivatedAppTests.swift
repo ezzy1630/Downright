@@ -397,6 +397,45 @@ final class DownrightActivatedAppTests: XCTestCase {
         retainScreenshot(window, "Reordered vertical tabs")
     }
 
+    func testVerticalTabsSwitchOnTheFirstClickInABackgroundWindow() throws {
+        let files = [try XCTUnwrap(fixture), root.appendingPathComponent("Beta.md"), root.appendingPathComponent("Gamma.md")]
+        let names = files.map(\.lastPathComponent)
+        for file in files {
+            try Data(verticalTabSource(file.lastPathComponent).utf8).write(to: file, options: .atomic)
+        }
+        let preferences = """
+        {"hasAnsweredSetup":true,"lastSeenVersion":"999.0.0","restoreSession":false,"defaultMode":"source","autosaveEnabled":false,
+         "appearancePreferenceVersion":1,"followsSystemAppearance":false,"themeName":"Paper Light",
+         "verticalTabs":{"isOn":true,"side":"left","isCollapsed":false}}
+        """
+        let support = root.appendingPathComponent("support", isDirectory: true)
+        try Data(preferences.utf8).write(to: support.appendingPathComponent("preferences.json"), options: .atomic)
+        app.launchArguments.insert(contentsOf: files.dropFirst().map(\.path), at: 0)
+        app.launchEnvironment["DOWNRIGHT_LANGUAGE"] = "en"
+        app.launch()
+        app.activate()
+
+        let window = app.windows.firstMatch
+        let list = window.groups["Vertical tabs"]
+        let editor = window.textViews["Markdown source editor"]
+        waitForVerticalTabs("all documents in one visible list") {
+            list.exists && self.verticalTabRows(in: list).count == names.count && editor.isHittable
+        }
+        let order = verticalTabRows(in: list).map(\.label)
+        let initial = try XCTUnwrap(verticalTabRows(in: list).first(where: \.isSelected)?.label)
+        let next = try XCTUnwrap(order.first { $0 != initial })
+
+        // Another app takes the focus, so the next click arrives at a window
+        // that is not key.
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "Downright stayed in the foreground")
+
+        verticalTabCenter(next, in: list).click()
+
+        assertVerticalTab(next, order: order, list: list, editor: editor)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     private func verticalTabSource(_ name: String) -> String {
         "# \(name)\n\nSource belonging to \(name).\n"
     }
