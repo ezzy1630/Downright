@@ -16,6 +16,7 @@ every release; Sparkle orders updates by it.
 
 - The close, minimize and zoom buttons on the start window respond to clicks.
 - A window saved larger than the screen comes back within it, so you can reach every edge and resize it.
+- Restoring a session with many documents no longer stalls the launch. Only the document on screen loads right away; each of the others loads when you first select its tab.
 
 ## [1.1.0] - 2026-12-12
 

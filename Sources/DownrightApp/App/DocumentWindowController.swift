@@ -27,6 +27,17 @@ final class DocumentWindowController: NSWindowController {
 
     var onClose: (() -> Void)?
     var onDocumentOpen: (() -> Void)?
+    var onRestoreFailure: ((Error, URL) -> Void)?
+
+    /// A document restored from the session that has not been shown yet. Its
+    /// window holds a place in its tab group with the document's name and
+    /// nothing else; the interface is built and the file read the first time
+    /// the window becomes key or visible. A session of eighty documents must
+    /// not cost eighty TextKit surfaces before the first one appears.
+    private(set) var pendingRestore: URL?
+
+    /// The document's file, whether it has been read yet or not.
+    var documentURL: URL? { markdownDocument.url ?? pendingRestore }
     var focusOpenDocument: ((URL) -> DocumentWindowController?)?
 
     var primaryContainer: MarkdownContainerView!
@@ -285,7 +296,7 @@ final class DocumentWindowController: NSWindowController {
 
     private static let initialContentSize = NSSize(width: 1020, height: 728)
 
-    convenience init() {
+    private static func makeWindow() -> DocumentWindow {
         let window = DocumentWindow(
             contentRect: NSRect(origin: .zero, size: Self.initialContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -302,6 +313,11 @@ final class DocumentWindowController: NSWindowController {
         // archives can resurrect obsolete toolbar item views across releases.
         window.isRestorable = false
         window.minSize = NSSize(width: 520, height: 400)
+        return window
+    }
+
+    convenience init() {
+        let window = Self.makeWindow()
         self.init(window: window)
         window.applyThemeAppearance(for: ThemeStore.shared.current)
         window.backgroundColor = activeStyleSheet.background
@@ -320,6 +336,49 @@ final class DocumentWindowController: NSWindowController {
         wireDocument()
         observeTheme()
         installVerticalTabs()
+    }
+
+    /// A restored document that is named in its window but not built; see
+    /// `pendingRestore`.
+    convenience init(restoring url: URL, mode: RenderMode) {
+        let window = Self.makeWindow()
+        self.init(window: window)
+        pendingRestore = url
+        self.mode = mode.normalizedForEditing
+        window.applyThemeAppearance(for: ThemeStore.shared.current)
+        window.backgroundColor = activeStyleSheet.background
+        window.setContentSize(Self.initialContentSize)
+        window.title = url.lastPathComponent
+        window.subtitle = url.deletingLastPathComponent().lastPathComponent
+        window.representedURL = url
+        window.delegate = self
+    }
+
+    /// Builds a restored document the first time it is shown, keeping the
+    /// frame its window was restored with. Returns false when the file could
+    /// not be read; the window is then closed and `onRestoreFailure` reports
+    /// it, so a file that went missing is never shown as an empty document.
+    @discardableResult
+    func buildRestoredDocumentIfNeeded() -> Bool {
+        guard let url = pendingRestore, let window else { return true }
+        pendingRestore = nil
+        let frame = window.frame
+        window.applyThemeAppearance(for: ThemeStore.shared.current)
+        window.backgroundColor = activeStyleSheet.background
+        buildToolbar()
+        buildInterface()
+        window.setFrame(frame, display: false)
+        wireDocument()
+        observeTheme()
+        installVerticalTabs()
+        do {
+            try open(url, mode: mode)
+            return true
+        } catch {
+            onRestoreFailure?(error, url)
+            window.close()
+            return false
+        }
     }
 
     func open(_ url: URL, mode: RenderMode, linkData: Data? = nil, load: DocumentLoad? = nil) throws {
@@ -2707,6 +2766,8 @@ final class DocumentWindowController: NSWindowController {
 
     @discardableResult
     func documentWillClose() -> Bool {
+        // An unbuilt document has nothing to save and no surface to tear down.
+        guard pendingRestore == nil else { return true }
         guard discardChangesOnClose || !markdownDocument.isDirty || saveDocument() else { return false }
         discardChangesOnClose = false
         presentationSwipe.cancelInFlight(finishingSwitch: false)
@@ -2775,6 +2836,7 @@ final class DocumentWindowController: NSWindowController {
 
 extension DocumentWindowController: NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
+        guard buildRestoredDocumentIfNeeded() else { return }
         restoreInitialReadingPositionIfReady()
         restoreFloatingPanelWindow()
         refreshToolbarSelectionState()
@@ -2788,6 +2850,7 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
+        guard pendingRestore == nil else { return }
         presentationSwipe.cancelInFlight()
         historySwipe.cancelInFlight()
         updateFocusDimmingViews()
@@ -2796,20 +2859,24 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
+        guard pendingRestore == nil else { return }
         if !isFocusModeEnabled { window?.toolbar?.isVisible = true }
         resettleDocumentSurface()
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
+        guard pendingRestore == nil else { return }
         if !isFocusModeEnabled { window?.toolbar?.isVisible = true }
         resettleDocumentSurface()
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
+        guard pendingRestore == nil else { return }
         resettleDocumentSurface()
     }
 
     func windowDidChangeBackingProperties(_ notification: Notification) {
+        guard pendingRestore == nil else { return }
         resettleDocumentSurface()
     }
 
@@ -2843,7 +2910,12 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
-        guard window?.occlusionState.contains(.visible) == false else { return }
+        guard window?.occlusionState.contains(.visible) == false else {
+            // A restored tab that came on screen without becoming key.
+            buildRestoredDocumentIfNeeded()
+            return
+        }
+        guard pendingRestore == nil else { return }
         guard Preferences.shared.values.autosaveEnabled,
               !implicitSaveSuppressed else { return }
         markdownDocument.saveIfNeeded()
