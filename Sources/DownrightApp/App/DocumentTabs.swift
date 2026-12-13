@@ -122,6 +122,11 @@ enum DocumentTabs {
 
     static func select(_ window: NSWindow) {
         window.tabGroup?.selectedWindow = window
+        // Selecting a restored tab is the moment it is first shown, whether or
+        // not AppKit reports the window key. A file that can't be read closes
+        // the tab instead.
+        let controller = window.windowController as? DocumentWindowController
+        guard controller?.buildRestoredDocumentIfNeeded() != false else { return }
         window.makeKeyAndOrderFront(nil)
     }
 }

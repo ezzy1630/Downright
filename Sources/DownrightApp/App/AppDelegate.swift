@@ -406,7 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func focusOpenDocument(at url: URL) -> DocumentWindowController? {
         guard let existing = windowControllers.first(where: {
-            guard let open = $0.markdownDocument.url else { return false }
+            guard let open = $0.documentURL else { return false }
             return FileIdentity.sameFile(open, url)
         }) else { return nil }
         existing.showWindow(nil)
@@ -612,11 +612,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var fullScreen: Bool?
     }
 
-    private func saveSession() {
+    func saveSession() {
         var groupIDs: [ObjectIdentifier: Int] = [:]
         var nextGroupID = 0
         let windows = windowControllers.compactMap { controller -> SessionWindow? in
-            guard let url = controller.markdownDocument.url, let frame = controller.window?.frame else { return nil }
+            guard let url = controller.documentURL, let frame = controller.window?.frame else { return nil }
             let groupID: Int?
             let tabOrder: Int?
             let selected: Bool?
@@ -661,12 +661,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @discardableResult
-    private func restoreSession() -> Bool {
+    func restoreSession() -> Bool {
         guard let windows = SavedFile.readOrMoveAside(AppPaths.sessionFile, decode: {
             try JSONDecoder().decode([SessionWindow].self, from: $0)
         }), !windows.isEmpty else { return false }
 
-        var restored = 0
+        var restored: [DocumentWindowController] = []
         var missing: [String] = []
         var groupHosts: [Int: NSWindow] = [:]
         var selectedWindows: [NSWindow] = []
@@ -682,33 +682,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 missing.append(url.lastPathComponent)
                 continue
             }
-            let host = entry.tabGroup.flatMap { groupHosts[$0] }
-            guard let controller = open(
-                url,
-                mode: RenderMode(rawValue: entry.mode),
-                disposition: host == nil ? .window : .tab,
-                tabbingWith: host,
-                origin: .restoration
-            ) else { continue }
+            guard !windowControllers.contains(where: {
+                $0.documentURL.map { FileIdentity.sameFile($0, url) } == true
+            }) else { continue }
+            // Restored documents are named, not built: only a tab that is on
+            // screen, or becomes key, costs a TextKit surface and its chrome.
+            let controller = DocumentWindowController(
+                restoring: url,
+                mode: RenderMode(rawValue: entry.mode) ?? launchMode ?? Preferences.shared.values.defaultMode
+            )
+            guard let window = controller.window else { continue }
+            adopt(controller)
+            controller.onRestoreFailure = { [weak self, weak controller] error, url in
+                guard let self else { return }
+                // The window closes next; an unreadable file must not end the
+                // app through the last-document behaviour.
+                controller?.onClose = { [weak self, weak controller] in
+                    guard let self else { return }
+                    self.windowControllers.removeAll { $0 === controller }
+                    self.scheduleSessionSave()
+                    if self.windowControllers.isEmpty { self.showStartWindow() }
+                }
+                self.presentOpenFailure(error, url: url)
+            }
             if let frame = AppDelegate.reachableFrame(NSRectFromString(entry.frame)) {
-                controller.window?.setFrame(frame, display: true)
+                window.setFrame(frame, display: false)
             }
-            if entry.fullScreen == true, let restoredWindow = controller.window {
-                DispatchQueue.main.async { restoredWindow.toggleFullScreen(nil) }
+            let host = entry.tabGroup.flatMap { groupHosts[$0] }
+            if let host {
+                host.addTabbedWindow(window, ordered: .above)
+            } else {
+                window.orderFront(nil)
             }
-            if let group = entry.tabGroup, let window = controller.window {
+            if entry.fullScreen == true {
+                DispatchQueue.main.async { window.toggleFullScreen(nil) }
+            }
+            if let group = entry.tabGroup {
                 groupHosts[group] = window
             }
-            if entry.selectedTab == true, let window = controller.window {
+            if entry.selectedTab == true {
                 selectedWindows.append(window)
             }
-            restored += 1
+            restored.append(controller)
         }
         for window in selectedWindows {
             window.tabGroup?.selectedWindow = window
         }
+        let shown = restored.filter { controller in
+            guard let window = controller.window else { return false }
+            return (window.tabGroup?.selectedWindow ?? window) === window
+        }
+        for controller in shown { controller.buildRestoredDocumentIfNeeded() }
         reportSkippedSessionFiles(missing)
-        return restored > 0
+        guard let front = shown.last(where: { $0.window?.isVisible == true })?.window else {
+            return windowControllers.contains { $0.window?.isVisible == true }
+        }
+        front.makeKeyAndOrderFront(nil)
+        return true
     }
 
     static func reachableFrame(_ frame: NSRect) -> NSRect? {

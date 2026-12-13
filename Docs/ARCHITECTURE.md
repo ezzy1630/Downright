@@ -412,6 +412,15 @@ or accept the quit. The prompt disables the watchdog for the rest of that quit
 attempt, including synchronous saves. Approved quits save the window session
 through the same callback as Cmd-Q and Sparkle.
 
+Session restore gives every document a window in its tab group with the
+document's name, folder, and path, and nothing else. The toolbar and interface
+are built and the file is read when `DocumentTabs.select` picks the tab or the
+window first becomes key or visible; the selected tab of each restored group is
+built during restore. Until then the
+controller handles window delegate calls only to build or to close, and
+`documentURL` and `mode` keep the document in the saved session. A file that
+can't be read when its tab is first shown is reported, and the tab closes.
+
 ## Vertical tabs
 
 AppKit owns the tabs. With **Vertical tabs** on, each `DocumentWindow` hides the
