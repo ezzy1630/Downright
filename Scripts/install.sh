@@ -34,7 +34,13 @@ if [ ! -x "$APP_SOURCE/Contents/MacOS/Downright" ]; then
     echo "error: candidate has no Downright executable: $APP_SOURCE" >&2
     exit 1
 fi
-"$ROOT/Scripts/verify-bundle.sh" "$APP_SOURCE"
+# A release build carries its update feed; a development build carries none.
+# Verify each against its own kind, so a downloaded release DMG installs too.
+VERIFY_MODE=()
+if /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$APP_SOURCE/Contents/Info.plist" >/dev/null 2>&1; then
+    VERIFY_MODE=(--production)
+fi
+"$ROOT/Scripts/verify-bundle.sh" "$APP_SOURCE" ${VERIFY_MODE[@]+"${VERIFY_MODE[@]}"}
 
 echo "==> Installing to $APP_DEST"
 DEST_PARENT="$(dirname "$APP_DEST")"
