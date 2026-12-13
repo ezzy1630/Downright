@@ -451,6 +451,10 @@ The collapse button is inside `ToolbarDocumentIdentityView`. Toolbars sharing an
 identifier mirror inserts and removals by position, so a toolbar item for it
 would drop other windows’ items.
 
+The identity measures its title, folder, and state between 120 and 360 points,
+plus the collapse button. A toolbar item measures a custom view only when it is
+inserted, so each change also sets the item's minimum and maximum size.
+
 Re-inserting a tab group’s selected window makes AppKit select and show another
 one. `DocumentTabs.move` steps the neighbours over a selected tab instead.
 

@@ -18,6 +18,7 @@ every release; Sparkle orders updates by it.
 - A window saved larger than the screen comes back within it, so you can reach every edge and resize it.
 - Restoring a session with many documents no longer stalls the launch. Only the document on screen loads right away; each of the others loads when you first select its tab.
 - The Document and Source labels in the toolbar stay readable when the window is in the background, in light and dark appearance, and with Increase Contrast turned on.
+- The document name in the toolbar takes the width it needs. Short names no longer sit in a wide empty box, and long names aren't cut off while there's room for them.
 
 ## [1.1.0] - 2026-12-12
 

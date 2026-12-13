@@ -317,7 +317,8 @@ struct WindowChromeTests {
             toolbar.items.first { $0.itemIdentifier.rawValue == "document-identity" }?.view
                 as? ToolbarDocumentIdentityView
         )
-        #expect(identity.intrinsicContentSize.width == 220)
+        #expect(identity.intrinsicContentSize.width >= 120, "the identity sizes to its text")
+        #expect(identity.intrinsicContentSize.width <= 360)
         #expect(identity.intrinsicContentSize.height == 36)
         #expect(controller.window?.titleVisibility == .hidden)
 
