@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- A window saved larger than the screen comes back within it, so you can reach every edge and resize it.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

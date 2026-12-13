@@ -412,6 +412,11 @@ or accept the quit. The prompt disables the watchdog for the rest of that quit
 attempt, including synchronous saves. Approved quits save the window session
 through the same callback as Cmd-Q and Sparkle.
 
+A saved frame larger than the screen its title bar is on comes back within that
+screen, keeping its top edge where it can. A frame that fits keeps its
+position, even partly off-screen, and a frame whose title bar is on no screen
+is centred on the main screen.
+
 ## Vertical tabs
 
 AppKit owns the tabs. With **Vertical tabs** on, each `DocumentWindow` hides the
