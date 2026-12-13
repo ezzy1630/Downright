@@ -392,11 +392,19 @@ final class DownrightActivatedAppTests: XCTestCase {
         dragged.click()
         assertVerticalTab(last, order: order, list: list, editor: editor)
         let destination = list.buttons[order[0]].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-        dragged.click(forDuration: 0.1, thenDragTo: destination)
+        // The list opens a gap under the pointer while a row is dragged, which
+        // moves the rows. Releasing the instant the pointer arrives dropped the
+        // row wherever that animation happened to be (a runner recording showed
+        // it one slot short); hold over the target, as a person does, so the
+        // drop follows the settled rows.
+        dragged.click(forDuration: 0.2, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.6)
         assertVerticalTab(last, order: [last] + order.dropLast(), list: list, editor: editor)
         retainScreenshot(window, "Reordered vertical tabs")
     }
 
+    /// Regression coverage for the journey in #125, not a reproduction: the
+    /// report came from a fork with a different window model, and this app
+    /// already switched on the first click when the test was added.
     func testVerticalTabsSwitchOnTheFirstClickInABackgroundWindow() throws {
         let files = [try XCTUnwrap(fixture), root.appendingPathComponent("Beta.md"), root.appendingPathComponent("Gamma.md")]
         let names = files.map(\.lastPathComponent)
