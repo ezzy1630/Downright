@@ -500,6 +500,115 @@ extension ToolbarDocumentIdentityView: NSDraggingSource {
     }
 }
 
+/// Label colours for the Document/Source control.
+///
+/// The system label colours are translucent (label 0.85, secondary 0.50,
+/// tertiary 0.26) and are tuned for system backgrounds, not for this control's
+/// glass pill: unselected + inactive text measured 1.9:1 in light and 2.3:1 in
+/// dark. These colours are opaque blends of the theme's own text colour toward
+/// the pill colour, dimmed only as far as the target contrast allows, so the
+/// glass behind them cannot change the result.
+@MainActor
+enum ToolbarPresentationPalette {
+    static func targetContrast(windowActive: Bool, selected: Bool, increaseContrast: Bool) -> CGFloat {
+        if increaseContrast { return 7 }
+        guard windowActive else { return selected ? 4.5 : 3.0 }
+        return 4.5
+    }
+
+    /// How far a state may fade even if more dimming would still meet the
+    /// floor. Without this the selected and unselected segments would both sit
+    /// exactly on 4.5:1 and the selection would disappear.
+    static func maximumDim(windowActive: Bool, selected: Bool, increaseContrast: Bool) -> CGFloat {
+        if increaseContrast { return 0 }
+        if selected { return windowActive ? 0 : 0.2 }
+        return windowActive ? 0.75 : 0.85
+    }
+
+    static func titleColor(
+        sheet: StyleSheet,
+        windowActive: Bool,
+        selected: Bool,
+        increaseContrast: Bool
+    ) -> NSColor {
+        let pill = ChromeGlass.opaqueFallbackColor(sheet, tint: .control)
+        let band = ChromeGlass.opaqueFallbackColor(sheet, tint: .band)
+        let base = composited(sheet.text, over: pill)
+        let target = targetContrast(
+            windowActive: windowActive,
+            selected: selected,
+            increaseContrast: increaseContrast
+        )
+        func acceptable(_ color: NSColor) -> Bool {
+            contrast(color, over: pill) >= target && contrast(color, over: band) >= target
+        }
+        // A theme that cannot reach the target keeps its text colour rather
+        // than becoming unreadable in the other direction.
+        guard !increaseContrast, acceptable(base) else { return base }
+
+        // The largest dim that still satisfies the target, capped per state so
+        // selection stays visible instead of every state landing on the floor.
+        var dimmed: CGFloat = 0
+        var limit = maximumDim(
+            windowActive: windowActive,
+            selected: selected,
+            increaseContrast: increaseContrast
+        )
+        for _ in 0..<24 {
+            let mid = (dimmed + limit) / 2
+            if acceptable(blend(base, toward: pill, fraction: mid)) {
+                dimmed = mid
+            } else {
+                limit = mid
+            }
+        }
+        return blend(base, toward: pill, fraction: dimmed)
+    }
+
+    static func contrast(_ color: NSColor, over background: NSColor) -> CGFloat {
+        contrastRatio(composited(color, over: background), background)
+    }
+
+    static func contrastRatio(_ first: NSColor, _ second: NSColor) -> CGFloat {
+        let a = luminance(first)
+        let b = luminance(second)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    static func composited(_ foreground: NSColor, over background: NSColor) -> NSColor {
+        let f = foreground.usingColorSpace(.sRGB) ?? foreground
+        let b = background.usingColorSpace(.sRGB) ?? background
+        let alpha = f.alphaComponent
+        return NSColor(
+            srgbRed: f.redComponent * alpha + b.redComponent * (1 - alpha),
+            green: f.greenComponent * alpha + b.greenComponent * (1 - alpha),
+            blue: f.blueComponent * alpha + b.blueComponent * (1 - alpha),
+            alpha: 1
+        )
+    }
+
+    static func blend(_ color: NSColor, toward target: NSColor, fraction: CGFloat) -> NSColor {
+        let a = color.usingColorSpace(.sRGB) ?? color
+        let b = target.usingColorSpace(.sRGB) ?? target
+        return NSColor(
+            srgbRed: a.redComponent + (b.redComponent - a.redComponent) * fraction,
+            green: a.greenComponent + (b.greenComponent - a.greenComponent) * fraction,
+            blue: a.blueComponent + (b.blueComponent - a.blueComponent) * fraction,
+            alpha: 1
+        )
+    }
+
+    private static func luminance(_ color: NSColor) -> CGFloat {
+        let rgb = color.usingColorSpace(.sRGB) ?? .black
+        func channel(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(rgb.redComponent)
+            + 0.7152 * channel(rgb.greenComponent)
+            + 0.0722 * channel(rgb.blueComponent)
+    }
+}
+
 @MainActor
 final class ToolbarPresentationControl: Motion.SpringSurfaceView {
     var styleSheet: StyleSheet = .current {
@@ -637,8 +746,15 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
         super.viewDidMoveToWindow()
         stopObservingWindowActivation()
         guard let window else { return }
-        activationObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        activationObservers = [
+            (NSWindow.didBecomeKeyNotification, window),
+            (NSWindow.didResignKeyNotification, window),
+            // Cmd-Tab away often leaves the window "key" inside an inactive app;
+            // the control follows the app's state as well as the window's.
+            (NSApplication.didBecomeActiveNotification, NSApp),
+            (NSApplication.didResignActiveNotification, NSApp),
+        ].map { name, object in
+            NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshWindowEmphasis(animated: true) }
             }
         }
@@ -841,7 +957,7 @@ final class ToolbarPresentationControl: Motion.SpringSurfaceView {
     }
 
     private func refreshWindowEmphasis(animated: Bool) {
-        let active = window?.isKeyWindow == true
+        let active = NSApp.isActive && window?.isKeyWindow == true
         documentButton.setWindowActive(active)
         sourceButton.setWindowActive(active)
         let opacity = ToolbarChromePolicy.indicatorOpacity(
@@ -1072,14 +1188,17 @@ private final class ToolbarModeButton: ToolbarInteractiveButton {
     }
 
     private var titleColor: NSColor {
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        switch (isWindowActive, isSelected) {
-        case (true, true): return .labelColor
-        case (true, false) where increaseContrast: return .labelColor
-        case (true, false), (false, true): return .secondaryLabelColor
-        case (false, false): return .tertiaryLabelColor
-        }
+        ToolbarPresentationPalette.titleColor(
+            sheet: styleSheet,
+            windowActive: isWindowActive,
+            selected: isSelected,
+            increaseContrast: styleSheet.increaseContrast
+        )
     }
+
+    // The title colour comes from the theme, so a theme or appearance change
+    // has to redraw it.
+    override func styleSheetDidChange() { updateTitle() }
 
     func setWindowActive(_ active: Bool) {
         guard active != isWindowActive else { return }
