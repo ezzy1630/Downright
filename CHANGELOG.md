@@ -12,6 +12,8 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-14
+
 ### Fixed
 
 - Settings keeps the size you give it. Switching panes no longer snaps the window back to a fixed size, a pane makes the window taller only when its settings wouldn't fit, and Settings reopens at the size you left it.
