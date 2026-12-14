@@ -100,6 +100,29 @@ struct SettingsPaneTests {
         }
     }
 
+    /// The tab view controller may add its toolbar only once the window is
+    /// on screen, after the saved frame was applied; reopening must not add
+    /// that toolbar's height to the window every time.
+    @Test
+    func reopeningAShownSettingsWindowDoesNotGrowIt() throws {
+        try withSettingsDefaults {
+            UserDefaults.standard.set(
+                SettingsPane.allCases.firstIndex(of: .appearance), forKey: Self.selectedPaneKey
+            )
+            var sizes: [NSSize] = []
+            for _ in 0..<3 {
+                let controller = PreferencesWindowController()
+                let window = try #require(controller.window)
+                controller.showWindow(nil)
+                if sizes.isEmpty { window.setContentSize(NSSize(width: 880, height: 520)) }
+                sizes.append(try contentSize(of: window))
+                window.saveFrame(usingName: Self.frameName)
+                controller.close()
+            }
+            #expect(Set(sizes.map { "\($0)" }).count == 1, "the window changed size across reopenings: \(sizes)")
+        }
+    }
+
     @Test
     func aPaneThatFitsShowsNoScroller() throws {
         let pane = PreferencesPane(pane: .general, rows: {
