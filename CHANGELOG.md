@@ -12,6 +12,15 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-14
+
+### Fixed
+
+- Settings keeps the size you give it. Switching panes no longer snaps the window back to a fixed size, a pane makes the window taller only when its settings wouldn't fit, and Settings reopens at the size you left it.
+- Settings panes no longer show a scroll bar when there's nothing to scroll.
+- The icons in the round toolbar buttons, such as Find, stay centered in their circles.
+- Superscript numbers such as 10¹⁸ sit at one height and no longer leave a gap after them in the Reading typography preset.
+
 ## [1.1.1] - 2026-12-12
 
 ### Fixed

@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 
 public enum MarkdownCLI {
-    public static let version = "1.1.1"
+    public static let version = "1.1.2"
 
     public static let maximumSettingsBytes = 1_048_576
 
