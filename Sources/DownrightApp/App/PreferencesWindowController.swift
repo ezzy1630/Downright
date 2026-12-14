@@ -52,6 +52,7 @@ final class PreferencesWindowController: NSWindowController, NSSearchFieldDelega
         window.setContentSize(NSSize(width: 760, height: 620))
         window.contentMinSize = NSSize(width: 620, height: 420)
         window.setFrameAutosaveName("DownrightSettingsWindow")
+        _ = window.setFrameUsingName("DownrightSettingsWindow")
         self.init(window: window, tabs: tabs)
     }
 
@@ -86,7 +87,7 @@ final class PreferencesWindowController: NSWindowController, NSSearchFieldDelega
             MainActor.assumeIsolated { self?.selectedPaneDidChange() }
         }
         installSearchField(in: window)
-        resizeWindow(for: SettingsPane.allCases[tabs.selectedTabViewItemIndex], animated: false)
+        growWindow(toFit: SettingsPane.allCases[tabs.selectedTabViewItemIndex], animated: false)
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -117,17 +118,26 @@ final class PreferencesWindowController: NSWindowController, NSSearchFieldDelega
         let index = tabs.selectedTabViewItemIndex
         guard SettingsPane.allCases.indices.contains(index) else { return }
         UserDefaults.standard.set(index, forKey: "settings.selectedPane")
-        resizeWindow(for: SettingsPane.allCases[index], animated: true)
+        growWindow(toFit: SettingsPane.allCases[index], animated: true)
     }
 
-    private func resizeWindow(for pane: SettingsPane, animated: Bool) {
-        let height: CGFloat = switch pane {
+    /// Each pane has a height below which its rows are cut off.  A window
+    /// shorter than that grows downwards from its top edge; a window already
+    /// tall enough, and the width, stay as the reader left them.
+    private func growWindow(toFit pane: SettingsPane, animated: Bool) {
+        let minimumHeight: CGFloat = switch pane {
         case .appearance, .updates: 460
         case .history: 500
         case .general, .editor, .typography: 620
         case .keys: 680
         }
-        window?.setContentSize(NSSize(width: 760, height: height))
+        guard let window, let content = window.contentView else { return }
+        let shortfall = minimumHeight - content.frame.height
+        guard shortfall > 0 else { return }
+        var frame = window.frame
+        frame.origin.y -= shortfall
+        frame.size.height += shortfall
+        window.setFrame(frame, display: true, animate: animated && window.isVisible)
     }
 
     private func installSearchField(in window: NSWindow) {
@@ -407,6 +417,7 @@ final class PreferencesPane: NSViewController, PreferenceSearchable {
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.contentView.drawsBackground = false
         scroll.documentView = stack
@@ -1217,6 +1228,7 @@ final class KeybindingsPane: NSViewController, PreferenceSearchable {
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
 
         let hint = NSTextField(labelWithString: L10n.tr("Select a command and press Record, or double-click its shortcut. ⌫ clears it, ⎋ stops recording."))
         hint.font = .systemFont(ofSize: 11)

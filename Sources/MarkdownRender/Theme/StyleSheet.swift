@@ -205,11 +205,19 @@ public struct StyleSheet {
     private static func clampLevel(_ level: Int) -> Int { min(6, max(1, level)) }
 
     static func proseFont(typography: TypographyConfig, size: CGFloat, weight: NSFont.Weight) -> NSFont {
-        if let family = typography.customBodyFamily,
-           let font = familyFont(family: family, size: size, weight: weight) {
-            return font
-        }
-        return systemFont(preset: typography.preset, size: size, weight: weight)
+        let face = typography.customBodyFamily.flatMap { familyFont(family: $0, size: size, weight: weight) }
+            ?? systemFont(preset: typography.preset, size: size, weight: weight)
+        return fallingBackToSystemFont(face, weight: weight)
+    }
+
+    /// Characters a face lacks come from SF at the same size and weight.  New
+    /// York has ¹²³ but none of ⁰ or ⁴–⁹; the system cascade found those in a
+    /// face that set them small, low and full-width beside the others.
+    private static func fallingBackToSystemFont(_ font: NSFont, weight: NSFont.Weight) -> NSFont {
+        let system = NSFont.systemFont(ofSize: font.pointSize, weight: weight)
+        guard font.fontName != system.fontName else { return font }
+        let descriptor = font.fontDescriptor.addingAttributes([.cascadeList: [system.fontDescriptor]])
+        return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
     }
 
     static func familyFont(family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont? {
@@ -305,8 +313,12 @@ public struct StyleSheet {
         skew.transformStruct = NSAffineTransformStruct(
             m11: size, m12: 0, m21: 0.21 * size, m22: size, tX: 0, tY: 0
         )
-        let descriptor = font.fontDescriptor.addingAttributes([.matrix: skew])
-        return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+        // Skewing a descriptor that carries a cascade list scaled the face by
+        // its size twice (16 pt became 256 pt), so the slant starts from the
+        // plain face.
+        let upright = NSFont(name: font.fontName, size: size) ?? font
+        let descriptor = upright.fontDescriptor.addingAttributes([.matrix: skew])
+        return NSFont(descriptor: descriptor, size: size) ?? font
     }
 
     private static func averageCharacterWidth(of font: NSFont) -> CGFloat {

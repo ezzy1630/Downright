@@ -1391,8 +1391,12 @@ final class ToolbarActionButton: ToolbarInteractiveButton {
             addSubview(glass)
             symbolView.image = configuredImage
             symbolView.imageScaling = .scaleProportionallyDown
-            symbolView.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+            symbolView.translatesAutoresizingMaskIntoConstraints = false
             glass.contentView.addSubview(symbolView)
+            NSLayoutConstraint.activate([
+                symbolView.centerXAnchor.constraint(equalTo: glass.contentView.centerXAnchor),
+                symbolView.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
+            ])
             self.glass = glass
         }
         applyTint()
@@ -1407,7 +1411,6 @@ final class ToolbarActionButton: ToolbarInteractiveButton {
     override func layout() {
         super.layout()
         glass?.frame = bounds
-        symbolView.frame = bounds.insetBy(dx: 8, dy: 8)
     }
 
     private func applyTint() {
