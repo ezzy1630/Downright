@@ -347,6 +347,11 @@ changed draft and reveals the original table only while its revision is current.
 
 ## File watching and snapshots
 
+History pruning commits the reduced version indexes before reclaiming any
+objects, including objects shared by several documents. If an index cannot
+be read or committed, leave the objects for another pass. A failed deletion
+does not count as recovered space.
+
 Watch the parent directory with FSEvents. Do not watch only the inode; atomic
 writes replace the inode. On a local disk the watcher does nothing between
 events. Network and other volumes, whose changes FSEvents can miss, are also

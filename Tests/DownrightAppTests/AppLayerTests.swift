@@ -369,6 +369,39 @@ struct AppLayerTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func pruneCannotDropObjectsUntilTheIndexIsWritable(global: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let history = root.appendingPathComponent("history", isDirectory: true)
+        let store = SnapshotStore(historyDirectory: history)
+        let document = root.appendingPathComponent("note.md")
+        let directory = history.appendingPathComponent("index", isDirectory: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let earlier = try #require(store.record("earlier", for: document, kind: .baseline))
+        let latest = try #require(store.record("latest", for: document, kind: .local))
+        await store.waitForPendingWrites()
+        try #require(store.versions(for: document).count == 2)
+        if global { store.maximumBytes = 0 } else { store.maximumBytesPerDocument = 0 }
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+
+        let failed = await store.pruneOneGenerationForTesting()
+        #expect(failed.droppedVersions.isEmpty)
+        #expect(failed.freedBytes == 0)
+        #expect(store.versions(for: document).count == 2)
+        #expect(store.content(for: earlier) == .text("earlier"))
+        #expect(store.content(for: latest) == .text("latest"))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        let retry = await store.pruneOneGenerationForTesting()
+        #expect(retry.freedBytes > 0)
+        #expect(store.versions(for: document).map(\.hash) == [latest.hash])
+        #expect(store.content(for: earlier) == .missing)
+        #expect(store.content(for: latest) == .text("latest"))
+    }
+
     @Test func pruneDoesNotRewriteUnchangedIndex() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("downright-prune-\(UUID().uuidString)", isDirectory: true)
