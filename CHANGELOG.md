@@ -16,6 +16,10 @@ every release; Sparkle orders updates by it.
 
 - The Workspace panel opens tall enough to show its files, search results and backlinks. Find in Sibling Files, Review, Check Images and Selection Details open with room for their contents too.
 
+### Changed
+
+- After an update, a small window asks if you'd like to star Downright on GitHub, replacing the line at the end of What's New. It comes back at most every two weeks, and never once you've opened the page.
+
 ## [1.1.3] - 2026-12-16
 
 ### Fixed

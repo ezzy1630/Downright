@@ -1,5 +1,6 @@
 import AppKit
 import MarkdownRender
+import NativeUITestSupport
 import Testing
 @testable import DownrightApp
 
@@ -53,7 +54,7 @@ struct StarPromptUsageTests {
 
     @Test func retirementSurvivesPreferencesRoundTripAndFurtherUse() throws {
         var preferences = Preferences.Values()
-        preferences.starPrompt.retire()
+        preferences.starPrompt.recordAsk(at: Date())
         var restored = try JSONDecoder().decode(
             Preferences.Values.self, from: JSONEncoder().encode(preferences)
         )
@@ -64,15 +65,37 @@ struct StarPromptUsageTests {
         #expect(restored.starPrompt == preferences.starPrompt)
     }
 
-    @Test func whatsNewKeepsAskingUntilTheRepositoryWasOpened() throws {
-        // Saved by 1.1.2, whose one offer had already been shown.
+    @Test func updatesAskAgainOnlyAfterTwoWeeksAndNeverOnceOpened() throws {
+        // Saved by 1.1.3, whose one offer had already been shown.
         let saved = Data(#"{"documentOpens":5,"foregroundSeconds":600,"hasBeenOffered":true}"#.utf8)
         var usage = try JSONDecoder().decode(StarPromptUsage.self, from: saved)
-        #expect(!usage.hasOpenedRepository)
+        let first = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        let gap = StarPromptUsage.minimumSecondsBetweenAsks
+        #expect(!usage.awaitsUpdateAsk)
+        usage.recordUpdate(at: first)
+        #expect(usage.awaitsUpdateAsk)
+
+        // Quitting before the popup appears keeps the ask.
+        usage = try JSONDecoder().decode(StarPromptUsage.self, from: JSONEncoder().encode(usage))
+        #expect(usage.awaitsUpdateAsk)
+        usage.recordAsk(at: first)
+        #expect(!usage.awaitsUpdateAsk)
+        usage.recordUpdate(at: first + gap - 1)
+        #expect(!usage.awaitsUpdateAsk)
+        usage.recordUpdate(at: first + gap)
+        #expect(usage.awaitsUpdateAsk)
         usage.recordRepositoryOpened()
-        let relaunched = try JSONDecoder().decode(StarPromptUsage.self, from: JSONEncoder().encode(usage))
-        #expect(relaunched.hasOpenedRepository)
-        #expect(relaunched.hasBeenOffered)
+        #expect(!usage.awaitsUpdateAsk)
+        usage.recordUpdate(at: first + gap * 10)
+        #expect(!usage.awaitsUpdateAsk)
+    }
+
+    @Test func aClockSetBackDoesNotSilenceTheAsk() {
+        var usage = StarPromptUsage()
+        let now = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        usage.recordAsk(at: now + 365 * 24 * 60 * 60)
+        usage.recordUpdate(at: now)
+        #expect(usage.awaitsUpdateAsk)
     }
 
     @Test func legacyPreferencesStartWithoutInventedUsage() throws {
@@ -173,9 +196,78 @@ struct StarPromptNoticeTests {
             forName: Preferences.didChange, object: Preferences.shared, queue: .main
         ) { _ in notifications += 1 }
         defer { NotificationCenter.default.removeObserver(observer) }
-        Preferences.shared.update { $0.starPrompt.retire() }
+        Preferences.shared.update { $0.starPrompt.recordAsk(at: Date()) }
         #expect(notifications == 0)
         Preferences.shared.update { $0.showInvisibles.toggle() }
         #expect(notifications == 1)
+    }
+}
+
+@Suite(.serialized)
+@MainActor
+struct StarPopupTests {
+    private func parent() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    @Test func anUpdateAsksOnceOverTheDocument() throws {
+        let window = parent()
+        defer { window.close() }
+        var available: NSWindow?
+        var saved = StarPromptUsage()
+        var opened = 0
+        let coordinator = StarPromptCoordinator(
+            usage: StarPromptUsage(), save: { saved = $0 }, document: { nil },
+            updateAskWindow: { available }, openRepository: { opened += 1 }
+        )
+        defer { coordinator.stop() }
+        coordinator.askAfterUpdate()
+        #expect(coordinator.popup == nil, "Asked without an update")
+        coordinator.recordUpdate()
+        coordinator.askAfterUpdate()
+        #expect(coordinator.popup == nil && saved.awaitsUpdateAsk, "Used up the ask with no window to show it over")
+
+        available = window
+        coordinator.askAfterUpdate()
+        let popup = try #require(coordinator.popup?.window)
+        #expect(abs(popup.frame.midX - window.frame.midX) <= 1)
+        #expect(!saved.awaitsUpdateAsk && saved.hasBeenOffered)
+        try #require(popup.contentView as? StarPopupView).star.performClick(nil)
+        #expect(opened == 1 && !popup.isVisible)
+
+        coordinator.recordUpdate()
+        #expect(!saved.awaitsUpdateAsk, "Asked again straight after the next update")
+    }
+
+    @Test func strayKeysDoNotOpenTheRepositoryAndEscapeCloses() throws {
+        let window = parent()
+        defer { window.close() }
+        var opened = 0
+        let controller = StarPopupWindowController(openRepository: { opened += 1 })
+        controller.show(over: window)
+        let popup = try #require(controller.window)
+        let input = WindowInput(popup)
+        #expect(popup.firstResponder === popup)
+        try input.press(.return)
+        try input.type(" ")
+        #expect(opened == 0 && popup.isVisible)
+        try input.press(.escape)
+        #expect(opened == 0 && !popup.isVisible)
+    }
+
+    @Test func theWordsAndButtonsFit() throws {
+        let controller = StarPopupWindowController(openRepository: {})
+        defer { controller.close() }
+        let view = try #require(controller.window?.contentView as? StarPopupView)
+        view.layoutSubtreeIfNeeded()
+        for label in view.subviews.compactMap({ $0 as? NSTextField }) {
+            #expect(label.frame.height >= label.intrinsicContentSize.height - 0.5)
+            #expect(view.bounds.contains(label.frame))
+        }
+        #expect(view.bounds.contains(view.star.frame) && view.bounds.contains(view.notNow.frame))
+        #expect(view.star.frame.minY >= view.notNow.frame.maxY)
     }
 }
