@@ -305,6 +305,9 @@ closing fence rows redirect a click into the code body.
 Source mode lays out physical lines without joining hard-wrapped prose. Its
 gutter and Go to Line use the parser's UTF-16 line starts, including LF, lone
 CR, and CRLF. The layout keeps the original separators in storage and on disk.
+The Source rail draws numbers and wrap arrows at the centers of the visible
+TextKit line fragments, including wraps in the last paragraph. It never
+estimates a row by stepping through the page in body-font increments.
 
 Document commands apply source edits, reparse, and decorate inside one undo
 group. Return uses the current source to continue a list in one undo step. It
