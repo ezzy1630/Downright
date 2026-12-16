@@ -51,6 +51,8 @@ struct CompositionLayoutTests {
         var rows: [Row] = []
         layout.enumerateTextLayoutFragments(from: viewport.location, options: []) { fragment in
             guard fragment.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending else { return false }
+            // A row TextKit has not laid out yet has no place on screen.
+            guard fragment.state == .layoutAvailable else { return true }
             let offset = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
             let text = (fragment.textElement as? NSTextParagraph)?.attributedString.string ?? ""
             rows.append(Row(offset: offset, frame: fragment.layoutFragmentFrame, text: String(text.prefix(14))))
