@@ -4,7 +4,6 @@ import MarkdownCore
 public final class GutterRailView: NSView {
     weak var textView: MarkdownTextView?
 
-    private var markers: [(offset: Int, text: String, level: Int)] = []
     private var changeBars: [(kind: ChangeKind, range: NSRange)] = []
     private var headingMenuAction: HeadingMenuAction?
     private var trackingArea: NSTrackingArea?
@@ -58,7 +57,6 @@ public final class GutterRailView: NSView {
 
     public func reload() {
         guard let textView else { return }
-        markers = textView.engine.gutterMarkers(document: textView.parsedDocument)
         changeBars = textView.changeMarks.map { ($0.kind, $0.range) }
         needsDisplay = true
     }

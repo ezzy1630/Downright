@@ -72,8 +72,6 @@ final class SnapshotStore: @unchecked Sendable {
     private var stateOrder: [String] = []
     private let maximumCachedDocuments = 512
     private var lastPrune: Date = .distantPast
-    private var evictedVersionsByDocument: [String: Int] = [:]
-    private var lastReport = PruneReport()
     private let historyDirectory: URL
 
     init(historyDirectory: URL = AppPaths.historyDirectory) {
@@ -295,7 +293,6 @@ final class SnapshotStore: @unchecked Sendable {
         }
         let cutoff = Date().addingTimeInterval(-limits.0)
         var report = PruneReport()
-        defer { recordPrune(report) }
         guard let files = try? fm.contentsOfDirectory(
             at: indexDirectory, includingPropertiesForKeys: nil
         ) else { return report }
@@ -382,15 +379,6 @@ final class SnapshotStore: @unchecked Sendable {
             objects.append((url, size, values.contentModificationDate ?? .distantPast, url.lastPathComponent))
         }
         return objects
-    }
-
-    private func recordPrune(_ report: PruneReport) {
-        pendingLock.lock()
-        defer { pendingLock.unlock() }
-        lastReport = report
-        for (key, count) in report.droppedVersions {
-            evictedVersionsByDocument[key, default: 0] += count
-        }
     }
 
     static func hash(_ text: String) -> String {

@@ -362,7 +362,6 @@ public final class MarkdownTextView: NSTextView {
     private var animationOverlays: [ImagePlaybackAnchor: AnimatedImagePlaybackView] = [:]
     private var imagePlaybackIntent: Set<ImagePlaybackAnchor> = []
     private var imagePresentationGeneration = 0
-    private var inlineRefreshPending = false
     private var inlineRefreshWorkItem: DispatchWorkItem?
     private var pendingResponsiveAnchor: ViewportAnchor?
     /// Set when keyboard or pointer input moves the camera while a responsive
@@ -506,12 +505,10 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func scheduleInlineImageRefresh() {
-        inlineRefreshPending = true
         inlineRefreshWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.inlineRefreshWorkItem = nil
-            self.inlineRefreshPending = false
             self.refreshInlineImages()
         }
         inlineRefreshWorkItem = workItem
@@ -896,7 +893,6 @@ public final class MarkdownTextView: NSTextView {
         scrollCoalesceWorkItem = nil
         inlineRefreshWorkItem?.cancel()
         inlineRefreshWorkItem = nil
-        inlineRefreshPending = false
         localEditViewportAnchor = nil
         nextDocumentUpdateViewportY = nil
         undoRedoViewport = nil
