@@ -114,6 +114,11 @@ final class HistorySwipeCoordinator: ScrollGestureHandler {
         isTracking ? direction : nil
     }
 
+    func newPhysicalGesture() {
+        swallowsMomentum = false
+        cancelInFlight()
+    }
+
     @discardableResult
     func handle(_ event: NSEvent) -> Bool {
         guard event.hasPreciseScrollingDeltas else { return false }
@@ -126,7 +131,7 @@ final class HistorySwipeCoordinator: ScrollGestureHandler {
             return swallow
         }
 
-        if event.phase == .began { swallowsMomentum = false }
+        if event.phase == .began { newPhysicalGesture() }
 
         if !isClaimingGesture,
            !HistorySwipePolicy.isSpelledCorrectly(ScrollGestureModifiers.held(in: event)) {
@@ -148,13 +153,12 @@ final class HistorySwipeCoordinator: ScrollGestureHandler {
     }
 
     func cancelInFlight() {
-        guard state == .swiping || state == .settling else { return }
+        let heldPage = isClaimingGesture
         state = .idle
-        gives.release()
+        if heldPage { gives.release() }
     }
 
     private func beginGesture(at timestamp: TimeInterval) {
-        if state == .settling { finishSettle() }
         state = .undecided
         horizontalTravel = 0
         verticalTravel = 0

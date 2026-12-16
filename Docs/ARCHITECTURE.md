@@ -422,6 +422,12 @@ run them without an isolated Application Support directory.
 
 ## Reader profiles and window restoration
 
+Opening or closing a split preserves editor focus without stealing it from
+another control. Closing the document records the active pane’s selection.
+An interrupted swipe hands the page back on window deactivation or a new
+physical gesture. A change notice fades only on entry and dismissal; refresh
+or hover cancels any older dismissal, and Reduce Motion skips both fades.
+
 The active Reader Profile lives in per-document reading state. Each style-sheet
 rebuild starts with the selected theme and Typography settings, then applies the
 profile’s width, type scale, and motion preference to both panes. Revert in the

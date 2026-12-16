@@ -468,6 +468,7 @@ struct NativeUIDriverTests {
             let left = try #require(ui.controller.primaryContainer?.textView)
             let right = try #require(ui.controller.splitContainer?.textView)
             ui.layout()
+            ui.check(ui.window.firstResponder === left, "Reparenting the editor lost keyboard focus")
             let location = try ui.range(of: "Markdown").location
             let target = try ui.point(atSourceOffset: location, in: right)
             try ui.input.click(at: target)
@@ -479,6 +480,10 @@ struct NativeUIDriverTests {
             try ui.input.sendAction(action, to: ui.controller, from: split)
             ui.check(ui.controller.splitContainer == nil && ui.source == edited,
                      "Closing the second pane did not preserve the edit")
+            ui.check(ui.window.firstResponder === left, "Closing the focused split left no editor ready to type")
+            try ui.type("?")
+            ui.check(ui.source == "# Title\n\nLeft and right read the same !?Markdown.",
+                     "The surviving editor did not inherit the active caret")
         }
     }
 

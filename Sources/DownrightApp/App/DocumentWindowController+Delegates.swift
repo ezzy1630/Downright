@@ -691,7 +691,8 @@ extension DocumentWindowController: ChangeSummaryBarDelegate {
     }
 
     func changeSummaryBar(_ bar: ChangeSummaryBarView, isHovered: Bool) {
-        if isHovered { changeSummaryDismissWorkItem?.cancel() } else { scheduleChangeSummaryDismissal() }
+        guard bar === changeSummaryBar else { return }
+        if isHovered { holdChangeSummary() } else { scheduleChangeSummaryDismissal() }
     }
 
     func changeSummaryBarDidRequestMarkReviewed(_ bar: ChangeSummaryBarView) {

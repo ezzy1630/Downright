@@ -479,6 +479,7 @@ final class DocumentWindowController: NSWindowController {
 
     func resetTransientChrome() {
         presentationSwipe.cancelInFlight(finishingSwitch: false)
+        historySwipe.cancelInFlight()
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
         cancelSiblingSearch()
@@ -1455,8 +1456,9 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func showChangeSummary(_ message: String? = nil) {
-        changeSummaryDismissWorkItem?.cancel()
-        if changeSummaryBar == nil {
+        let entering = changeSummaryBar == nil
+        holdChangeSummary()
+        if entering {
             let bar = ChangeSummaryBarView()
             bar.delegate = self
             bar.styleSheet = activeStyleSheet
@@ -1483,7 +1485,7 @@ final class DocumentWindowController: NSWindowController {
         )
         rootView.needsLayout = true
         rootView.layoutSubtreeIfNeeded()
-        animateChangeSummaryInIfNeeded()
+        if entering { fadeChangeSummary(entering: true) }
         if changeSummaryBar?.isHovered != true { scheduleChangeSummaryDismissal() }
     }
 
@@ -1512,86 +1514,56 @@ final class DocumentWindowController: NSWindowController {
         rootView.needsLayout = true
     }
 
-    func dismissChangeSummary() {
+    func holdChangeSummary() {
+        // Cancel first: removing a layer animation can run its completion.
         changeSummaryDismissWorkItem?.cancel()
+        changeSummaryBar?.layer?.removeAnimation(forKey: "change-summary-opacity")
+    }
+
+    func dismissChangeSummary() {
+        holdChangeSummary()
         changeSummaryDismissWorkItem = nil
-        if let changeSummaryBar {
-            changeSummaryBar.removeFromSuperview()
-        }
+        changeSummaryBar?.delegate = nil
+        changeSummaryBar?.removeFromSuperview()
         changeSummaryBar = nil
+        changeSummaryTopConstraint = nil
         rootView.needsLayout = true
     }
 
     func scheduleChangeSummaryDismissal() {
         changeSummaryDismissWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.animateChangeSummaryOut() }
+        let work = DispatchWorkItem { [weak self] in self?.fadeChangeSummary(entering: false) }
         changeSummaryDismissWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
     }
 
-    private func animateChangeSummaryInIfNeeded() {
-        guard let bar = changeSummaryBar else { return }
-        bar.layer?.removeAllAnimations()
+    private func fadeChangeSummary(entering: Bool) {
+        guard let bar = changeSummaryBar, !bar.isHovered else { return }
         guard !activeStyleSheet.reduceMotion, let layer = bar.layer else {
-            bar.alphaValue = 1
+            if !entering { dismissChangeSummary() }
             return
         }
-
-        let transform = CAKeyframeAnimation(keyPath: "transform")
-        transform.values = [
-            CATransform3DMakeScale(0.72, 0.82, 1),
-            CATransform3DMakeScale(1.04, 0.96, 1),
-            CATransform3DIdentity,
-        ]
-        transform.keyTimes = [0, 0.64, 1]
-        transform.timingFunctions = [
-            CAMediaTimingFunction(name: .easeOut),
-            CAMediaTimingFunction(name: .easeInEaseOut),
-        ]
-        transform.duration = 0.42
-
         let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 0
-        opacity.toValue = 1
-        opacity.duration = 0.20
-        layer.add(transform, forKey: "change-toast-materialize")
-        layer.add(opacity, forKey: "change-toast-fade-in")
-        bar.alphaValue = 1
+        opacity.fromValue = entering ? 0 : 1
+        opacity.toValue = entering ? 1 : 0
+        opacity.duration = Motion.quick
+        opacity.timingFunction = Motion.timing(.easeOut)
+        CATransaction.begin()
+        if !entering, let ticket = changeSummaryDismissWorkItem {
+            opacity.isRemovedOnCompletion = false
+            opacity.fillMode = .forwards
+            CATransaction.setCompletionBlock { [weak self] in
+                self?.finishChangeSummaryDismissal(ticket)
+            }
+        }
+        layer.add(opacity, forKey: "change-summary-opacity")
+        CATransaction.commit()
     }
 
-    private func animateChangeSummaryOut() {
-        guard let bar = changeSummaryBar else { return }
-        changeSummaryDismissWorkItem = nil
-        guard !activeStyleSheet.reduceMotion, let layer = bar.layer else {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                bar.animator().alphaValue = 0
-            } completionHandler: { [weak self] in
-                Task { @MainActor in self?.dismissChangeSummary() }
-            }
-            return
-        }
-
-        let group = CAAnimationGroup()
-        let transform = CAKeyframeAnimation(keyPath: "transform")
-        transform.values = [
-            CATransform3DIdentity,
-            CATransform3DMakeScale(1.03, 0.94, 1),
-            CATransform3DMakeScale(0.62, 0.74, 1),
-        ]
-        transform.keyTimes = [0, 0.30, 1]
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 1
-        opacity.toValue = 0
-        group.animations = [transform, opacity]
-        group.duration = 0.34
-        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        group.isRemovedOnCompletion = false
-        group.fillMode = .forwards
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in self?.dismissChangeSummary() }
-        layer.add(group, forKey: "change-toast-dematerialize")
-        CATransaction.commit()
+    func finishChangeSummaryDismissal(_ ticket: DispatchWorkItem) {
+        guard changeSummaryDismissWorkItem === ticket, !ticket.isCancelled,
+              changeSummaryBar?.isHovered == false else { return }
+        dismissChangeSummary()
     }
 
     deinit {
@@ -2615,6 +2587,10 @@ final class DocumentWindowController: NSWindowController {
 
     func toggleSplitView() {
         presentationSwipe.cancelInFlight()
+        historySwipe.cancelInFlight()
+        // Reparenting the primary pane removes its first responder. Restore
+        // editor focus only if a pane owned it; leave Find and inspectors alone.
+        let editorHadFocus = documentPanes.contains { window?.firstResponder === $0.textView }
         if let split = splitViewContainer {
             // Preserve the pane the user was actually working in. Removing a
             // focused split pane without handing its caret and camera back to
@@ -2646,7 +2622,7 @@ final class DocumentWindowController: NSWindowController {
             primaryContainer.textView.resizeToFitContent()
             primaryContainer.textView.restoreReadingPosition(anchor)
             markdownDocument.state.splitViewEnabled = false
-            window?.makeFirstResponder(primaryContainer.textView)
+            if editorHadFocus { window?.makeFirstResponder(primaryContainer.textView) }
             return
         }
 
@@ -2696,6 +2672,7 @@ final class DocumentWindowController: NSWindowController {
         markdownDocument.state.splitViewEnabled = true
         if isFocusModeEnabled { installFocusDimmingView(in: second) }
         synchronizePanes(from: source)
+        if editorHadFocus { window?.makeFirstResponder(source) }
     }
 
     private func installFocusDimmingView(in container: MarkdownContainerView) {
@@ -2792,7 +2769,10 @@ final class DocumentWindowController: NSWindowController {
         guard pendingRestore == nil else { return true }
         guard discardChangesOnClose || !markdownDocument.isDirty || saveDocument() else { return false }
         discardChangesOnClose = false
+        let selection = containerTextView.sourceSelectedRange
         presentationSwipe.cancelInFlight(finishingSwitch: false)
+        historySwipe.cancelInFlight()
+        dismissChangeSummary()
         stopSpeaking()
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
@@ -2800,7 +2780,6 @@ final class DocumentWindowController: NSWindowController {
         autosaveWorkItem?.cancel()
         removeFocusDimmingViews(animated: false)
         removeFloatingSurface()
-        let selection = primaryContainer.textView.sourceSelectedRange
         markdownDocument.state.selectionLocation = selection.location
         markdownDocument.state.selectionLength = selection.length
         markdownDocument.state.splitViewEnabled = splitViewContainer != nil
@@ -2865,6 +2844,10 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        guard pendingRestore == nil else { return }
+        // A different window can receive the end of a trackpad gesture.
+        presentationSwipe.cancelInFlight()
+        historySwipe.cancelInFlight()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {

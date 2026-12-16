@@ -177,6 +177,37 @@ struct TearSecondRegressionTests {
         #expect((document.text as NSString).substring(with: heading.range).contains("Heading"))
     }
 
+    @Test func staleChangeFadeCannotDismissANewerMessage() throws {
+        let controller = sizedSwipeController(reduceMotion: false)
+        defer { controller.close() }
+        controller.showChangeSummary("First")
+        let previous = try #require(controller.changeSummaryDismissWorkItem)
+        let bar = try #require(controller.changeSummaryBar)
+        previous.perform()
+        controller.showChangeSummary("Second")
+        controller.finishChangeSummaryDismissal(previous)
+        #expect(controller.changeSummaryBar === bar)
+        #expect(bar.message == "Second")
+        #expect(bar.alphaValue == 1)
+        #expect(bar.layer?.animation(forKey: "change-summary-opacity") == nil)
+        let current = try #require(controller.changeSummaryDismissWorkItem)
+        #expect(current !== previous)
+        controller.finishChangeSummaryDismissal(current)
+        #expect(controller.changeSummaryBar == nil)
+        #expect(controller.changeSummaryTopConstraint == nil)
+    }
+
+    @Test func reducedMotionSkipsBothChangeFades() throws {
+        let controller = sizedSwipeController(reduceMotion: true)
+        defer { controller.close() }
+        controller.showChangeSummary("Updated")
+        let bar = try #require(controller.changeSummaryBar)
+        #expect(bar.layer?.animation(forKey: "change-summary-opacity") == nil)
+        let ticket = try #require(controller.changeSummaryDismissWorkItem)
+        ticket.perform()
+        #expect(controller.changeSummaryBar == nil)
+    }
+
     @Test func theChangeBarStaysWhileThePointerIsOnIt() throws {
         let controller = DocumentWindowController()
         defer { controller.close() }
