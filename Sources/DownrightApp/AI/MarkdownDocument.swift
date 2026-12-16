@@ -251,7 +251,10 @@ final class MarkdownDocument: NSObject {
         url?.deletingPathExtension().lastPathComponent ?? "Untitled"
     }
 
-    func open(_ fileURL: URL, linkData: Data? = nil, load: DocumentLoad? = nil) throws {
+    func open(
+        _ fileURL: URL, linkData: Data? = nil, load: DocumentLoad? = nil,
+        willAdopt: () -> Void = {}
+    ) throws {
         // Canonicalise once, up front.  A `.atomic` write renames a new file
         // over the destination, which would *replace a symlink with a regular
         // file* while the link's target kept its stale content.  Resolving here
@@ -271,6 +274,10 @@ final class MarkdownDocument: NSObject {
             (text, fidelity) = try DocumentIO.decodeSnapshot(data, sourceURL: canonical)
         }
 
+        // A broken link must not close the live document. Only retire this
+        // model and its views after the last throwing read or decode.
+        if url != nil, !isClosed { close() }
+        willAdopt()
         isClosed = false
         enqueueParseControl { await $0.resume() }
         cancelParseWork()
@@ -1412,7 +1419,10 @@ final class MarkdownDocument: NSObject {
             accepted.incomingFidelity = current.fidelity
             accepted.incomingByteHash = byteHash
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            guard presentationState.externalReadFailure == nil else { return false }
+            // The file disappeared between showing the conflict and the
+            // decision. A cached version is not a copy on disk.
+            handleWatchEvent(.removed)
+            return false
         } catch {
             publishExternalReadFailure(error)
             return false

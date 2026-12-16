@@ -391,11 +391,12 @@ final class DocumentWindowController: NSWindowController {
     func open(_ url: URL, mode: RenderMode, linkData: Data? = nil, load: DocumentLoad? = nil) throws {
         isOpeningDocument = true
         defer { isOpeningDocument = false }
-        resetTransientChrome()
-        implicitSaveSuppressed = false
-        setSplitView(false)
         let previousProfile = markdownDocument.state.readerProfile
-        try markdownDocument.open(url, linkData: linkData, load: load)
+        try markdownDocument.open(url, linkData: linkData, load: load) {
+            resetTransientChrome()
+            implicitSaveSuppressed = false
+            setSplitView(false)
+        }
         reviewPanelLocalOnly = linkData != nil
         if markdownDocument.state.readerProfile != previousProfile {
             refreshReaderProfilePresentation()
@@ -1245,13 +1246,24 @@ final class DocumentWindowController: NSWindowController {
         guard Preferences.shared.values.autosaveEnabled,
               markdownDocument.url != nil else { return }
         autosaveWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.markdownDocument.isDirty,
-                  !self.implicitSaveSuppressed else { return }
-            _ = self.saveDocument()
-        }
+        let work = DispatchWorkItem { [weak self] in self?.autosaveIfNeeded() }
         autosaveWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
+    }
+
+    // The user can turn autosave off after typing. Both the idle timer
+    // and an occlusion change must consult the live policy, and neither
+    // may write a provisional IME candidate from either pane.
+    func autosaveIfNeeded() {
+        guard !implicitSaveSuppressed, Preferences.shared.values.autosaveEnabled,
+              markdownDocument.url != nil, markdownDocument.isDirty,
+              !documentPanes.contains(where: { $0.textView.hasMarkedText() }) else { return }
+        _ = markdownDocument.saveIfNeeded()
+    }
+
+    func markdownTextViewDidFinishComposition(_ view: MarkdownTextView) {
+        guard markdownDocument.isDirty, !implicitSaveSuppressed else { return }
+        scheduleAutosave()
     }
 
     func refreshDerivedUI() {
@@ -2925,9 +2937,7 @@ extension DocumentWindowController: NSWindowDelegate {
             return
         }
         guard pendingRestore == nil else { return }
-        guard Preferences.shared.values.autosaveEnabled,
-              !implicitSaveSuppressed else { return }
-        markdownDocument.saveIfNeeded()
+        autosaveIfNeeded()
     }
 }
 

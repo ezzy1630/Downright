@@ -61,6 +61,40 @@ struct AutosaveLifecycleTests {
     }
 
     @Test @MainActor
+    func autosaveWaitsForTheCurrentSettingAndTheEndOfComposition() throws {
+        let fixture = try Fixture(text: "before\n")
+        defer { fixture.remove() }
+        let original = Preferences.shared.values.autosaveEnabled
+        defer { Preferences.shared.update { $0.autosaveEnabled = original } }
+        Preferences.shared.update { $0.autosaveEnabled = true }
+        let controller = DocumentWindowController()
+        defer { controller.close() }
+        try controller.open(fixture.url, mode: .source)
+        let document = controller.markdownDocument
+        try #require(document.replace(NSRange(location: 0, length: 6), with: "note", actionName: "Edit"))
+        Preferences.shared.update { $0.autosaveEnabled = false }
+        controller.autosaveIfNeeded()
+        #expect(try Data(contentsOf: fixture.url) == Data("before\n".utf8))
+        #expect(document.isDirty)
+
+        Preferences.shared.update { $0.autosaveEnabled = true }
+        let view = controller.primaryContainer.textView
+        controller.window?.makeFirstResponder(view)
+        view.setSourceSelectedRanges([NSRange(location: 4, length: 0)])
+        view.setMarkedText("zhong", selectedRange: NSRange(location: 5, length: 0),
+                           replacementRange: view.sourceSelectedRange)
+        try #require(view.hasMarkedText())
+        controller.autosaveIfNeeded()
+        #expect(try Data(contentsOf: fixture.url) == Data("before\n".utf8))
+        #expect(document.isDirty)
+        view.insertText("中", replacementRange: view.markedRange())
+        view.unmarkText()
+        controller.autosaveIfNeeded()
+        #expect(try Data(contentsOf: fixture.url) == Data("note中\n".utf8))
+        #expect(!document.isDirty)
+    }
+
+    @Test @MainActor
     func pathTokenActionsStayInertForMissingPaths() throws {
         let fixture = try Fixture(text: "see `src/gone.ts:42` and [link](notes.md)\n")
         defer { fixture.remove() }

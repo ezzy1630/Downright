@@ -52,6 +52,34 @@ struct NativePolishRegressionTests {
         #expect(controller.jumpHistory.canGoForward)
     }
 
+    @Test func missingDestinationLeavesTheOriginalWindowLiveEvenIfItsFileMoved() throws {
+        let source = "title\n\nbody\n"
+        let url = try fixture(source)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let controller = DocumentWindowController()
+        try controller.open(url, mode: .source)
+        defer { controller.close() }
+        let document = controller.markdownDocument
+        controller.toggleSplitView()
+        let split = try #require(controller.splitContainer)
+        let range = NSRange(location: 7, length: 4)
+        split.textView.setSourceSelectedRanges([range])
+        try FileManager.default.removeItem(at: url)
+
+        #expect(controller.openInPlace(url.appendingPathExtension("missing")) == nil)
+        #expect(controller.splitContainer === split)
+        #expect(split.textView.sourceSelectedRange == range)
+        #expect(document.text == source)
+
+        // Give the same file back and make a real edit. A torn-down model
+        // silently ignores save(), even though its text is still on screen.
+        try Data(source.utf8).write(to: url)
+        try #require(document.replace(range, with: "updated", actionName: "Edit"))
+        try document.save()
+        #expect(try Data(contentsOf: url) == Data("title\n\nupdated\n".utf8))
+        #expect(!document.isDirty)
+    }
+
     @Test func closedFindAdvancesThroughHitsInTheSameViewport() throws {
         let url = try fixture("needle one needle two needle three\n")
         defer { try? FileManager.default.removeItem(at: url) }

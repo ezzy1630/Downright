@@ -865,6 +865,7 @@ extension MarkdownTextView {
             if openedUndoGroup { undoManager?.beginUndoGrouping() }
             defer { if openedUndoGroup { undoManager?.endUndoGrouping() } }
             super.insertText(string, replacementRange: replacementRange)
+            finishCompositionIfNeeded()
             return
         }
         let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
@@ -910,9 +911,14 @@ extension MarkdownTextView {
 
     public override func unmarkText() {
         super.unmarkText()
-        guard composingParagraph != nil else { return }
+        finishCompositionIfNeeded()
+    }
+
+    private func finishCompositionIfNeeded() {
+        guard composingParagraph != nil, !hasMarkedText() else { return }
         composingParagraph = nil
         refreshDisplayMapForComposition()
+        markdownDelegate?.markdownTextViewDidFinishComposition(self)
     }
 
     public override func deleteBackward(_ sender: Any?) {

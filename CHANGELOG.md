@@ -12,6 +12,11 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Fixed
+
+- A broken link no longer resets the current tab, split panes or undo history. If a file disappears just as you choose Take Theirs, your edits stay open.
+- Autosave waits for an input method to finish composing text and respects turning it off between an edit and the next save.
+
 ## [1.1.2] - 2026-12-14
 
 ### Fixed

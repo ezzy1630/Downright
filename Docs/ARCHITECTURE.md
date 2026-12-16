@@ -366,7 +366,10 @@ polled. Returning to the app rechecks the open file. On an external write:
 
 A failed read or decode keeps the buffer, saved baseline, and pending conflict
 in place. The title bar shows the read failure until a successful read or save.
-Take Theirs waits for a readable external version.
+Take Theirs waits for a readable external version. If the file goes missing
+between the conflict and the decision, show the missing-file actions and keep
+the local edits. In-place navigation also waits for a successful read and decode
+before retiring the current model, undo history, selection and split panes.
 
 Dirty state compares exact UTF-16 source with the last saved generation. Returning
 to that text by deletion or undo clears the edited state without writing the
@@ -379,7 +382,9 @@ It creates an absent path exclusively or replaces the exact undecodable bytes
 inspected for that prompt. A changed path requires a fresh decision. If the
 bytes could not be read, the buffer remains available for Save a Copy.
 
-Autosave is opt-in. Actual local source edits reset its idle deadline even when
+Autosave is opt-in. Recheck the setting at write time, including on occlusion.
+While either pane has marked text, wait for composition to finish before
+restarting the idle deadline. Actual local source edits reset its deadline even when
 the buffer is already dirty. A checkbox toggle or Task panel edit saves
 immediately from a clean file-backed buffer. In a dirty buffer it follows the
 normal save policy with the other edits. Discard suppresses implicit saves until a fresh source edit;
