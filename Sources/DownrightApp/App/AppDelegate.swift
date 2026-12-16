@@ -841,9 +841,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openProjectPage(_ sender: Any?) {
+        guard let url = URL(string: "https://github.com/ezzy1630/Downright"),
+              NSWorkspace.shared.open(url) else { return }
         starPrompt.recordRepositoryOpened()
-        guard let url = URL(string: "https://github.com/ezzy1630/Downright") else { return }
-        NSWorkspace.shared.open(url)
     }
 
     @objc func showPreferences(_ sender: Any?) {
