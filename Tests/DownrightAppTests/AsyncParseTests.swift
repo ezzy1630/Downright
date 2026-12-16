@@ -58,6 +58,45 @@ struct AsyncParseTests {
         try #require(await reparsed.wait(), "External absorb never published its incremental render")
         #expect(observedDirty?.isWholesale == false)
         #expect(observedDirty?.ranges.isEmpty == false)
+        #expect(observedDirty?.shiftedLayoutStart == "# One\n\n".utf16.count)
+    }
+
+    @Test @MainActor
+    func externalFenceKeepsTheParsersWholeDocumentInvalidation() async throws {
+        let document = MarkdownDocument()
+        defer { document.close() }
+        let source = (1...12).map { "# Section \($0)\n\nText." }.joined(separator: "\n\n")
+        let incoming = "~~~\n" + source
+        document.adopt(text: source, displayURL: nil)
+        let finished = TestSignal()
+        var observed: DirtySet?
+        document.onReparse = { parsed, dirty in
+            guard parsed.text == incoming else { return }
+            observed = dirty
+            finished.signal()
+        }
+        document.applyExternalText(incoming, hunks: TextDiff.hunks(old: source, new: incoming))
+        try #require(await finished.wait())
+        #expect(observed?.isWholesale == true)
+        #expect(document.lastParse.headings.isEmpty)
+    }
+
+    @Test @MainActor
+    func synchronousParseConsumesAnExternalShiftExactlyOnce() throws {
+        let document = MarkdownDocument()
+        defer { document.close() }
+        let source = "# One\n\nBody\n\nTail"
+        let incoming = "# One\n\nBody plus\n\nTail"
+        document.adopt(text: source, displayURL: nil)
+        var observed: DirtySet?
+        document.onReparse = { _, dirty in observed = dirty }
+        document.applyExternalText(incoming, hunks: TextDiff.hunks(old: source, new: incoming))
+        document.ensureParsedCurrent()
+        #expect(observed?.shiftedLayoutStart == "# One\n\n".utf16.count)
+        try #require(document.replace(NSRange(location: 2, length: 3), with: "Two", actionName: "Edit"))
+        document.reparseNow()
+        #expect(observed?.shiftedLayoutStart == nil)
+        #expect(observed?.ranges.first?.location == 0)
     }
 
     @Test @MainActor

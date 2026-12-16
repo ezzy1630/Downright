@@ -16,6 +16,17 @@ import Testing
         #expect(ASTDiff.dirtySet(old: a, new: b).isEmpty)
     }
 
+    @Test func normalizationOnlyChangeHasNewSourceCoordinates() throws {
+        let old = MarkdownParser.parse("caf\u{E9}\n\nTail")
+        let new = MarkdownParser.parse("cafe\u{301}\n\nTail")
+        try #require(old.text == new.text)
+        #expect(new.length == old.length + 1)
+        let dirty = ASTDiff.dirtySet(old: old, new: new)
+        #expect(!dirty.isWholesale)
+        let first = try #require(new.root.children.first)
+        #expect(dirty.ranges == [first.range])
+    }
+
     @Test func editingOneParagraphDirtiesOneBlock() {
         let original = Corpus.manyBlocks(count: 200)
         let edited = original.replacingOccurrences(

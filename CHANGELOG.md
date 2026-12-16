@@ -14,6 +14,7 @@ every release; Sparkle orders updates by it.
 
 ### Fixed
 
+- External edits now refresh everything a Markdown change affects, including text after an opening code fence. Accents that change Unicode form also update the affected ranges.
 - Version History keeps the files behind listed versions when it cannot save a cleanup, and retries later.
 - HTML export from the terminal refuses to overwrite your Markdown input. Checking a folder now reads one file at a time and finishes immediately for an empty folder.
 - A broken link no longer resets the current tab, split panes or undo history. If a file disappears just as you choose Take Theirs, your edits stay open.

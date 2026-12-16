@@ -363,6 +363,9 @@ polled. Returning to the app rechecks the open file. On an external write:
 4. Project each pane’s selection and visible source line through the external
    edit. Preserve the line’s screen position across reflow and when returning
    to one pane.
+   Combine changed text ranges with the semantic parser’s invalidation,
+   keeping wholesale changes and retiring layout from the earliest shifted
+   UTF-16 position. A later replacement cannot reuse earlier coordinates.
 5. If the new text exactly matches the buffer, adopt it as the saved generation
    and clear any conflict while keeping the existing undo history.
 6. If the buffer is clean and has no pending conflict, apply the new text.
