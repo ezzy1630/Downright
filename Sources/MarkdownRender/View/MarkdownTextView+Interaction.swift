@@ -1487,7 +1487,17 @@ extension MarkdownTextView {
         )
     }
 
+    private func canCopyDocumentDrop(_ sender: NSDraggingInfo) -> Bool {
+        isEditable && !hasActiveComposition && sender.draggingSourceOperationMask.contains(.copy)
+    }
+
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        previousDropSample = nil
+        guard !hasActiveComposition else {
+            claimsActiveDrag = false
+            setDropInsertionOffset(nil)
+            return []
+        }
         let candidate = drop(for: sender)
         claimsActiveDrag = isEditable
             && markdownDelegate?.markdownTextView(self, canAcceptDrop: candidate) == true
@@ -1495,12 +1505,22 @@ extension MarkdownTextView {
             setDropInsertionOffset(nil)
             return super.draggingEntered(sender)
         }
+        guard canCopyDocumentDrop(sender) else { setDropInsertionOffset(nil); return [] }
+        interruptAnimatedScroll()
+        previousDropSample = ProcessInfo.processInfo.systemUptime
         setDropInsertionOffset(candidate.sourceOffset)
         return .copy
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard claimsActiveDrag else { return super.draggingUpdated(sender) }
+        guard canCopyDocumentDrop(sender) else {
+            previousDropSample = nil
+            setDropInsertionOffset(nil)
+            return []
+        }
+        scrollForDocumentDrop(near: convert(sender.draggingLocation, from: nil),
+                              now: ProcessInfo.processInfo.systemUptime)
         setDropInsertionOffset(drop(for: sender).sourceOffset)
         return .copy
     }
@@ -1515,7 +1535,9 @@ extension MarkdownTextView {
     }
 
     public override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        claimsActiveDrag ? true : super.prepareForDragOperation(sender)
+        guard claimsActiveDrag else { return super.prepareForDragOperation(sender) }
+        guard canCopyDocumentDrop(sender) else { setDropInsertionOffset(nil); return false }
+        return true
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -1524,10 +1546,16 @@ extension MarkdownTextView {
         // than trusting the last `draggingUpdated`: AppKit coalesces drag
         // updates, and on a fast flick the release can land a line or two
         // past the last position the caret was drawn at.
-        let released = drop(for: sender)
         setDropInsertionOffset(nil)
         claimsActiveDrag = false
-        return markdownDelegate?.markdownTextView(self, didAcceptDrop: released) == true
+        guard canCopyDocumentDrop(sender) else { return false }
+        return markdownDelegate?.markdownTextView(self, didAcceptDrop: drop(for: sender)) == true
+    }
+
+    public override func draggingEnded(_ sender: NSDraggingInfo) {
+        setDropInsertionOffset(nil)
+        claimsActiveDrag = false
+        super.draggingEnded(sender)
     }
 
     public override func concludeDragOperation(_ sender: NSDraggingInfo?) {

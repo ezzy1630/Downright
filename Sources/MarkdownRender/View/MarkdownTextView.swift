@@ -661,6 +661,7 @@ public final class MarkdownTextView: NSTextView {
     }
     var dropInsertionOffset: Int?
     var claimsActiveDrag = false
+    var previousDropSample: TimeInterval?
     var composingParagraph: NSRange?
     var updateGeneration = 0
 
@@ -3091,6 +3092,28 @@ public final class MarkdownTextView: NSTextView {
         super.scrollPageDown(sender)
     }
 
+    /// Periodic drag updates arrive at a different cadence from pointer
+    /// events. Scale by elapsed time, not a line per event, and never catch
+    /// up for a pause during which the cursor position was unknown.
+    func scrollForDocumentDrop(near point: NSPoint, now: TimeInterval) {
+        defer { previousDropSample = now }
+        guard let previousDropSample, let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView
+        let visible = scroll.documentVisibleRect
+        guard !visible.isEmpty, visible.contains(point) else { return }
+        let edge = min(styleSheet.lineHeight, visible.height / 4)
+        guard edge > 0 else { return }
+        let down = max(0, edge - (visible.maxY - point.y))
+        let up = max(0, edge - (point.y - visible.minY))
+        let delta = (down - up) * 10 * CGFloat(min(0.08, max(0, now - previousDropSample)))
+        guard delta != 0 else { return }
+        let next = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: delta))
+        guard next.origin.y != clip.bounds.origin.y else { return }
+        discardEditScrollTarget()
+        clip.scroll(to: next.origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
     private func discardEditScrollTarget() {
         userScrollGeneration &+= 1
         mouseSelectionPresentation = nil
@@ -3172,7 +3195,9 @@ public final class MarkdownTextView: NSTextView {
         case .top: y = targetRect.minY - RenderMetrics.verticalInset
         case .center: y = targetRect.midY - height / 2
         case .visible:
-            if clip.bounds.intersects(targetRect) {
+            // A caret segment can be zero-width. Rect.intersects then reports
+            // false even for a caret in the middle of the visible page.
+            if targetRect.maxY > clip.bounds.minY, targetRect.minY < clip.bounds.maxY {
                 return
             }
             y = targetRect.minY - height / 3

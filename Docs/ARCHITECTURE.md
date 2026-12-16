@@ -262,6 +262,10 @@ its end at EOF keeps the inserted lines in that source scope.
 A split pane adopts the existing parsed presentation during construction, before
 any setter can decorate the shared storage. Each pane owns its layout caches;
 opening a split must preserve source attributes and avoid a full decoration pass.
+A file drag inspects advertised types on hover and reads the asset on release.
+Edge scrolling never moves the selection. A successful drop focuses the
+receiving pane and moves only its caret. A disabled target or a source that
+no longer permits copying clears the indicator without inserting anything.
 AppKit owns the viewport surface lifecycle and all text-view drawing entry
 points. Small documents use its native text-container origin calculation.
 Above the eager-layout paragraph/byte budget, the top-aligned surface reports
