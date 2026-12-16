@@ -95,6 +95,72 @@ struct PreviewViewControllerTests {
         }
     }
 
+    @Test("Plain-text fallback keeps the selected source and retires preview shortcuts")
+    func fallbackPreservesSourceSelection() async throws {
+        let source = "# Heading\n\nαβ **你好🌊**\n"
+        try await withPreview(source) { controller, container, _ in
+            let range = (source as NSString).range(of: "你好🌊")
+            container.textView.setSourceSelectedRanges([range])
+            controller.checkPreviewMemory(current: 96 * 1024 * 1024)
+            let scroll = try #require(controller.view.subviews.compactMap { $0 as? NSScrollView }.first)
+            let plain = try #require(scroll.documentView as? NSTextView)
+            #expect(plain.string == source)
+            #expect(plain.selectedRange() == range)
+            #expect(!plain.isEditable)
+            #expect(container.superview == nil)
+            #expect(container.textView.keyEventHandler == nil)
+        }
+    }
+
+    @Test("Switching files clears the old page before the replacement completes")
+    func reuseClearsPreviousSurface() async throws {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("preview-\(UUID()).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("# First".utf8).write(to: url)
+        let controller = PreviewViewController()
+        let first = await withCheckedContinuation { continuation in
+            controller.preparePreviewOfFile(at: url) { continuation.resume(returning: $0) }
+        }
+        if let first { throw first }
+        let old = try #require(controller.view.subviews.compactMap { $0 as? MarkdownContainerView }.first)
+        try Data("# Second".utf8).write(to: url, options: .atomic)
+        let second = await withCheckedContinuation { continuation in
+            controller.preparePreviewOfFile(at: url) { continuation.resume(returning: $0) }
+            #expect(old.superview == nil)
+            #expect(old.textView.keyEventHandler == nil)
+        }
+        if let second { throw second }
+        let new = try #require(controller.view.subviews.compactMap { $0 as? MarkdownContainerView }.first)
+        #expect(new.textView.string == "# Second")
+        #expect(old.textView.string == "# First", "A retired preview must not share storage with the next file")
+    }
+
+    @Test("Modified heading keys and pages without headings pass through to the host")
+    func previewNavigationStaysLocal() async throws {
+        func next(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, characters: "n",
+                charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45
+            ))
+        }
+        try await withPreview("# One\n\n## Two") { _, container, _ in
+            let handle = try #require(container.textView.keyEventHandler)
+            let shifted = try next(.shift)
+            let command = try next(.command)
+            let plain = try next([])
+            #expect(!handle(shifted))
+            #expect(!handle(command))
+            #expect(handle(plain))
+        }
+        try await withPreview("No headings") { _, container, _ in
+            let handle = try #require(container.textView.keyEventHandler)
+            let plain = try next([])
+            #expect(!handle(plain))
+        }
+    }
+
     private func withPreview(
         _ source: String,
         in window: NSWindow? = nil,

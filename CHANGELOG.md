@@ -14,6 +14,7 @@ every release; Sparkle orders updates by it.
 
 ### Fixed
 
+- Quick Look releases the previous file sooner and limits how much of a large file it parses. Plain-text fallback keeps your selection, and heading shortcuts stay in the preview.
 - External edits now refresh everything a Markdown change affects, including text after an opening code fence. Accents that change Unicode form also update the affected ranges.
 - Version History keeps the files behind listed versions when it cannot save a cleanup, and retries later.
 - HTML export from the terminal refuses to overwrite your Markdown input. Checking a folder now reads one file at a time and finishes immediately for an empty folder.

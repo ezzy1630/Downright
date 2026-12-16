@@ -28,7 +28,7 @@ struct QuickLookPolicyTests {
     @Test("A single oversized block cannot exceed the render cap")
     func oversizedBlockIsBounded() {
         let text = String(repeating: "x", count: 8 * 1024 * 1024)
-        let prefix = PreviewViewController.boundedPrefix(
+        let prefix = QuickLookLoader.boundedPrefix(
             text,
             utf16Limit: QuickLookPolicy.prefixRenderLimitUTF16,
             byteLimit: QuickLookPolicy.prefixRenderLimitBytes
@@ -42,7 +42,7 @@ struct QuickLookPolicyTests {
     @Test("Prefix limits never split a multibyte character")
     func multibyteCharacterRemainsWhole() {
         let text = String(repeating: "🌊", count: 2_000)
-        let prefix = PreviewViewController.boundedPrefix(
+        let prefix = QuickLookLoader.boundedPrefix(
             text,
             utf16Limit: 101,
             byteLimit: 101
@@ -54,25 +54,32 @@ struct QuickLookPolicyTests {
         #expect(prefix.utf8.count.isMultiple(of: 4))
     }
 
-    @Test("A small-file stat cannot turn a growth race into an unbounded read")
-    func growthAfterInitialStatUsesPrefixPath() throws {
+    @Test("A growing file is capped before either parser sees it")
+    func growthBetweenPreviewsUsesPrefixPath() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("race.md")
         try Data("small\n".utf8).write(to: url)
         let large = Data(repeating: 0x61, count: QuickLookPolicy.fullReadLimitBytes + 1_024)
 
-        let result = QuickLookLoader.load(
-            contentsOf: url,
-            hintedByteCount: 6,
-            beforeRead: { try? large.write(to: url, options: .atomic) }
-        )
-
-        guard case .prefix(let text) = result else {
-            Issue.record("A file that grows after stat must take the bounded prefix path")
+        #expect(QuickLookLoader.load(contentsOf: url) == .full("small\n"))
+        try large.write(to: url, options: .atomic)
+        guard case .prefix(let text) = QuickLookLoader.load(contentsOf: url) else {
+            Issue.record("A file that grows must take the bounded prefix path")
             return
         }
-        #expect(text.utf8.count <= QuickLookPolicy.fullReadLimitBytes)
+        #expect(text.utf8.count == QuickLookPolicy.prefixRenderLimitBytes)
+    }
+
+    @Test("A combining sequence at the parser budget is not split")
+    func oversizedCombiningSequenceStaysIntact() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("combining.md")
+        let start = String(repeating: "x", count: QuickLookPolicy.prefixRenderLimitBytes - 1)
+        let text = start + "e\u{301}" + String(repeating: "a", count: QuickLookPolicy.fullReadLimitBytes)
+        try Data(text.utf8).write(to: url)
+        #expect(QuickLookLoader.load(contentsOf: url) == .prefix(start))
     }
 
     @Test("Bounded loader preserves BOM encoded previews")
@@ -84,12 +91,12 @@ struct QuickLookPolicyTests {
         var utf16 = Data([0xFF, 0xFE])
         utf16 += "# UTF-16\n".data(using: .utf16LittleEndian)!
         try utf16.write(to: url)
-        #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: utf16.count) == .full("# UTF-16\n"))
+        #expect(QuickLookLoader.load(contentsOf: url) == .full("# UTF-16\n"))
 
         var utf32 = Data([0x00, 0x00, 0xFE, 0xFF])
         utf32 += "# UTF-32\n".data(using: .utf32BigEndian)!
         try utf32.write(to: url)
-        #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: utf32.count) == .full("# UTF-32\n"))
+        #expect(QuickLookLoader.load(contentsOf: url) == .full("# UTF-32\n"))
     }
 
     @Test("A BOM-marked UTF-8 file that ends partway through a character still previews")
@@ -99,7 +106,7 @@ struct QuickLookPolicyTests {
         let url = directory.appendingPathComponent("torn.md")
         let data = Data([0xEF, 0xBB, 0xBF]) + Data("# Café\n".utf8) + Data([0xF0, 0x9F])
         try data.write(to: url)
-        #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count) == .full("# Café\n"))
+        #expect(QuickLookLoader.load(contentsOf: url) == .full("# Café\n"))
     }
 
     @Test("A U+FEFF after the byte-order mark stays in the text, as it does in the app")
@@ -109,7 +116,7 @@ struct QuickLookPolicyTests {
         let url = directory.appendingPathComponent("bom.md")
         let data = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]) + Data("text\n".utf8)
         try data.write(to: url)
-        #expect(QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count) == .full("\u{FEFF}text\n"))
+        #expect(QuickLookLoader.load(contentsOf: url) == .full("\u{FEFF}text\n"))
     }
 
     @Test("Bounded loader normalizes a pure CRLF document")
@@ -121,30 +128,23 @@ struct QuickLookPolicyTests {
         try data.write(to: url)
 
         #expect(
-            QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count)
+            QuickLookLoader.load(contentsOf: url)
                 == .full("# Heading\n\nBody\n")
         )
     }
 
-    @Test("Large-file loader reads a fixed prefix even when the file is replaced")
-    func replacementDuringLargePreviewRemainsBounded() throws {
+    @Test("A smaller replacement does not inherit the large-file notice")
+    func shrinkingBetweenPreviewsRestoresFullLoad() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("large.md")
-        try Data("old\n".utf8).write(to: url)
-        let replacement = Data(repeating: 0x61, count: QuickLookPolicy.prefixReadLimitBytes + 5_000)
-
-        let result = QuickLookLoader.load(
-            contentsOf: url,
-            hintedByteCount: QuickLookPolicy.largeFileThresholdBytes + 1,
-            beforeRead: { try? replacement.write(to: url, options: .atomic) }
-        )
-
-        guard case .prefix(let text) = result else {
-            Issue.record("Large-file previews must remain prefix loads")
+        try Data(repeating: 0x61, count: QuickLookPolicy.fullReadLimitBytes + 1).write(to: url)
+        guard case .prefix = QuickLookLoader.load(contentsOf: url) else {
+            Issue.record("Oversized file must take the bounded prefix path")
             return
         }
-        #expect(text.utf8.count <= QuickLookPolicy.prefixReadLimitBytes)
+        try Data("new\n".utf8).write(to: url, options: .atomic)
+        #expect(QuickLookLoader.load(contentsOf: url) == .full("new\n"))
     }
 
     @Test("An oversized file keeps its encoding when the read cuts through an emoji", arguments: [false, true])
@@ -165,7 +165,7 @@ struct QuickLookPolicyTests {
         }
         try data.write(to: url)
 
-        guard case .prefix(let text) = QuickLookLoader.load(contentsOf: url, hintedByteCount: data.count) else {
+        guard case .prefix(let text) = QuickLookLoader.load(contentsOf: url) else {
             Issue.record("A cut character at the byte limit should still produce a preview")
             return
         }

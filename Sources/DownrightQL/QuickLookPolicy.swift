@@ -6,7 +6,7 @@ public enum QuickLookPolicy {
     public static let largeFileThresholdBytes = 2 * 1024 * 1024
     public static let fullReadLimitBytes = largeFileThresholdBytes
     public static let prefixBlockCount = 60
-    public static let prefixReadLimitBytes = 8 * 1024 * 1024
+    public static let prefixReadLimitBytes = fullReadLimitBytes
     public static let prefixRenderLimitBytes = 512 * 1024
     public static let prefixRenderLimitUTF16 = 512 * 1024
     public static let minimumDensityGutterWidth: CGFloat = 520

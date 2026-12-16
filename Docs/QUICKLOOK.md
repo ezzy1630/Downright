@@ -66,7 +66,8 @@ the default application, or contact a service.
   and its reading metrics. Click to jump or drag to scrub. When the margin is
   tight, a compact translucent card opens over the page beside the map and lets
   pointer events pass through. The map's entire hit area stays clear.
-- Arrow keys scroll; `n`/`p` jump between headings.
+- Arrow keys scroll; unmodified `n`/`p` jump between headings only while the
+  preview text has focus. Other controls keep their own keyboard input.
 - Text is selectable and copyable. Most Quick Look previews are dead surfaces;
   this one isn't.
 - PlantUML fences remain readable code in Finder. Open the file in Downright
@@ -82,8 +83,11 @@ outright** if it exceeds it. The preview therefore:
 
 - Polls `malloc_zone_statistics` and falls back to plain text above **60MB** —
   well under the kill threshold.
-- Renders up to the first 60 blocks of files over **2MB**, with a separate byte
-  cap for large blocks and an "Open in Downright" button.
+- Reads at most **2 MiB** plus one lookahead byte. For larger files, both
+  parser passes see at most **512 KiB** of normalized UTF-8 at a character
+  boundary. The preview shows up to 60 blocks and an "Open in Downright" button.
+- Releases the previous preview before loading its replacement. A plain-text
+  fallback carries over the selection and brings the reading position into view.
 - Renders math, mermaid, and images lazily, only for fragments in the viewport.
   Relative image paths resolve beside the Markdown file, subject to sandbox
   access. Remote images stay blocked and animated images stay still.

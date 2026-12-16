@@ -11,10 +11,9 @@ import QuickLookUI
 @available(macOS 14.0, *)
 final class PreviewViewController: NSViewController, QLPreviewingController {
     private enum LoadResult: Sendable {
-        case loaded(text: String, document: ParsedDocument, isPartial: Bool)
+        case loaded(document: ParsedDocument, isPartial: Bool)
         case failure
     }
-    private let storage = NSTextStorage()
     private var container: MarkdownContainerView?
     private var densityGutter: DensityGutterView?
     private var parsedDocument: ParsedDocument?
@@ -24,7 +23,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     private var contentBottomConstraint: NSLayoutConstraint?
     private var noticeBar: NSView?
     private var scrollObserver: NSObjectProtocol?
-    private var keyMonitor: Any?
     private var currentHeadingIndex: Int?
     private var previewAppearance: PreviewAppearance { PreviewAppearanceStore.appearance }
 
@@ -50,7 +48,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         previewTask?.cancel()
         memoryTimer?.invalidate()
         if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 
     override func viewDidLayout() {
@@ -72,78 +69,52 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         previewGeneration &+= 1
         let generation = previewGeneration
 
-        let task = Task { [weak self] in
-            guard let self else {
-                handler(CocoaError(.coderInvalidValue))
-                return
-            }
-
-            // coordination, decoding, and parsing must not occupy it, especially
-            // for the multi-megabyte prefix path. The load runs detached (off the main
+        // Finder may reuse the controller while a large preview is still on
+        // screen. Release that graph before starting work on its replacement.
+        if isViewLoaded { resetPreview() }
+        previewTask = Task { @MainActor [weak self] in
             let load = Task.detached(priority: .userInitiated) { () -> LoadResult in
-                if Task.isCancelled { return LoadResult.failure }
-                let byteCount =
-                    (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                let loaded = QuickLookLoader.load(contentsOf: url, hintedByteCount: byteCount)
-                guard let loaded, !Task.isCancelled else { return LoadResult.failure }
+                guard !Task.isCancelled, let loaded = QuickLookLoader.load(contentsOf: url),
+                      !Task.isCancelled else { return .failure }
                 switch loaded {
                 case .full(let text):
-                    return .loaded(text: text, document: MarkdownParser.parse(text), isPartial: false)
+                    return .loaded(document: MarkdownParser.parse(text), isPartial: false)
                 case .prefix(let head):
                     let text = Self.renderedPrefix(of: head)
-                    return .loaded(text: text, document: MarkdownParser.parse(text), isPartial: true)
+                    guard !Task.isCancelled else { return .failure }
+                    return .loaded(document: MarkdownParser.parse(text), isPartial: true)
                 }
             }
-            let loadResult = await withTaskCancellationHandler {
+            let result = await withTaskCancellationHandler {
                 await load.value
             } onCancel: {
                 load.cancel()
             }
-
-            guard !Task.isCancelled else {
+            guard !Task.isCancelled, let self, self.previewGeneration == generation else {
                 handler(CocoaError(.userCancelled))
                 return
             }
-
-            await MainActor.run {
-                guard !Task.isCancelled, self.previewGeneration == generation else {
-                    handler(CocoaError(.userCancelled))
-                    return
-                }
-
-                // Quick Look may reuse this controller for another file after
-                // the user changes the setting in Downright. Re-resolve the
-                // explicit override for every preview instead of pinning the
-                // appearance from the first file shown in this process.
-                self.view.appearance = self.previewAppearance.nsAppearance
-                self.resetPreview()
-                switch loadResult {
-                case .loaded(let text, let document, let isPartial):
-                    self.present(text, document: document, url: url)
-                    if isPartial {
-                        self.installOpenInAppBar(for: url, note: QLL10n.tr("Showing part of this large file"))
-                    }
-                case .failure:
-                    handler(CocoaError(.fileReadCorruptFile))
-                    return
-                }
-                self.startMemoryWatch()
-                if self.previewGeneration == generation {
-                    self.previewTask = nil
-                }
-                handler(nil)
+            self.previewTask = nil
+            guard case .loaded(let document, let isPartial) = result else {
+                handler(CocoaError(.fileReadCorruptFile))
+                return
             }
+            self.view.appearance = self.previewAppearance.nsAppearance
+            self.present(document, url: url)
+            if isPartial {
+                self.installOpenInAppBar(for: url, note: QLL10n.tr("Showing part of this large file"))
+            }
+            self.startMemoryWatch()
+            handler(nil)
         }
-        previewTask = task
     }
 
     @MainActor
-    private func present(_ text: String, document: ParsedDocument, url: URL) {
-        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
+    private func present(_ document: ParsedDocument, url: URL) {
         parsedDocument = document
         sourceURL = url
 
-        let container = MarkdownContainerView(storage: storage)
+        let container = MarkdownContainerView(storage: NSTextStorage(string: document.text))
         container.textView.allowsAnimatedImages = false
         container.styleSheet = makeStyleSheet()
         container.textView.documentURL = url
@@ -165,51 +136,23 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
     /// How much of an oversized file is rendered: its first top-level blocks.
     nonisolated private static func renderedPrefix(of text: String) -> String {
         let document = MarkdownParser.parse(text, options: .structureOnly)
-        let cutoff = document.root.children.prefix(QuickLookPolicy.prefixBlockCount).last?.range.upperBound
-            ?? text.utf16.count
-        return boundedPrefix(
-            text,
-            utf16Limit: min(cutoff, QuickLookPolicy.prefixRenderLimitUTF16),
-            byteLimit: QuickLookPolicy.prefixRenderLimitBytes
-        )
-    }
-
-    nonisolated static func boundedPrefix(_ text: String, utf16Limit: Int, byteLimit: Int) -> String {
-        guard utf16Limit > 0, byteLimit > 0 else { return "" }
-        var utf16Count = 0
-        var byteCount = 0
-        var end = text.startIndex
-        while end < text.endIndex {
-            let next = text.index(after: end)
-            let scalar = text[end..<next]
-            let scalarUTF16Count = scalar.utf16.count
-            let scalarByteCount = scalar.utf8.count
-            guard utf16Count + scalarUTF16Count <= utf16Limit,
-                  byteCount + scalarByteCount <= byteLimit else { break }
-            utf16Count += scalarUTF16Count
-            byteCount += scalarByteCount
-            end = next
-        }
-        return String(text[..<end])
+        guard document.root.children.count > QuickLookPolicy.prefixBlockCount,
+              !Task.isCancelled else { return text }
+        let cutoff = document.root.children[QuickLookPolicy.prefixBlockCount - 1].range.upperBound
+        return QuickLookLoader.boundedPrefix(text, utf16Limit: cutoff, byteLimit: QuickLookPolicy.prefixRenderLimitBytes)
     }
 
     @MainActor
     private func fallBackToPlainText() {
-        guard fallbackTextView == nil else { return }
-        memoryTimer?.invalidate()
-        memoryTimer = nil
-        stopInteractionObservation()
-        let styleSheet = container?.textView.styleSheet ?? makeStyleSheet()
-        view.subviews.forEach { $0.removeFromSuperview() }
-        container = nil
-        densityGutter = nil
-        parsedDocument = nil
-        noticeBar = nil
-        contentBottomConstraint = nil
-        currentHeadingIndex = nil
+        guard let text = parsedDocument?.text, let url = sourceURL,
+              let styleSheet = container?.textView.styleSheet else { return }
+        let selection = container?.textView.sourceSelectedRanges ?? []
+        let top = container?.textView.topVisibleOffset ?? 0
+        let scroll = NSTextView.scrollableTextView()
+        guard let textView = scroll.documentView as? NSTextView else { return }
+        resetPreview()
 
-        let textView = NSTextView()
-        textView.string = storage.string
+        textView.string = text
         textView.isEditable = false
         textView.isSelectable = true
         textView.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -217,8 +160,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         textView.backgroundColor = styleSheet.background
         textView.textContainerInset = NSSize(width: 24, height: 20)
 
-        let scroll = NSScrollView()
-        scroll.documentView = textView
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
         scroll.drawsBackground = true
@@ -226,9 +167,10 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         install(scroll)
         fallbackTextView = textView
         focusPreviewIfNeeded()
-        if let sourceURL {
-            installOpenInAppBar(for: sourceURL, note: QLL10n.tr("Plain text preview — open in Downright for full rendering"))
-        }
+        installOpenInAppBar(for: url, note: QLL10n.tr("Plain text preview — open in Downright for full rendering"))
+        if !selection.isEmpty { textView.selectedRanges = selection.map { NSValue(range: $0) } }
+        view.layoutSubtreeIfNeeded()
+        textView.scrollRangeToVisible(NSRange(location: top, length: 0))
     }
 
     private func focusPreviewIfNeeded() {
@@ -279,9 +221,6 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         noticeBar = nil
         contentBottomConstraint = nil
         currentHeadingIndex = nil
-        if storage.length > 0 {
-            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: "")
-        }
     }
 
     @MainActor
@@ -396,15 +335,16 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateDensityGutterState() }
         }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.view.window else { return event }
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifiers.isDisjoint(with: [.command, .control, .option]) else { return event }
+        // Let the responder chain scope navigation to the focused preview.
+        container.textView.keyEventHandler = { [weak self] event in
+            guard let self, self.parsedDocument?.headings.isEmpty == false,
+                  event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else { return false }
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "n": self.jumpToHeading(forward: true); return nil
-            case "p": self.jumpToHeading(forward: false); return nil
-            default: return event
+            case "n": self.jumpToHeading(forward: true)
+            case "p": self.jumpToHeading(forward: false)
+            default: return false
             }
+            return true
         }
     }
 
@@ -413,23 +353,21 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             NotificationCenter.default.removeObserver(scrollObserver)
             self.scrollObserver = nil
         }
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-            self.keyMonitor = nil
-        }
+        container?.textView.keyEventHandler = nil
     }
 
     private func updateDensityGutterState() {
         guard let container, let document = parsedDocument, let densityGutter else { return }
         let length = CGFloat(max(1, document.length))
-        let top = min(1, CGFloat(container.textView.topVisibleOffset) / length)
+        let topOffset = container.textView.topVisibleOffset
+        let top = min(1, CGFloat(topOffset) / length)
         let visibleHeight = container.scrollView.contentView.bounds.height
         let documentHeight = max(1, container.scrollView.documentView?.bounds.height ?? 1)
         let span = min(1, visibleHeight / documentHeight)
         densityGutter.visibleRange = top...min(1, top + span)
         densityGutter.readProgress = max(densityGutter.readProgress, min(1, top + span))
 
-        let current = document.headings.lastIndex { $0.range.location <= container.textView.topVisibleOffset }
+        let current = document.headings.lastIndex { $0.range.location <= topOffset }
         guard current != currentHeadingIndex else { return }
         currentHeadingIndex = current
         densityGutter.outlineEntries = densityGutter.outlineEntries.enumerated().map { index, entry in
@@ -473,9 +411,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
             self.memoryBaselineBytes = Self.residentBytes()
             let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
                 guard let self else { return }
-                let resident = Self.residentBytes()
-                guard self.previewMemoryBytes > self.memoryCeiling || resident > 95 * 1024 * 1024 else { return }
-                MainActor.assumeIsolated { self.fallBackToPlainText() }
+                MainActor.assumeIsolated { self.checkPreviewMemory(current: Self.residentBytes()) }
             }
             RunLoop.main.add(timer, forMode: .common)
             self.memoryTimer = timer
@@ -503,8 +439,10 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
         return total
     }
 
-    private var previewMemoryBytes: Int {
-        Self.previewMemoryBytes(current: Self.residentBytes(), baseline: memoryBaselineBytes)
+    func checkPreviewMemory(current: Int) {
+        guard Self.previewMemoryBytes(current: current, baseline: memoryBaselineBytes) > memoryCeiling
+                || current > 95 * 1024 * 1024 else { return }
+        fallBackToPlainText()
     }
 
     static func previewMemoryBytes(current: Int, baseline: Int) -> Int {
