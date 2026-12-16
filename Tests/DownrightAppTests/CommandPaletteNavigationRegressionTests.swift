@@ -7,6 +7,23 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct CommandPaletteNavigationRegressionTests {
+    @Test func closingASplitDocumentRemembersTheFocusedSelection() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let controller = try openDocumentController(text: "Left and right", at: url)
+        defer { controller.close() }
+        controller.toggleSplitView()
+        let right = try #require(controller.splitContainer?.textView)
+        try #require(controller.window?.makeFirstResponder(right) == true)
+        let selected = NSRange(location: 9, length: 5)
+        right.setSourceSelectedRanges([selected])
+        #expect(controller.primaryContainer.textView.sourceSelectedRange != selected)
+        try #require(controller.documentWillClose())
+        #expect(controller.markdownDocument.state.selectionLocation == selected.location)
+        #expect(controller.markdownDocument.state.selectionLength == selected.length)
+        #expect(controller.markdownDocument.state.splitViewEnabled)
+    }
+
     @Test func sameDocumentHistoryKeepsTheOtherPaneAtItsOwnReadingPosition() async throws {
         let source = (0..<120).map { "Paragraph \($0) has text." }.joined(separator: "\n\n")
         let controller = DocumentWindowController(window: nil)

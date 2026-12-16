@@ -362,7 +362,6 @@ public final class MarkdownTextView: NSTextView {
     private var animationOverlays: [ImagePlaybackAnchor: AnimatedImagePlaybackView] = [:]
     private var imagePlaybackIntent: Set<ImagePlaybackAnchor> = []
     private var imagePresentationGeneration = 0
-    private var inlineRefreshPending = false
     private var inlineRefreshWorkItem: DispatchWorkItem?
     private var pendingResponsiveAnchor: ViewportAnchor?
     /// Set when keyboard or pointer input moves the camera while a responsive
@@ -506,12 +505,10 @@ public final class MarkdownTextView: NSTextView {
     }
 
     private func scheduleInlineImageRefresh() {
-        inlineRefreshPending = true
         inlineRefreshWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.inlineRefreshWorkItem = nil
-            self.inlineRefreshPending = false
             self.refreshInlineImages()
         }
         inlineRefreshWorkItem = workItem
@@ -661,7 +658,13 @@ public final class MarkdownTextView: NSTextView {
     }
     var dropInsertionOffset: Int?
     var claimsActiveDrag = false
+    var previousDropSample: TimeInterval?
     var composingParagraph: NSRange?
+    /// What the current input-method command, and the composition it belongs
+    /// to, have changed. One command can make several storage edits.
+    var isPerformingInputMethodEdit = false
+    var inputMethodEdit: EditExtent?
+    var compositionEdit: EditExtent?
     var updateGeneration = 0
 
     weak var gutterRail: GutterRailView?
@@ -787,7 +790,14 @@ public final class MarkdownTextView: NSTextView {
         let start = edited.location
         let before = NSRange(location: start, length: edited.length - delta)
         firstUnparsedSourceEdit = min(firstUnparsedSourceEdit ?? start, start)
-        if isPerformingSourceEdit { uncommittedEditLocation = start }
+        if isPerformingSourceEdit || isPerformingInputMethodEdit { uncommittedEditLocation = start }
+        if isPerformingInputMethodEdit {
+            let extent = EditExtent(edited: edited, delta: delta, length: storage.length)
+            inputMethodEdit = inputMethodEdit?.followed(by: extent) ?? extent
+        } else {
+            // Someone else's edit reports itself.
+            compositionEdit = nil
+        }
         // NSTextStorage reports the post-edit range. Only source outside its
         // original extent can still belong to an existing occurrence.
         projectImagePlayback(across: before, delta: delta)
@@ -895,7 +905,6 @@ public final class MarkdownTextView: NSTextView {
         scrollCoalesceWorkItem = nil
         inlineRefreshWorkItem?.cancel()
         inlineRefreshWorkItem = nil
-        inlineRefreshPending = false
         localEditViewportAnchor = nil
         nextDocumentUpdateViewportY = nil
         undoRedoViewport = nil
@@ -941,7 +950,7 @@ public final class MarkdownTextView: NSTextView {
             pendingResponsiveReaderMoved = false
         }
         let followsLocalEdit = shouldFollowCaretAfterLocalEdit
-        let followsCaret = followsLocalEdit && configuration.typewriterScrolling
+        let followsCaret = followsLocalEdit && configuration.typewriterScrolling && !hasActiveComposition
         shouldFollowCaretAfterLocalEdit = false
         let currentMode = mode
         let oldParagraphCount = paragraphIndex.starts.count
@@ -1815,8 +1824,13 @@ public final class MarkdownTextView: NSTextView {
         paragraphIndex.paragraphRange(containing: offset)
     }
 
-    func refreshDisplayMapForComposition() {
+    func refreshDisplayMapForComposition(selection: [NSRange]? = nil) {
+        // A pending native replacement will refresh the presentation when its
+        // parse arrives. Never reinstall the preceding generation's layout.
+        guard textStorage?.length == paragraphIndex.length else { return }
+        let selection = selection ?? sourceSelectedRanges
         rebuildDisplayMap()
+        setSourceSelectedRanges(selection, preservingEditCaret: true)
     }
 
     func projectDisplayMapAcrossEdit(
@@ -1983,23 +1997,23 @@ public final class MarkdownTextView: NSTextView {
         var logicalDisplayMap = baseDisplayMap
         let inlineMathSelection = effectivePolicy.revealsAtCaret && (selection?.length ?? 0) > 0
             ? mathPayload(for: selection, kind: .inlineMath)?.sourceRange : nil
-        let current = (caret ?? inlineMathSelection?.location).map {
+        let current = (composingParagraph?.location ?? caret ?? inlineMathSelection?.location).map {
             paragraphIndex.paragraphRange(containing: $0)
         }
         var layoutMap = baseLayoutMap
 
         if let composing = composingParagraph {
-            hidden = hidden.filter { $0.upperBound <= composing.location || $0.location >= composing.upperBound }
+            // A selected candidate often has no insertion caret. Keep the
+            // reveal local instead of filtering every marker in the file and
+            // throwing away the entire viewport on each candidate update.
+            if let current { revealedForAttributes = [current] }
             func stillHiding(in map: DisplayMap) -> [DisplaySubstitution] {
-                map.substitutions(inParagraphContaining: composing.location).filter { entry in
-                    !baseHiddenRanges.contains { hiddenRange in hiddenRange == entry.sourceRange }
-                }
+                map.substitutions(inParagraphContaining: composing.location).filter { !$0.isHidden }
             }
             logicalDisplayMap = baseDisplayMap.replacingParagraph(
                 containing: composing.location, with: stillHiding(in: baseDisplayMap))
             layoutMap = baseLayoutMap.replacingParagraph(
                 containing: composing.location, with: stillHiding(in: baseLayoutMap))
-            requiresFullHiddenRefresh = caret == nil
         } else if effectivePolicy.revealsAtCaret {
             let selections = caretPresentation?.selections ?? sourceSelectedRanges
             let revealed = MarkerPolicy.revealedMarkerRanges(
@@ -2517,20 +2531,26 @@ public final class MarkdownTextView: NSTextView {
         return hi > lo ? NSRange(location: lo, length: hi - lo) : nil
     }
 
+    var currentSelectionMap: DisplayMap {
+        guard firstUnparsedSourceEdit != nil, let storage = textStorage else { return displayMap }
+        return displayMap.forNativeSelection(sourceLength: storage.length)
+    }
+
     public var sourceSelectedRanges: [NSRange] {
         if let explicit = explicitSourceSelection, explicit.textKit == selectedRanges {
             return explicit.source
         }
         guard let storage = textStorage else { return [] }
+        let map = currentSelectionMap
         let fullSource = NSRange(location: 0, length: storage.length)
-        let fullTextKit = displayMap.textKitRange(forSource: fullSource)
+        let fullTextKit = map.textKitRange(forSource: fullSource)
         return selectedRanges.map { value in
             let textKitRange = value.rangeValue
             if textKitRange.location <= fullTextKit.location,
                textKitRange.upperBound >= fullTextKit.upperBound {
                 return fullSource
             }
-            return displayMap.sourceRange(forTextKit: textKitRange)
+            return map.sourceRange(forTextKit: textKitRange)
         }
     }
 
@@ -2551,9 +2571,10 @@ public final class MarkdownTextView: NSTextView {
             return NSRange(location: location, length: min(max(0, range.length), storage.length - location))
         }
         retireObjectReveal(leftBy: bounded[0])
-        let converted = bounded.map { NSValue(range: displayMap.textKitRange(forSource: $0)) }
+        let map = currentSelectionMap
+        let converted = bounded.map { NSValue(range: map.textKitRange(forSource: $0)) }
         let needsExactRange = zip(bounded, converted).contains { source, textKit in
-            source.length > 0 && displayMap.sourceRange(forTextKit: textKit.rangeValue) != source
+            source.length > 0 && map.sourceRange(forTextKit: textKit.rangeValue) != source
         }
         explicitSourceSelection = preservingEditCaret || needsExactRange ? (source: bounded, textKit: converted) : nil
         guard converted != selectedRanges else { return }
@@ -2577,6 +2598,10 @@ public final class MarkdownTextView: NSTextView {
     public override func keyDown(with event: NSEvent) {
         mouseSelectionPresentation = nil
         interruptAnimatedScroll()
+        if hasActiveComposition {
+            super.keyDown(with: event)
+            return
+        }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if isEditable, modifiers == [.command],
            event.charactersIgnoringModifiers?.lowercased() == "a" {
@@ -2671,7 +2696,10 @@ public final class MarkdownTextView: NSTextView {
         // AppKit repairs selection during source replacement, before the new
         // display map exists. Measuring that synthetic EOF caret lays out the
         // entire file and defeats the large-document viewport memory budget.
-        guard markdownDelegate?.markdownTextViewShouldHandleSelectionChange(self) != false else { return }
+        // The input method, not the typewriter spring or marker reveal,
+        // owns the caret until the candidate is committed or cancelled.
+        guard !hasActiveComposition,
+              markdownDelegate?.markdownTextViewShouldHandleSelectionChange(self) != false else { return }
         if requestedViewportAnchor == nil {
             viewportRepairGeneration &+= 1
             localEditViewportAnchor = nil
@@ -3072,6 +3100,28 @@ public final class MarkdownTextView: NSTextView {
         super.scrollPageDown(sender)
     }
 
+    /// Periodic drag updates arrive at a different cadence from pointer
+    /// events. Scale by elapsed time, not a line per event, and never catch
+    /// up for a pause during which the cursor position was unknown.
+    func scrollForDocumentDrop(near point: NSPoint, now: TimeInterval) {
+        defer { previousDropSample = now }
+        guard let previousDropSample, let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView
+        let visible = scroll.documentVisibleRect
+        guard !visible.isEmpty, visible.contains(point) else { return }
+        let edge = min(styleSheet.lineHeight, visible.height / 4)
+        guard edge > 0 else { return }
+        let down = max(0, edge - (visible.maxY - point.y))
+        let up = max(0, edge - (point.y - visible.minY))
+        let delta = (down - up) * 10 * CGFloat(min(0.08, max(0, now - previousDropSample)))
+        guard delta != 0 else { return }
+        let next = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: delta))
+        guard next.origin.y != clip.bounds.origin.y else { return }
+        discardEditScrollTarget()
+        clip.scroll(to: next.origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
     private func discardEditScrollTarget() {
         userScrollGeneration &+= 1
         mouseSelectionPresentation = nil
@@ -3153,7 +3203,9 @@ public final class MarkdownTextView: NSTextView {
         case .top: y = targetRect.minY - RenderMetrics.verticalInset
         case .center: y = targetRect.midY - height / 2
         case .visible:
-            if clip.bounds.intersects(targetRect) {
+            // A caret segment can be zero-width. Rect.intersects then reports
+            // false even for a caret in the middle of the visible page.
+            if targetRect.maxY > clip.bounds.minY, targetRect.minY < clip.bounds.maxY {
                 return
             }
             y = targetRect.minY - height / 3

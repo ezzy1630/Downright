@@ -53,6 +53,7 @@ public protocol MarkdownTextViewDelegate: AnyObject {
     func markdownTextView(_ view: MarkdownTextView, pathExistsFor token: PathToken) -> Bool
     func markdownTextViewShouldHandleSelectionChange(_ view: MarkdownTextView) -> Bool
     func markdownTextViewDidChangeSelection(_ view: MarkdownTextView)
+    func markdownTextViewDidFinishComposition(_ view: MarkdownTextView)
     func markdownTextViewDidScroll(_ view: MarkdownTextView)
     func markdownTextView(_ view: MarkdownTextView, didChangeSourceFocus focus: SourceFocus)
     func markdownTextView(_ view: MarkdownTextView, didEdit range: NSRange, delta: Int)
@@ -78,6 +79,7 @@ public extension MarkdownTextViewDelegate {
     func markdownTextView(_ view: MarkdownTextView, pathExistsFor token: PathToken) -> Bool { true }
     func markdownTextViewShouldHandleSelectionChange(_ view: MarkdownTextView) -> Bool { true }
     func markdownTextViewDidChangeSelection(_ view: MarkdownTextView) {}
+    func markdownTextViewDidFinishComposition(_ view: MarkdownTextView) {}
     func markdownTextViewDidScroll(_ view: MarkdownTextView) {}
     func markdownTextView(_ view: MarkdownTextView, didChangeSourceFocus focus: SourceFocus) {}
     func markdownTextView(_ view: MarkdownTextView, didEdit range: NSRange, delta: Int) {}

@@ -8,25 +8,6 @@ enum DocumentOpenDisposition {
     case window
 }
 
-/// A case-sensitive path comparison is wrong on the case-insensitive volumes
-/// most Macs use: `README.md` and `readme.md` are one file, and opening both
-/// gives two buffers writing over each other.  Ask the file system for identity
-/// when it can answer, and fold case when it cannot.
-enum FileIdentity {
-    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
-        let left = lhs.resolvingSymlinksInPath().standardizedFileURL
-        let right = rhs.resolvingSymlinksInPath().standardizedFileURL
-        if let a = identifier(of: left), let b = identifier(of: right) {
-            return a.isEqual(b)
-        }
-        return left.path.compare(right.path, options: .caseInsensitive) == .orderedSame
-    }
-
-    private static func identifier(of url: URL) -> (any NSObjectProtocol)? {
-        try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-    }
-}
-
 enum WelcomeDocument {
     static var materializedURL: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -543,9 +524,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showWhatsNew(since previous: String?) {
         guard let notes = WhatsNew.bundled else { return }
         whatsNewWindow?.close()
+        let asksForStar = previous != nil && starPrompt.asksAfterUpdates
         let controller = WhatsNewWindowController(
-            notes: notes, running: WhatsNew.runningVersion, since: previous
+            notes: notes, running: WhatsNew.runningVersion, since: previous,
+            star: asksForStar ? { [weak self] in self?.openProjectPage(nil) } : nil
         )
+        // One ask at a time: the separate notice doesn't follow this one.
+        if asksForStar { starPrompt.retire() }
         whatsNewWindow = controller
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
@@ -856,9 +841,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openProjectPage(_ sender: Any?) {
-        starPrompt.retire()
-        guard let url = URL(string: "https://github.com/ezzy1630/Downright") else { return }
-        NSWorkspace.shared.open(url)
+        guard let url = URL(string: "https://github.com/ezzy1630/Downright"),
+              NSWorkspace.shared.open(url) else { return }
+        starPrompt.recordRepositoryOpened()
     }
 
     @objc func showPreferences(_ sender: Any?) {

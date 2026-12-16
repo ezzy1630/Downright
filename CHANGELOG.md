@@ -12,6 +12,27 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-16
+
+### Fixed
+
+- Typing with an input method, such as Chinese Pinyin, no longer makes paragraphs overlap, shows Markdown symbols across the page or scrolls it while you compose.
+- Typing a character next to a formula and deleting it right away no longer leaves the formula as plain Markdown.
+- Splitting an editor keeps the keyboard where you were working. Interrupted swipes return the page, and a new change notice no longer disappears when an older one finishes fading.
+- Drag a file toward the edge of the page to scroll. Dropping it in a split view places the caret in the pane you dropped it on, not the one you last typed in.
+- Downright leaves candidate selection and keyboard navigation to the input method while you compose text. Cut waits for the clipboard to accept the selection before removing it.
+- Source line numbers and wrap arrows follow the actual text rows, including the last paragraph and lines with a mix of Chinese, Latin text and emoji.
+- Quick Look releases the previous file sooner and limits how much of a large file it parses. Plain-text fallback keeps your selection, and heading shortcuts stay in the preview.
+- External edits now refresh everything a Markdown change affects, including text after an opening code fence. Accents that change Unicode form also update the affected ranges.
+- Version History keeps the files behind listed versions when it cannot save a cleanup, and retries later.
+- HTML export from the terminal refuses to overwrite your Markdown input. Checking a folder now reads one file at a time and finishes immediately for an empty folder.
+- A broken link no longer resets the current tab, split panes or undo history. If a file disappears just as you choose Take Theirs, your edits stay open.
+- Autosave waits for an input method to finish composing text and respects turning it off between an edit and the next save.
+
+### Changed
+
+- After an update, What's New ends with a link to star Downright on GitHub. It stops appearing once you've used it.
+
 ## [1.1.2] - 2026-12-14
 
 ### Fixed

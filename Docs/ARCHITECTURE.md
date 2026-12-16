@@ -62,6 +62,13 @@ controls follow the host appearance and live theme changes. The repository opens
 only on an explicit action. No engagement analytics, GitHub identity, or
 star-status requests exist.
 
+The What's New window that opens from the post-update notice ends with the same
+ask, below the release notes. It returns after each update until the reader has
+opened the repository from any of the app's star actions, which
+`StarPromptUsage.hasOpenedRepository` records locally. Showing it retires the
+separate notice, so one update never asks twice. What's New opened from the
+Help menu leaves it out.
+
 ## PlantUML diagrams
 
 The Mac host installs `LocalPlantUMLRenderer` through the render package's
@@ -239,7 +246,16 @@ Custom paragraph content and separator ranges partition the source element
 without overlap, including empty paragraphs and two-unit CRLF separators.
 
 Block markers live in the gutter. Inline markers reveal per span near the
-primary caret. IME composition suspends hiding in the composing paragraph.
+primary caret. IME composition suspends hiding only in the composing paragraph.
+AppKit owns candidate selection and Tab/Return while text is marked. Do not
+redispatch document shortcuts, recenter the camera, cut or paste over a candidate.
+Report the final selection when the input method commits or cancels.
+An input method edits the storage itself, so every native edit made while text is
+marked goes through `performInputMethodEdit`. It shifts the display map and
+retires the fragments below, as `performSourceEdit` does for ordinary typing.
+The host hears about the edit once, when the composition ends, so a cancelled
+candidate leaves change marks alone. Text removed before its parse lands makes
+`MarkdownDocument` republish the last parse for the touched paragraph.
 Single clicks reveal nearby inline markers as soon as AppKit places the caret.
 When AppKit reports another click in that sequence, the text view restores the
 first mouse-down's caret reveal and viewport anchor before AppKit tracks the
@@ -259,6 +275,10 @@ its end at EOF keeps the inserted lines in that source scope.
 A split pane adopts the existing parsed presentation during construction, before
 any setter can decorate the shared storage. Each pane owns its layout caches;
 opening a split must preserve source attributes and avoid a full decoration pass.
+A file drag inspects advertised types on hover and reads the asset on release.
+Edge scrolling never moves the selection. A successful drop focuses the
+receiving pane and moves only its caret. A disabled target or a source that
+no longer permits copying clears the indicator without inserting anything.
 AppKit owns the viewport surface lifecycle and all text-view drawing entry
 points. Small documents use its native text-container origin calculation.
 Above the eager-layout paragraph/byte budget, the top-aligned surface reports
@@ -293,7 +313,8 @@ while keeping decoration scoped to the edited and semantically changed ranges.
 Standard Copy and Cut carry visible text for other apps and exact Markdown for
 paste in Downright. Hidden delimiters at a selection edge travel with a
 complete selected construct. Cut removes the same source that it puts on the
-clipboard. Copy Section updates the parse before finding the caret's section
+clipboard, and only after the pasteboard accepts the visible text and lossless
+Markdown together. Copy Section updates the parse before finding the caret's section
 and leaves the clipboard intact when there is no section. Copy Code reads the
 parsed body, including any fence-like lines that belong to the example. The
 rendered fence bands supply the hover and click
@@ -305,6 +326,9 @@ closing fence rows redirect a click into the code body.
 Source mode lays out physical lines without joining hard-wrapped prose. Its
 gutter and Go to Line use the parser's UTF-16 line starts, including LF, lone
 CR, and CRLF. The layout keeps the original separators in storage and on disk.
+The Source rail draws numbers and wrap arrows at the centers of the visible
+TextKit line fragments, including wraps in the last paragraph. It never
+estimates a row by stepping through the page in body-font increments.
 
 Document commands apply source edits, reparse, and decorate inside one undo
 group. Return uses the current source to continue a list in one undo step. It
@@ -347,6 +371,11 @@ changed draft and reveals the original table only while its revision is current.
 
 ## File watching and snapshots
 
+History pruning commits the reduced version indexes before reclaiming any
+objects, including objects shared by several documents. If an index cannot
+be read or committed, leave the objects for another pass. A failed deletion
+does not count as recovered space.
+
 Watch the parent directory with FSEvents. Do not watch only the inode; atomic
 writes replace the inode. On a local disk the watcher does nothing between
 events. Network and other volumes, whose changes FSEvents can miss, are also
@@ -358,6 +387,9 @@ polled. Returning to the app rechecks the open file. On an external write:
 4. Project each pane’s selection and visible source line through the external
    edit. Preserve the line’s screen position across reflow and when returning
    to one pane.
+   Combine changed text ranges with the semantic parser’s invalidation,
+   keeping wholesale changes and retiring layout from the earliest shifted
+   UTF-16 position. A later replacement cannot reuse earlier coordinates.
 5. If the new text exactly matches the buffer, adopt it as the saved generation
    and clear any conflict while keeping the existing undo history.
 6. If the buffer is clean and has no pending conflict, apply the new text.
@@ -366,7 +398,10 @@ polled. Returning to the app rechecks the open file. On an external write:
 
 A failed read or decode keeps the buffer, saved baseline, and pending conflict
 in place. The title bar shows the read failure until a successful read or save.
-Take Theirs waits for a readable external version.
+Take Theirs waits for a readable external version. If the file goes missing
+between the conflict and the decision, show the missing-file actions and keep
+the local edits. In-place navigation also waits for a successful read and decode
+before retiring the current model, undo history, selection and split panes.
 
 Dirty state compares exact UTF-16 source with the last saved generation. Returning
 to that text by deletion or undo clears the edited state without writing the
@@ -379,7 +414,9 @@ It creates an absent path exclusively or replaces the exact undecodable bytes
 inspected for that prompt. A changed path requires a fresh decision. If the
 bytes could not be read, the buffer remains available for Save a Copy.
 
-Autosave is opt-in. Actual local source edits reset its idle deadline even when
+Autosave is opt-in. Recheck the setting at write time, including on occlusion.
+While either pane has marked text, wait for composition to finish before
+restarting the idle deadline. Actual local source edits reset its deadline even when
 the buffer is already dirty. A checkbox toggle or Task panel edit saves
 immediately from a clean file-backed buffer. In a dirty buffer it follows the
 normal save policy with the other edits. Discard suppresses implicit saves until a fresh source edit;
@@ -397,6 +434,12 @@ tests inject temporary support roots, and the repository gate also refuses to
 run them without an isolated Application Support directory.
 
 ## Reader profiles and window restoration
+
+Opening or closing a split preserves editor focus without stealing it from
+another control. Closing the document records the active pane’s selection.
+An interrupted swipe hands the page back on window deactivation or a new
+physical gesture. A change notice fades only on entry and dismissal; refresh
+or hover cancels any older dismissal, and Reduce Motion skips both fades.
 
 The active Reader Profile lives in per-document reading state. Each style-sheet
 rebuild starts with the selected theme and Typography settings, then applies the

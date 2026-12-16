@@ -6,6 +6,39 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct NativePolishRenderTests {
+    @Test("Source numbers follow TextKit through mixed scripts, blank lines and a wrapped final paragraph",
+          arguments: ["\n", "\r", "\r\n"])
+    func sourceGutterUsesLaidOutRows(separator: String) throws {
+        let text = ["中文🌊 e\u{301}", "", String(repeating: "混合文字 abc 🌊 ", count: 20)]
+            .joined(separator: separator)
+        let storage = NSTextStorage(string: text)
+        let pane = MarkdownContainerView(storage: storage)
+        let view = pane.textView
+        let document = MarkdownParser.parse(text)
+        pane.frame = NSRect(x: 0, y: 0, width: 370, height: 700)
+        view.mode = .source
+        view.update(document: document, dirty: .wholesale)
+        pane.layoutSubtreeIfNeeded()
+        view.prepareForDisplay()
+        let gutter = try #require(pane.presentationContentViews.compactMap { $0 as? GutterRailView }.first)
+        let rows = gutter.sourceRows(in: view.bounds)
+        #expect(rows.compactMap(\.number) == [1, 2, 3])
+        for (index, start) in document.lineStarts.enumerated() {
+            let row = try #require(rows.first { $0.number == index + 1 })
+            let rect = try #require(view.rect(forOffset: start))
+            #expect(abs(row.midY - rect.midY) < rect.height / 3)
+        }
+        let last = try #require(rows.last)
+        #expect(last.number == nil)
+        let end = try #require(view.rect(forOffset: storage.length - 1))
+        #expect(abs(last.midY - end.midY) < end.height / 3)
+        let clipped = gutter.sourceRows(in: NSRect(x: 0, y: last.midY - 1, width: view.bounds.width, height: 2))
+        try #require(clipped.count == 1)
+        #expect(clipped[0].number == nil)
+        #expect(clipped[0].midY == last.midY)
+        #expect(storage.string == text)
+    }
+
     @Test func dropCaretRemainsVisibleAboveOpaqueTextBackground() throws {
         let text = "MMMMMMMM next line.\n"
         let storage = NSTextStorage(string: text)

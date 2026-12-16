@@ -7,37 +7,49 @@ enum QuickLookLoadedContent: Equatable, Sendable {
 }
 
 enum QuickLookLoader {
-    static func load(
-        contentsOf url: URL,
-        hintedByteCount: Int,
-        beforeRead: (@Sendable () -> Void)? = nil
-    ) -> QuickLookLoadedContent? {
-        let hintedPresentation = QuickLookPolicy.presentation(forByteCount: hintedByteCount)
-        let limit: Int
-        switch hintedPresentation {
-        case .full:
-            limit = QuickLookPolicy.fullReadLimitBytes
-        case .prefix:
-            limit = QuickLookPolicy.prefixReadLimitBytes
-        }
-
-        beforeRead?()
+    /// Classify the bytes from one open handle, not an earlier file-size hint.
+    /// A single lookahead byte distinguishes a full file from a truncated read.
+    static func load(contentsOf url: URL) -> QuickLookLoadedContent? {
+        let limit = QuickLookPolicy.fullReadLimitBytes
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
 
-        let boundedData: Data
-        do { boundedData = try handle.read(upToCount: limit + 1) ?? Data() }
+        let data: Data
+        do { data = try handle.read(upToCount: limit + 1) ?? Data() }
         catch { return nil }
-        let didExceedLimit = boundedData.count > limit
-        let data = didExceedLimit ? Data(boundedData.prefix(limit)) : boundedData
-        guard let text = decode(data, nextByte: didExceedLimit ? boundedData.last : nil) else { return nil }
+        guard !Task.isCancelled else { return nil }
 
-        switch hintedPresentation {
-        case .prefix:
-            return .prefix(text)
+        switch QuickLookPolicy.presentation(forByteCount: data.count) {
         case .full:
-            return didExceedLimit ? .prefix(text) : .full(text)
+            return decode(data, nextByte: nil).map(QuickLookLoadedContent.full)
+        case .prefix:
+            guard let head = decode(Data(data.prefix(limit)), nextByte: data.last),
+                  !Task.isCancelled else { return nil }
+            // Enforce both budgets before even the structure-only parse.
+            return .prefix(boundedPrefix(
+                head, utf16Limit: QuickLookPolicy.prefixRenderLimitUTF16,
+                byteLimit: QuickLookPolicy.prefixRenderLimitBytes
+            ))
         }
+    }
+
+    static func boundedPrefix(_ text: String, utf16Limit: Int, byteLimit: Int) -> String {
+        guard utf16Limit > 0, byteLimit > 0 else { return "" }
+        var utf16Count = 0
+        var byteCount = 0
+        var end = text.startIndex
+        while end < text.endIndex {
+            let next = text.index(after: end)
+            let character = text[end..<next]
+            let characterUTF16Count = character.utf16.count
+            let characterByteCount = character.utf8.count
+            guard utf16Count + characterUTF16Count <= utf16Limit,
+                  byteCount + characterByteCount <= byteLimit else { break }
+            utf16Count += characterUTF16Count
+            byteCount += characterByteCount
+            end = next
+        }
+        return String(text[..<end])
     }
 
     /// Reads the encoding the way `DocumentIO` does, so the preview agrees with

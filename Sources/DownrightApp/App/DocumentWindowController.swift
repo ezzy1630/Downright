@@ -1,13 +1,7 @@
 import AppKit
+import drdownright
 import MarkdownCore
 import MarkdownRender
-
-private final class FloatingOverlayHostView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        return hit === self ? nil : hit
-    }
-}
 
 final class SiblingSearchCancellationToken: @unchecked Sendable {
     private let lock = NSLock()
@@ -132,12 +126,6 @@ final class DocumentWindowController: NSWindowController {
     private(set) var documentAreaTrailing: NSLayoutConstraint!
     var barStack: NSStackView!
     private var windowSplitController: NSSplitViewController!
-    /// A surface must never become an arbitrary child of the split view. On
-    /// macOS 26 that makes the glass compositor treat the panes as detached
-    /// siblings and the document can disappear behind the material. The
-    /// overlay is a separate lane above the split, still inside the window's
-    /// glass stage, so the split keeps ownership of its panes.
-    private var floatingOverlayHost: FloatingOverlayHostView!
 
     var scanner: SiblingScanner? {
         didSet {
@@ -391,11 +379,12 @@ final class DocumentWindowController: NSWindowController {
     func open(_ url: URL, mode: RenderMode, linkData: Data? = nil, load: DocumentLoad? = nil) throws {
         isOpeningDocument = true
         defer { isOpeningDocument = false }
-        resetTransientChrome()
-        implicitSaveSuppressed = false
-        setSplitView(false)
         let previousProfile = markdownDocument.state.readerProfile
-        try markdownDocument.open(url, linkData: linkData, load: load)
+        try markdownDocument.open(url, linkData: linkData, load: load) {
+            resetTransientChrome()
+            implicitSaveSuppressed = false
+            setSplitView(false)
+        }
         reviewPanelLocalOnly = linkData != nil
         if markdownDocument.state.readerProfile != previousProfile {
             refreshReaderProfilePresentation()
@@ -477,6 +466,7 @@ final class DocumentWindowController: NSWindowController {
 
     func resetTransientChrome() {
         presentationSwipe.cancelInFlight(finishingSwitch: false)
+        historySwipe.cancelInFlight()
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
         cancelSiblingSearch()
@@ -725,7 +715,7 @@ final class DocumentWindowController: NSWindowController {
         let document = NSSplitViewItem(viewController: documentController)
         split.addSplitViewItem(document)
         windowSplitController = split
-        installFloatingOverlayHost()
+        installDocumentStage()
         installFloatingSurfaceRetargeting()
 
         NSLayoutConstraint.activate([
@@ -754,7 +744,7 @@ final class DocumentWindowController: NSWindowController {
         ])
     }
 
-    private func installFloatingOverlayHost() {
+    private func installDocumentStage() {
         guard let hostWindow = window, let split = windowSplitController else { return }
 
         // Installing a content view resizes the window to it, so it starts at
@@ -763,31 +753,21 @@ final class DocumentWindowController: NSWindowController {
         stage.wantsLayer = false
         let splitView = split.view
         splitView.translatesAutoresizingMaskIntoConstraints = false
-        let overlay = FloatingOverlayHostView()
-        overlay.wantsLayer = false
-        overlay.translatesAutoresizingMaskIntoConstraints = false
 
         let holder = NSViewController()
         holder.view = stage
         holder.addChild(split)
-        floatingOverlayHost = overlay
 
         if #available(macOS 26.0, *) {
-            // Document pixels and floating glass share one native container.
-            // The overlay remains inside its content host so AppKit composes
-            // NSGlassEffectView against the document below it.
+            // Keep the document inside its native glass container. Floating
+            // surfaces belong to their own child window, never to the split.
             let glassStage = NSView()
             glassStage.addSubview(splitView)
-            glassStage.addSubview(overlay)
             NSLayoutConstraint.activate([
                 splitView.leadingAnchor.constraint(equalTo: glassStage.leadingAnchor),
                 splitView.trailingAnchor.constraint(equalTo: glassStage.trailingAnchor),
                 splitView.topAnchor.constraint(equalTo: glassStage.topAnchor),
                 splitView.bottomAnchor.constraint(equalTo: glassStage.bottomAnchor),
-                overlay.leadingAnchor.constraint(equalTo: glassStage.leadingAnchor),
-                overlay.trailingAnchor.constraint(equalTo: glassStage.trailingAnchor),
-                overlay.topAnchor.constraint(equalTo: glassStage.topAnchor),
-                overlay.bottomAnchor.constraint(equalTo: glassStage.bottomAnchor),
             ])
             let container = NSGlassEffectContainerView()
             container.translatesAutoresizingMaskIntoConstraints = false
@@ -801,16 +781,11 @@ final class DocumentWindowController: NSWindowController {
             ])
         } else {
             stage.addSubview(splitView)
-            stage.addSubview(overlay)
             NSLayoutConstraint.activate([
                 splitView.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
                 splitView.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
                 splitView.topAnchor.constraint(equalTo: stage.topAnchor),
                 splitView.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
-                overlay.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
-                overlay.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-                overlay.topAnchor.constraint(equalTo: stage.topAnchor),
-                overlay.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
             ])
         }
         hostWindow.contentViewController = holder
@@ -859,7 +834,7 @@ final class DocumentWindowController: NSWindowController {
             }
             self.primaryContainer.textView.update(document: parsed, dirty: dirty)
             self.splitContainer?.textView.update(document: parsed, dirty: dirty)
-            self.synchronizePanes(from: self.primaryContainer.textView)
+            self.synchronizePanes(from: self.containerTextView)
             if Preferences.shared.values.resolvePathTokens {
                 self.pathResolver?.warm(parsed.pathTokens.map(\.token)) { [weak self] in
                     guard let self else { return }
@@ -1245,13 +1220,24 @@ final class DocumentWindowController: NSWindowController {
         guard Preferences.shared.values.autosaveEnabled,
               markdownDocument.url != nil else { return }
         autosaveWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.markdownDocument.isDirty,
-                  !self.implicitSaveSuppressed else { return }
-            _ = self.saveDocument()
-        }
+        let work = DispatchWorkItem { [weak self] in self?.autosaveIfNeeded() }
         autosaveWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
+    }
+
+    // The user can turn autosave off after typing. Both the idle timer
+    // and an occlusion change must consult the live policy, and neither
+    // may write a provisional IME candidate from either pane.
+    func autosaveIfNeeded() {
+        guard !implicitSaveSuppressed, Preferences.shared.values.autosaveEnabled,
+              markdownDocument.url != nil, markdownDocument.isDirty,
+              !documentPanes.contains(where: { $0.textView.hasMarkedText() }) else { return }
+        _ = markdownDocument.saveIfNeeded()
+    }
+
+    func markdownTextViewDidFinishComposition(_ view: MarkdownTextView) {
+        guard markdownDocument.isDirty, !implicitSaveSuppressed else { return }
+        scheduleAutosave()
     }
 
     func refreshDerivedUI() {
@@ -1442,8 +1428,9 @@ final class DocumentWindowController: NSWindowController {
     }
 
     func showChangeSummary(_ message: String? = nil) {
-        changeSummaryDismissWorkItem?.cancel()
-        if changeSummaryBar == nil {
+        let entering = changeSummaryBar == nil
+        holdChangeSummary()
+        if entering {
             let bar = ChangeSummaryBarView()
             bar.delegate = self
             bar.styleSheet = activeStyleSheet
@@ -1470,7 +1457,7 @@ final class DocumentWindowController: NSWindowController {
         )
         rootView.needsLayout = true
         rootView.layoutSubtreeIfNeeded()
-        animateChangeSummaryInIfNeeded()
+        if entering { fadeChangeSummary(entering: true) }
         if changeSummaryBar?.isHovered != true { scheduleChangeSummaryDismissal() }
     }
 
@@ -1499,86 +1486,56 @@ final class DocumentWindowController: NSWindowController {
         rootView.needsLayout = true
     }
 
-    func dismissChangeSummary() {
+    func holdChangeSummary() {
+        // Cancel first: removing a layer animation can run its completion.
         changeSummaryDismissWorkItem?.cancel()
+        changeSummaryBar?.layer?.removeAnimation(forKey: "change-summary-opacity")
+    }
+
+    func dismissChangeSummary() {
+        holdChangeSummary()
         changeSummaryDismissWorkItem = nil
-        if let changeSummaryBar {
-            changeSummaryBar.removeFromSuperview()
-        }
+        changeSummaryBar?.delegate = nil
+        changeSummaryBar?.removeFromSuperview()
         changeSummaryBar = nil
+        changeSummaryTopConstraint = nil
         rootView.needsLayout = true
     }
 
     func scheduleChangeSummaryDismissal() {
         changeSummaryDismissWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.animateChangeSummaryOut() }
+        let work = DispatchWorkItem { [weak self] in self?.fadeChangeSummary(entering: false) }
         changeSummaryDismissWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
     }
 
-    private func animateChangeSummaryInIfNeeded() {
-        guard let bar = changeSummaryBar else { return }
-        bar.layer?.removeAllAnimations()
+    private func fadeChangeSummary(entering: Bool) {
+        guard let bar = changeSummaryBar, !bar.isHovered else { return }
         guard !activeStyleSheet.reduceMotion, let layer = bar.layer else {
-            bar.alphaValue = 1
+            if !entering { dismissChangeSummary() }
             return
         }
-
-        let transform = CAKeyframeAnimation(keyPath: "transform")
-        transform.values = [
-            CATransform3DMakeScale(0.72, 0.82, 1),
-            CATransform3DMakeScale(1.04, 0.96, 1),
-            CATransform3DIdentity,
-        ]
-        transform.keyTimes = [0, 0.64, 1]
-        transform.timingFunctions = [
-            CAMediaTimingFunction(name: .easeOut),
-            CAMediaTimingFunction(name: .easeInEaseOut),
-        ]
-        transform.duration = 0.42
-
         let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 0
-        opacity.toValue = 1
-        opacity.duration = 0.20
-        layer.add(transform, forKey: "change-toast-materialize")
-        layer.add(opacity, forKey: "change-toast-fade-in")
-        bar.alphaValue = 1
+        opacity.fromValue = entering ? 0 : 1
+        opacity.toValue = entering ? 1 : 0
+        opacity.duration = Motion.quick
+        opacity.timingFunction = Motion.timing(.easeOut)
+        CATransaction.begin()
+        if !entering, let ticket = changeSummaryDismissWorkItem {
+            opacity.isRemovedOnCompletion = false
+            opacity.fillMode = .forwards
+            CATransaction.setCompletionBlock { [weak self] in
+                self?.finishChangeSummaryDismissal(ticket)
+            }
+        }
+        layer.add(opacity, forKey: "change-summary-opacity")
+        CATransaction.commit()
     }
 
-    private func animateChangeSummaryOut() {
-        guard let bar = changeSummaryBar else { return }
-        changeSummaryDismissWorkItem = nil
-        guard !activeStyleSheet.reduceMotion, let layer = bar.layer else {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                bar.animator().alphaValue = 0
-            } completionHandler: { [weak self] in
-                Task { @MainActor in self?.dismissChangeSummary() }
-            }
-            return
-        }
-
-        let group = CAAnimationGroup()
-        let transform = CAKeyframeAnimation(keyPath: "transform")
-        transform.values = [
-            CATransform3DIdentity,
-            CATransform3DMakeScale(1.03, 0.94, 1),
-            CATransform3DMakeScale(0.62, 0.74, 1),
-        ]
-        transform.keyTimes = [0, 0.30, 1]
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 1
-        opacity.toValue = 0
-        group.animations = [transform, opacity]
-        group.duration = 0.34
-        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        group.isRemovedOnCompletion = false
-        group.fillMode = .forwards
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in self?.dismissChangeSummary() }
-        layer.add(group, forKey: "change-toast-dematerialize")
-        CATransaction.commit()
+    func finishChangeSummaryDismissal(_ ticket: DispatchWorkItem) {
+        guard changeSummaryDismissWorkItem === ticket, !ticket.isCancelled,
+              changeSummaryBar?.isHovered == false else { return }
+        dismissChangeSummary()
     }
 
     deinit {
@@ -2602,6 +2559,10 @@ final class DocumentWindowController: NSWindowController {
 
     func toggleSplitView() {
         presentationSwipe.cancelInFlight()
+        historySwipe.cancelInFlight()
+        // Reparenting the primary pane removes its first responder. Restore
+        // editor focus only if a pane owned it; leave Find and inspectors alone.
+        let editorHadFocus = documentPanes.contains { window?.firstResponder === $0.textView }
         if let split = splitViewContainer {
             // Preserve the pane the user was actually working in. Removing a
             // focused split pane without handing its caret and camera back to
@@ -2633,7 +2594,7 @@ final class DocumentWindowController: NSWindowController {
             primaryContainer.textView.resizeToFitContent()
             primaryContainer.textView.restoreReadingPosition(anchor)
             markdownDocument.state.splitViewEnabled = false
-            window?.makeFirstResponder(primaryContainer.textView)
+            if editorHadFocus { window?.makeFirstResponder(primaryContainer.textView) }
             return
         }
 
@@ -2683,6 +2644,7 @@ final class DocumentWindowController: NSWindowController {
         markdownDocument.state.splitViewEnabled = true
         if isFocusModeEnabled { installFocusDimmingView(in: second) }
         synchronizePanes(from: source)
+        if editorHadFocus { window?.makeFirstResponder(source) }
     }
 
     private func installFocusDimmingView(in container: MarkdownContainerView) {
@@ -2779,7 +2741,10 @@ final class DocumentWindowController: NSWindowController {
         guard pendingRestore == nil else { return true }
         guard discardChangesOnClose || !markdownDocument.isDirty || saveDocument() else { return false }
         discardChangesOnClose = false
+        let selection = containerTextView.sourceSelectedRange
         presentationSwipe.cancelInFlight(finishingSwitch: false)
+        historySwipe.cancelInFlight()
+        dismissChangeSummary()
         stopSpeaking()
         derivedUIRefreshWorkItem?.cancel()
         cancelFindWork()
@@ -2787,7 +2752,6 @@ final class DocumentWindowController: NSWindowController {
         autosaveWorkItem?.cancel()
         removeFocusDimmingViews(animated: false)
         removeFloatingSurface()
-        let selection = primaryContainer.textView.sourceSelectedRange
         markdownDocument.state.selectionLocation = selection.location
         markdownDocument.state.selectionLength = selection.length
         markdownDocument.state.splitViewEnabled = splitViewContainer != nil
@@ -2852,6 +2816,10 @@ extension DocumentWindowController: NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        guard pendingRestore == nil else { return }
+        // A different window can receive the end of a trackpad gesture.
+        presentationSwipe.cancelInFlight()
+        historySwipe.cancelInFlight()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
@@ -2925,9 +2893,7 @@ extension DocumentWindowController: NSWindowDelegate {
             return
         }
         guard pendingRestore == nil else { return }
-        guard Preferences.shared.values.autosaveEnabled,
-              !implicitSaveSuppressed else { return }
-        markdownDocument.saveIfNeeded()
+        autosaveIfNeeded()
     }
 }
 

@@ -738,6 +738,14 @@ private func displayText(_ source: String, hidden: [NSRange]) -> String {
     #expect(markers.allSatisfy { $0.offset >= 0 && $0.offset <= length })
 }
 
+@Test func nestedHeadingMarkersUseHeadingLevelNotContainerDepth() {
+    let document = MarkdownParser.parse("# Title\n\n> ### Quoted\n\n- ## Listed\n- plain\n")
+    let markers = engine(.live).gutterMarkers(document: document)
+    #expect(markers.map(\.text) == ["H1", "H3", "H2"])
+    #expect(markers.map(\.level) == [1, 3, 2])
+    #expect(markers.map(\.offset) == document.headings.map(\.range.location))
+}
+
 @Test func orderedListItemsDoNotDuplicateTheirNumberInTheRail() {
     let document = MarkdownParser.parse("1. one\n2. two\n")
     let texts = engine(.live).gutterMarkers(document: document).map(\.text)

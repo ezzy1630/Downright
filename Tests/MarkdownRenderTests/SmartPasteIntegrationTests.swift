@@ -115,12 +115,48 @@ struct SmartPasteIntegrationTests {
         view.setSelectedRange(view.currentDisplayMap.textKitRange(forSource: selected))
         let pasteboard = isolatedPasteboard()
         view.cutSelection(to: pasteboard)
+        let item = try #require(pasteboard.pasteboardItems?.first)
+        #expect(item.string(forType: .string) == "bold")
+        #expect(item.string(forType: .downrightMarkdown) == "**bold**")
+        #expect(item.data(forType: .rtf) != nil)
+        #expect(item.string(forType: .html) != nil)
         #expect(view.textStorage?.string == "Before  after")
 
         let payload = try #require(MarkdownSmartPaste.payload(from: pasteboard))
         let replacement = MarkdownSmartPaste.replacement(for: payload, selection: "", context: .markdown)
         view.insertText(replacement, replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(view.textStorage?.string == source)
+    }
+
+    @Test("A provisional native selection uses live UTF-16 bounds and retains the settled marker map")
+    func liveSelectionMap() {
+        let source = "**Title**"
+        let view = view(for: source)
+        let map = view.currentDisplayMap
+        let length = source.utf16.count
+        #expect(map.forNativeSelection(sourceLength: length).hasSameSubstitutions(as: map))
+        let extended = length + "中🌊".utf16.count
+        let native = map.forNativeSelection(sourceLength: extended)
+        let caret = NSRange(location: extended, length: 0)
+        #expect(native.sourceRange(forTextKit: caret) == caret)
+        #expect(native.textKitRange(forSource: caret) == caret)
+        #expect(map.forNativeSelection(sourceLength: 3).textKitOffset(forSource: length) == 3)
+    }
+
+    @Test("Pasting Chinese text uses the source selection without touching surrounding Markdown",
+          arguments: [RenderMode.live, .source])
+    func pasteChineseText(mode: RenderMode) {
+        let source = "# A\n\n**Title**: replace 🌊"
+        let view = view(for: source, mode: mode)
+        let board = isolatedPasteboard()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("中文，测试", forType: .string)
+        let range = (source as NSString).range(of: "replace")
+        view.setSourceSelectedRanges([range])
+        view.applyPaste(mode: .smart, from: board)
+        #expect(view.textStorage?.string == "# A\n\n**Title**: 中文，测试 🌊")
+        #expect(view.sourceSelectedRange == NSRange(location: range.location + "中文，测试".utf16.count, length: 0))
     }
 
     @Test("Source typography stays uniform across incremental parse commits")

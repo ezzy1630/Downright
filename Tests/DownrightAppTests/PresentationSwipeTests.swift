@@ -357,6 +357,19 @@ struct PresentationSwipeTests {
     }
 
     @Test
+    func losingKeyWindowMidSwipeReturnsThePage() throws {
+        let controller = sizedSwipeController(reduceMotion: false)
+        defer { controller.close() }
+        _ = controller.presentationSwipe.handle(try SyntheticScroll.event(phase: .began, at: 0))
+        #expect(controller.presentationSwipe.handle(try SyntheticScroll.event(deltaX: -40, at: 0.008)))
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        #expect(controller.presentationSegment == 0)
+        #expect(controller.primaryContainer.scrollView.layer?.transform.m41 == 0)
+        #expect(!controller.presentationSwipe.isTracking)
+        #expect(!controller.presentationSwipe.isSettling)
+    }
+
+    @Test
     func aResizeMidSwipeGroundsThePage() throws {
         let controller = sizedSwipeController(reduceMotion: false)
         defer { controller.close() }

@@ -286,6 +286,23 @@ struct HistorySwipeTests {
     }
 
     @Test
+    func anInterruptedHistorySwipeYieldsToTheNextOrdinaryScroll() throws {
+        let controller = sizedSwipeController(reduceMotion: false)
+        defer { controller.close() }
+        let recorder = Recorder()
+        let gesture = swipe(over: controller, recording: recorder)
+        let chain = ScrollGestureChain([gesture])
+        _ = chain.handle(try scroll(phase: .began, at: 0))
+        #expect(chain.handle(try scroll(deltaX: 35, at: 0.01)))
+        let page = try #require(controller.primaryContainer.scrollView.layer)
+        #expect(page.transform.m41 > 0)
+        #expect(!chain.handle(try scroll(deltaY: 12, phase: .began, modifiers: [], at: 1)))
+        #expect(page.transform.m41 == 0)
+        #expect(!gesture.isClaimingGesture)
+        #expect(recorder.moves.isEmpty)
+    }
+
+    @Test
     func thePageTravelsUnderTheFingersAndIsHandedBackBeforeTheTrip() throws {
         let controller = sizedSwipeController(reduceMotion: false)
         defer { controller.close() }

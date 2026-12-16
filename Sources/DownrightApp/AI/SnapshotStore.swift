@@ -72,8 +72,6 @@ final class SnapshotStore: @unchecked Sendable {
     private var stateOrder: [String] = []
     private let maximumCachedDocuments = 512
     private var lastPrune: Date = .distantPast
-    private var evictedVersionsByDocument: [String: Int] = [:]
-    private var lastReport = PruneReport()
     private let historyDirectory: URL
 
     init(historyDirectory: URL = AppPaths.historyDirectory) {
@@ -219,12 +217,10 @@ final class SnapshotStore: @unchecked Sendable {
         }
     }
 
-    func pruneOneGenerationForTesting() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                _ = prune()
-                continuation.resume()
-            }
+    @discardableResult
+    func pruneOneGenerationForTesting() async -> PruneReport {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in continuation.resume(returning: prune()) }
         }
     }
 
@@ -274,8 +270,12 @@ final class SnapshotStore: @unchecked Sendable {
     }
 
     private func saveIndex(_ index: Index, for url: URL) throws {
+        try persist(index, at: indexURL(for: url))
+    }
+
+    private func persist(_ index: Index, at file: URL) throws {
         let data = try JSONEncoder.snapshotEncoder.encode(index)
-        try data.write(to: indexURL(for: url), options: .atomic)
+        try data.write(to: file, options: .atomic)
     }
 
     private let pruneInterval: TimeInterval = 30 * 60
@@ -293,93 +293,75 @@ final class SnapshotStore: @unchecked Sendable {
         }
         let cutoff = Date().addingTimeInterval(-limits.0)
         var report = PruneReport()
+        guard let files = try? fm.contentsOfDirectory(
+            at: indexDirectory, includingPropertiesForKeys: nil
+        ) else { return report }
+        let indexes = files.filter { $0.pathExtension == "json" }
+
+        // An interrupted prune may leave extra objects for the next pass.
+        // It must never leave a persisted reference to a removed object.
+        func commit(_ index: Index, at file: URL, previousCount: Int) throws {
+            let count = previousCount - index.versions.count
+            guard count > 0 else { return }
+            try persist(index, at: file)
+            let key = file.deletingPathExtension().lastPathComponent
+            report.droppedVersions[key, default: 0] += count
+        }
+
         var referenced = Set<String>()
         var newestHashes = Set<String>()
-
-        guard let indexes = try? fm.contentsOfDirectory(
-            at: indexDirectory,
-            includingPropertiesForKeys: nil
-        ) else {
-            recordPrune(report)
-            return report
+        for file in indexes {
+            guard case .loaded(var index) = Self.readIndex(at: file) else { return report }
+            let before = index.versions.count
+            guard let newest = index.versions.last else { continue }
+            index.versions.removeAll { $0.date < cutoff && $0.hash != newest.hash }
+            var total = index.versions.reduce(0) { $0 + $1.byteCount }
+            var expired = 0
+            while total > limits.2, expired + 1 < index.versions.count {
+                total -= index.versions[expired].byteCount
+                expired += 1
+            }
+            index.versions.removeFirst(expired)
+            do { try commit(index, at: file, previousCount: before) }
+            catch { return report }
+            referenced.formUnion(index.versions.map(\.hash))
+            newestHashes.insert(newest.hash)
         }
-        var hasIncompleteReferenceKnowledge = false
-        var liveIndexes: [URL] = []
-        for indexFile in indexes where indexFile.pathExtension == "json" {
-            let documentKey = indexFile.deletingPathExtension().lastPathComponent
-            guard case .loaded(var index) = Self.readIndex(at: indexFile) else {
-                hasIncompleteReferenceKnowledge = true
+
+        let objects = objectInventory()
+        let live = objects.filter { referenced.contains($0.hash) }
+        var total = live.reduce(0) { $0 + $1.size }
+        if total > limits.1 {
+            var dropped = Set<String>()
+            for object in live.sorted(by: { $0.date < $1.date }) {
+                guard total > limits.1 else { break }
+                guard !newestHashes.contains(object.hash) else { continue }
+                dropped.insert(object.hash)
+                total -= object.size
+            }
+            // A blob can be shared by several documents. Remove all of
+            // its references before deleting it, even for the global cap.
+            if !dropped.isEmpty {
+                for file in indexes {
+                    guard case .loaded(var index) = Self.readIndex(at: file) else { return report }
+                    let before = index.versions.count
+                    index.versions.removeAll { dropped.contains($0.hash) }
+                    do { try commit(index, at: file, previousCount: before) }
+                    catch { return report }
+                }
+                referenced.subtract(dropped)
+            }
+        }
+
+        for object in objects where !referenced.contains(object.hash) {
+            do {
+                try fm.removeItem(at: object.url)
+                report.freedBytes += object.size
+            } catch {
+                // The object remains unreferenced; a later pass can retry.
                 continue
             }
-            let before = index.versions.count
-
-            let newest = index.versions.last
-            index.versions.removeAll { $0.date < cutoff && $0.hash != newest?.hash }
-            if index.versions.isEmpty, let newest { index.versions = [newest] }
-
-            var total = index.versions.reduce(0) { $0 + $1.byteCount }
-            while total > limits.2, index.versions.count > 1 {
-                total -= index.versions.removeFirst().byteCount
-            }
-
-            let dropped = before - index.versions.count
-            if dropped > 0 { report.droppedVersions[documentKey, default: 0] += dropped }
-
-            if dropped > 0, let encoded = try? JSONEncoder.snapshotEncoder.encode(index) {
-                try? encoded.write(to: indexFile, options: .atomic)
-            }
-            liveIndexes.append(indexFile)
-            referenced.formUnion(index.versions.map(\.hash))
-            if let newest = index.versions.last?.hash {
-                newestHashes.insert(newest)
-            }
         }
-
-        guard !hasIncompleteReferenceKnowledge else {
-            recordPrune(report)
-            return report
-        }
-
-        var objects = objectInventory()
-        for object in objects where !referenced.contains(object.hash) {
-            try? fm.removeItem(at: object.url)
-            report.freedBytes += object.size
-        }
-
-        var live = objects.filter { referenced.contains($0.hash) }
-        var total = live.reduce(0) { $0 + $1.size }
-        guard total > limits.1 else {
-            recordPrune(report)
-            return report
-        }
-
-        live.sort { $0.date < $1.date }
-        var dropped = Set<String>()
-        for object in live where total > limits.1 && !newestHashes.contains(object.hash) {
-            try? fm.removeItem(at: object.url)
-            dropped.insert(object.hash)
-            report.freedBytes += object.size
-            total -= object.size
-        }
-        objects = []
-        guard !dropped.isEmpty else {
-            recordPrune(report)
-            return report
-        }
-
-        for indexFile in liveIndexes {
-            guard case .loaded(var index) = Self.readIndex(at: indexFile) else { continue }
-            let documentKey = indexFile.deletingPathExtension().lastPathComponent
-            let before = index.versions.count
-            index.versions.removeAll { dropped.contains($0.hash) }
-            let removed = before - index.versions.count
-            guard removed > 0 else { continue }
-            report.droppedVersions[documentKey, default: 0] += removed
-            if let encoded = try? JSONEncoder.snapshotEncoder.encode(index) {
-                try? encoded.write(to: indexFile, options: .atomic)
-            }
-        }
-        recordPrune(report)
         return report
     }
 
@@ -397,15 +379,6 @@ final class SnapshotStore: @unchecked Sendable {
             objects.append((url, size, values.contentModificationDate ?? .distantPast, url.lastPathComponent))
         }
         return objects
-    }
-
-    private func recordPrune(_ report: PruneReport) {
-        pendingLock.lock()
-        defer { pendingLock.unlock() }
-        lastReport = report
-        for (key, count) in report.droppedVersions {
-            evictedVersionsByDocument[key, default: 0] += count
-        }
     }
 
     static func hash(_ text: String) -> String {

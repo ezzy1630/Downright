@@ -4,9 +4,7 @@ import MarkdownCore
 public final class GutterRailView: NSView {
     weak var textView: MarkdownTextView?
 
-    private var markers: [(offset: Int, text: String, level: Int)] = []
     private var changeBars: [(kind: ChangeKind, range: NSRange)] = []
-    private var lineStarts: ArraySlice<Int> = [0]
     private var headingMenuAction: HeadingMenuAction?
     private var trackingArea: NSTrackingArea?
 
@@ -59,11 +57,7 @@ public final class GutterRailView: NSView {
 
     public func reload() {
         guard let textView else { return }
-        markers = textView.engine.gutterMarkers(document: textView.parsedDocument)
         changeBars = textView.changeMarks.map { ($0.kind, $0.range) }
-        let document = textView.parsedDocument
-        let starts = document.lineStarts
-        lineStarts = starts.count > 1 && starts.last == document.length ? starts.dropLast() : starts[...]
         needsDisplay = true
     }
 
@@ -76,7 +70,7 @@ public final class GutterRailView: NSView {
         let visible = convert(textView.visibleRect, from: textView)
 
         if textView.mode == .source {
-            drawLineNumbers(style: style, textView: textView, visible: visible)
+            drawLineNumbers(style: style, textView: textView)
         }
 
         let changeBarHeight = style.lineHeight
@@ -128,49 +122,94 @@ public final class GutterRailView: NSView {
 
     }
 
-    private func drawLineNumbers(style: StyleSheet, textView: MarkdownTextView, visible: NSRect) {
-        let top = textView.topVisibleOffset
-        let first = max(0, (lineStarts.lastIndex { $0 <= top } ?? 0) - 2)
-        let font = style.monoFont(size: max(11, style.bodyFont().pointSize * 0.58))
-        let color = style.marker.withAlphaComponent(0.72)
-        for index in first..<lineStarts.count {
-            guard let rect = rowRect(
-                for: NSRange(location: lineStarts[index], length: 0),
-                in: textView
-            ) else { continue }
-            if rect.minY > visible.maxY + 40 { break }
-            guard rect.maxY >= visible.minY - 40 else { continue }
-            let label = NSAttributedString(string: String(index + 1), attributes: [
-                .font: font,
-                .foregroundColor: color,
-            ])
+    struct SourceRow {
+        /// Only the first visual row of each physical source line is numbered.
+        let number: Int?
+        let midY: CGFloat
+    }
+
+    /// Row centers are in text-view coordinates. The visible text can use
+    /// multiple fallback fonts; neither a prose line height nor the start of
+    /// the next paragraph tells us where an individual wrap was drawn.
+    func sourceRows(in visible: NSRect) -> [SourceRow] {
+        guard let textView, textView.mode == .source, !visible.isEmpty,
+              let layout = textView.textLayoutManager,
+              let length = textView.textStorage?.length else { return [] }
+        if length == 0 {
+            guard let row = textView.rect(forOffset: 0), row.maxY > visible.minY,
+                  row.minY < visible.maxY else { return [] }
+            return [SourceRow(number: 1, midY: row.midY)]
+        }
+
+        let origin = textView.textContainerOrigin
+        let viewport = NSRect(x: 0, y: max(0, visible.minY - origin.y),
+                              width: visible.width, height: visible.height)
+        layout.ensureLayout(for: viewport)
+        let first = layout.textLayoutFragment(for: NSPoint(x: 1, y: viewport.minY))?.rangeInElement.location
+            ?? layout.textViewportLayoutController.viewportRange?.location
+        guard let first else { return [] }
+
+        let document = textView.parsedDocument
+        let map = textView.currentDisplayMap
+        var rows: [SourceRow] = []
+        layout.enumerateTextLayoutFragments(from: first, options: []) { fragment in
+            let frame = fragment.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
+            guard frame.minY < visible.maxY else { return false }
+            guard fragment.state == .layoutAvailable, frame.maxY > visible.minY else { return true }
+            let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
+            guard start >= 0, start < length else { return true }
+            let lines = fragment.textLineFragments
+            // A single very long paragraph can itself span thousands of rows.
+            var lower = 0, upper = lines.count
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                if frame.minY + lines[middle].typographicBounds.maxY <= visible.minY {
+                    lower = middle + 1
+                } else {
+                    upper = middle
+                }
+            }
+            for line in lines[lower...] {
+                let bounds = line.typographicBounds
+                if frame.minY + bounds.minY >= visible.maxY { break }
+                let range = line.characterRange
+                // A blank physical paragraph still gets a number. An empty
+                // trailing line fragment inside a nonempty paragraph does not.
+                guard bounds.height > 0, range.location < length - start,
+                      range.location == 0 || range.length > 0 else { continue }
+                let offset = map.sourceOffset(forTextKit: start + range.location)
+                guard offset >= 0, offset < length else { continue }
+                let number: Int?
+                if document.length == length {
+                    let physicalLine = document.line(at: offset)
+                    number = document.lineStarts[physicalLine - 1] == offset ? physicalLine : nil
+                } else {
+                    // The text view already owns the live paragraph index while
+                    // a length-changing edit waits for its semantic parse.
+                    let position = textView.sourcePosition(at: offset)
+                    number = position.column == 1 ? position.line : nil
+                }
+                rows.append(SourceRow(number: number, midY: frame.minY + bounds.midY))
+            }
+            return true
+        }
+        return rows
+    }
+
+    private func drawLineNumbers(style: StyleSheet, textView: MarkdownTextView) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: style.monoFont(size: max(11, style.bodyFont().pointSize * 0.58)),
+            .foregroundColor: style.marker.withAlphaComponent(0.72),
+        ]
+        let continuation = NSAttributedString(string: "↳", attributes: attributes)
+        for row in sourceRows(in: textView.visibleRect) {
+            let label = row.number.map { NSAttributedString(string: String($0), attributes: attributes) } ?? continuation
             let size = label.size()
+            let center = convert(NSPoint(x: 0, y: row.midY), from: textView)
             label.draw(at: NSPoint(
                 x: max(2, bounds.width - Self.markerInset - size.width),
-                y: rect.minY + max(0, (style.lineHeight - size.height) / 2)
+                y: center.y - size.height / 2
             ))
-
-            let nextY: CGFloat? = {
-                guard index + 1 < lineStarts.count else { return nil }
-                return rowRect(
-                    for: NSRange(location: lineStarts[index + 1], length: 0),
-                    in: textView
-                )?.minY
-            }()
-            guard let nextY else { continue }
-            var continuationY = rect.minY + style.lineHeight
-            let continuation = NSAttributedString(string: "↳", attributes: [
-                .font: font,
-                .foregroundColor: color,
-            ])
-            let continuationSize = continuation.size()
-            while continuationY + style.lineHeight * 0.5 < nextY {
-                continuation.draw(at: NSPoint(
-                    x: max(2, bounds.width - Self.markerInset - continuationSize.width),
-                    y: continuationY + max(0, (style.lineHeight - continuationSize.height) / 2)
-                ))
-                continuationY += style.lineHeight
-            }
         }
     }
 

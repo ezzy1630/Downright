@@ -157,6 +157,7 @@ final class MarkdownDocument: NSObject {
     let undoManager = MarkdownUndoManager()
     private var undoRedoEditedRanges: [NSRange] = []
     private var undoRedoShiftStart: Int?
+    private var unparsedEdit: EditExtent?
     private var isReplacingSource = false
 
     var onReviewFailure: ((Error) -> Void)?
@@ -184,8 +185,6 @@ final class MarkdownDocument: NSObject {
     private var isAbsorbingBurst = false
     private var reparseScheduled = false
     private var isApplyingExternalChange = false
-    private var ignoredExternalStorageCallbackTexts: [String] = []
-    private static let maximumIgnoredExternalCallbackTexts = 8
     private var isApplyingBatch = false
     private var suppressReparse = false
     private let parseCoordinator: MarkdownParseCoordinator
@@ -198,7 +197,7 @@ final class MarkdownDocument: NSObject {
     private var isClosed = false
     private var preferencesObservation: NSObjectProtocol?
     private var savedStateWorkItem: DispatchWorkItem?
-    private var nextExternalDirtyOverride: DirtySet?
+    private var pendingExternalInvalidation: DirtySet?
 
     override convenience init() {
         self.init(parseWorker: MarkdownParseWorker())
@@ -251,7 +250,10 @@ final class MarkdownDocument: NSObject {
         url?.deletingPathExtension().lastPathComponent ?? "Untitled"
     }
 
-    func open(_ fileURL: URL, linkData: Data? = nil, load: DocumentLoad? = nil) throws {
+    func open(
+        _ fileURL: URL, linkData: Data? = nil, load: DocumentLoad? = nil,
+        willAdopt: () -> Void = {}
+    ) throws {
         // Canonicalise once, up front.  A `.atomic` write renames a new file
         // over the destination, which would *replace a symlink with a regular
         // file* while the link's target kept its stale content.  Resolving here
@@ -271,6 +273,10 @@ final class MarkdownDocument: NSObject {
             (text, fidelity) = try DocumentIO.decodeSnapshot(data, sourceURL: canonical)
         }
 
+        // A broken link must not close the live document. Only retire this
+        // model and its views after the last throwing read or decode.
+        if url != nil, !isClosed { close() }
+        willAdopt()
         isClosed = false
         enqueueParseControl { await $0.resume() }
         cancelParseWork()
@@ -298,6 +304,7 @@ final class MarkdownDocument: NSObject {
         let document = currentLoad?.parsed ?? MarkdownParser.parse(text)
         lastParse = document
         lastCompletedParseRevision = revision
+        unparsedEdit = nil
 
         snapshotStore.record(text, for: canonical, kind: .baseline)
         documentStateStore.noteOpened(canonical, document: document)
@@ -360,6 +367,7 @@ final class MarkdownDocument: NSObject {
     }
 
     func adopt(text: String, displayURL: URL?) {
+        pendingExternalInvalidation = nil
         isClosed = false
         enqueueParseControl { await $0.resume() }
         cancelParseWork()
@@ -620,6 +628,7 @@ final class MarkdownDocument: NSObject {
 
     func close() {
         isClosed = true
+        pendingExternalInvalidation = nil
         savedStateWorkItem?.cancel()
         cancelParseWork()
         cancelPendingExternalWrite()
@@ -899,7 +908,8 @@ final class MarkdownDocument: NSObject {
             }
             lastParse = fresh
             lastCompletedParseRevision = revision
-            if let dirty { onReparse?(fresh, dirty) }
+            unparsedEdit = nil
+            if let dirty { onReparse?(fresh, consumingExternalInvalidation(dirty)) }
         }
     }
 
@@ -943,13 +953,26 @@ final class MarkdownDocument: NSObject {
     private func commitAsyncParse(_ result: MarkdownParseResult) {
         guard !isClosed,
               result.revision == revision,
-              result.text == storage.string,
-              result.document.text == result.text else { return }
+              result.text.utf16.elementsEqual(storage.string.utf16),
+              result.document.text.utf16.elementsEqual(result.text.utf16) else { return }
         lastParse = result.document
         lastCompletedParseRevision = result.revision
-        let dirty = nextExternalDirtyOverride ?? result.dirty
-        nextExternalDirtyOverride = nil
-        onReparse?(result.document, dirty)
+        unparsedEdit = nil
+        onReparse?(result.document, consumingExternalInvalidation(result.dirty))
+    }
+
+    /// A one-line edit to a fence can change the entire document. Hunks
+    /// supplement, rather than replace, the parser's semantic ranges.
+    private func consumingExternalInvalidation(_ parsed: DirtySet) -> DirtySet {
+        guard let external = pendingExternalInvalidation else { return parsed }
+        pendingExternalInvalidation = nil
+        guard !external.isWholesale, !parsed.isWholesale else { return .wholesale }
+        var merged = parsed
+        merged.ranges = MarkdownRender.RangeSet.normalized(parsed.ranges + external.ranges)
+        if let shifted = external.shiftedLayoutStart {
+            merged.shiftedLayoutStart = min(shifted, parsed.shiftedLayoutStart ?? shifted)
+        }
+        return merged
     }
 
     private func cancelParseWork() {
@@ -1294,12 +1317,21 @@ final class MarkdownDocument: NSObject {
         setDirty(false)
 
         installReview(hunks, source: incoming, baseline: baseline ?? previousText)
-        nextExternalDirtyOverride = DirtySet(
-            ranges: applicationHunks.map {
-                TextDiff.anchorRange(for: $0, inNewTextOfLength: (incoming as NSString).length)
-            },
-            isWholesale: false
-        )
+        // A second replacement before the first parse commits changes
+        // coordinate spaces. Do not apply the first edit's ranges to it.
+        if pendingExternalInvalidation != nil {
+            pendingExternalInvalidation = .wholesale
+        } else {
+            let length = storage.length
+            var dirty = DirtySet(
+                ranges: applicationHunks.map { TextDiff.anchorRange(for: $0, inNewTextOfLength: length) },
+                isWholesale: false
+            )
+            dirty.shiftedLayoutStart = applicationHunks.compactMap { hunk in
+                hunk.oldRange.length != hunk.newRange.length ? hunk.newRange.location : nil
+            }.min()
+            pendingExternalInvalidation = dirty
+        }
         startPriorityAsyncReparse()
     }
 
@@ -1316,10 +1348,6 @@ final class MarkdownDocument: NSObject {
         undoManager.endUndoGrouping()
 
         isApplyingExternalChange = true
-        ignoredExternalStorageCallbackTexts.append(incoming)
-        if ignoredExternalStorageCallbackTexts.count > Self.maximumIgnoredExternalCallbackTexts {
-            ignoredExternalStorageCallbackTexts.removeFirst()
-        }
         replaceStorageText(with: incoming, hunks: hunks)
         isApplyingExternalChange = false
     }
@@ -1412,7 +1440,10 @@ final class MarkdownDocument: NSObject {
             accepted.incomingFidelity = current.fidelity
             accepted.incomingByteHash = byteHash
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            guard presentationState.externalReadFailure == nil else { return false }
+            // The file disappeared between showing the conflict and the
+            // decision. A cached version is not a copy on disk.
+            handleWatchEvent(.removed)
+            return false
         } catch {
             publishExternalReadFailure(error)
             return false
@@ -1468,12 +1499,16 @@ extension MarkdownDocument: NSTextStorageDelegate {
         changeInLength delta: Int
     ) {
         guard editedMask.contains(.editedCharacters) else { return }
-        let callbackText = textStorage.string
         MainActor.assumeIsolated {
             recordUndoRedoEdit(editedRange, delta: delta)
-        }
-        Task { @MainActor [weak self] in
-            self?.handleTextStorageEdit(callbackText: callbackText)
+            // Classify the callback while the mutation still owns its flags.
+            // A later comparison can suppress a different user edit and
+            // needlessly retain whole copies of the document.
+            guard !isClosed, !suppressReparse, !isApplyingExternalChange else { return }
+            if pendingExternalInvalidation != nil { pendingExternalInvalidation = .wholesale }
+            let extent = EditExtent(edited: editedRange, delta: delta, length: textStorage.length)
+            unparsedEdit = unparsedEdit?.followed(by: extent) ?? extent
+            Task { @MainActor [weak self] in self?.handleTextStorageEdit() }
         }
     }
 
@@ -1502,15 +1537,13 @@ extension MarkdownDocument: NSTextStorageDelegate {
         undoRedoEditedRanges.append(edited)
     }
 
-    private func handleTextStorageEdit(callbackText: String) {
-        guard !suppressReparse else { return }
-        if let tokenIndex = ignoredExternalStorageCallbackTexts.firstIndex(of: callbackText) {
-            ignoredExternalStorageCallbackTexts.remove(at: tokenIndex)
+    private func handleTextStorageEdit() {
+        guard !isClosed, !suppressReparse else { return }
+        refreshDirtyState()
+        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else {
+            republishLastParseAfterEdit()
             return
         }
-        refreshDirtyState()
-        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
-        nextExternalDirtyOverride = nil
         invalidateParseWorkForEdit()
         if undoManager.isApplyingUndoRedo || isApplyingBatch {
             return
@@ -1520,6 +1553,17 @@ extension MarkdownDocument: NSTextStorageDelegate {
             return
         }
         scheduleReparse()
+    }
+
+    /// Text typed and removed before its parse landed returns to the last
+    /// parse, but the editors already dropped what they drew there.
+    private func republishLastParseAfterEdit() {
+        guard let edit = unparsedEdit, !undoManager.isApplyingUndoRedo, !isApplyingBatch else { return }
+        cancelParseWork()
+        lastCompletedParseRevision = revision
+        unparsedEdit = nil
+        let touched = (storage.string as NSString).paragraphRange(for: edit.inserted(in: storage.length))
+        onReparse?(lastParse, consumingExternalInvalidation(DirtySet(ranges: [touched], isWholesale: false)))
     }
 }
 

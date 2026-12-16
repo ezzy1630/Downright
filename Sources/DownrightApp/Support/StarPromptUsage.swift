@@ -11,6 +11,7 @@ struct StarPromptUsage: Codable, Equatable {
     private(set) var documentOpens = 0
     private(set) var foregroundSeconds: TimeInterval = 0
     private(set) var hasBeenOffered = false
+    private(set) var hasOpenedRepository = false
 
     var isEligible: Bool {
         !hasBeenOffered && documentOpens >= Self.requiredOpens
@@ -27,6 +28,7 @@ struct StarPromptUsage: Codable, Equatable {
         let seconds = try values.decodeIfPresent(TimeInterval.self, forKey: .foregroundSeconds) ?? 0
         foregroundSeconds = seconds.isFinite ? min(Self.requiredForegroundSeconds, max(0, seconds)) : 0
         hasBeenOffered = try values.decodeIfPresent(Bool.self, forKey: .hasBeenOffered) ?? false
+        hasOpenedRepository = try values.decodeIfPresent(Bool.self, forKey: .hasOpenedRepository) ?? false
     }
 
     mutating func recordOpen(origin: OpenOrigin) {
@@ -40,6 +42,11 @@ struct StarPromptUsage: Codable, Equatable {
     }
 
     mutating func retire() { hasBeenOffered = true }
+
+    mutating func recordRepositoryOpened() {
+        hasBeenOffered = true
+        hasOpenedRepository = true
+    }
 }
 
 struct StarPromptReadingClock {

@@ -246,6 +246,11 @@ down watch Docs Notes/plan.md            # watch a folder and one separate file
 down doctor                               # diagnose app, CLI, Quick Look, and updater setup
 ```
 
+Choose an output path separate from every input for HTML export. The CLI
+refuses to overwrite an input, even through a link. `down check` reads one
+file at a time, up to 10 MiB per file. An empty folder finishes without
+reading the terminal; omit the paths or pass `-` to check standard input.
+
 `md` is installed as an alias for `down`. `down doctor --json` emits a
 machine-readable support report without modifying the machine; use
 `down doctor --app path/to/Downright.app` to inspect a development bundle. Run

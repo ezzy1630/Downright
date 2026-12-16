@@ -858,13 +858,56 @@ extension MarkdownTextView {
         fragmentContext.sourceFocusRange = adjusted
     }
 
+    var hasActiveComposition: Bool { composingParagraph != nil || hasMarkedText() }
+
+    /// An input method edits the storage itself, so `performSourceEdit` never
+    /// sees the change. Give it the same bookkeeping here. Without it, the
+    /// paragraphs below keep the layout they had before the edit and draw over
+    /// the text that moved, and every marker in view shows until the next parse.
+    private func performInputMethodEdit(_ edit: () -> Void) {
+        let oldParagraphs = paragraphIndex
+        let oldHiddenRanges = currentDisplayMap.baseHiddenRangesForEditProjection
+        let anchor = captureViewportAnchor()
+        isPerformingInputMethodEdit = true
+        // Downright manages undo groups itself. AppKit's input manager still
+        // expects one around native edits performed during composition.
+        let undo = undoManager
+        let opened = undo?.groupingLevel == 0
+        if opened { undo?.beginUndoGrouping() }
+        edit()
+        if opened { undo?.endUndoGrouping() }
+        isPerformingInputMethodEdit = false
+        guard let storage = textStorage, let extent = inputMethodEdit else { return }
+        inputMethodEdit = nil
+        compositionEdit = compositionEdit?.followed(by: extent) ?? extent
+        // The projected map hides the composing paragraph's markers again, so
+        // it would move a caret beside one out of the candidate.
+        let selection = sourceSelectedRanges
+        let replaced = extent.replaced(in: storage.length)
+        let inserted = extent.inserted(in: storage.length)
+        projectFragmentPayloads(across: replaced, insertedLength: inserted.length)
+        rebuildParagraphIndex()
+        adjustScopedSourceFocus(forEdit: replaced, insertedLength: inserted.length)
+        projectDisplayMapAcrossEdit(
+            replaced, insertedLength: inserted.length,
+            oldParagraphs: oldParagraphs, oldHiddenRanges: oldHiddenRanges,
+            preservesParagraphStructure: oldParagraphs.starts.count == paragraphIndex.starts.count
+                && !containsParagraphSeparator(storage.attributedSubstring(from: inserted).string)
+        )
+        if composingParagraph != nil {
+            composingParagraph = paragraphRange(containing: inserted.location)
+        }
+        refreshDisplayMapForComposition(selection: selection)
+        restoreViewport(to: projectViewportAnchor(anchor, across: replaced, insertedLength: inserted.length))
+        scroll(toOffset: sourceSelectedRange.upperBound, position: .visible, animated: false)
+        localEditViewportAnchor = captureViewportAnchor()
+    }
+
     public override func insertText(_ string: Any, replacementRange: NSRange) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
-            let openedUndoGroup = undoManager?.groupingLevel == 0
-            if openedUndoGroup { undoManager?.beginUndoGrouping() }
-            defer { if openedUndoGroup { undoManager?.endUndoGrouping() } }
-            super.insertText(string, replacementRange: replacementRange)
+        if hasActiveComposition {
+            performInputMethodEdit { super.insertText(string, replacementRange: replacementRange) }
+            finishCompositionIfNeeded()
             return
         }
         let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
@@ -894,30 +937,50 @@ extension MarkdownTextView {
     /// AppKit's marked-text bookkeeping is exactly right.  A brief reflow at
     /// the start of composition is a fair price for correct CJK input.
     public override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        var replacement = replacementRange
         if composingParagraph == nil {
-            let caret = sourceSelectedRange.location
-            composingParagraph = paragraphRange(containing: caret)
+            let source = replacementRange.location == NSNotFound
+                ? sourceSelectedRange : currentSelectionMap.sourceRange(forTextKit: replacementRange)
+            composingParagraph = paragraphRange(containing: source.location)
+            interruptAnimatedScroll()
             refreshDisplayMapForComposition()
+            if replacementRange.location != NSNotFound {
+                replacement = currentSelectionMap.textKitRange(forSource: source)
+            }
         }
-        // NSTextView registers marked-text replacement with its undo manager.
-        // Downright disables event grouping so source commands own exact undo
-        // boundaries; IME must therefore supply the group AppKit expects.
-        let openedUndoGroup = undoManager?.groupingLevel == 0
-        if openedUndoGroup { undoManager?.beginUndoGrouping() }
-        defer { if openedUndoGroup { undoManager?.endUndoGrouping() } }
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        performInputMethodEdit {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacement)
+        }
+        finishCompositionIfNeeded()
     }
 
     public override func unmarkText() {
         super.unmarkText()
-        guard composingParagraph != nil else { return }
+        finishCompositionIfNeeded()
+    }
+
+    private func finishCompositionIfNeeded() {
+        guard composingParagraph != nil, !hasMarkedText() else { return }
         composingParagraph = nil
         refreshDisplayMapForComposition()
+        // Candidates come and go. Report what the composition changed once it
+        // ends, so a cancelled one leaves the change marks alone.
+        if let extent = compositionEdit, let length = textStorage?.length {
+            let replaced = extent.replaced(in: length)
+            let inserted = extent.inserted(in: length).length
+            if replaced.length > 0 || inserted > 0 {
+                lastMutationProvenance = "Edit"
+                markdownDelegate?.markdownTextView(self, didEdit: replaced, delta: inserted - replaced.length)
+            }
+        }
+        compositionEdit = nil
+        markdownDelegate?.markdownTextViewDidChangeSelection(self)
+        markdownDelegate?.markdownTextViewDidFinishComposition(self)
     }
 
     public override func deleteBackward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil { super.deleteBackward(sender); return }
+        if hasActiveComposition { performInputMethodEdit { super.deleteBackward(sender) }; return }
         let selection = sourceSelectedRange
         if selection.length > 0 { performSourceEdit(range: selection, replacement: ""); return }
         guard selection.location > 0, let storage = textStorage else { return }
@@ -926,7 +989,7 @@ extension MarkdownTextView {
 
     public override func deleteForward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil { super.deleteForward(sender); return }
+        if hasActiveComposition { performInputMethodEdit { super.deleteForward(sender) }; return }
         let selection = sourceSelectedRange
         if selection.length > 0 { performSourceEdit(range: selection, replacement: ""); return }
         guard let storage = textStorage, selection.location < storage.length else { return }
@@ -939,8 +1002,8 @@ extension MarkdownTextView {
 
     public override func deleteWordBackward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
-            super.deleteWordBackward(sender)
+        if hasActiveComposition {
+            performInputMethodEdit { super.deleteWordBackward(sender) }
             return
         }
         let selection = sourceSelectedRange
@@ -955,8 +1018,8 @@ extension MarkdownTextView {
 
     public override func deleteWordForward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
-            super.deleteWordForward(sender)
+        if hasActiveComposition {
+            performInputMethodEdit { super.deleteWordForward(sender) }
             return
         }
         let selection = sourceSelectedRange
@@ -987,12 +1050,8 @@ extension MarkdownTextView {
 
     public override func insertNewline(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
-            let undo = undoManager
-            let openedUndoGroup = undo?.groupingLevel == 0
-            if openedUndoGroup { undo?.beginUndoGrouping() }
-            defer { if openedUndoGroup { undo?.endUndoGrouping() } }
-            super.insertNewline(sender)
+        if hasActiveComposition {
+            performInputMethodEdit { super.insertNewline(sender) }
             return
         }
 
@@ -1066,6 +1125,10 @@ extension MarkdownTextView {
 
     public override func insertTab(_ sender: Any?) {
         guard isEditable else { return }
+        if hasActiveComposition {
+            performInputMethodEdit { super.insertTab(sender) }
+            return
+        }
         performSourceEdit(range: sourceSelectedRange, replacement: "\t")
     }
 
@@ -1082,13 +1145,12 @@ extension MarkdownTextView {
     }
 
     public var canPasteFromGeneralPasteboard: Bool {
-        isEditable && MarkdownSmartPaste.hasInsertablePayload(on: .general)
+        isEditable && !hasActiveComposition && MarkdownSmartPaste.hasInsertablePayload(on: .general)
     }
 
-    private func applyPaste(mode pasteMode: MarkdownPasteMode) {
-        guard isEditable else { return }
-        let pasteboard = NSPasteboard.general
-        guard let payload = markdownPastePayload(from: pasteboard, mode: pasteMode) else { return }
+    func applyPaste(mode pasteMode: MarkdownPasteMode, from pasteboard: NSPasteboard = .general) {
+        guard isEditable, !hasActiveComposition,
+              let payload = MarkdownSmartPaste.payload(from: pasteboard, mode: pasteMode) else { return }
         if case .image = payload {
             NSSound.beep()
             return
@@ -1119,17 +1181,19 @@ extension MarkdownTextView {
         beginning: Bool
     ) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
-            if paragraph {
-                if beginning {
-                    super.deleteToBeginningOfParagraph(sender)
+        if hasActiveComposition {
+            performInputMethodEdit {
+                if paragraph {
+                    if beginning {
+                        super.deleteToBeginningOfParagraph(sender)
+                    } else {
+                        super.deleteToEndOfParagraph(sender)
+                    }
+                } else if beginning {
+                    super.deleteToBeginningOfLine(sender)
                 } else {
-                    super.deleteToEndOfParagraph(sender)
+                    super.deleteToEndOfLine(sender)
                 }
-            } else if beginning {
-                super.deleteToBeginningOfLine(sender)
-            } else {
-                super.deleteToEndOfLine(sender)
             }
             return
         }
@@ -1194,13 +1258,6 @@ extension MarkdownTextView {
         return deletionRange(after: clampedCaret, in: storage)
     }
 
-    private func markdownPastePayload(
-        from pasteboard: NSPasteboard,
-        mode: MarkdownPasteMode
-    ) -> MarkdownPastePayload? {
-        MarkdownSmartPaste.payload(from: pasteboard, mode: mode)
-    }
-
     private func deletionRange(before caret: Int, in storage: NSTextStorage) -> NSRange {
         if let hidden = currentDisplayMap.substitutionEnding(at: caret), hidden.isHidden {
             return hidden.sourceRange
@@ -1225,7 +1282,7 @@ extension MarkdownTextView {
 
     func cutSelection(to pasteboard: NSPasteboard) {
         let range = sourceSelectedRange
-        guard isEditable, range.length > 0 else { return }
+        guard isEditable, !hasActiveComposition, range.length > 0 else { return }
         let markdownRange = losslessMarkdownRange(forVisibleSourceRange: range)
         guard writeSelection(range, markdownRange: markdownRange, to: pasteboard) else { return }
         performSourceEdit(range: markdownRange, replacement: "")
@@ -1238,17 +1295,23 @@ extension MarkdownTextView {
     }
 
     private func writeSelection(_ range: NSRange, markdownRange: NSRange, to pboard: NSPasteboard) -> Bool {
-        guard range.length > 0, let storage = textStorage else { return false }
+        guard range.length > 0, let storage = textStorage,
+              markdownRange.location >= 0, markdownRange.location <= storage.length,
+              markdownRange.length > 0, markdownRange.length <= storage.length - markdownRange.location
+        else { return false }
         let markdown = storage.attributedSubstring(from: markdownRange).string
-        pboard.declareTypes([.string, .rtf, .html, .downrightMarkdown], owner: nil)
         let rich = exportableAttributedString(range: range)
-        pboard.setString(rich.string, forType: .string)
-        pboard.setString(markdown, forType: .downrightMarkdown)
-        pboard.setString(ClipboardSemanticHTML.render(markdown: markdown), forType: .html)
+        // Stage the lossless and visible representations together. In particular,
+        // Cut may only remove the original after the pasteboard accepted the item.
+        let item = NSPasteboardItem()
+        guard item.setString(rich.string, forType: .string),
+              item.setString(markdown, forType: .downrightMarkdown) else { return false }
+        item.setString(ClipboardSemanticHTML.render(markdown: markdown), forType: .html)
         if let data = rich.rtf(from: NSRange(location: 0, length: rich.length), documentAttributes: [:]) {
-            pboard.setData(data, forType: .rtf)
+            item.setData(data, forType: .rtf)
         }
-        return true
+        pboard.clearContents()
+        return pboard.writeObjects([item])
     }
 
     private func losslessMarkdownRange(forVisibleSourceRange range: NSRange) -> NSRange {
@@ -1470,7 +1533,17 @@ extension MarkdownTextView {
         )
     }
 
+    private func canCopyDocumentDrop(_ sender: NSDraggingInfo) -> Bool {
+        isEditable && !hasActiveComposition && sender.draggingSourceOperationMask.contains(.copy)
+    }
+
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        previousDropSample = nil
+        guard !hasActiveComposition else {
+            claimsActiveDrag = false
+            setDropInsertionOffset(nil)
+            return []
+        }
         let candidate = drop(for: sender)
         claimsActiveDrag = isEditable
             && markdownDelegate?.markdownTextView(self, canAcceptDrop: candidate) == true
@@ -1478,12 +1551,22 @@ extension MarkdownTextView {
             setDropInsertionOffset(nil)
             return super.draggingEntered(sender)
         }
+        guard canCopyDocumentDrop(sender) else { setDropInsertionOffset(nil); return [] }
+        interruptAnimatedScroll()
+        previousDropSample = ProcessInfo.processInfo.systemUptime
         setDropInsertionOffset(candidate.sourceOffset)
         return .copy
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard claimsActiveDrag else { return super.draggingUpdated(sender) }
+        guard canCopyDocumentDrop(sender) else {
+            previousDropSample = nil
+            setDropInsertionOffset(nil)
+            return []
+        }
+        scrollForDocumentDrop(near: convert(sender.draggingLocation, from: nil),
+                              now: ProcessInfo.processInfo.systemUptime)
         setDropInsertionOffset(drop(for: sender).sourceOffset)
         return .copy
     }
@@ -1498,7 +1581,9 @@ extension MarkdownTextView {
     }
 
     public override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        claimsActiveDrag ? true : super.prepareForDragOperation(sender)
+        guard claimsActiveDrag else { return super.prepareForDragOperation(sender) }
+        guard canCopyDocumentDrop(sender) else { setDropInsertionOffset(nil); return false }
+        return true
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -1507,10 +1592,16 @@ extension MarkdownTextView {
         // than trusting the last `draggingUpdated`: AppKit coalesces drag
         // updates, and on a fast flick the release can land a line or two
         // past the last position the caret was drawn at.
-        let released = drop(for: sender)
         setDropInsertionOffset(nil)
         claimsActiveDrag = false
-        return markdownDelegate?.markdownTextView(self, didAcceptDrop: released) == true
+        guard canCopyDocumentDrop(sender) else { return false }
+        return markdownDelegate?.markdownTextView(self, didAcceptDrop: drop(for: sender)) == true
+    }
+
+    public override func draggingEnded(_ sender: NSDraggingInfo) {
+        setDropInsertionOffset(nil)
+        claimsActiveDrag = false
+        super.draggingEnded(sender)
     }
 
     public override func concludeDragOperation(_ sender: NSDraggingInfo?) {

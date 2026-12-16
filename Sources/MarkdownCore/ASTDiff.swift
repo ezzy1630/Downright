@@ -3,7 +3,8 @@ import Foundation
 public enum ASTDiff {
     public static func dirtySet(old: ParsedDocument?, new: ParsedDocument) -> DirtySet {
         guard let old else { return .wholesale }
-        if old.text == new.text { return .none }
+        // Canonically equivalent strings can have different source offsets.
+        if old.text.utf16.elementsEqual(new.text.utf16) { return .none }
 
         let oldTop = old.root.children
         let newTop = new.root.children

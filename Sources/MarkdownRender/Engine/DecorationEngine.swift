@@ -442,7 +442,7 @@ public final class DecorationEngine {
             childContext.ordinal = ordinal
             childContext.task = checkbox != nil
             applyBase(block, context: childContext, state: &state)
-            applyBlockMarker(block, context: childContext, state: &state)
+            applyBlockMarker(block, state: &state)
             let ornament: String
             if let checkbox { ornament = checkbox.isChecked ? "task:checked" : "task:unchecked" }
             else if let ordinal { ornament = "ordered:\(ordinal)" }
@@ -527,7 +527,7 @@ public final class DecorationEngine {
                 applyHardWrapContinuationSpacing(block, style: style, state: &state)
             } else {
                 applyBase(block, context: context, state: &state)
-                applyBlockMarker(block, context: context, state: &state)
+                applyBlockMarker(block, state: &state)
                 applyInlinesIfLeaf(block, context: context, state: &state)
             }
             emitBlockImageLines(block, state: &state)
@@ -711,9 +711,9 @@ public final class DecorationEngine {
         return lines
     }
 
-    private func applyBlockMarker(_ block: MDBlock, context: BlockContext, state: inout DecorateState) {
+    private func applyBlockMarker(_ block: MDBlock, state: inout DecorateState) {
         guard let marker = block.markerRange, marker.length > 0 else { return }
-        let gutter = Self.gutterText(for: block, context: context)
+        let gutter = block.headingLevel.map { Self.gutterText(for: $0) }
         apply(styles.marker(dimmed: !policy.highlightsMarkers, gutter: gutter), to: marker, state: &state)
         if let trailing = block.trailingMarkerRange, trailing.length > 0 {
             apply(styles.marker(dimmed: !policy.highlightsMarkers), to: trailing, state: &state)
@@ -1084,7 +1084,7 @@ public final class DecorationEngine {
         scratch.target = NSRange(location: 0, length: block.range.length)
         scratch.canvas.reset(length: block.range.length, base: AttributeSet([:], isShared: true))
         applyBase(shifted, context: context, state: &scratch)
-        applyBlockMarker(shifted, context: context, state: &scratch)
+        applyBlockMarker(shifted, state: &scratch)
         applyInlinesIfLeaf(shifted, context: context, state: &scratch)
 
         let paragraphStyle = scratch.canvas.attributes(at: 0)[.paragraphStyle] as? NSParagraphStyle
@@ -1145,44 +1145,15 @@ public final class DecorationEngine {
 
     public func gutterMarkers(document: ParsedDocument) -> [(offset: Int, text: String, level: Int)] {
         var out: [(offset: Int, text: String, level: Int)] = []
-        collectGutterMarkers(document.root, context: .root, into: &out)
+        document.root.walk { block in
+            guard let level = block.headingLevel else { return }
+            out.append((block.range.location, Self.gutterText(for: level), level))
+        }
         out.sort { $0.offset < $1.offset }
         return out
     }
 
-    private func collectGutterMarkers(
-        _ block: MDBlock,
-        context: BlockContext,
-        into out: inout [(offset: Int, text: String, level: Int)]
-    ) {
-        var childContext = context
-        switch block.content {
-        case .list: childContext.listDepth += 1
-        case .blockQuote, .callout: childContext.quoteDepth += 1
-        case .listItem(let ordinal, _): childContext.ordinal = ordinal
-        default: break
-        }
-        if let text = Self.gutterText(for: block, context: context) {
-            out.append((offset: block.range.location, text: text, level: Self.gutterLevel(for: block, context: context)))
-        }
-        for child in block.children { collectGutterMarkers(child, context: childContext, into: &out) }
-    }
-
-    static func gutterText(for block: MDBlock, context: BlockContext) -> String? {
-        switch block.content {
-        case .heading(let level):
-            return "H\(max(1, min(level, 6)))"
-        default:
-            return nil
-        }
-    }
-
-    private static func gutterLevel(for block: MDBlock, context: BlockContext) -> Int {
-        switch block.content {
-        case .heading(let level): return level
-        case .listItem: return context.listDepth
-        case .blockQuote, .callout: return context.quoteDepth
-        default: return 0
-        }
+    private static func gutterText(for level: Int) -> String {
+        "H\(max(1, min(level, 6)))"
     }
 }

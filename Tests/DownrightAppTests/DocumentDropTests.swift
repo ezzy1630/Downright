@@ -348,6 +348,48 @@ struct DocumentDropTests {
         )
     }
 
+    @Test @MainActor func aSplitDropGivesTheReceivingPaneTheCaretAndFocus() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("notes.md")
+        let sibling = directory.appendingPathComponent("design.md")
+        try Data("Design".utf8).write(to: sibling)
+        let source = "See also."
+        let controller = try openDocumentController(text: source, at: url)
+        defer { controller.close() }
+        controller.setSplitView(true)
+        let window = try #require(controller.window)
+        let primary = controller.primaryContainer.textView
+        let second = try #require(controller.splitContainer?.textView)
+        window.makeFirstResponder(primary)
+        primary.setSourceSelectedRanges([NSRange(location: 0, length: 0)])
+        let board = pasteboard(files: [sibling])
+        defer { board.releaseGlobally() }
+        let drop = DocumentDrop(pasteboard: board, sourceOffset: 8)
+        try #require(controller.markdownTextView(second, didAcceptDrop: drop))
+        #expect(window.firstResponder === second)
+        #expect(primary.sourceSelectedRange.location == 0)
+        #expect(second.sourceSelectedRange.location == 8 + "[design](design.md)".utf16.count)
+        #expect(controller.markdownDocument.text == "See also[design](design.md).")
+        controller.markdownDocument.undoManager.undo()
+        #expect(controller.markdownDocument.text == source)
+    }
+
+    @Test @MainActor func hoverChecksPromisedTypesWithoutConsumingImageBytes() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = try openDocumentController(text: "Hello", at: directory.appendingPathComponent("notes.md"))
+        defer { controller.close() }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.declareTypes([.png], owner: nil)
+        let drop = DocumentDrop(pasteboard: board, sourceOffset: 5)
+        let view = controller.containerTextView
+        #expect(controller.markdownTextView(view, canAcceptDrop: drop))
+        #expect(!controller.markdownTextView(view, didAcceptDrop: drop))
+        #expect(controller.markdownDocument.text == "Hello")
+    }
+
     @Test @MainActor func droppingAnImageInsertsOneUndoableReferenceAtTheDropPoint() throws {
         let directory = try makeTemporaryDirectory()
         let elsewhere = try makeTemporaryDirectory()

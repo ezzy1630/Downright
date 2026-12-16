@@ -1,4 +1,5 @@
 import AppKit
+import drdownright
 import MarkdownCore
 import MarkdownRender
 
@@ -22,9 +23,6 @@ extension DocumentWindowController {
             if let fragment { existing.revealLinkedHeading(fragment) }
             return existing
         }
-        let previousURL = markdownDocument.url
-        resetTransientChrome()
-        markdownDocument.close()
         do {
             try open(url, mode: mode)
             resetWorkspaceState(for: url)
@@ -47,14 +45,7 @@ extension DocumentWindowController {
             if reachedTarget { onDocumentOpen?() }
             return self
         } catch {
-            if let previousURL {
-                do {
-                    try open(previousURL, mode: mode)
-                    resetWorkspaceState(for: previousURL)
-                    return nil
-                } catch {
-                }
-            }
+            announceTransientStatus(L10n.tr("Couldn't open %@", url.lastPathComponent))
             NSSound.beep()
             return nil
         }

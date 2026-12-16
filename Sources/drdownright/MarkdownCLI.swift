@@ -1,8 +1,28 @@
 import Foundation
 import MarkdownCore
 
+/// A case-sensitive path comparison is wrong on the case-insensitive volumes
+/// most Macs use: `README.md` and `readme.md` are one file, and opening both
+/// can give two buffers writing over each other, or export over the source.
+/// Ask the file system for identity when it can answer, and fold case
+/// when it cannot.
+public enum FileIdentity {
+    public static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        let left = lhs.resolvingSymlinksInPath().standardizedFileURL
+        let right = rhs.resolvingSymlinksInPath().standardizedFileURL
+        if let a = identifier(of: left), let b = identifier(of: right) {
+            return a.isEqual(b)
+        }
+        return left.path.compare(right.path, options: .caseInsensitive) == .orderedSame
+    }
+
+    private static func identifier(of url: URL) -> (any NSObjectProtocol)? {
+        try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+    }
+}
+
 public enum MarkdownCLI {
-    public static let version = "1.1.2"
+    public static let version = "1.1.3"
 
     public static let maximumSettingsBytes = 1_048_576
 

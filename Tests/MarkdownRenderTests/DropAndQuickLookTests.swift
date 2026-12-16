@@ -37,7 +37,7 @@ struct DropAndQuickLookTests {
         var draggingPasteboard: NSPasteboard
         var draggingLocation: NSPoint
         var draggingDestinationWindow: NSWindow? { nil }
-        var draggingSourceOperationMask: NSDragOperation { [.copy, .generic] }
+        var draggingSourceOperationMask: NSDragOperation = [.copy, .generic]
         var draggedImageLocation: NSPoint { draggingLocation }
         var draggedImage: NSImage? { nil }
         var draggingSource: Any? { nil }
@@ -267,6 +267,69 @@ struct DropAndQuickLookTests {
         #expect(!view.claimsActiveDrag)
         #expect(view.dropInsertionOffset == nil)
         #expect(harness.delegate.drops.isEmpty)
+    }
+
+    @Test("A drop stops advertising copy when its source or destination changes")
+    func changedDragIsRejected() throws {
+        let harness = Self.harness()
+        let view = harness.view
+        let board = filePasteboard(URL(fileURLWithPath: "/tmp/a.png"))
+        defer { board.releaseGlobally() }
+        let drag = SyntheticDrag(pasteboard: board, location: try dragLocation(for: 6, in: view))
+        #expect(view.draggingEntered(drag) == .copy)
+        drag.draggingSourceOperationMask = .move
+        #expect(view.draggingUpdated(drag).isEmpty)
+        #expect(view.dropInsertionOffset == nil)
+        #expect(!view.prepareForDragOperation(drag))
+        drag.draggingSourceOperationMask = .copy
+        #expect(view.draggingUpdated(drag) == .copy)
+        #expect(view.dropInsertionOffset != nil)
+        view.mode = .read
+        #expect(!view.performDragOperation(drag))
+        #expect(view.dropInsertionOffset == nil)
+        #expect(harness.delegate.drops.isEmpty)
+        #expect(view.textStorage?.string == harness.text)
+    }
+
+    @Test("An edge drag scrolls the clip, not the selection, and stops in the middle")
+    func edgeDragScrollsOnlyTheHoveredPane() {
+        let harness = Self.harness(text: String(repeating: "A long page.\n\n", count: 120))
+        let view = harness.view
+        view.resizeToFitContent()
+        let scroll = harness.container.scrollView
+        let clip = scroll.contentView
+        let start = clip.bounds.minY
+        let selection = view.sourceSelectedRange
+        let visible = scroll.documentVisibleRect
+        let bottom = NSPoint(x: visible.midX, y: visible.maxY - 1)
+        view.scrollForDocumentDrop(near: bottom, now: 0)
+        view.scrollForDocumentDrop(near: bottom, now: 0.05)
+        let moved = clip.bounds.minY
+        #expect(moved > start)
+        let middle = NSPoint(x: visible.midX, y: visible.midY)
+        view.scrollForDocumentDrop(near: middle, now: 0.10)
+        #expect(clip.bounds.minY == moved)
+        let top = NSPoint(x: middle.x, y: scroll.documentVisibleRect.minY + 1)
+        view.scrollForDocumentDrop(near: top, now: 0.15)
+        #expect(clip.bounds.minY < moved)
+        #expect(view.sourceSelectedRange == selection)
+    }
+
+    @Test("Revealing an already visible insertion point does not recenter the page")
+    func visibleCaretIsNotANavigationRequest() throws {
+        let text = String(repeating: "A paragraph.\n\n", count: 100)
+        let harness = Self.harness(text: text)
+        let view = harness.view
+        view.resizeToFitContent()
+        let scroll = harness.container.scrollView
+        let clip = scroll.contentView
+        let anchor = try #require(view.rect(forOffset: 560))
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: anchor.minY - 40))
+        scroll.reflectScrolledClipView(clip)
+        let before = clip.bounds.minY
+        try #require(before > 0)
+        view.scroll(toOffset: 560, position: .visible, animated: false)
+        #expect(abs(clip.bounds.minY - before) < 1)
     }
 
     @Test("the drop indicator is cleared when the drag leaves or lands")

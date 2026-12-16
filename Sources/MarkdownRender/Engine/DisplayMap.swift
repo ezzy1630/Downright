@@ -602,6 +602,14 @@ public struct DisplayMap {
         return paragraphs.starts[p] + display + (s - cursor)
     }
 
+    /// NSTextInputClient can edit the storage directly. Until our paragraph
+    /// ranges tile that storage again, MarkdownContentStorage uses native text.
+    /// Mapping a newly committed candidate against the old EOF clips the caret.
+    func forNativeSelection(sourceLength: Int) -> DisplayMap {
+        guard sourceLength != paragraphs.length else { return self }
+        return DisplayMap(paragraphs: ParagraphIndex(starts: [0], length: sourceLength), substitutions: [])
+    }
+
     public func textKitRange(forSource range: NSRange) -> NSRange {
         let a = textKitOffset(forSource: range.location)
         let b = textKitOffset(forSource: range.upperBound)
