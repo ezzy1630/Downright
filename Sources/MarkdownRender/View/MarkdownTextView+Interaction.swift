@@ -858,13 +858,22 @@ extension MarkdownTextView {
         fragmentContext.sourceFocusRange = adjusted
     }
 
+    var hasActiveComposition: Bool { composingParagraph != nil || hasMarkedText() }
+
+    // Downright manages undo groups itself. AppKit's input manager still
+    // expects one around native edits performed during composition.
+    private func withInputUndoGroup(_ edit: () -> Void) {
+        let undo = undoManager
+        let opened = undo?.groupingLevel == 0
+        if opened { undo?.beginUndoGrouping() }
+        defer { if opened { undo?.endUndoGrouping() } }
+        edit()
+    }
+
     public override func insertText(_ string: Any, replacementRange: NSRange) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
-            let openedUndoGroup = undoManager?.groupingLevel == 0
-            if openedUndoGroup { undoManager?.beginUndoGrouping() }
-            defer { if openedUndoGroup { undoManager?.endUndoGrouping() } }
-            super.insertText(string, replacementRange: replacementRange)
+        if hasActiveComposition {
+            withInputUndoGroup { super.insertText(string, replacementRange: replacementRange) }
             finishCompositionIfNeeded()
             return
         }
@@ -895,18 +904,21 @@ extension MarkdownTextView {
     /// AppKit's marked-text bookkeeping is exactly right.  A brief reflow at
     /// the start of composition is a fair price for correct CJK input.
     public override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        var replacement = replacementRange
         if composingParagraph == nil {
-            let caret = sourceSelectedRange.location
-            composingParagraph = paragraphRange(containing: caret)
+            let source = replacementRange.location == NSNotFound
+                ? sourceSelectedRange : currentSelectionMap.sourceRange(forTextKit: replacementRange)
+            composingParagraph = paragraphRange(containing: source.location)
+            interruptAnimatedScroll()
             refreshDisplayMapForComposition()
+            if replacementRange.location != NSNotFound {
+                replacement = currentSelectionMap.textKitRange(forSource: source)
+            }
         }
-        // NSTextView registers marked-text replacement with its undo manager.
-        // Downright disables event grouping so source commands own exact undo
-        // boundaries; IME must therefore supply the group AppKit expects.
-        let openedUndoGroup = undoManager?.groupingLevel == 0
-        if openedUndoGroup { undoManager?.beginUndoGrouping() }
-        defer { if openedUndoGroup { undoManager?.endUndoGrouping() } }
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        withInputUndoGroup {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacement)
+        }
+        finishCompositionIfNeeded()
     }
 
     public override func unmarkText() {
@@ -918,12 +930,13 @@ extension MarkdownTextView {
         guard composingParagraph != nil, !hasMarkedText() else { return }
         composingParagraph = nil
         refreshDisplayMapForComposition()
+        markdownDelegate?.markdownTextViewDidChangeSelection(self)
         markdownDelegate?.markdownTextViewDidFinishComposition(self)
     }
 
     public override func deleteBackward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil { super.deleteBackward(sender); return }
+        if hasActiveComposition { super.deleteBackward(sender); return }
         let selection = sourceSelectedRange
         if selection.length > 0 { performSourceEdit(range: selection, replacement: ""); return }
         guard selection.location > 0, let storage = textStorage else { return }
@@ -932,7 +945,7 @@ extension MarkdownTextView {
 
     public override func deleteForward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil { super.deleteForward(sender); return }
+        if hasActiveComposition { super.deleteForward(sender); return }
         let selection = sourceSelectedRange
         if selection.length > 0 { performSourceEdit(range: selection, replacement: ""); return }
         guard let storage = textStorage, selection.location < storage.length else { return }
@@ -945,7 +958,7 @@ extension MarkdownTextView {
 
     public override func deleteWordBackward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
+        if hasActiveComposition {
             super.deleteWordBackward(sender)
             return
         }
@@ -961,7 +974,7 @@ extension MarkdownTextView {
 
     public override func deleteWordForward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
+        if hasActiveComposition {
             super.deleteWordForward(sender)
             return
         }
@@ -993,12 +1006,8 @@ extension MarkdownTextView {
 
     public override func insertNewline(_ sender: Any?) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
-            let undo = undoManager
-            let openedUndoGroup = undo?.groupingLevel == 0
-            if openedUndoGroup { undo?.beginUndoGrouping() }
-            defer { if openedUndoGroup { undo?.endUndoGrouping() } }
-            super.insertNewline(sender)
+        if hasActiveComposition {
+            withInputUndoGroup { super.insertNewline(sender) }
             return
         }
 
@@ -1072,6 +1081,10 @@ extension MarkdownTextView {
 
     public override func insertTab(_ sender: Any?) {
         guard isEditable else { return }
+        if hasActiveComposition {
+            withInputUndoGroup { super.insertTab(sender) }
+            return
+        }
         performSourceEdit(range: sourceSelectedRange, replacement: "\t")
     }
 
@@ -1088,13 +1101,12 @@ extension MarkdownTextView {
     }
 
     public var canPasteFromGeneralPasteboard: Bool {
-        isEditable && MarkdownSmartPaste.hasInsertablePayload(on: .general)
+        isEditable && !hasActiveComposition && MarkdownSmartPaste.hasInsertablePayload(on: .general)
     }
 
-    private func applyPaste(mode pasteMode: MarkdownPasteMode) {
-        guard isEditable else { return }
-        let pasteboard = NSPasteboard.general
-        guard let payload = markdownPastePayload(from: pasteboard, mode: pasteMode) else { return }
+    func applyPaste(mode pasteMode: MarkdownPasteMode, from pasteboard: NSPasteboard = .general) {
+        guard isEditable, !hasActiveComposition,
+              let payload = MarkdownSmartPaste.payload(from: pasteboard, mode: pasteMode) else { return }
         if case .image = payload {
             NSSound.beep()
             return
@@ -1125,7 +1137,7 @@ extension MarkdownTextView {
         beginning: Bool
     ) {
         guard isEditable else { return }
-        if hasMarkedText() || composingParagraph != nil {
+        if hasActiveComposition {
             if paragraph {
                 if beginning {
                     super.deleteToBeginningOfParagraph(sender)
@@ -1200,13 +1212,6 @@ extension MarkdownTextView {
         return deletionRange(after: clampedCaret, in: storage)
     }
 
-    private func markdownPastePayload(
-        from pasteboard: NSPasteboard,
-        mode: MarkdownPasteMode
-    ) -> MarkdownPastePayload? {
-        MarkdownSmartPaste.payload(from: pasteboard, mode: mode)
-    }
-
     private func deletionRange(before caret: Int, in storage: NSTextStorage) -> NSRange {
         if let hidden = currentDisplayMap.substitutionEnding(at: caret), hidden.isHidden {
             return hidden.sourceRange
@@ -1231,7 +1236,7 @@ extension MarkdownTextView {
 
     func cutSelection(to pasteboard: NSPasteboard) {
         let range = sourceSelectedRange
-        guard isEditable, range.length > 0 else { return }
+        guard isEditable, !hasActiveComposition, range.length > 0 else { return }
         let markdownRange = losslessMarkdownRange(forVisibleSourceRange: range)
         guard writeSelection(range, markdownRange: markdownRange, to: pasteboard) else { return }
         performSourceEdit(range: markdownRange, replacement: "")
@@ -1244,17 +1249,23 @@ extension MarkdownTextView {
     }
 
     private func writeSelection(_ range: NSRange, markdownRange: NSRange, to pboard: NSPasteboard) -> Bool {
-        guard range.length > 0, let storage = textStorage else { return false }
+        guard range.length > 0, let storage = textStorage,
+              markdownRange.location >= 0, markdownRange.location <= storage.length,
+              markdownRange.length > 0, markdownRange.length <= storage.length - markdownRange.location
+        else { return false }
         let markdown = storage.attributedSubstring(from: markdownRange).string
-        pboard.declareTypes([.string, .rtf, .html, .downrightMarkdown], owner: nil)
         let rich = exportableAttributedString(range: range)
-        pboard.setString(rich.string, forType: .string)
-        pboard.setString(markdown, forType: .downrightMarkdown)
-        pboard.setString(ClipboardSemanticHTML.render(markdown: markdown), forType: .html)
+        // Stage the lossless and visible representations together. In particular,
+        // Cut may only remove the original after the pasteboard accepted the item.
+        let item = NSPasteboardItem()
+        guard item.setString(rich.string, forType: .string),
+              item.setString(markdown, forType: .downrightMarkdown) else { return false }
+        item.setString(ClipboardSemanticHTML.render(markdown: markdown), forType: .html)
         if let data = rich.rtf(from: NSRange(location: 0, length: rich.length), documentAttributes: [:]) {
-            pboard.setData(data, forType: .rtf)
+            item.setData(data, forType: .rtf)
         }
-        return true
+        pboard.clearContents()
+        return pboard.writeObjects([item])
     }
 
     private func losslessMarkdownRange(forVisibleSourceRange range: NSRange) -> NSRange {

@@ -239,7 +239,10 @@ Custom paragraph content and separator ranges partition the source element
 without overlap, including empty paragraphs and two-unit CRLF separators.
 
 Block markers live in the gutter. Inline markers reveal per span near the
-primary caret. IME composition suspends hiding in the composing paragraph.
+primary caret. IME composition suspends hiding only in the composing paragraph.
+AppKit owns candidate selection and Tab/Return while text is marked. Do not
+redispatch document shortcuts, recenter the camera, cut or paste over a candidate.
+Report the final selection when the input method commits or cancels.
 Single clicks reveal nearby inline markers as soon as AppKit places the caret.
 When AppKit reports another click in that sequence, the text view restores the
 first mouse-down's caret reveal and viewport anchor before AppKit tracks the
@@ -293,7 +296,8 @@ while keeping decoration scoped to the edited and semantically changed ranges.
 Standard Copy and Cut carry visible text for other apps and exact Markdown for
 paste in Downright. Hidden delimiters at a selection edge travel with a
 complete selected construct. Cut removes the same source that it puts on the
-clipboard. Copy Section updates the parse before finding the caret's section
+clipboard, and only after the pasteboard accepts the visible text and lossless
+Markdown together. Copy Section updates the parse before finding the caret's section
 and leaves the clipboard intact when there is no section. Copy Code reads the
 parsed body, including any fence-like lines that belong to the example. The
 rendered fence bands supply the hover and click

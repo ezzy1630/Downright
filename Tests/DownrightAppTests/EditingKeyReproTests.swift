@@ -1050,6 +1050,41 @@ struct EditingKeyReproTests {
         #expect(abs(after - before) < 2, "the picker moved its clicked heading")
     }
 
+    @Test("An IME candidate owns its selection and a commit at EOF keeps the new caret",
+          arguments: [RenderMode.live, .source])
+    func markedTextAtEndOfFile(mode: RenderMode) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("candidate-\(UUID()).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = "# 标题\n\n**中文**: "
+        let controller = try makeController(text: source, file: url)
+        defer { controller.close() }
+        controller.applyMode(mode)
+        let view = controller.primaryContainer.textView
+        controller.window?.makeFirstResponder(view)
+        view.configuration.typewriterScrolling = true
+        view.setSourceSelectedRanges([NSRange(location: source.utf16.count, length: 0)])
+        let unspecified = NSRange(location: NSNotFound, length: 0)
+        view.setMarkedText("zhong", selectedRange: NSRange(location: 0, length: 5), replacementRange: unspecified)
+        try #require(view.hasMarkedText())
+        let board = NSPasteboard(name: .init("Downright.IME.\(UUID())"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("other", forType: .string)
+        view.cutSelection(to: board)
+        view.applyPaste(mode: .smart, from: board)
+        #expect(board.string(forType: .string) == "other")
+        #expect(controller.markdownDocument.text == source + "zhong")
+        #expect(view.inFlightScrollDestinationAnchor() == nil)
+        view.insertText("中", replacementRange: view.markedRange())
+        view.unmarkText()
+        try #require(!view.hasMarkedText())
+        #expect(controller.markdownDocument.text == source + "中")
+        #expect(view.sourceSelectedRange == NSRange(location: source.utf16.count + 1, length: 0))
+        controller.markdownDocument.ensureParsedCurrent()
+        view.insertText("。", replacementRange: unspecified)
+        #expect(controller.markdownDocument.text == source + "中。")
+    }
+
     @Test("IME marked text owns a valid undo group")
     func markedTextUsesValidUndoGrouping() throws {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
