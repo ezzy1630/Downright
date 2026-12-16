@@ -157,6 +157,7 @@ final class MarkdownDocument: NSObject {
     let undoManager = MarkdownUndoManager()
     private var undoRedoEditedRanges: [NSRange] = []
     private var undoRedoShiftStart: Int?
+    private var unparsedEdit: EditExtent?
     private var isReplacingSource = false
 
     var onReviewFailure: ((Error) -> Void)?
@@ -303,6 +304,7 @@ final class MarkdownDocument: NSObject {
         let document = currentLoad?.parsed ?? MarkdownParser.parse(text)
         lastParse = document
         lastCompletedParseRevision = revision
+        unparsedEdit = nil
 
         snapshotStore.record(text, for: canonical, kind: .baseline)
         documentStateStore.noteOpened(canonical, document: document)
@@ -906,6 +908,7 @@ final class MarkdownDocument: NSObject {
             }
             lastParse = fresh
             lastCompletedParseRevision = revision
+            unparsedEdit = nil
             if let dirty { onReparse?(fresh, consumingExternalInvalidation(dirty)) }
         }
     }
@@ -954,6 +957,7 @@ final class MarkdownDocument: NSObject {
               result.document.text.utf16.elementsEqual(result.text.utf16) else { return }
         lastParse = result.document
         lastCompletedParseRevision = result.revision
+        unparsedEdit = nil
         onReparse?(result.document, consumingExternalInvalidation(result.dirty))
     }
 
@@ -1502,6 +1506,8 @@ extension MarkdownDocument: NSTextStorageDelegate {
             // needlessly retain whole copies of the document.
             guard !isClosed, !suppressReparse, !isApplyingExternalChange else { return }
             if pendingExternalInvalidation != nil { pendingExternalInvalidation = .wholesale }
+            let extent = EditExtent(edited: editedRange, delta: delta, length: textStorage.length)
+            unparsedEdit = unparsedEdit?.followed(by: extent) ?? extent
             Task { @MainActor [weak self] in self?.handleTextStorageEdit() }
         }
     }
@@ -1534,7 +1540,10 @@ extension MarkdownDocument: NSTextStorageDelegate {
     private func handleTextStorageEdit() {
         guard !isClosed, !suppressReparse else { return }
         refreshDirtyState()
-        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else { return }
+        guard !lastParse.text.utf16.elementsEqual(storage.string.utf16) else {
+            republishLastParseAfterEdit()
+            return
+        }
         invalidateParseWorkForEdit()
         if undoManager.isApplyingUndoRedo || isApplyingBatch {
             return
@@ -1544,6 +1553,17 @@ extension MarkdownDocument: NSTextStorageDelegate {
             return
         }
         scheduleReparse()
+    }
+
+    /// Text typed and removed before its parse landed returns to the last
+    /// parse, but the editors already dropped what they drew there.
+    private func republishLastParseAfterEdit() {
+        guard let edit = unparsedEdit, !undoManager.isApplyingUndoRedo, !isApplyingBatch else { return }
+        cancelParseWork()
+        lastCompletedParseRevision = revision
+        unparsedEdit = nil
+        let touched = (storage.string as NSString).paragraphRange(for: edit.inserted(in: storage.length))
+        onReparse?(lastParse, consumingExternalInvalidation(DirtySet(ranges: [touched], isWholesale: false)))
     }
 }
 

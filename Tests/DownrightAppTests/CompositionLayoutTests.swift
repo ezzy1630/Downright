@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownCore
 import NativeUITestSupport
 import Testing
 
@@ -66,8 +67,9 @@ struct CompositionLayoutTests {
             .joined(separator: "\n")
     }
 
-    private func check(_ ui: UIDriver, _ stage: String) {
+    private func check(_ ui: UIDriver, _ stage: String, displayed: Bool) {
         let rows = rows(in: ui.textView)
+        if displayed { ui.check(rows.count >= 5, "\(stage): the page lost its rows\n\(describe(rows))") }
         for (upper, lower) in zip(rows, rows.dropFirst()) where lower.frame.minY < upper.frame.maxY - 1 {
             ui.check(false, "\(stage): \(lower.text) starts at \(lower.frame.minY), above the end of \(upper.text) at \(upper.frame.maxY)\n\(describe(rows))")
             return
@@ -102,28 +104,28 @@ struct CompositionLayoutTests {
             view.setSourceSelectedRanges([NSRange(location: caret, length: 0)])
             ui.layout()
             let model = ui.controller.markdownDocument
-            check(ui, "before")
+            check(ui, "before", displayed: displaysBetweenEvents)
             let before = try positions(ui)
             let none = NSRange(location: NSNotFound, length: 0)
             for text in ["s", "sa", "saa", "saa s", "saas'd"] {
                 view.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0), replacementRange: none)
                 if displaysBetweenEvents { view.prepareForDisplay() }
-                check(ui, "typed \(text)")
+                check(ui, "typed \(text)", displayed: displaysBetweenEvents)
                 try checkStill(ui, since: before, "typed \(text)")
                 try await ui.wait(until: {
                     view.parsedDocument.text == model.text && model.lastCompletedParseRevision == model.revision
                 }, "the parse of \(text)")
                 if displaysBetweenEvents { view.prepareForDisplay() }
-                check(ui, "parsed \(text)")
+                check(ui, "parsed \(text)", displayed: displaysBetweenEvents)
                 try checkStill(ui, since: before, "parsed \(text)")
                 try #require(view.hasMarkedText())
             }
             view.insertText("撒旦", replacementRange: none)
             if displaysBetweenEvents { view.prepareForDisplay() }
-            check(ui, "committed")
+            check(ui, "committed", displayed: displaysBetweenEvents)
             try await ui.wait(until: { view.parsedDocument.text == model.text }, "the committed parse")
             if displaysBetweenEvents { view.prepareForDisplay() }
-            check(ui, "settled")
+            check(ui, "settled", displayed: displaysBetweenEvents)
             try checkStill(ui, since: before, "settled")
             #expect(model.text == Self.document.replacingOccurrences(of: Self.composing, with: Self.composing + "撒旦"))
         }
@@ -144,6 +146,88 @@ struct CompositionLayoutTests {
             }
             view.insertText("中", replacementRange: none)
             ui.check(ui.source == "# 标题\n\n\(line)中\n\n末尾\n", "Committed \(ui.source.debugDescription)")
+        }
+    }
+
+    private static let none = NSRange(location: NSNotFound, length: 0)
+
+    @Test func candidateBesideAClosingMarkerStaysInsideIt() async throws {
+        try await UIDriver.withDocument("**ab** tail\n") { ui in
+            let view = ui.textView
+            view.setSourceSelectedRanges([NSRange(location: 4, length: 0)], preservingEditCaret: true)
+            view.handleSelectionChanged()
+            ui.layout()
+            try #require(view.sourceSelectedRange == NSRange(location: 4, length: 0))
+            for text in ["z", "zh"] {
+                view.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0), replacementRange: Self.none)
+                ui.check(view.sourceSelectedRange == NSRange(location: 4 + text.utf16.count, length: 0),
+                         "\(text) left the caret at \(view.sourceSelectedRange)")
+            }
+            view.insertText("中", replacementRange: Self.none)
+            view.insertText("!", replacementRange: Self.none)
+            ui.check(ui.source == "**ab中!** tail\n", "Typed \(ui.source.debugDescription)")
+        }
+    }
+
+    @Test func parsingLeavesACandidateInTheSecondPaneAlone() async throws {
+        try await UIDriver.withDocument("abcdef\n\nTail\n") { ui in
+            let split = MainMenu.commandItem(.splitView)
+            try ui.input.sendAction(try #require(split.action), to: ui.controller, from: split)
+            let view = try #require(ui.controller.splitContainer?.textView)
+            ui.layout()
+            try #require(ui.window.makeFirstResponder(view))
+            view.focusSource(in: NSRange(location: 0, length: 6))
+            view.setSourceSelectedRanges([NSRange(location: 0, length: 4)])
+            view.setMarkedText("z", selectedRange: NSRange(location: 1, length: 0), replacementRange: Self.none)
+            try await ui.wait(until: { view.parsedDocument.text == "zef\n\nTail\n" }, "the parse")
+            ui.check(view.hasMarkedText() && view.sourceSelectedRange == NSRange(location: 1, length: 0),
+                     "The parse selected \(view.sourceSelectedRange)")
+        }
+    }
+
+    @Test func cancellingLeavesChangeMarksAlone() async throws {
+        let source = "A changed line.\n\nTail\n"
+        try await UIDriver.withDocument(source) { ui in
+            let view = ui.textView
+            let changes = ui.controller.markdownDocument.changes
+            changes.apply(hunks: [ChangeHunk(kind: .modified, newRange: NSRange(location: 0, length: 15),
+                                             oldRange: NSRange(location: 0, length: 12))],
+                          newText: source, oldText: "An old line.\n\nTail\n")
+            try #require(changes.count == 1)
+            view.setSourceSelectedRanges([NSRange(location: 5, length: 0)])
+            view.setMarkedText("z", selectedRange: NSRange(location: 1, length: 0), replacementRange: Self.none)
+            view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: Self.none)
+            ui.check(ui.source == source && !view.hasMarkedText(), "Cancelling left \(ui.source.debugDescription)")
+            ui.check(changes.count == 1, "Cancelling dropped the change mark")
+            view.setMarkedText("z", selectedRange: NSRange(location: 1, length: 0), replacementRange: Self.none)
+            view.insertText("中", replacementRange: Self.none)
+            ui.check(changes.count == 0, "Editing the line kept its change mark")
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func textRemovedBeforeItsParseKeepsItsRendering(composes: Bool) async throws {
+        try await UIDriver.withDocument("Before $x$ after.\n\nTail\n") { ui in
+            let view = ui.textView
+            let formula = NSRange(location: 7, length: 3)
+            func isRendered() -> Bool {
+                view.currentDisplayMap.substitutions.contains { !$0.isHidden && $0.sourceRange == formula }
+            }
+            view.setSourceSelectedRanges([NSRange(location: 14, length: 0)])
+            view.handleSelectionChanged()
+            try #require(isRendered())
+            view.setSourceSelectedRanges([NSRange(location: 9, length: 0)])
+            if composes {
+                view.setMarkedText("z", selectedRange: NSRange(location: 1, length: 0), replacementRange: Self.none)
+                view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: Self.none)
+            } else {
+                view.insertText("z", replacementRange: Self.none)
+                view.deleteBackward(nil)
+            }
+            ui.check(ui.source == "Before $x$ after.\n\nTail\n", "Left \(ui.source.debugDescription)")
+            view.setSourceSelectedRanges([NSRange(location: 14, length: 0)])
+            view.handleSelectionChanged()
+            try await ui.wait(until: isRendered, "the formula to draw again")
         }
     }
 }

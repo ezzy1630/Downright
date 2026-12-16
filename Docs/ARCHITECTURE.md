@@ -253,6 +253,9 @@ Report the final selection when the input method commits or cancels.
 An input method edits the storage itself, so every native edit made while text is
 marked goes through `performInputMethodEdit`. It shifts the display map and
 retires the fragments below, as `performSourceEdit` does for ordinary typing.
+The host hears about the edit once, when the composition ends, so a cancelled
+candidate leaves change marks alone. Text removed before its parse lands makes
+`MarkdownDocument` republish the last parse for the touched paragraph.
 Single clicks reveal nearby inline markers as soon as AppKit places the caret.
 When AppKit reports another click in that sequence, the text view restores the
 first mouse-down's caret reveal and viewport anchor before AppKit tracks the

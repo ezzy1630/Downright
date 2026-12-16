@@ -660,18 +660,11 @@ public final class MarkdownTextView: NSTextView {
     var claimsActiveDrag = false
     var previousDropSample: TimeInterval?
     var composingParagraph: NSRange?
-    /// The source an input method has left alone at each end of the document,
-    /// over however many storage edits one command makes.
-    struct InputMethodEdit {
-        private(set) var unchanged: (prefix: Int, suffix: Int)?
-
-        mutating func record(edited: NSRange, length: Int) {
-            let suffix = length - edited.upperBound
-            unchanged = (min(unchanged?.prefix ?? .max, edited.location),
-                         min(unchanged?.suffix ?? .max, suffix))
-        }
-    }
-    var inputMethodEdit: InputMethodEdit?
+    /// What the current input-method command, and the composition it belongs
+    /// to, have changed. One command can make several storage edits.
+    var isPerformingInputMethodEdit = false
+    var inputMethodEdit: EditExtent?
+    var compositionEdit: EditExtent?
     var updateGeneration = 0
 
     weak var gutterRail: GutterRailView?
@@ -797,8 +790,14 @@ public final class MarkdownTextView: NSTextView {
         let start = edited.location
         let before = NSRange(location: start, length: edited.length - delta)
         firstUnparsedSourceEdit = min(firstUnparsedSourceEdit ?? start, start)
-        if isPerformingSourceEdit || inputMethodEdit != nil { uncommittedEditLocation = start }
-        inputMethodEdit?.record(edited: edited, length: storage.length)
+        if isPerformingSourceEdit || isPerformingInputMethodEdit { uncommittedEditLocation = start }
+        if isPerformingInputMethodEdit {
+            let extent = EditExtent(edited: edited, delta: delta, length: storage.length)
+            inputMethodEdit = inputMethodEdit?.followed(by: extent) ?? extent
+        } else {
+            // Someone else's edit reports itself.
+            compositionEdit = nil
+        }
         // NSTextStorage reports the post-edit range. Only source outside its
         // original extent can still belong to an existing occurrence.
         projectImagePlayback(across: before, delta: delta)
@@ -1825,13 +1824,13 @@ public final class MarkdownTextView: NSTextView {
         paragraphIndex.paragraphRange(containing: offset)
     }
 
-    func refreshDisplayMapForComposition() {
+    func refreshDisplayMapForComposition(selection: [NSRange]? = nil) {
         // A pending native replacement will refresh the presentation when its
         // parse arrives. Never reinstall the preceding generation's layout.
         guard textStorage?.length == paragraphIndex.length else { return }
-        let selection = sourceSelectedRanges
+        let selection = selection ?? sourceSelectedRanges
         rebuildDisplayMap()
-        setSourceSelectedRanges(selection)
+        setSourceSelectedRanges(selection, preservingEditCaret: true)
     }
 
     func projectDisplayMapAcrossEdit(

@@ -834,7 +834,7 @@ final class DocumentWindowController: NSWindowController {
             }
             self.primaryContainer.textView.update(document: parsed, dirty: dirty)
             self.splitContainer?.textView.update(document: parsed, dirty: dirty)
-            self.synchronizePanes(from: self.primaryContainer.textView)
+            self.synchronizePanes(from: self.containerTextView)
             if Preferences.shared.values.resolvePathTokens {
                 self.pathResolver?.warm(parsed.pathTokens.map(\.token)) { [weak self] in
                     guard let self else { return }

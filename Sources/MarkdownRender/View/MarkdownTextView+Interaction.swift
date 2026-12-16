@@ -868,7 +868,7 @@ extension MarkdownTextView {
         let oldParagraphs = paragraphIndex
         let oldHiddenRanges = currentDisplayMap.baseHiddenRangesForEditProjection
         let anchor = captureViewportAnchor()
-        inputMethodEdit = InputMethodEdit()
+        isPerformingInputMethodEdit = true
         // Downright manages undo groups itself. AppKit's input manager still
         // expects one around native edits performed during composition.
         let undo = undoManager
@@ -876,15 +876,15 @@ extension MarkdownTextView {
         if opened { undo?.beginUndoGrouping() }
         edit()
         if opened { undo?.endUndoGrouping() }
-        let recorded = inputMethodEdit
+        isPerformingInputMethodEdit = false
+        guard let storage = textStorage, let extent = inputMethodEdit else { return }
         inputMethodEdit = nil
-        guard let storage = textStorage, let unchanged = recorded?.unchanged,
-              oldParagraphs.length >= unchanged.prefix + unchanged.suffix else { return }
-
-        let replaced = NSRange(location: unchanged.prefix,
-                               length: oldParagraphs.length - unchanged.prefix - unchanged.suffix)
-        let inserted = NSRange(location: unchanged.prefix,
-                               length: storage.length - unchanged.prefix - unchanged.suffix)
+        compositionEdit = compositionEdit?.followed(by: extent) ?? extent
+        // The projected map hides the composing paragraph's markers again, so
+        // it would move a caret beside one out of the candidate.
+        let selection = sourceSelectedRanges
+        let replaced = extent.replaced(in: storage.length)
+        let inserted = extent.inserted(in: storage.length)
         projectFragmentPayloads(across: replaced, insertedLength: inserted.length)
         rebuildParagraphIndex()
         adjustScopedSourceFocus(forEdit: replaced, insertedLength: inserted.length)
@@ -896,10 +896,8 @@ extension MarkdownTextView {
         )
         if composingParagraph != nil {
             composingParagraph = paragraphRange(containing: inserted.location)
-            refreshDisplayMapForComposition()
         }
-        lastMutationProvenance = "Edit"
-        markdownDelegate?.markdownTextView(self, didEdit: replaced, delta: inserted.length - replaced.length)
+        refreshDisplayMapForComposition(selection: selection)
         restoreViewport(to: projectViewportAnchor(anchor, across: replaced, insertedLength: inserted.length))
         scroll(toOffset: sourceSelectedRange.upperBound, position: .visible, animated: false)
         localEditViewportAnchor = captureViewportAnchor()
@@ -965,6 +963,17 @@ extension MarkdownTextView {
         guard composingParagraph != nil, !hasMarkedText() else { return }
         composingParagraph = nil
         refreshDisplayMapForComposition()
+        // Candidates come and go. Report what the composition changed once it
+        // ends, so a cancelled one leaves the change marks alone.
+        if let extent = compositionEdit, let length = textStorage?.length {
+            let replaced = extent.replaced(in: length)
+            let inserted = extent.inserted(in: length).length
+            if replaced.length > 0 || inserted > 0 {
+                lastMutationProvenance = "Edit"
+                markdownDelegate?.markdownTextView(self, didEdit: replaced, delta: inserted - replaced.length)
+            }
+        }
+        compositionEdit = nil
         markdownDelegate?.markdownTextViewDidChangeSelection(self)
         markdownDelegate?.markdownTextViewDidFinishComposition(self)
     }
