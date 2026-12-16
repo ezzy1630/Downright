@@ -3,13 +3,6 @@ import drdownright
 import MarkdownCore
 import MarkdownRender
 
-private final class FloatingOverlayHostView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        return hit === self ? nil : hit
-    }
-}
-
 final class SiblingSearchCancellationToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -133,12 +126,6 @@ final class DocumentWindowController: NSWindowController {
     private(set) var documentAreaTrailing: NSLayoutConstraint!
     var barStack: NSStackView!
     private var windowSplitController: NSSplitViewController!
-    /// A surface must never become an arbitrary child of the split view. On
-    /// macOS 26 that makes the glass compositor treat the panes as detached
-    /// siblings and the document can disappear behind the material. The
-    /// overlay is a separate lane above the split, still inside the window's
-    /// glass stage, so the split keeps ownership of its panes.
-    private var floatingOverlayHost: FloatingOverlayHostView!
 
     var scanner: SiblingScanner? {
         didSet {
@@ -728,7 +715,7 @@ final class DocumentWindowController: NSWindowController {
         let document = NSSplitViewItem(viewController: documentController)
         split.addSplitViewItem(document)
         windowSplitController = split
-        installFloatingOverlayHost()
+        installDocumentStage()
         installFloatingSurfaceRetargeting()
 
         NSLayoutConstraint.activate([
@@ -757,7 +744,7 @@ final class DocumentWindowController: NSWindowController {
         ])
     }
 
-    private func installFloatingOverlayHost() {
+    private func installDocumentStage() {
         guard let hostWindow = window, let split = windowSplitController else { return }
 
         // Installing a content view resizes the window to it, so it starts at
@@ -766,31 +753,21 @@ final class DocumentWindowController: NSWindowController {
         stage.wantsLayer = false
         let splitView = split.view
         splitView.translatesAutoresizingMaskIntoConstraints = false
-        let overlay = FloatingOverlayHostView()
-        overlay.wantsLayer = false
-        overlay.translatesAutoresizingMaskIntoConstraints = false
 
         let holder = NSViewController()
         holder.view = stage
         holder.addChild(split)
-        floatingOverlayHost = overlay
 
         if #available(macOS 26.0, *) {
-            // Document pixels and floating glass share one native container.
-            // The overlay remains inside its content host so AppKit composes
-            // NSGlassEffectView against the document below it.
+            // Keep the document inside its native glass container. Floating
+            // surfaces belong to their own child window, never to the split.
             let glassStage = NSView()
             glassStage.addSubview(splitView)
-            glassStage.addSubview(overlay)
             NSLayoutConstraint.activate([
                 splitView.leadingAnchor.constraint(equalTo: glassStage.leadingAnchor),
                 splitView.trailingAnchor.constraint(equalTo: glassStage.trailingAnchor),
                 splitView.topAnchor.constraint(equalTo: glassStage.topAnchor),
                 splitView.bottomAnchor.constraint(equalTo: glassStage.bottomAnchor),
-                overlay.leadingAnchor.constraint(equalTo: glassStage.leadingAnchor),
-                overlay.trailingAnchor.constraint(equalTo: glassStage.trailingAnchor),
-                overlay.topAnchor.constraint(equalTo: glassStage.topAnchor),
-                overlay.bottomAnchor.constraint(equalTo: glassStage.bottomAnchor),
             ])
             let container = NSGlassEffectContainerView()
             container.translatesAutoresizingMaskIntoConstraints = false
@@ -804,16 +781,11 @@ final class DocumentWindowController: NSWindowController {
             ])
         } else {
             stage.addSubview(splitView)
-            stage.addSubview(overlay)
             NSLayoutConstraint.activate([
                 splitView.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
                 splitView.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
                 splitView.topAnchor.constraint(equalTo: stage.topAnchor),
                 splitView.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
-                overlay.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
-                overlay.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-                overlay.topAnchor.constraint(equalTo: stage.topAnchor),
-                overlay.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
             ])
         }
         hostWindow.contentViewController = holder
