@@ -12,6 +12,10 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+### Changed
+
+- After an update, What's New ends with a link to star Downright on GitHub. It stops appearing once you've used it.
+
 ### Fixed
 
 - Splitting an editor keeps the keyboard where you were working. Interrupted swipes return the page, and a new change notice no longer disappears when an older one finishes fading.

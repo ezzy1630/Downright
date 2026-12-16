@@ -62,6 +62,13 @@ controls follow the host appearance and live theme changes. The repository opens
 only on an explicit action. No engagement analytics, GitHub identity, or
 star-status requests exist.
 
+The What's New window that opens from the post-update notice ends with the same
+ask, below the release notes. It returns after each update until the reader has
+opened the repository from any of the app's star actions, which
+`StarPromptUsage.hasOpenedRepository` records locally. Showing it retires the
+separate notice, so one update never asks twice. What's New opened from the
+Help menu leaves it out.
+
 ## PlantUML diagrams
 
 The Mac host installs `LocalPlantUMLRenderer` through the render package's

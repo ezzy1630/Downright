@@ -524,9 +524,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showWhatsNew(since previous: String?) {
         guard let notes = WhatsNew.bundled else { return }
         whatsNewWindow?.close()
+        let asksForStar = previous != nil && starPrompt.asksAfterUpdates
         let controller = WhatsNewWindowController(
-            notes: notes, running: WhatsNew.runningVersion, since: previous
+            notes: notes, running: WhatsNew.runningVersion, since: previous,
+            star: asksForStar ? { [weak self] in self?.openProjectPage(nil) } : nil
         )
+        // One ask at a time: the separate notice doesn't follow this one.
+        if asksForStar { starPrompt.retire() }
         whatsNewWindow = controller
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
@@ -837,7 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openProjectPage(_ sender: Any?) {
-        starPrompt.retire()
+        starPrompt.recordRepositoryOpened()
         guard let url = URL(string: "https://github.com/ezzy1630/Downright") else { return }
         NSWorkspace.shared.open(url)
     }

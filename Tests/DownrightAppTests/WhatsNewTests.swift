@@ -153,6 +153,26 @@ struct WhatsNewTests {
         #expect(earlier.isHidden)
     }
 
+    @Test(arguments: [480.0, 540.0])
+    func theStarAskSitsBetweenTheNotesAndDone(width: Double) throws {
+        var opened = 0
+        let view = WhatsNewView(notes: notes, running: "1.0.32", since: "1.0.31", star: { opened += 1 })
+        view.frame = NSRect(x: 0, y: 0, width: width, height: 340)
+        view.layoutSubtreeIfNeeded()
+        let row = try #require(view.subviews.compactMap { $0 as? WhatsNewStarRow }.first)
+        let card = try #require(view.subviews.compactMap { $0 as? UpdateNotesCard }.first)
+        let done = try #require(view.subviews.compactMap { $0 as? UpdatePanelButton }
+            .first { $0.accessibilityLabel() == "Done" })
+        #expect(row.frame.maxY <= card.frame.minY)
+        #expect(row.frame.minY >= done.frame.maxY)
+        let message = try #require(row.subviews.compactMap { $0 as? NSTextField }.first)
+        #expect(message.frame.maxX <= row.star.frame.minX)
+        #expect(message.frame.height >= message.intrinsicContentSize.height - 0.5)
+        row.star.performClick(nil)
+        #expect(opened == 1)
+        #expect(WhatsNewView(notes: notes, running: "1.0.32", since: nil).subviews.allSatisfy { !($0 is WhatsNewStarRow) })
+    }
+
     @Test func theNoticeFitsItsWords() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),

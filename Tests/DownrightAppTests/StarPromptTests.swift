@@ -64,6 +64,17 @@ struct StarPromptUsageTests {
         #expect(restored.starPrompt == preferences.starPrompt)
     }
 
+    @Test func whatsNewKeepsAskingUntilTheRepositoryWasOpened() throws {
+        // Saved by 1.1.2, whose one offer had already been shown.
+        let saved = Data(#"{"documentOpens":5,"foregroundSeconds":600,"hasBeenOffered":true}"#.utf8)
+        var usage = try JSONDecoder().decode(StarPromptUsage.self, from: saved)
+        #expect(!usage.hasOpenedRepository)
+        usage.recordRepositoryOpened()
+        let relaunched = try JSONDecoder().decode(StarPromptUsage.self, from: JSONEncoder().encode(usage))
+        #expect(relaunched.hasOpenedRepository)
+        #expect(relaunched.hasBeenOffered)
+    }
+
     @Test func legacyPreferencesStartWithoutInventedUsage() throws {
         let preferences = try JSONDecoder().decode(Preferences.Values.self, from: Data("{}".utf8))
         #expect(preferences.starPrompt == StarPromptUsage())

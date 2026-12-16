@@ -48,6 +48,14 @@ final class StarPromptCoordinator {
         persist()
     }
 
+    /// What's New asks after each update until the reader has followed the link.
+    var asksAfterUpdates: Bool { !usage.hasOpenedRepository }
+
+    func recordRepositoryOpened() {
+        usage.recordRepositoryOpened()
+        retire()
+    }
+
     func retire() {
         usage.retire()
         persist()
