@@ -860,20 +860,55 @@ extension MarkdownTextView {
 
     var hasActiveComposition: Bool { composingParagraph != nil || hasMarkedText() }
 
-    // Downright manages undo groups itself. AppKit's input manager still
-    // expects one around native edits performed during composition.
-    private func withInputUndoGroup(_ edit: () -> Void) {
+    /// An input method edits the storage itself, so `performSourceEdit` never
+    /// sees the change. Give it the same bookkeeping here. Without it, the
+    /// paragraphs below keep the layout they had before the edit and draw over
+    /// the text that moved, and every marker in view shows until the next parse.
+    private func performInputMethodEdit(_ edit: () -> Void) {
+        let oldParagraphs = paragraphIndex
+        let oldHiddenRanges = currentDisplayMap.baseHiddenRangesForEditProjection
+        let anchor = captureViewportAnchor()
+        inputMethodEdit = InputMethodEdit()
+        // Downright manages undo groups itself. AppKit's input manager still
+        // expects one around native edits performed during composition.
         let undo = undoManager
         let opened = undo?.groupingLevel == 0
         if opened { undo?.beginUndoGrouping() }
-        defer { if opened { undo?.endUndoGrouping() } }
         edit()
+        if opened { undo?.endUndoGrouping() }
+        let recorded = inputMethodEdit
+        inputMethodEdit = nil
+        guard let storage = textStorage, let unchanged = recorded?.unchanged,
+              oldParagraphs.length >= unchanged.prefix + unchanged.suffix else { return }
+
+        let replaced = NSRange(location: unchanged.prefix,
+                               length: oldParagraphs.length - unchanged.prefix - unchanged.suffix)
+        let inserted = NSRange(location: unchanged.prefix,
+                               length: storage.length - unchanged.prefix - unchanged.suffix)
+        projectFragmentPayloads(across: replaced, insertedLength: inserted.length)
+        rebuildParagraphIndex()
+        adjustScopedSourceFocus(forEdit: replaced, insertedLength: inserted.length)
+        projectDisplayMapAcrossEdit(
+            replaced, insertedLength: inserted.length,
+            oldParagraphs: oldParagraphs, oldHiddenRanges: oldHiddenRanges,
+            preservesParagraphStructure: oldParagraphs.starts.count == paragraphIndex.starts.count
+                && !containsParagraphSeparator(storage.attributedSubstring(from: inserted).string)
+        )
+        if composingParagraph != nil {
+            composingParagraph = paragraphRange(containing: inserted.location)
+            refreshDisplayMapForComposition()
+        }
+        lastMutationProvenance = "Edit"
+        markdownDelegate?.markdownTextView(self, didEdit: replaced, delta: inserted.length - replaced.length)
+        restoreViewport(to: projectViewportAnchor(anchor, across: replaced, insertedLength: inserted.length))
+        scroll(toOffset: sourceSelectedRange.upperBound, position: .visible, animated: false)
+        localEditViewportAnchor = captureViewportAnchor()
     }
 
     public override func insertText(_ string: Any, replacementRange: NSRange) {
         guard isEditable else { return }
         if hasActiveComposition {
-            withInputUndoGroup { super.insertText(string, replacementRange: replacementRange) }
+            performInputMethodEdit { super.insertText(string, replacementRange: replacementRange) }
             finishCompositionIfNeeded()
             return
         }
@@ -915,7 +950,7 @@ extension MarkdownTextView {
                 replacement = currentSelectionMap.textKitRange(forSource: source)
             }
         }
-        withInputUndoGroup {
+        performInputMethodEdit {
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacement)
         }
         finishCompositionIfNeeded()
@@ -936,7 +971,7 @@ extension MarkdownTextView {
 
     public override func deleteBackward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasActiveComposition { super.deleteBackward(sender); return }
+        if hasActiveComposition { performInputMethodEdit { super.deleteBackward(sender) }; return }
         let selection = sourceSelectedRange
         if selection.length > 0 { performSourceEdit(range: selection, replacement: ""); return }
         guard selection.location > 0, let storage = textStorage else { return }
@@ -945,7 +980,7 @@ extension MarkdownTextView {
 
     public override func deleteForward(_ sender: Any?) {
         guard isEditable else { return }
-        if hasActiveComposition { super.deleteForward(sender); return }
+        if hasActiveComposition { performInputMethodEdit { super.deleteForward(sender) }; return }
         let selection = sourceSelectedRange
         if selection.length > 0 { performSourceEdit(range: selection, replacement: ""); return }
         guard let storage = textStorage, selection.location < storage.length else { return }
@@ -959,7 +994,7 @@ extension MarkdownTextView {
     public override func deleteWordBackward(_ sender: Any?) {
         guard isEditable else { return }
         if hasActiveComposition {
-            super.deleteWordBackward(sender)
+            performInputMethodEdit { super.deleteWordBackward(sender) }
             return
         }
         let selection = sourceSelectedRange
@@ -975,7 +1010,7 @@ extension MarkdownTextView {
     public override func deleteWordForward(_ sender: Any?) {
         guard isEditable else { return }
         if hasActiveComposition {
-            super.deleteWordForward(sender)
+            performInputMethodEdit { super.deleteWordForward(sender) }
             return
         }
         let selection = sourceSelectedRange
@@ -1007,7 +1042,7 @@ extension MarkdownTextView {
     public override func insertNewline(_ sender: Any?) {
         guard isEditable else { return }
         if hasActiveComposition {
-            withInputUndoGroup { super.insertNewline(sender) }
+            performInputMethodEdit { super.insertNewline(sender) }
             return
         }
 
@@ -1082,7 +1117,7 @@ extension MarkdownTextView {
     public override func insertTab(_ sender: Any?) {
         guard isEditable else { return }
         if hasActiveComposition {
-            withInputUndoGroup { super.insertTab(sender) }
+            performInputMethodEdit { super.insertTab(sender) }
             return
         }
         performSourceEdit(range: sourceSelectedRange, replacement: "\t")
@@ -1138,16 +1173,18 @@ extension MarkdownTextView {
     ) {
         guard isEditable else { return }
         if hasActiveComposition {
-            if paragraph {
-                if beginning {
-                    super.deleteToBeginningOfParagraph(sender)
+            performInputMethodEdit {
+                if paragraph {
+                    if beginning {
+                        super.deleteToBeginningOfParagraph(sender)
+                    } else {
+                        super.deleteToEndOfParagraph(sender)
+                    }
+                } else if beginning {
+                    super.deleteToBeginningOfLine(sender)
                 } else {
-                    super.deleteToEndOfParagraph(sender)
+                    super.deleteToEndOfLine(sender)
                 }
-            } else if beginning {
-                super.deleteToBeginningOfLine(sender)
-            } else {
-                super.deleteToEndOfLine(sender)
             }
             return
         }

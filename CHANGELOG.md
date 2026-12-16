@@ -18,6 +18,7 @@ every release; Sparkle orders updates by it.
 
 ### Fixed
 
+- Typing with an input method, such as Chinese Pinyin, no longer makes paragraphs overlap, shows Markdown symbols across the page or scrolls it while you compose.
 - Splitting an editor keeps the keyboard where you were working. Interrupted swipes return the page, and a new change notice no longer disappears when an older one finishes fading.
 - Drag a file toward the edge of the page to scroll. Dropping it in a split view places the caret in the pane you dropped it on, not the one you last typed in.
 - Downright leaves candidate selection and keyboard navigation to the input method while you compose text. Cut waits for the clipboard to accept the selection before removing it.

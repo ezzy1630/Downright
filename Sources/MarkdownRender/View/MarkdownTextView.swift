@@ -660,6 +660,18 @@ public final class MarkdownTextView: NSTextView {
     var claimsActiveDrag = false
     var previousDropSample: TimeInterval?
     var composingParagraph: NSRange?
+    /// The source an input method has left alone at each end of the document,
+    /// over however many storage edits one command makes.
+    struct InputMethodEdit {
+        private(set) var unchanged: (prefix: Int, suffix: Int)?
+
+        mutating func record(edited: NSRange, length: Int) {
+            let suffix = length - edited.upperBound
+            unchanged = (min(unchanged?.prefix ?? .max, edited.location),
+                         min(unchanged?.suffix ?? .max, suffix))
+        }
+    }
+    var inputMethodEdit: InputMethodEdit?
     var updateGeneration = 0
 
     weak var gutterRail: GutterRailView?
@@ -785,7 +797,8 @@ public final class MarkdownTextView: NSTextView {
         let start = edited.location
         let before = NSRange(location: start, length: edited.length - delta)
         firstUnparsedSourceEdit = min(firstUnparsedSourceEdit ?? start, start)
-        if isPerformingSourceEdit { uncommittedEditLocation = start }
+        if isPerformingSourceEdit || inputMethodEdit != nil { uncommittedEditLocation = start }
+        inputMethodEdit?.record(edited: edited, length: storage.length)
         // NSTextStorage reports the post-edit range. Only source outside its
         // original extent can still belong to an existing occurrence.
         projectImagePlayback(across: before, delta: delta)
