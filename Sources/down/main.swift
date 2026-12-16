@@ -7,7 +7,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 
 if arguments == ["--downright-render-plantuml"] || arguments == ["--downright-render-plantuml-dark"] {
     do {
-        let input = try readStandardInput(stoppingAfter: PlantUMLRuntime.maximumSourceBytes)
+        let input = try readBytes(from: .standardInput, stoppingAfter: PlantUMLRuntime.maximumSourceBytes)
         guard input.count <= PlantUMLRuntime.maximumSourceBytes,
               let source = String(data: input, encoding: .utf8) else { exit(65) }
         let svg = try PlantUMLRuntime.render(source: source, dark: arguments[0].hasSuffix("-dark"))
@@ -16,12 +16,12 @@ if arguments == ["--downright-render-plantuml"] || arguments == ["--downright-re
     } catch { exit(65) }
 }
 
-/// Reads to the end of standard input, or one byte past `limit`, which is
+/// Reads to the end of a stream, or one byte past `limit`, which is
 /// enough to know the input is too large without waiting for its writer.
-func readStandardInput(stoppingAfter limit: Int) throws -> Data {
+func readBytes(from handle: FileHandle, stoppingAfter limit: Int) throws -> Data {
     var input = Data()
     while input.count <= limit,
-          let chunk = try FileHandle.standardInput.read(upToCount: limit + 1 - input.count),
+          let chunk = try handle.read(upToCount: limit + 1 - input.count),
           !chunk.isEmpty {
         input.append(chunk)
     }
@@ -33,33 +33,40 @@ func writeError(_ message: String, status: Int32) -> Never {
     exit(status)
 }
 
-func readInputs(_ paths: [String], maximumBytes: Int? = nil) -> [(String, String)] {
-    let requested = paths.isEmpty ? ["-"] : paths
-    return requested.map { path in
-        if path == "-" {
-            let data: Data
-            do {
-                data = try maximumBytes.map(readStandardInput(stoppingAfter:))
-                    ?? FileHandle.standardInput.readToEnd() ?? Data()
-            } catch { writeError("cannot read stdin (\(error.localizedDescription))", status: 66) }
-            guard !data.isEmpty else { writeError("stdin is empty", status: 66) }
-            if let maximumBytes, data.count > maximumBytes {
-                writeError("stdin exceeds the \(maximumBytes / 1_024 / 1_024) MB check limit", status: 65)
-            }
-            return ("stdin", String(decoding: data, as: UTF8.self))
-        }
-        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            writeError("\(path): no such file", status: 66)
-        }
-        if let maximumBytes,
-           let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-           size > maximumBytes {
-            writeError("\(path): file exceeds the \(maximumBytes / 1_024 / 1_024) MB check limit", status: 65)
-        }
-        do { return (url.path, try String(contentsOf: url, encoding: .utf8)) }
-        catch { writeError("\(path): cannot read UTF-8 Markdown (\(error.localizedDescription))", status: 65) }
+func readInputs(_ paths: [String]) -> [(String, String)] {
+    (paths.isEmpty ? ["-"] : paths).map { readInput($0) }
+}
+
+func readInput(_ path: String, maximumBytes: Int? = nil) -> (String, String) {
+    let fromStdin = path == "-"
+    let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+    let name = fromStdin ? "stdin" : url.path
+    let handle: FileHandle
+    do {
+        handle = fromStdin ? .standardInput : try FileHandle(forReadingFrom: url)
+    } catch {
+        writeError("\(name): cannot open input (\(error.localizedDescription))", status: 66)
     }
+    defer { if !fromStdin { try? handle.close() } }
+
+    let data: Data
+    do {
+        data = try maximumBytes.map { try readBytes(from: handle, stoppingAfter: $0) }
+            ?? handle.readToEnd() ?? Data()
+    } catch {
+        writeError("\(name): cannot read input (\(error.localizedDescription))", status: 66)
+    }
+    if let maximumBytes, data.count > maximumBytes {
+        writeError("\(name) exceeds the \(maximumBytes / 1_024 / 1_024) MB check limit", status: 65)
+    }
+    if fromStdin {
+        guard !data.isEmpty else { writeError("stdin is empty", status: 66) }
+        return (name, String(decoding: data, as: UTF8.self))
+    }
+    guard let text = String(data: data, encoding: .utf8) else {
+        writeError("\(name): cannot read UTF-8 Markdown", status: 65)
+    }
+    return (name, text)
 }
 
 func expandedMarkdownPaths(_ paths: [String]) -> [String] {
@@ -76,7 +83,9 @@ func expandedMarkdownPaths(_ paths: [String]) -> [String] {
             results.append(path)
             continue
         }
-        guard let enumerator = FileManager.default.enumerator(atPath: expanded) else { continue }
+        guard let enumerator = FileManager.default.enumerator(atPath: expanded) else {
+            writeError("\(path): cannot list folder", status: 66)
+        }
         while let item = enumerator.nextObject() as? String {
             let name = (item as NSString).lastPathComponent
             if ignoredDirectories.contains(name) {
@@ -264,40 +273,51 @@ case .export(_, let output, let paths):
         : MarkdownCLI.html(for: inputs.map { $0.1 }.joined(separator: "\n\n"), title: "Markdown export")
     let data = Data(html.utf8)
     if let output, output != "-" {
-        do { try data.write(to: URL(fileURLWithPath: output), options: .atomic) }
+        let destination = URL(fileURLWithPath: output)
+        guard !inputs.contains(where: { path, _ in
+            path != "stdin" && FileIdentity.sameFile(URL(fileURLWithPath: path), destination)
+        }) else {
+            writeError("\(output): export destination is also a Markdown input", status: 73)
+        }
+        do { try data.write(to: destination, options: .atomic) }
         catch { writeError("cannot write \(output): \(error.localizedDescription)", status: 73) }
     } else { FileHandle.standardOutput.write(data) }
 case .check(let json, let target, let paths):
-    let inputs = readInputs(expandedMarkdownPaths(paths), maximumBytes: 10 * 1_024 * 1_024)
+    // Only an absent argument list implies stdin. An explicit empty
+    // folder is a complete check, even when a pipe is connected.
+    let requested = paths.isEmpty ? ["-"] : expandedMarkdownPaths(paths)
     var findings = 0
-    for (path, content) in inputs {
-        let base = path == "stdin" ? nil : URL(fileURLWithPath: path).deletingLastPathComponent()
-        let diagnostics = MarkdownCLI.diagnostics(for: content, baseURL: base)
-        let compatibility = target.map { MarkdownCLI.compatibilityDiagnostics(for: content, target: $0) } ?? []
-        findings += diagnostics.count + compatibility.count
-        if json {
-            var values = diagnostics.map {
-                ["path": path, "id": $0.id, "severity": $0.severity.rawValue, "category": $0.category.rawValue, "message": $0.message, "location": $0.range.location] as [String: Any]
-            }
-            values += compatibility.map {
-                [
-                    "path": path,
-                    "id": $0.id,
-                    "severity": $0.severity.rawValue,
-                    "category": "compatibility",
-                    "target": target?.rawValue ?? "",
-                    "message": $0.title,
-                    "location": $0.range.location,
-                ] as [String: Any]
-            }
-            guard let data = try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys]) else { writeError("cannot encode JSON", status: 70) }
-            FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data("\n".utf8))
-        } else {
-            for diagnostic in diagnostics {
-                print("\(path):\(lineNumber(at: diagnostic.range.location, in: content)): \(diagnostic.severity.rawValue): \(diagnostic.message) [\(diagnostic.id)]")
-            }
-            for diagnostic in compatibility {
-                print("\(path):\(lineNumber(at: diagnostic.range.location, in: content)): warning: \(diagnostic.title) [target:\(target?.rawValue ?? "unknown")]")
+    for input in requested {
+        autoreleasepool {
+            let (path, content) = readInput(input, maximumBytes: 10 * 1_024 * 1_024)
+            let base = path == "stdin" ? nil : URL(fileURLWithPath: path).deletingLastPathComponent()
+            let diagnostics = MarkdownCLI.diagnostics(for: content, baseURL: base)
+            let compatibility = target.map { MarkdownCLI.compatibilityDiagnostics(for: content, target: $0) } ?? []
+            findings += diagnostics.count + compatibility.count
+            if json {
+                var values = diagnostics.map {
+                    ["path": path, "id": $0.id, "severity": $0.severity.rawValue, "category": $0.category.rawValue, "message": $0.message, "location": $0.range.location] as [String: Any]
+                }
+                values += compatibility.map {
+                    [
+                        "path": path,
+                        "id": $0.id,
+                        "severity": $0.severity.rawValue,
+                        "category": "compatibility",
+                        "target": target?.rawValue ?? "",
+                        "message": $0.title,
+                        "location": $0.range.location,
+                    ] as [String: Any]
+                }
+                guard let data = try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys]) else { writeError("cannot encode JSON", status: 70) }
+                FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data("\n".utf8))
+            } else {
+                for diagnostic in diagnostics {
+                    print("\(path):\(lineNumber(at: diagnostic.range.location, in: content)): \(diagnostic.severity.rawValue): \(diagnostic.message) [\(diagnostic.id)]")
+                }
+                for diagnostic in compatibility {
+                    print("\(path):\(lineNumber(at: diagnostic.range.location, in: content)): warning: \(diagnostic.title) [target:\(target?.rawValue ?? "unknown")]")
+                }
             }
         }
     }

@@ -8,25 +8,6 @@ enum DocumentOpenDisposition {
     case window
 }
 
-/// A case-sensitive path comparison is wrong on the case-insensitive volumes
-/// most Macs use: `README.md` and `readme.md` are one file, and opening both
-/// gives two buffers writing over each other.  Ask the file system for identity
-/// when it can answer, and fold case when it cannot.
-enum FileIdentity {
-    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
-        let left = lhs.resolvingSymlinksInPath().standardizedFileURL
-        let right = rhs.resolvingSymlinksInPath().standardizedFileURL
-        if let a = identifier(of: left), let b = identifier(of: right) {
-            return a.isEqual(b)
-        }
-        return left.path.compare(right.path, options: .caseInsensitive) == .orderedSame
-    }
-
-    private static func identifier(of url: URL) -> (any NSObjectProtocol)? {
-        try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-    }
-}
-
 enum WelcomeDocument {
     static var materializedURL: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)

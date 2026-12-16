@@ -14,6 +14,7 @@ every release; Sparkle orders updates by it.
 
 ### Fixed
 
+- HTML export from the terminal refuses to overwrite your Markdown input. Checking a folder now reads one file at a time and finishes immediately for an empty folder.
 - A broken link no longer resets the current tab, split panes or undo history. If a file disappears just as you choose Take Theirs, your edits stay open.
 - Autosave waits for an input method to finish composing text and respects turning it off between an edit and the next save.
 

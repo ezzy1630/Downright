@@ -1,4 +1,5 @@
 import AppKit
+import drdownright
 import MarkdownCore
 import MarkdownRender
 

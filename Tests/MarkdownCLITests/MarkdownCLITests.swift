@@ -430,6 +430,53 @@ struct MarkdownCLITests {
         ))
     }
 
+    @Test func exportNeverReplacesAnInputOrItsAlias() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let note = directory.appendingPathComponent("note.md")
+        let first = directory.appendingPathComponent("other.md")
+        let original = Data("# Original\n".utf8)
+        try original.write(to: note)
+        try Data("# Other\n".utf8).write(to: first)
+        try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent("alias.md"),
+                                                  withDestinationURL: note)
+        try FileManager.default.linkItem(at: note, to: directory.appendingPathComponent("linked.md"))
+        for output in ["./note.md", "alias.md", "linked.md"] {
+            let result = try runDown(["export", "other.md", "note.md", "-o", output], in: directory)
+            #expect(result.status == 73)
+            #expect(try Data(contentsOf: note) == original)
+            #expect(try Data(contentsOf: directory.appendingPathComponent(output)) == original)
+        }
+        let result = try runDown(["export", "note.md", "-o", "note.html"], in: directory)
+        #expect(result.status == 0)
+        let html = try String(contentsOf: directory.appendingPathComponent("note.html"), encoding: .utf8)
+        #expect(html.contains("<h1>Original</h1>"))
+    }
+
+    @Test func checkingAnEmptyDirectoryDoesNotReadStdin() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let result = try runDown(["check", "--json", directory.path], in: directory)
+        #expect(result.status == 0)
+        #expect(result.stdout.isEmpty)
+        #expect(try runDown(["check"], in: directory).status == 66)
+    }
+
+    @Test func checkLimitsRealFileBytesAndEmitsEarlierResultsFirst() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("# First\n".utf8).write(to: directory.appendingPathComponent("a.md"))
+        try Data(repeating: 0x41, count: 10 * 1_024 * 1_024 + 1).write(
+            to: directory.appendingPathComponent("z.md")
+        )
+        let result = try runDown(["check", "--json", directory.path], in: directory)
+        #expect(result.status == 65)
+        #expect(result.stdout.hasPrefix("["), "earlier files should not wait for the last read")
+    }
+
     @Test func folderCheckSkipsBuildTrees() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("down-check-folder-\(UUID().uuidString)", isDirectory: true)
