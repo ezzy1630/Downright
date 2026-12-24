@@ -644,6 +644,14 @@ struct FloatingTaskPanelTests {
         let outline = panel.outline
         #expect(outline.numberOfRows == 4)
         #expect(outline.visibleRect.contains(outline.rect(ofRow: 3)))
+
+        let scroll = try #require(outline.enclosingScrollView)
+        for tab in [WorkspaceSidebarView.WorkspaceSidebarTab.search, .backlinks, .files] {
+            panel.selectedTab = tab
+            surface.layoutSubtreeIfNeeded()
+            let list = try #require(scroll.documentView as? NSTableView)
+            #expect(abs(list.rect(ofColumn: 0).width - scroll.contentSize.width) < 1, "\(tab) rows are cut short")
+        }
     }
 
     @Test("The surface stays in a transparent child window")

@@ -203,7 +203,10 @@ final class WorkspaceSidebarView: NSView, ScrollingPanelSurface {
         tabControl.setSelectedIndex(index)
         searchField.isHidden = selectedTab == .backlinks
         let list = selectedTab == .files ? outline as NSTableView : table
-        if scroll.documentView !== list { scroll.documentView = list }
+        if scroll.documentView !== list {
+            scroll.documentView = list
+            list.sizeLastColumnToFit()
+        }
         if selectedTab == .files { syncOutlineSelection() }
     }
 
