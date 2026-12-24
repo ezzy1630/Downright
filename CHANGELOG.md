@@ -12,6 +12,8 @@ every release; Sparkle orders updates by it.
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-23
+
 ### Fixed
 
 - The Workspace panel opens tall enough to show its files, search results and backlinks. Find in Sibling Files, Review, Check Images and Selection Details open with room for their contents too.
