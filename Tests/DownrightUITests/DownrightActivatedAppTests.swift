@@ -1402,6 +1402,36 @@ final class DownrightActivatedAppTests: XCTestCase {
         try assertStarSuggestionRetired()
     }
 
+    func testUpdateNotesLeadToTheStarPopup() throws {
+        let preferencesFile = root.appendingPathComponent("support/preferences.json")
+        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"1.1.2","restoreSession":false,"defaultMode":"live","starPrompt":{"hasBeenOffered":true}}"#
+        try Data(preferences.utf8).write(to: preferencesFile, options: .atomic)
+        app.launch()
+        app.activate()
+        let whatsNew = app.buttons["What's New"].firstMatch
+        XCTAssertTrue(whatsNew.waitForExistence(timeout: 20))
+        whatsNew.click()
+        let notes = app.windows["What's New in Downright"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 10))
+        let star = app.buttons["Star Downright on GitHub"].firstMatch
+        XCTAssertFalse(star.exists, "The popup must wait until the notes are closed")
+        notes.buttons["Done"].click()
+
+        XCTAssertTrue(star.waitForExistence(timeout: 10))
+        retainScreenshot(app, "Star popup after the update notes")
+        app.typeKey(.space, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(star.exists, "A stray key must not press the star button")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(star.waitForNonExistence(timeout: 5))
+        let saved = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: preferencesFile)) as? [String: Any]
+        )
+        let usage = try XCTUnwrap(saved["starPrompt"] as? [String: Any])
+        XCTAssertEqual(usage["awaitsUpdateAsk"] as? Bool, false)
+        XCTAssertEqual(usage["hasOpenedRepository"] as? Bool, false)
+    }
+
     private func seedStarSuggestion(theme: String, foregroundSeconds: Int = 600) throws {
         let support = try XCTUnwrap(app.launchEnvironment["DOWNRIGHT_SUPPORT_DIRECTORY"])
         let preferencesFile = URL(fileURLWithPath: support).appendingPathComponent("preferences.json")
