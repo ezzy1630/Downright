@@ -51,13 +51,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         document: { [weak self] in
             self?.windowControllers.first { $0.window === NSApp.keyWindow }
         },
+        updateAskWindow: { [weak self] in
+            guard let self, self.whatsNewWindow?.window?.isVisible != true,
+                  let window = self.windowForWhatsNewNotice, NSApp.isActive, NSApp.modalWindow == nil,
+                  window.attachedSheet == nil, !window.inLiveResize else { return nil }
+            return window
+        },
         openRepository: { [weak self] in self?.openProjectPage(nil) }
     )
     private var whatsNewWindow: WhatsNewWindowController?
     private lazy var whatsNew = WhatsNewCoordinator(
         preferences: .shared,
         window: { [weak self] in self?.windowForWhatsNewNotice },
-        showChanges: { [weak self] previous in self?.showWhatsNew(since: previous) }
+        showChanges: { [weak self] previous in self?.showWhatsNew(since: previous) },
+        didAnnounce: { [weak self] in self?.starPrompt.recordUpdate() }
     )
     private let servicesProvider = DownrightServicesProvider()
     private var launchMode: RenderMode?
@@ -523,14 +530,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showWhatsNew(since previous: String?) {
         guard let notes = WhatsNew.bundled else { return }
+        whatsNewWindow?.onClose = nil
         whatsNewWindow?.close()
-        let asksForStar = previous != nil && starPrompt.asksAfterUpdates
         let controller = WhatsNewWindowController(
-            notes: notes, running: WhatsNew.runningVersion, since: previous,
-            star: asksForStar ? { [weak self] in self?.openProjectPage(nil) } : nil
+            notes: notes, running: WhatsNew.runningVersion, since: previous
         )
-        // One ask at a time: the separate notice doesn't follow this one.
-        if asksForStar { starPrompt.retire() }
+        // The document takes the keyboard back first; the popup sits over it.
+        controller.onClose = { [weak self] in
+            DispatchQueue.main.async { self?.starPrompt.askAfterUpdate() }
+        }
         whatsNewWindow = controller
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
@@ -540,7 +548,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let window = startWindow?.window, window.isKeyWindow { return window }
         guard let controller = windowControllers.first(where: { $0.window?.isKeyWindow == true }),
               !controller.isFocusModeEnabled, controller.findBar == nil, controller.conflictBar == nil,
-              controller.changeSummaryBar == nil, controller.inspectorHost?.selectedSection == nil,
+              controller.changeSummaryBar == nil, controller.commandPaletteWindow == nil,
+              controller.inspectorHost?.selectedSection == nil,
               controller.documentPanes.allSatisfy({ !$0.textView.hasMarkedText() })
         else { return nil }
         return controller.window

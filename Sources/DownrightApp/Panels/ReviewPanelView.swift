@@ -12,7 +12,7 @@ protocol ReviewPanelViewDelegate: AnyObject {
 }
 
 @MainActor
-final class ReviewPanelView: NSView, PanelSurface {
+final class ReviewPanelView: NSView, ScrollingPanelSurface {
     weak var delegate: ReviewPanelViewDelegate?
 
     var styleSheet: StyleSheet {

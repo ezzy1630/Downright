@@ -9,7 +9,7 @@ protocol AssetDoctorViewDelegate: AnyObject {
 }
 
 @MainActor
-final class AssetDoctorView: NSView, PanelSurface {
+final class AssetDoctorView: NSView, ScrollingPanelSurface {
     weak var delegate: AssetDoctorViewDelegate?
 
     var styleSheet: StyleSheet {

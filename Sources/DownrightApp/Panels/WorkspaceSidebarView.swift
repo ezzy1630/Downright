@@ -10,7 +10,7 @@ protocol WorkspaceSidebarViewDelegate: AnyObject {
 }
 
 @MainActor
-final class WorkspaceSidebarView: NSView, PanelSurface {
+final class WorkspaceSidebarView: NSView, ScrollingPanelSurface {
     weak var delegate: WorkspaceSidebarViewDelegate?
 
     var styleSheet: StyleSheet {
@@ -203,7 +203,10 @@ final class WorkspaceSidebarView: NSView, PanelSurface {
         tabControl.setSelectedIndex(index)
         searchField.isHidden = selectedTab == .backlinks
         let list = selectedTab == .files ? outline as NSTableView : table
-        if scroll.documentView !== list { scroll.documentView = list }
+        if scroll.documentView !== list {
+            scroll.documentView = list
+            list.sizeLastColumnToFit()
+        }
         if selectedTab == .files { syncOutlineSelection() }
     }
 

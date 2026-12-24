@@ -8,6 +8,8 @@ enum PanelMetrics {
     static let listWidth: CGFloat = 300
     static let detailWidth: CGFloat = 336
     static let wideWidth: CGFloat = 520
+    static let scrollingPanelHeight: CGFloat = 520
+    static let scrollingPanelMinimumHeight: CGFloat = 320
 
     static let listRowHeight: CGFloat = 30
     static let detailRowHeight: CGFloat = 46
@@ -103,6 +105,16 @@ protocol FloatingContentMeasuring: NSView {
 extension FloatingContentMeasuring {
     var prefersFullFloatingHeight: Bool { false }
     var minimumFloatingContentHeight: CGFloat { 0 }
+}
+
+/// A panel whose main content scrolls. Auto Layout sees almost no height in a
+/// scroll view, so these panels share one that stays put while rows load.
+@MainActor
+protocol ScrollingPanelSurface: PanelSurface, FloatingContentMeasuring {}
+
+extension ScrollingPanelSurface {
+    var fittedContentHeight: CGFloat { PanelMetrics.scrollingPanelHeight }
+    var minimumFloatingContentHeight: CGFloat { PanelMetrics.scrollingPanelMinimumHeight }
 }
 
 enum PanelFont {

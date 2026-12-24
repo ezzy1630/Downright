@@ -55,19 +55,20 @@ updates persist without broadcasting visual settings changes.
 
 The offer waits for idle input and an unobstructed document, then appears as a
 nonactivating child notice below the toolbar. It does not reflow TextKit or take
-first responder. Displaying it retires the offer permanently across app updates;
+first responder. Displaying it retires this notice permanently across app updates;
 the Help-menu star action also retires it. Dismissal, Escape, closing the host,
 outside clicks, or leaving the app remove the notice. Its body and native
 controls follow the host appearance and live theme changes. The repository opens
 only on an explicit action. No engagement analytics, GitHub identity, or
 star-status requests exist.
 
-The What's New window that opens from the post-update notice ends with the same
-ask, below the release notes. It returns after each update until the reader has
-opened the repository from any of the app's star actions, which
-`StarPromptUsage.hasOpenedRepository` records locally. Showing it retires the
-separate notice, so one update never asks twice. What's New opened from the
-Help menu leaves it out.
+An update earns one popup, `StarPopupWindowController`, centered over the key
+window. It opens when What's New closes, or after five idle seconds if the reader
+skips the notes, under the same unobstructed-window rules as the update notice.
+Unlike the notice it takes the keyboard, so it starts with nothing focused and
+gives Return no action. `StarPromptUsage.awaitsUpdateAsk` survives a quit before
+it appears. Either ask starts a 14-day wait before another update can earn one,
+and opening the repository from any star action ends them.
 
 ## PlantUML diagrams
 

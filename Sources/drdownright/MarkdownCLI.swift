@@ -22,7 +22,7 @@ public enum FileIdentity {
 }
 
 public enum MarkdownCLI {
-    public static let version = "1.1.3"
+    public static let version = "1.1.4"
 
     public static let maximumSettingsBytes = 1_048_576
 

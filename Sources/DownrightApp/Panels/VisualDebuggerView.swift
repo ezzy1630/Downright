@@ -7,7 +7,7 @@ protocol VisualDebuggerViewDelegate: AnyObject {
 }
 
 @MainActor
-final class VisualDebuggerView: NSView, PanelSurface {
+final class VisualDebuggerView: NSView, ScrollingPanelSurface {
     weak var delegate: VisualDebuggerViewDelegate?
 
     var styleSheet: StyleSheet {

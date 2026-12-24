@@ -3,6 +3,8 @@ import Foundation
 struct StarPromptUsage: Codable, Equatable {
     static let requiredOpens = 5
     static let requiredForegroundSeconds: TimeInterval = 10 * 60
+    /// Updates can ship days apart. Asking after each one would be nagging.
+    static let minimumSecondsBetweenAsks: TimeInterval = 14 * 24 * 60 * 60
 
     enum OpenOrigin {
         case user, restoration, tour, externalLink
@@ -12,6 +14,8 @@ struct StarPromptUsage: Codable, Equatable {
     private(set) var foregroundSeconds: TimeInterval = 0
     private(set) var hasBeenOffered = false
     private(set) var hasOpenedRepository = false
+    private(set) var awaitsUpdateAsk = false
+    private(set) var lastAsked: Date?
 
     var isEligible: Bool {
         !hasBeenOffered && documentOpens >= Self.requiredOpens
@@ -29,6 +33,8 @@ struct StarPromptUsage: Codable, Equatable {
         foregroundSeconds = seconds.isFinite ? min(Self.requiredForegroundSeconds, max(0, seconds)) : 0
         hasBeenOffered = try values.decodeIfPresent(Bool.self, forKey: .hasBeenOffered) ?? false
         hasOpenedRepository = try values.decodeIfPresent(Bool.self, forKey: .hasOpenedRepository) ?? false
+        awaitsUpdateAsk = try values.decodeIfPresent(Bool.self, forKey: .awaitsUpdateAsk) ?? false
+        lastAsked = try values.decodeIfPresent(Date.self, forKey: .lastAsked)
     }
 
     mutating func recordOpen(origin: OpenOrigin) {
@@ -41,11 +47,24 @@ struct StarPromptUsage: Codable, Equatable {
         foregroundSeconds = min(Self.requiredForegroundSeconds, foregroundSeconds + seconds)
     }
 
-    mutating func retire() { hasBeenOffered = true }
+    mutating func recordUpdate(at now: Date) {
+        let elapsed = lastAsked.map { now.timeIntervalSince($0) }
+        // A clock set back must not silence the ask until it catches up.
+        let isDue = elapsed.map { $0 < 0 || $0 >= Self.minimumSecondsBetweenAsks } ?? true
+        awaitsUpdateAsk = !hasOpenedRepository && isDue
+    }
+
+    /// Either ask uses up the one-time offer.
+    mutating func recordAsk(at now: Date) {
+        hasBeenOffered = true
+        awaitsUpdateAsk = false
+        lastAsked = now
+    }
 
     mutating func recordRepositoryOpened() {
         hasBeenOffered = true
         hasOpenedRepository = true
+        awaitsUpdateAsk = false
     }
 }
 

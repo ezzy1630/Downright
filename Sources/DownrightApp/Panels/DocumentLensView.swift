@@ -9,7 +9,7 @@ protocol DocumentLensViewDelegate: AnyObject {
 }
 
 @MainActor
-final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
+final class DocumentLensView: NSView, ScrollingPanelSurface {
     weak var delegate: DocumentLensViewDelegate?
 
     var styleSheet: StyleSheet {
@@ -47,8 +47,6 @@ final class DocumentLensView: NSView, PanelSurface, FloatingContentMeasuring {
     }
 
     var preferredWidth: CGFloat { PanelMetrics.detailWidth }
-    var fittedContentHeight: CGFloat { 520 }
-    var minimumFloatingContentHeight: CGFloat { 320 }
 
     private let backdrop: PanelBackdrop
     private let titleLabel = NSTextField(labelWithString: Command.documentLens.panelTitle)

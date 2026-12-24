@@ -32,7 +32,7 @@ This file contains Downright-specific context, invariants, and evidence gates. F
 - Image-only physical Markdown lines use independent viewport-loaded fragments, including adjacent lines in one parsed paragraph. Prose images, linked badges and same-line rows remain inline; source bytes and UTF-16 positions stay unchanged.
 - PlantUML rendering stays local, bounded, and isolated from filesystem and network loaders. Quick Look keeps these fences as code and never starts the worker. See `Docs/ARCHITECTURE.md` for worker limits and `Docs/RELEASE.md` for runtime/license packaging.
 - No app telemetry or document uploads. Sparkle checks the public appcast on its schedule when automatic checks are enabled. Sparkle handles feed validation and update installation. Acquisition counts GitHub Release `.dmg` requests across stable/versioned assets, excluding Sparkle ZIP/deltas; requests are not people or installs.
-- The GitHub star suggestion uses only capped local counters and never queries GitHub identity or star status, sends engagement analytics, steals focus, or reflows the document. Eligibility, retirement, and presentation belong in `Docs/ARCHITECTURE.md`.
+- The GitHub star suggestion uses only capped local counters and never queries GitHub identity or star status, sends engagement analytics, or reflows the document. Only the popup after an update may take focus, and no stray key may open the repository from it. Eligibility, retirement, and presentation belong in `Docs/ARCHITECTURE.md`.
 - Reuse semantic theme tokens and the shared `Motion` infrastructure. Keep transitions interruptible and idle animation drivers parked; follow `DESIGN.md` rather than adding parallel styling or animation systems.
 
 ## Validation by Surface

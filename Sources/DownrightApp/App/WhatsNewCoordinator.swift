@@ -4,17 +4,20 @@ import AppKit
 final class WhatsNewCoordinator {
     private let window: () -> NSWindow?
     private let showChanges: (_ since: String) -> Void
+    private let didAnnounce: () -> Void
     private let preferences: Preferences
     private var timer: ForegroundTimer?
 
     init(
         preferences: Preferences,
         window: @escaping () -> NSWindow?,
-        showChanges: @escaping (_ since: String) -> Void
+        showChanges: @escaping (_ since: String) -> Void,
+        didAnnounce: @escaping () -> Void = {}
     ) {
         self.preferences = preferences
         self.window = window
         self.showChanges = showChanges
+        self.didAnnounce = didAnnounce
     }
 
     func start() {
@@ -53,5 +56,6 @@ final class WhatsNewCoordinator {
         stop()
         record(running)
         WhatsNewNotice(parent: window, version: running) { [showChanges] in showChanges(previous) }.show()
+        didAnnounce()
     }
 }

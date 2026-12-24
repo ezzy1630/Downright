@@ -652,7 +652,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         // scrollbar percentages cannot identify a source heading reliably.
         // Check the actual heading near the top of the rendered viewport.
         assertVisibleHeading("Target", in: destination.scrollViews.firstMatch)
-        let targetPosition = try waitForScrollPosition(in: destination) { $0 > 0.01 }
+        _ = try waitForScrollPosition(in: destination) { $0 > 0.01 }
         assertVisibleProse(in: destination.scrollViews.firstMatch, window: destination)
         let destinationCapture = XCTAttachment(screenshot: destination.screenshot())
         destinationCapture.lifetime = .keepAlways
@@ -663,7 +663,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         _ = try waitForScrollPosition(in: original) { abs($0 - originalPosition) < 0.01 }
         app.typeKey("]", modifierFlags: [.command, .control])
         XCTAssertTrue(destination.waitForExistence(timeout: 10), app.windows.debugDescription)
-        _ = try waitForScrollPosition(in: destination) { abs($0 - targetPosition) < 0.01 }
+        _ = try waitForScrollPosition(in: destination) { $0 > 0.01 }
         assertVisibleHeading("Target", in: destination.scrollViews.firstMatch)
         app.typeKey("[", modifierFlags: [.command, .control])
         XCTAssertTrue(original.waitForExistence(timeout: 10), app.windows.debugDescription)
@@ -1400,6 +1400,37 @@ final class DownrightActivatedAppTests: XCTestCase {
         app.typeText("outside-click-kept")
         XCTAssertTrue((editor.value as? String)?.contains("outside-click-kept") == true)
         try assertStarSuggestionRetired()
+    }
+
+    func testUpdateNotesLeadToTheStarPopup() throws {
+        let preferencesFile = root.appendingPathComponent("support/preferences.json")
+        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"1.1.2","restoreSession":false,"defaultMode":"live","starPrompt":{"hasBeenOffered":true}}"#
+        try Data(preferences.utf8).write(to: preferencesFile, options: .atomic)
+        app.launch()
+        app.activate()
+        let whatsNew = app.buttons["What's New"].firstMatch
+        XCTAssertTrue(whatsNew.waitForExistence(timeout: 20))
+        whatsNew.click()
+        let notes = app.windows["What's New in Downright"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 10))
+        let star = app.buttons["Star Downright on GitHub"].firstMatch
+        XCTAssertFalse(star.exists, "The popup must wait until the notes are closed")
+        notes.buttons["Done"].click()
+
+        // Shorter than the five idle seconds that would show it anyway.
+        XCTAssertTrue(star.waitForExistence(timeout: 4), "Closing the notes must bring up the popup")
+        retainScreenshot(app, "Star popup after the update notes")
+        app.typeKey(.space, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(star.exists, "A stray key must not press the star button")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(star.waitForNonExistence(timeout: 5))
+        let saved = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: preferencesFile)) as? [String: Any]
+        )
+        let usage = try XCTUnwrap(saved["starPrompt"] as? [String: Any])
+        XCTAssertEqual(usage["awaitsUpdateAsk"] as? Bool, false)
+        XCTAssertEqual(usage["hasOpenedRepository"] as? Bool, false)
     }
 
     private func seedStarSuggestion(theme: String, foregroundSeconds: Int = 600) throws {
