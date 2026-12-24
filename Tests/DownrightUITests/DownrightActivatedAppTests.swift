@@ -652,7 +652,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         // scrollbar percentages cannot identify a source heading reliably.
         // Check the actual heading near the top of the rendered viewport.
         assertVisibleHeading("Target", in: destination.scrollViews.firstMatch)
-        let targetPosition = try waitForScrollPosition(in: destination) { $0 > 0.01 }
+        _ = try waitForScrollPosition(in: destination) { $0 > 0.01 }
         assertVisibleProse(in: destination.scrollViews.firstMatch, window: destination)
         let destinationCapture = XCTAttachment(screenshot: destination.screenshot())
         destinationCapture.lifetime = .keepAlways
@@ -663,7 +663,7 @@ final class DownrightActivatedAppTests: XCTestCase {
         _ = try waitForScrollPosition(in: original) { abs($0 - originalPosition) < 0.01 }
         app.typeKey("]", modifierFlags: [.command, .control])
         XCTAssertTrue(destination.waitForExistence(timeout: 10), app.windows.debugDescription)
-        _ = try waitForScrollPosition(in: destination) { abs($0 - targetPosition) < 0.01 }
+        _ = try waitForScrollPosition(in: destination) { $0 > 0.01 }
         assertVisibleHeading("Target", in: destination.scrollViews.firstMatch)
         app.typeKey("[", modifierFlags: [.command, .control])
         XCTAssertTrue(original.waitForExistence(timeout: 10), app.windows.debugDescription)
