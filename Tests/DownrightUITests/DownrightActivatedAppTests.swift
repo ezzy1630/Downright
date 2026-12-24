@@ -1404,7 +1404,8 @@ final class DownrightActivatedAppTests: XCTestCase {
 
     func testUpdateNotesLeadToTheStarPopup() throws {
         let preferencesFile = root.appendingPathComponent("support/preferences.json")
-        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"1.1.2","restoreSession":false,"defaultMode":"live","starPrompt":{"hasBeenOffered":true}}"#
+        // Older than every host: the production updater check builds one as 1.0.15.
+        let preferences = #"{"hasAnsweredSetup":true,"lastSeenVersion":"0.9.0","restoreSession":false,"defaultMode":"live","starPrompt":{"hasBeenOffered":true}}"#
         try Data(preferences.utf8).write(to: preferencesFile, options: .atomic)
         app.launch()
         app.activate()
