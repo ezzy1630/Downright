@@ -592,6 +592,60 @@ struct FloatingTaskPanelTests {
         #expect(surface.rendersBodyForTesting)
     }
 
+    enum ScrollingPanel: CaseIterable, Sendable {
+        case workspace, reviews, assetDoctor, visualDebugger, documentLens, documentHealth, renderTargets
+
+        @MainActor
+        func makeView() -> NSView {
+            switch self {
+            case .workspace: WorkspaceSidebarView()
+            case .reviews: ReviewPanelView()
+            case .assetDoctor: AssetDoctorView()
+            case .visualDebugger: VisualDebuggerView()
+            case .documentLens: DocumentLensView()
+            case .documentHealth: DocumentHealthView()
+            case .renderTargets: RenderTargetsView()
+            }
+        }
+    }
+
+    @Test("A floating panel gives its scrolling content room for several rows", arguments: ScrollingPanel.allCases)
+    func scrollingPanelKeepsItsContentVisible(_ kind: ScrollingPanel) throws {
+        let (_, cleanup, controller) = try makeDocument()
+        defer { cleanup(); controller.close() }
+        let panel = kind.makeView()
+
+        controller.installTrailing(panel)
+        let surface = try #require(controller.floatingSurface)
+        surface.settleForTesting()
+        surface.layoutSubtreeIfNeeded()
+
+        let scroll = try #require(panel.subviews.compactMap { $0 as? NSScrollView }.first)
+        #expect(scroll.frame.height >= 3 * PanelMetrics.detailRowHeight)
+        #expect(surface.bounds.contains(surface.convert(scroll.bounds, from: scroll)))
+    }
+
+    @Test("Opening Workspace shows the files it counted")
+    func workspacePanelShowsItsFiles() async throws {
+        let (file, cleanup, controller) = try makeDocument()
+        defer { cleanup(); controller.close() }
+        let directory = file.deletingLastPathComponent()
+        for name in ["one.md", "two.md", "three.md"] {
+            try Data("# Notes\n".utf8).write(to: directory.appendingPathComponent(name))
+        }
+
+        controller.toggleWorkspaceSidebar()
+        let panel = try #require(controller.workspaceSidebar)
+        try #require(await waitForAppKitState("workspace scan") { panel.entries.count == 4 })
+        let surface = try #require(controller.floatingSurface)
+        surface.settleForTesting()
+        surface.layoutSubtreeIfNeeded()
+
+        let outline = panel.outline
+        #expect(outline.numberOfRows == 4)
+        #expect(outline.visibleRect.contains(outline.rect(ofRow: 3)))
+    }
+
     @Test("The surface stays in a transparent child window")
     func childWindowOwnsSurface() throws {
         let (_, cleanup, controller) = try makeDocument()

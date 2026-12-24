@@ -421,6 +421,25 @@ struct SiblingSearchTests {
     }
 
     @Test
+    func siblingResultsHaveRoomForSeveralRows() throws {
+        let fixture = try Fixture(files: ["CURRENT.md": "# Current\n", "NOTES.md": "# Notes\n"])
+        defer { fixture.remove() }
+        let controller = try fixture.openController()
+        defer { controller.close() }
+        controller.window?.setContentSize(NSSize(width: 1000, height: 760))
+
+        controller.showSiblingSearch()
+        let results = try #require(controller.searchResults)
+        let surface = try #require(controller.floatingSurface)
+        surface.settleForTesting()
+        surface.layoutSubtreeIfNeeded()
+
+        let scroll = try #require(results.subviews.compactMap { $0 as? NSScrollView }.first)
+        #expect(scroll.frame.height >= 3 * PanelMetrics.detailRowHeight)
+        #expect(surface.bounds.contains(surface.convert(scroll.bounds, from: scroll)))
+    }
+
+    @Test
     func anAlreadyCancelledSearchReadsNoFiles() throws {
         let fixture = try Fixture(files: [
             "CURRENT.md": "# Current\n",
