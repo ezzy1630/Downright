@@ -1417,7 +1417,8 @@ final class DownrightActivatedAppTests: XCTestCase {
         XCTAssertFalse(star.exists, "The popup must wait until the notes are closed")
         notes.buttons["Done"].click()
 
-        XCTAssertTrue(star.waitForExistence(timeout: 10))
+        // Shorter than the five idle seconds that would show it anyway.
+        XCTAssertTrue(star.waitForExistence(timeout: 4), "Closing the notes must bring up the popup")
         retainScreenshot(app, "Star popup after the update notes")
         app.typeKey(.space, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])

@@ -83,6 +83,7 @@ final class StarPromptCoordinator {
     func recordRepositoryOpened() {
         usage.recordRepositoryOpened()
         retire()
+        popup?.close()
     }
 
     private func retire() {

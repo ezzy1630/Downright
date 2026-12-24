@@ -548,7 +548,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let window = startWindow?.window, window.isKeyWindow { return window }
         guard let controller = windowControllers.first(where: { $0.window?.isKeyWindow == true }),
               !controller.isFocusModeEnabled, controller.findBar == nil, controller.conflictBar == nil,
-              controller.changeSummaryBar == nil, controller.inspectorHost?.selectedSection == nil,
+              controller.changeSummaryBar == nil, controller.commandPaletteWindow == nil,
+              controller.inspectorHost?.selectedSection == nil,
               controller.documentPanes.allSatisfy({ !$0.textView.hasMarkedText() })
         else { return nil }
         return controller.window

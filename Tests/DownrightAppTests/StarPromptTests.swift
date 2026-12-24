@@ -242,6 +242,22 @@ struct StarPopupTests {
         #expect(!saved.awaitsUpdateAsk, "Asked again straight after the next update")
     }
 
+    @Test func openingTheRepositoryFromTheHelpMenuClosesThePopup() throws {
+        let window = parent()
+        defer { window.close() }
+        let coordinator = StarPromptCoordinator(
+            usage: StarPromptUsage(), save: { _ in }, document: { nil },
+            updateAskWindow: { window }, openRepository: {}
+        )
+        defer { coordinator.stop() }
+        coordinator.recordUpdate()
+        coordinator.askAfterUpdate()
+        let popup = try #require(coordinator.popup?.window)
+        #expect(popup.isVisible)
+        coordinator.recordRepositoryOpened()
+        #expect(!popup.isVisible)
+    }
+
     @Test func strayKeysDoNotOpenTheRepositoryAndEscapeCloses() throws {
         let window = parent()
         defer { window.close() }
