@@ -2,8 +2,15 @@ import AppKit
 import MarkdownRender
 
 @MainActor
-final class SearchInspectorView: NSView {
+final class SearchInspectorView: NSView, FloatingContentMeasuring {
     let findBar: FindBarView
+
+    var fittedContentHeight: CGFloat {
+        results == nil ? fittingSize.height : PanelMetrics.scrollingPanelHeight
+    }
+    var minimumFloatingContentHeight: CGFloat {
+        results == nil ? 0 : PanelMetrics.scrollingPanelMinimumHeight
+    }
 
     var styleSheet: StyleSheet {
         didSet {

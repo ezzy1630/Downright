@@ -10,7 +10,7 @@ protocol WorkspaceSidebarViewDelegate: AnyObject {
 }
 
 @MainActor
-final class WorkspaceSidebarView: NSView, PanelSurface {
+final class WorkspaceSidebarView: NSView, ScrollingPanelSurface {
     weak var delegate: WorkspaceSidebarViewDelegate?
 
     var styleSheet: StyleSheet {

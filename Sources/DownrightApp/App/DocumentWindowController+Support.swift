@@ -309,6 +309,7 @@ extension DocumentWindowController {
             searchResults = panel
         }
         searchInspector?.setResults(searchResults)
+        refitFloatingSurfaceAfterContentChange()
 
         let query = findBar?.currentQuery ?? FindQuery()
         runFind(query, scrollToMatch: false)
