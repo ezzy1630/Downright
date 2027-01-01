@@ -72,7 +72,7 @@ let package = Package(
         // version, the diff, and how to re-apply it after an update.
         .package(path: "Vendor/SwiftMath"),
         .package(url: "https://github.com/lukilabs/beautiful-mermaid-swift.git", from: "1.0.0"),
-        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.1"),
     ],
     targets: [
         .target(
