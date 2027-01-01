@@ -491,7 +491,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ steps.release_identity.outputs.release_tag }}
           name: Downright ${{ env.MARKETING_VERSION }} (build ${{ env.BUILD }})
@@ -557,7 +557,7 @@ jobs:
           }
 
       - name: Upload Pages artifact (appcast + release notes)
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: artifacts/pages
           name: github-pages
